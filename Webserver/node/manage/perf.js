@@ -46,9 +46,9 @@ const PERF_CHARTS = [
   { id: 'ram', label: 'RAM', series: ['ram'], format: gb, top: (peak, info) => info.ramTotal || peak,
     sub: (sample, info) => (info.ramTotal ? `of ${gb(info.ramTotal)}` : ''), missing: "Can't read it" },
   { id: 'cpuTemp', label: 'CPU temp', series: ['cpuTemp'], format: degrees, top: (peak) => Math.max(100, peak),
-    sub: (sample, info, list) => peakText(list, 'cpuTemp', degrees), missing: 'Needs LibreHardwareMonitor', from: 'cpuTemp' },
+    sub: (sample, info, list) => peakText(list, 'cpuTemp', degrees), missing: 'Needs LibreHardwareMonitor', linuxMissing: 'No sensor', from: 'cpuTemp' },
   { id: 'gpuTemp', label: 'GPU temp', series: ['gpuTemp'], format: degrees, top: (peak) => Math.max(100, peak),
-    sub: (sample, info, list) => peakText(list, 'gpuTemp', degrees), missing: 'Needs nvidia-smi or LibreHardwareMonitor', from: 'gpuTemp' },
+    sub: (sample, info, list) => peakText(list, 'gpuTemp', degrees), missing: 'Needs nvidia-smi or LibreHardwareMonitor', linuxMissing: 'Needs nvidia-smi', from: 'gpuTemp' },
   { id: 'net', label: 'Network', series: ['netIn', 'netOut'], names: ['In', 'Out'], marks: ['↓', '↑'], format: bits,
     top: (peak) => niceTop(peak * 8, 1e5) / 8, missing: "Can't read it" },
   { id: 'players', label: 'Players', series: ['players'], format: count, top: (peak) => niceTop(peak, 5),
@@ -151,11 +151,12 @@ function renderPerf() {
     const from = chart.from && info.sources ? info.sources[chart.from] : null;
     card.title = from ? `From ${from}` : '';
     const sub = card.querySelector('.perf-sub');
+    const missing = info.os === 'linux' && chart.linuxMissing ? chart.linuxMissing : chart.missing;
     if (chart.series.length > 1) {
       sub.replaceChildren(...chart.series.map((key, i) => h('span', { class: 'perf-key' }, h('i', { class: `key s${i}` }), chart.names[i])),
-        ...(none && !hovered ? [h('span', { text: chart.missing })] : []));
+        ...(none && !hovered ? [h('span', { text: missing })] : []));
     } else {
-      sub.textContent = none && !hovered ? chart.missing : chart.sub ? chart.sub(shown, info, list) : '';
+      sub.textContent = none && !hovered ? missing : chart.sub ? chart.sub(shown, info, list) : '';
     }
     drawPerfChart(card.querySelector('.perf-plot'), chart, list, start, end, hovered);
   }

@@ -28,8 +28,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
 const engines = require('./engines');
+const platform = require('./platform');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const xmlEscape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -69,7 +69,8 @@ class Rcc {
     // Another RCC on this port would answer for this one.
     const busy = await soap(this.port, 'HelloWorld', '<ns1:HelloWorld/>', 1000).then(() => true, () => false);
     if (busy) throw new Error(`port ${this.port} is in use`);
-    this.process = spawn(path.join(this.dir, 'RCCService.exe'), [String(this.port), '-Console', '-Start'], {
+    // On Linux through Wine (lib/platform.js).
+    this.process = platform.spawnExe(path.join(this.dir, 'RCCService.exe'), [String(this.port), '-Console', '-Start'], {
       cwd: this.dir, detached: true, stdio: 'ignore', windowsHide: true,
     });
     this.exited = false;
@@ -115,7 +116,7 @@ class Rcc {
   }
 
   stop() {
-    if (this.process && !this.exited) spawnSync('taskkill', ['/PID', String(this.process.pid), '/T', '/F'], { windowsHide: true });
+    if (this.process && !this.exited) platform.killTree(this.process.pid);
     for (const file of this.written) {
       try { fs.unlinkSync(file); } catch (error) { /* gone */ }
     }

@@ -13,6 +13,16 @@
 //      starts that instead.
 // Progress goes to updates/update.log, the outcome to updates/last-result.json.
 // Uses only Node's own modules: the server's code changes underneath it.
+//
+// On Linux the server is a systemd service (tools/linux/rbx2017.service), so
+// systemd starts it, not this; dedicated.js writes apply.json and exits, and:
+//   apply-update.js --before-start   (the service's ExecStartPre) copies the
+//       files in as in 2. and 3. and notes them in updates/verify.json; with
+//       no new job but a verify.json, counts the start, and once the updated
+//       server has failed to start a few times or for 3 minutes, puts the
+//       old files back.
+//   apply-update.js --confirm        (dedicated.js, once it runs) keeps the
+//       update: removes verify.json and the staged copies.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -20,9 +30,19 @@ const http = require('http');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 
-const job = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const root = job.root;
+const mode = process.argv[2];
+const linuxMode = mode === '--before-start' || mode === '--confirm';
+// In the Linux modes this file is updates/apply-update.js, next to apply.json.
+const jobFile = linuxMode ? path.join(__dirname, 'apply.json') : mode;
+let job = null;
+try {
+  job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
+} catch (error) {
+  if (!linuxMode) throw error;
+}
+const root = job ? job.root : path.dirname(__dirname);
 const updatesDir = path.join(root, 'updates');
+const verifyFile = path.join(updatesDir, 'verify.json');
 const versionFile = path.join(root, 'server-version.json');
 const resultFile = path.join(updatesDir, 'last-result.json');
 const pidFile = path.join(root, 'Webserver', 'node', 'dedicated.pid');
@@ -117,8 +137,9 @@ function restore(changed) {
   }
 }
 
-function markFailed(error) {
-  for (const dir of job.staged) {
+
+function markFailed(staged, error) {
+  for (const dir of staged) {
     try { fs.writeFileSync(path.join(dir, 'failed.json'), `${JSON.stringify({ error, at: new Date().toISOString() }, null, 2)}\n`); } catch (e) { /* gone */ }
   }
 }
@@ -130,18 +151,15 @@ function pruneBackups(keep) {
   for (const name of names.slice(0, Math.max(0, names.length - keep))) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
 }
 
-async function main() {
-  const headers = job.staged.map((dir) => JSON.parse(fs.readFileSync(path.join(dir, 'update.json'), 'utf8')));
-  const names = headers.map((header) => `${header.kind} ${header.label || header.build}`).join(' and ');
-  log(`installing ${names} (${job.reason})`);
+function readHeaders(staged) {
+  const headers = staged.map((dir) => JSON.parse(fs.readFileSync(path.join(dir, 'update.json'), 'utf8')));
+  return { headers, names: headers.map((header) => `${header.kind} ${header.label || header.build}`).join(' and ') };
+}
 
-  if (!(await waitGone(job.runnerPid, 180))) {
-    log('the old server did not stop within 3 minutes; ending it');
-    killTree(job.runnerPid);
-  }
-  if (job.windowPid && !(await waitGone(job.windowPid, 10))) killTree(job.windowPid);
-  await sleep(1000);
-
+// Steps 2 and 3: backs up and copies in every file of the staged updates and
+// records their versions. -> { changed, stamp, versionsBefore }; on an error
+// the old files are back and it throws (error.changed: what had changed).
+function copyIn(headers, staged) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
   const backupDir = path.join(updatesDir, 'backup', stamp);
   const changed = [];
@@ -150,7 +168,7 @@ async function main() {
     const versions = versionsBefore ? JSON.parse(versionsBefore.toString('utf8')) : {};
     headers.forEach((header, index) => {
       for (const file of header.files) {
-        const data = fs.readFileSync(path.join(job.staged[index], 'files', ...file.path.split('/')));
+        const data = fs.readFileSync(path.join(staged[index], 'files', ...file.path.split('/')));
         if (data.length !== file.size || sha256(data) !== file.sha256) throw new Error(`the staged copy of ${file.path} is damaged`);
         const target = path.join(root, ...file.path.split('/'));
         let backup = null;
@@ -182,12 +200,38 @@ async function main() {
     log(`could not copy the new files (${error.message}); putting the old ones back`);
     restore(changed);
     if (versionsBefore) fs.writeFileSync(versionFile, versionsBefore);
-    markFailed(error.message);
+    throw error;
+  }
+  return { changed, stamp, versionsBefore };
+}
+
+function putVersionsBack(versionsBefore) {
+  if (versionsBefore) fs.writeFileSync(versionFile, versionsBefore);
+  else fs.rmSync(versionFile, { force: true });
+}
+
+async function main() {
+  const { headers, names } = readHeaders(job.staged);
+  log(`installing ${names} (${job.reason})`);
+
+  if (!(await waitGone(job.runnerPid, 180))) {
+    log('the old server did not stop within 3 minutes; ending it');
+    killTree(job.runnerPid);
+  }
+  if (job.windowPid && !(await waitGone(job.windowPid, 10))) killTree(job.windowPid);
+  await sleep(1000);
+
+  let copied;
+  try {
+    copied = copyIn(headers, job.staged);
+  } catch (error) {
+    markFailed(job.staged, error.message);
     const restartedAt = Date.now();
     startServer();
     writeResult({ ok: false, updates: names, error: `could not copy the files: ${error.message}`, restored: await serverUp(180, restartedAt) });
     return;
   }
+  const { changed, stamp, versionsBefore } = copied;
   log(`copied ${changed.length} files (old ones in updates\\backup\\${stamp}); starting the server`);
 
   const startedAt = Date.now();
@@ -203,9 +247,8 @@ async function main() {
   log('the updated server did not come up within 3 minutes; putting the old files back');
   await stopStartedServer();
   restore(changed);
-  if (versionsBefore) fs.writeFileSync(versionFile, versionsBefore);
-  else fs.rmSync(versionFile, { force: true });
-  markFailed('the updated server did not start; the previous version was put back');
+  putVersionsBack(versionsBefore);
+  markFailed(job.staged, 'the updated server did not start; the previous version was put back');
   const restartedAt = Date.now();
   startServer();
   const back = await serverUp(180, restartedAt);
@@ -213,10 +256,79 @@ async function main() {
   writeResult({ ok: false, updates: names, error: 'the updated server did not start, so the previous version was put back', restored: back });
 }
 
-main().catch((error) => {
-  log(`update failed: ${error.stack || error.message}`);
-  writeResult({ ok: false, error: error.message });
-  let pid = 0;
-  try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim()); } catch (e) { /* not running */ }
-  if (!alive(pid)) startServer();
-});
+// --- Linux (systemd starts the server; see the top) ----------------------------------------
+
+// How long, and how many starts, an updated server gets to come up (dedicated.js
+// also stops itself after VERIFY_MS without getting there, so systemd starts it again).
+const VERIFY_MS = 3 * 60 * 1000;
+const VERIFY_STARTS = 4;
+
+function readVerify() {
+  try { return JSON.parse(fs.readFileSync(verifyFile, 'utf8')); } catch (error) { return null; }
+}
+
+function beforeStart() {
+  if (job) {
+    fs.rmSync(jobFile, { force: true });
+    const { headers, names } = readHeaders(job.staged);
+    log(`installing ${names} (${job.reason})`);
+    let copied;
+    try {
+      copied = copyIn(headers, job.staged);
+    } catch (error) {
+      markFailed(job.staged, error.message);
+      writeResult({ ok: false, updates: names, error: `could not copy the files: ${error.message}`, restored: true });
+      return;
+    }
+    const { changed, stamp, versionsBefore } = copied;
+    fs.writeFileSync(verifyFile, `${JSON.stringify({
+      names, staged: job.staged, changed, at: new Date().toISOString(), starts: 1,
+      versionsBefore: versionsBefore ? versionsBefore.toString('base64') : null,
+    }, null, 2)}\n`);
+    log(`copied ${changed.length} files (old ones in updates/backup/${stamp}); starting the server`);
+    return;
+  }
+  const verify = readVerify();
+  if (!verify) return;
+  verify.starts = (Number(verify.starts) || 1) + 1;
+  if (verify.starts <= VERIFY_STARTS && Date.now() - Date.parse(verify.at) < VERIFY_MS) {
+    fs.writeFileSync(verifyFile, `${JSON.stringify(verify, null, 2)}\n`);
+    log(`starting the updated server again (start ${verify.starts} of ${VERIFY_STARTS})`);
+    return;
+  }
+  log('the updated server did not come up; putting the old files back');
+  restore(verify.changed || []);
+  putVersionsBack(verify.versionsBefore ? Buffer.from(verify.versionsBefore, 'base64') : null);
+  markFailed(verify.staged || [], 'the updated server did not start; the previous version was put back');
+  fs.rmSync(verifyFile, { force: true });
+  writeResult({ ok: false, updates: verify.names, error: 'the updated server did not start, so the previous version was put back', restored: true });
+}
+
+function confirm() {
+  const verify = readVerify();
+  if (!verify) return;
+  for (const dir of verify.staged || []) fs.rmSync(dir, { recursive: true, force: true });
+  pruneBackups(5);
+  fs.rmSync(verifyFile, { force: true });
+  log(`the updated server is running: ${verify.names} installed`);
+  writeResult({ ok: true, updates: verify.names, files: (verify.changed || []).length });
+}
+
+if (mode === '--before-start') {
+  try {
+    beforeStart();
+  } catch (error) {
+    log(`update failed: ${error.stack || error.message}`);
+    writeResult({ ok: false, error: error.message });
+  }
+} else if (mode === '--confirm') {
+  confirm();
+} else {
+  main().catch((error) => {
+    log(`update failed: ${error.stack || error.message}`);
+    writeResult({ ok: false, error: error.message });
+    let pid = 0;
+    try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim()); } catch (e) { /* not running */ }
+    if (!alive(pid)) startServer();
+  });
+}
