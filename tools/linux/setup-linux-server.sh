@@ -191,6 +191,16 @@ sed -i '/^# rbx2017 begin/,/^# rbx2017 end/d' /etc/hosts
   echo "# rbx2017 end"
 } >> /etc/hosts
 
+# WSL writes /etc/hosts anew at every start unless told not to.
+if grep -qi microsoft /proc/version && ! grep -qiE '^ *generateHosts *= *false' /etc/wsl.conf 2>/dev/null; then
+  if grep -qE '^\[network\]' /etc/wsl.conf 2>/dev/null; then
+    sed -i -e '/^ *generateHosts/Id' -e 's/^\[network\].*/&\ngenerateHosts=false/' /etc/wsl.conf
+  else
+    printf '\n[network]\ngenerateHosts=false\n' >> /etc/wsl.conf
+  fi
+  echo "WSL: /etc/hosts is kept from now on (generateHosts=false in /etc/wsl.conf)"
+fi
+
 PORTS=$(game_ports)
 if [ -n "$TUNNEL" ]; then
   echo "== WireGuard tunnel to the VPS ($WG)"

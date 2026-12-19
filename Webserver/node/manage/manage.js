@@ -16,7 +16,6 @@ const $ = (id) => document.getElementById(id);
 const data = {
   places: [],                 // /api/places
   runner: { running: false },
-  engines: [],                // Roblox versions a game can use (lib/engines.js)
   overview: null,             // /api/manage/overview
   missing: [],                // /api/assets/missing
   search: null,               // /api/manage/asset-search
@@ -90,7 +89,6 @@ function ago(iso) {
   return days < 45 ? `${days} d ago` : when(iso);
 }
 const placeById = (id) => data.places.find((place) => place.placeId === String(id)) || null;
-const engineLabel = (id) => { const engine = data.engines.find((item) => item.id === id); return engine ? engine.label : id; };
 
 // Redraws a container only when what it shows changed, so focus, open
 // <details> and hover survive polling.
@@ -244,7 +242,6 @@ async function loadPlaces() {
     const result = await response.json();
     data.places = result.places || [];
     data.runner = result.runner || { running: false };
-    data.engines = result.engines || [];
     data.placesError = null;
   } catch (error) {
     data.placesError = "Can't reach the web server.";

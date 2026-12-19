@@ -22,15 +22,15 @@
 // Options:
 //   --corpus <dir>      the corpus folder (default: env CONVERTER_CORPUS, or
 //                       a converter-corpus folder next to the repo or above it)
-//   --game-root <dir>   folder with Server, Server2016, Server2018 (default:
-//                       env RBX_GAME_ROOT, the repo, or a RobloxClient folder
-//                       next to it); copied into <corpus>/engines as hard links
+//   --game-root <dir>   folder with Server (default: env RBX_GAME_ROOT, the
+//                       repo, or a RobloxClient folder next to it); copied into
+//                       <corpus>/engines as hard links
 //   --converter <dir>   the Webserver/node folder whose converter is tested
 //                       (default: this repo's); an older one converts for 2017
 //                       only and its output is checked on every engine
 //   --api-dumps <dir>   API dumps api<year>.txt for the converter (env RBX_API_DUMPS;
 //                       default <corpus>/api)
-//   --engines 2016,2017,2018   --only <id,...>   --skip <id,...>   --max-mb <n>
+//   --only <id,...>   --skip <id,...>   --max-mb <n>
 //   --seconds <n>       how long each place runs (default 20)
 //   --jobs <n>          checks at once (default 3)
 //   --ports <n>         first SOAP port (default 64940; give runs side by side their own)
@@ -43,8 +43,8 @@ const { spawn } = require('child_process');
 
 const REPO = path.resolve(__dirname, '..');
 const NODE_DIR = path.join(REPO, 'Webserver', 'node');
-const ENGINES = ['2016', '2017', '2018'];
-const SERVER_FOLDER = { 2016: 'Server2016', 2017: 'Server', 2018: 'Server2018' };
+const ENGINES = ['2017'];
+const SERVER_FOLDER = { 2017: 'Server' };
 
 function parseArgs(argv) {
   const options = { _: [] };

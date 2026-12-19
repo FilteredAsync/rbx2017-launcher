@@ -5,13 +5,11 @@
 // itself needs the host key or a manage token (lib/admin.js).
 //
 //   GET  /manage, /manage/<file>.js|css        the page (Webserver/node/manage/)
-//   GET  /api/manage/overview                   the dashboard: players per Roblox version now and
-//                                               over the last days, problems, recent errors,
+//   GET  /api/manage/overview                   the dashboard: players now and over the last
+//                                               days, problems, recent errors,
 //                                               converter report counts, the asset search
 //   GET  /api/manage/games/<id>/log?lines=      the always-on server's lines about one game
 //   GET  /api/manage/games/<id>/report          the converter's report, or { report: null }
-//   GET  /api/manage/games/<id>/client-years    which client years players may pick
-//   POST /api/manage/games/<id>/client-years    { years: ['2016', '2017'] }
 //   GET  /api/manage/asset-search               every searched asset and what was found
 //   POST /api/manage/asset-search               { paused }
 //   POST /api/manage/asset-search/<id>/search   search it (again) now
@@ -28,7 +26,6 @@ const path = require('path');
 const core = require('./core');
 const admin = require('./admin');
 const places = require('./places');
-const engines = require('./engines');
 const assetsearch = require('./assetsearch');
 const hoststats = require('./hoststats');
 
@@ -37,10 +34,6 @@ const PAGE_TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; cha
 const DATA = core.rootPath('Webserver', 'node', 'data');
 const HISTORY = path.join(DATA, 'player-history.json');
 const REPORTS = path.join(DATA, 'convert-reports');
-// Which client years players may pick per game in the launcher
-// (lib/launcherapi.js): { "<placeId>": ["2016", "2017"] }. A game with no
-// entry allows every year.
-const CLIENT_YEARS = path.join(DATA, 'client-years.json');
 const DEDICATED_LOG = core.rootPath('Webserver', 'node', 'logs', 'dedicated.log');
 
 const BUCKET_MS = 10 * 60 * 1000;     // one point per 10 minutes
@@ -118,7 +111,7 @@ function gameLog(placeId, limit) {
 }
 
 // --- converter reports (the converter writes them; see the contract below) ------------------
-// data/convert-reports/<placeId>.json = { placeId, engine, convertedAt, converterVersion,
+// data/convert-reports/<placeId>.json = { placeId, convertedAt, converterVersion,
 //   checks: { loads, scripts, scriptsFailed, runErrors },
 //   issues: [{ severity: 'error'|'warning'|'info', kind, path, message }] }
 
@@ -145,37 +138,15 @@ function reportCounts() {
       errors: count('error'), warnings: count('warning'), info: count('info'),
       loads: checks.loads === undefined ? null : Boolean(checks.loads),
       scriptsFailed: Number(checks.scriptsFailed) || 0, runErrors: Number(checks.runErrors) || 0,
-      convertedAt: report.convertedAt || null, engine: report.engine || null,
+      convertedAt: report.convertedAt || null,
     };
   }
   return out;
 }
 
-// --- client years ---------------------------------------------------------------------------
-
-function readClientYears() {
-  const data = core.readJsonFile(CLIENT_YEARS);
-  return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-}
-
-// -> { years, engine, saved }: the game's own year is always in; nothing
-// saved means every year (the launcher offers those whose server is here).
-// place: its library entry, when the caller has it already.
-function clientYearsOf(placeId, place = places.get(placeId)) {
-  const own = places.engineOf(place);
-  // Games of the self-hosted years (2009, 2011, 2013) play in their own year only,
-  // and other games never in those years (lib/launcherapi.js yearsFor).
-  if (engines.selfHosted(own)) return { years: [own], engine: own, saved: false };
-  const saved = readClientYears()[placeId];
-  const years = (Array.isArray(saved) ? saved.filter((year) => engines.known(year)) : Object.keys(engines.ENGINES))
-    .filter((year) => !engines.selfHosted(year));
-  if (!years.includes(own)) years.unshift(own);
-  return { years, engine: own, saved: Array.isArray(saved) };
-}
-
 // --- players over time ----------------------------------------------------------------------
-// { buckets: [{ t, players, servers, engines: { "2017": players } }] }, one per
-// 10 minutes, the busiest minute of each.
+// { buckets: [{ t, players, servers }] }, one per 10 minutes, the busiest
+// minute of each.
 
 let history = null;
 let historyDirty = false;
@@ -196,34 +167,17 @@ function saveHistory() {
 }
 process.on('exit', saveHistory);
 
-// Players and servers now, per Roblox version.
+// Players and servers now.
 function current() {
   const runner = places.runnerStatus();
   const up = Boolean(runner && !runner.stale);
   const servers = up && runner.servers ? Object.values(runner.servers) : [];
-  const library = places.exists() ? places.load().places : {};
-  const byEngine = {};
-  for (const engine of engines.list()) byEngine[engine.id] = { id: engine.id, label: engine.label, installed: engine.installed, servers: 0, players: 0, games: 0 };
-  const gamesSeen = new Set();
-  const gamesUp = new Set();
-  for (const server of servers) {
-    // The year the server runs (a player may have picked another than the game's).
-    const engine = engines.known(server.engine) || places.engineOf(library[String(server.placeId)]);
-    const slot = byEngine[engine] || (byEngine[engine] = { id: engine, label: engine, installed: false, servers: 0, players: 0, games: 0 });
-    if (server.state === 'running') slot.servers++;
-    slot.players += Array.isArray(server.players) ? server.players.length : 0;
-    // A game with servers of two years counts under both.
-    const key = `${engine}:${server.placeId}`;
-    if (!gamesSeen.has(key)) { gamesSeen.add(key); slot.games++; }
-    if (['running', 'starting', 'restarting'].includes(server.state)) gamesUp.add(String(server.placeId));
-  }
-  const list = Object.values(byEngine);
+  const gamesUp = new Set(servers.filter((server) => ['running', 'starting', 'restarting'].includes(server.state)).map((server) => String(server.placeId)));
   return {
     up,
-    players: list.reduce((sum, slot) => sum + slot.players, 0),
-    servers: list.reduce((sum, slot) => sum + slot.servers, 0),
+    players: servers.reduce((sum, server) => sum + (Array.isArray(server.players) ? server.players.length : 0), 0),
+    servers: servers.filter((server) => server.state === 'running').length,
     games: gamesUp.size,       // games with a server running or starting
-    engines: list,
   };
 }
 
@@ -234,14 +188,13 @@ function sample() {
   const t = Math.floor(Date.now() / BUCKET_MS) * BUCKET_MS;
   let bucket = data.buckets[data.buckets.length - 1];
   if (!bucket || bucket.t !== t) {
-    bucket = { t, players: 0, servers: 0, engines: {} };
+    bucket = { t, players: 0, servers: 0 };
     data.buckets.push(bucket);
     const oldest = Date.now() - HISTORY_DAYS * 86400 * 1000;
     while (data.buckets.length && data.buckets[0].t < oldest) data.buckets.shift();
   }
   bucket.players = Math.max(bucket.players, now.players);
   bucket.servers = Math.max(bucket.servers, now.servers);
-  for (const engine of now.engines) bucket.engines[engine.id] = Math.max(bucket.engines[engine.id] || 0, engine.players);
   historyDirty = true;
 }
 
@@ -329,18 +282,6 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
         if (ctx.method !== 'GET') return sendJson(ctx, 405, { error: 'use GET' });
         return sendJson(ctx, 200, { report: readReport(id) });
       }
-      if (action === 'client-years') {
-        if (ctx.method === 'GET') return sendJson(ctx, 200, clientYearsOf(id));
-        if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use GET or POST' });
-        const body = await jsonBody(ctx);
-        const years = Array.isArray(body.years) ? [...new Set(body.years.map(String).filter((year) => engines.known(year)))] : null;
-        if (!years) return sendJson(ctx, 400, { error: 'years must be a list such as ["2016", "2017"]' });
-        const all = readClientYears();
-        all[id] = years;
-        fs.mkdirSync(DATA, { recursive: true });
-        if (!core.writeFileAtomic(CLIENT_YEARS, JSON.stringify(all, null, 2))) return sendJson(ctx, 500, { error: 'could not save' });
-        return sendJson(ctx, 200, clientYearsOf(id));
-      }
     }
 
     if (area === 'asset-search') {
@@ -380,5 +321,3 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
     ],
   };
 };
-
-module.exports.clientYearsOf = clientYearsOf;

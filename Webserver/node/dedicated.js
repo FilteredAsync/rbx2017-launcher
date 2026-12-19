@@ -9,9 +9,6 @@
 //     idleStopMinutes stops again. A game with "keep running" always has one.
 //   - Each server has its own job ID; private servers (lib/privateservers.js)
 //     are servers of their own, started the same way.
-//   - A server runs one Roblox year (lib/engines.js): the game's own, or the
-//     year a player picked in the launcher, with the place converted for it
-//     first (lib/yearplaces.js). Each year has its own servers.
 //   - Turning a game off on the management page stops its servers (players
 //     are saved first); uploading a new version restarts them.
 //   - A game whose RCC stops by itself is started again; one that stops
@@ -38,13 +35,11 @@ const path = require('path');
 const readline = require('readline');
 const accounts = require('./lib/accounts');
 const core = require('./lib/core');
-const engines = require('./lib/engines');
 const hosting = require('./lib/hosting');
 const places = require('./lib/places');
 const platform = require('./lib/platform');
 const privateservers = require('./lib/privateservers');
 const updates = require('./lib/updates');
-const yearplaces = require('./lib/yearplaces');
 
 const CONFIG_FILE = core.rootPath('config', 'dedicated.json');
 const LOG_FILE = path.join(__dirname, 'logs', 'dedicated.log');
@@ -208,22 +203,38 @@ class WebServer {
   }
 }
 
+// --- games that were set to another Roblox year --------------------------------------------
+
+// Servers of one game starting together share one conversion. One game at a
+// time: the web server answers nothing while it converts.
+const converting = new Map(); // placeId -> Promise
+let lastConversion = Promise.resolve();
+function convertFor2017(placeId, config) {
+  if (!converting.has(placeId)) {
+    const job = lastConversion.then(async () => {
+      const response = await fetch(`${config.centralUrl}/api/places/${placeId}/reconvert`, {
+        method: 'POST', headers: { 'X-Host-Key': config.hostKey || hosting.localHostKey() || '' }, body: '{}',
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+    });
+    lastConversion = job.catch(() => {});
+    converting.set(placeId, job.finally(() => converting.delete(placeId)));
+  }
+  return converting.get(placeId);
+}
+
 // --- one game server ---------------------------------------------------------------------
 
 class GameSlot {
   // index: which port pair this server uses while it runs. jobId: its own ID
   // (the game list's game ID); privateId: the private server it runs.
-  // engine: a Roblox year other than the game's own (a player picked it);
-  // null follows the game's year (/manage), also when that changes.
-  constructor(placeId, index, config, onChange, { jobId, privateId = null, engine = null } = {}) {
+  constructor(placeId, index, config, onChange, { jobId, privateId = null } = {}) {
     this.placeId = placeId;
     this.index = index;
     this.config = config;
     this.onChange = onChange;
     this.jobId = jobId || crypto.randomBytes(8).toString('hex');
     this.privateId = privateId;
-    this.engine = engines.known(engine);
-    this.year = this.engine || places.engineOf(places.load().places[placeId]);
     this.converting = false;
     this.scope = `place ${placeId} ${this.tag()}`;
     this.session = null;
@@ -248,10 +259,9 @@ class GameSlot {
   get gamePort() { return this.config.gamePortFirst + this.index; }
   get soapPort() { return hosting.SOAP_PORT + this.index; }
 
-  // "#ab12cd" for a public server, "private #ab12cd" for a private one,
-  // "2016 #ab12cd" for one of a year the game isn't set to.
+  // "#ab12cd" for a public server, "private #ab12cd" for a private one.
   tag() {
-    return `${this.privateId ? 'private ' : ''}${this.engine ? `${this.engine} ` : ''}#${this.jobId.slice(0, 6)}`;
+    return `${this.privateId ? 'private ' : ''}#${this.jobId.slice(0, 6)}`;
   }
 
   setState(state, error) {
@@ -267,7 +277,6 @@ class GameSlot {
     this.scope = `${place.name} (${this.placeId}) ${this.tag()}`;
     this.startedVersion = place.version || 1;
     this.maxPlayers = places.maxPlayersOf(place);
-    this.year = this.engine || places.engineOf(place);
     return {
       gameName: place.name,
       placeId: this.placeId,
@@ -280,29 +289,29 @@ class GameSlot {
       jobId: this.jobId,
       privateId: this.privateId,
       maxPlayers: this.maxPlayers,
-      // Its year's RCC (lib/engines.js). Team Create servers stay on 2017,
-      // the year of Studio.
-      engine: this.year,
     };
   }
 
-  // hostConfig, with the place converted first for a year the game isn't
-  // set to (lib/yearplaces.js).
+  // hostConfig. A game that was set to another Roblox year has a file made for
+  // that year: the web server converts it for 2017 first (a new version, as
+  // with "Convert again" on /manage), once. If that fails the game runs on the
+  // file it has, and the next start tries again.
   async prepareConfig() {
-    const config = this.hostConfig();
-    const place = places.load().places[this.placeId];
-    if (config.engine === places.engineOf(place)) return config;
-    this.converting = true;
-    this.onChange();
-    try {
-      const prepared = await yearplaces.prepare(place, this.placeId, config.engine, { centralUrl: this.config.centralUrl, log: (line) => log(this.scope, line) });
-      if (prepared.note) log(this.scope, prepared.note);
-      config.placeFile = prepared.file;
-    } finally {
-      this.converting = false;
+    if (places.needs2017(places.load().places[this.placeId])) {
+      this.converting = true;
       this.onChange();
+      log(this.scope, 'this game was set to another Roblox year; converting it for 2017...');
+      try {
+        await convertFor2017(this.placeId, this.config);
+        log(this.scope, 'converted for 2017');
+      } catch (error) {
+        log(this.scope, `could not convert it for 2017 (${error.message}); using the file it has`);
+      } finally {
+        this.converting = false;
+        this.onChange();
+      }
     }
-    return config;
+    return this.hostConfig();
   }
 
   // Waits, unless shutdown or a restart request cuts it short.
@@ -415,7 +424,6 @@ class GameSlot {
       placeId: this.placeId,
       jobId: this.jobId,
       privateId: this.privateId,
-      engine: this.year,
       converting: this.converting,
       maxPlayers: this.maxPlayers,
       idleSince: this.idleFor() > 0 ? new Date(this.idleSince).toISOString() : null,
@@ -700,14 +708,11 @@ async function main() {
 
   // --- game servers ---
   const live = () => [...slots.values()].filter((slot) => !slot.retiring);
-  // The servers of a place: public ones (privateId null) or a private
-  // server's; of one Roblox year, or of every year.
-  const serversOf = (placeId, privateId = null, year = null) => live().filter((slot) => slot.placeId === placeId && slot.privateId === privateId
-    && (!year || slot.year === year));
+  // The servers of a place: public ones (privateId null) or a private server's.
+  const serversOf = (placeId, privateId = null) => live().filter((slot) => slot.placeId === placeId && slot.privateId === privateId);
 
-  // -> { slot } or { error } (the text players see). engine: a year other
-  // than the game's own.
-  const startServer = (placeId, privateId, entries, why, engine = null) => {
+  // -> { slot } or { error } (the text players see).
+  const startServer = (placeId, privateId, entries, why) => {
     if (live().length >= config.maxGames) {
       return { error: `The server already runs ${config.maxGames} game server${config.maxGames === 1 ? '' : 's'}, as many as it may. Try again in a few minutes.` };
     }
@@ -715,7 +720,7 @@ async function main() {
     let index = 0;
     while (used.has(index)) index++;
     if (index >= config.gamePortCount) return { error: 'The server has no free game port for another game server. Try again in a few minutes.' };
-    const slot = new GameSlot(placeId, index, config, statusSoon, { privateId, engine });
+    const slot = new GameSlot(placeId, index, config, statusSoon, { privateId });
     slots.set(slot.jobId, slot);
     log(`place ${placeId}`, `starting ${privateId ? 'a private' : 'a'} server ${slot.tag()} of "${entries[placeId].name}" (${why}; game port ${slot.gamePort})`);
     slot.run().catch((error) => log(slot.scope, `stopped: ${error.message}`)).finally(() => {
@@ -745,9 +750,8 @@ async function main() {
     const idleMs = config.idleStopMinutes * 60 * 1000;
     for (const slot of live()) {
       const place = entries[slot.placeId];
-      const own = places.engineOf(place);
-      const kept = place && place.enabled && place.keepRunning === true && !slot.privateId && slot.year === own
-        && serversOf(slot.placeId, null, own).filter((other) => other !== slot).length === 0;
+      const kept = place && place.enabled && place.keepRunning === true && !slot.privateId
+        && serversOf(slot.placeId).filter((other) => other !== slot).length === 0;
       if (kept) continue;
       if (idleMs > 0 && slot.idleFor() > idleMs) stopServer(slot, null, `nobody has played for ${config.idleStopMinutes} minutes`);
       else if (slot.state === 'error' && slot.failures >= 3) stopServer(slot, null, `it failed to start ${slot.failures} times`);
@@ -798,10 +802,9 @@ async function main() {
         }
       }
 
-      // "Keep running": one public server (of the game's own year) at all
-      // times, while there is room.
+      // "Keep running": one public server at all times, while there is room.
       for (const id of wanted) {
-        if (entries[id].keepRunning !== true || serversOf(id, null, places.engineOf(entries[id])).length > 0) continue;
+        if (entries[id].keepRunning !== true || serversOf(id).length > 0) continue;
         const started = startServer(id, null, entries, 'it is kept running');
         if (started.error) {
           nextProblems.push(`"${entries[id].name}" (${id}) is kept running but waits: ${started.error.replace(/ Try again.*$/, '')} (maxGames, gamePortCount in config\\dedicated.json)`);
@@ -850,18 +853,15 @@ async function main() {
           continue;
         }
         if (request.action === 'start') {
-          // A player joins and every server (of the year they play in) is
-          // full, or there is none. One that is starting already will do.
+          // A player joins and every server is full, or there is none. One
+          // that is starting already will do.
           const privateId = request.privateId ? String(request.privateId) : null;
           if (!entries[id] || !entries[id].enabled) { failStart(request, 'This game is not online right now.'); continue; }
           if (privateId && (!privates[privateId] || privates[privateId].placeId !== id)) { failStart(request, 'That private server no longer exists.'); continue; }
-          const own = places.engineOf(entries[id]);
-          const year = engines.known(request.engine) || own;
-          if (year !== own && !engines.installed(year)) { failStart(request, `This server has no ${year} game server.`); continue; }
-          const existing = serversOf(id, privateId, year);
+          const existing = serversOf(id, privateId);
           if (privateId ? existing.length > 0 : existing.some((slot) => slot.state === 'starting' || slot.restarting)) continue;
-          const why = `${privateId ? `private server "${privates[privateId].name}"` : 'a player is joining'}${year !== own ? ` in ${year}` : ''}`;
-          const started = startServer(id, privateId, entries, why, year !== own ? year : null);
+          const why = privateId ? `private server "${privates[privateId].name}"` : 'a player is joining';
+          const started = startServer(id, privateId, entries, why);
           if (started.error) failStart(request, started.error);
           continue;
         }

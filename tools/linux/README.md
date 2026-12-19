@@ -46,6 +46,15 @@ updates the code and settings.
 To move back: `systemctl disable --now rbx2017 wg-quick@wg-rbx`, then turn the
 tunnel on again on the Windows PC.
 
+## On a Windows PC, in WSL
+
+Debian in WSL 2 runs it too, for testing: `wsl --install Debian`, then the
+setup script without `--tunnel`. It is on the Windows side at
+http://localhost/ and the game servers at the distro's own address
+(`hostname -I`). WSL stops a distro nobody is using, so keep a window open in
+it. The script turns off WSL's own `/etc/hosts` (`generateHosts=false` in
+`/etc/wsl.conf`), which would drop the names RCC needs at every start.
+
 ## Running it
 
 ```sh
@@ -80,6 +89,4 @@ doesn't come up (4 starts or 3 minutes) the old files go back.
   (`api.localhost.`): RCC asks for the dotted form and glibc only matches it
   to a dotted entry.
 - Port 80 without root: the service has `CAP_NET_BIND_SERVICE`.
-- Only the 2017 engine is tested. The 2016 and 2018 RCCs are untested under
-  Wine; the self-hosted years (2009-2013) stay Windows only.
 - The launcher, Studio and game clients are unchanged: they stay on Windows.

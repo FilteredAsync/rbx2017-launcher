@@ -1,14 +1,14 @@
 'use strict';
 
-// Checks a converted place in a throwaway game server (RCCService) of the
-// engine it was converted for: whether every script compiles there, whether
+// Checks a converted place in a throwaway game server (RCCService): whether
+// every script compiles there, whether
 // the place loads, and which errors its scripts raise in the first seconds of
 // running. One player joins in the same process, as in Studio's Play Solo
-// (Players:CreateLocalPlayer works in all three RCCs), so the game's
+// (Players:CreateLocalPlayer works in RCC), so the game's
 // LocalScripts and its PlayerAdded code run too; solo: false runs it with
 // nobody. tools/converter-corpus.js runs it for each place of its corpus.
 //
-//   check({ engine, rccDir, place, scripts, seconds, soapPort, gamePort, solo }) ->
+//   check({ rccDir, place, scripts, seconds, soapPort, gamePort, solo }) ->
 //     { compiled, scripts, scriptsFailed, compileErrors: [{ path, error, byConverter }],
 //       loads, loadError, loadMs, player, runErrors: [{ message, path, count }],
 //       engineErrors (Roblox's own scripts'), warnings: [{ message, count }],
@@ -20,15 +20,12 @@
 //
 // The RCC must run from its real folder (one reached through a junction
 // exits at once); the place is written into <rccDir>/content/convertcheck/
-// for the time of the check. RCCs that run only JSON jobs (2018,
-// lib/engines.js jsonJobs) run each step as a Thumbnail job script written to
-// <rccDir>/internalscripts/thumbnails/, as lib/hosting.js does.
+// for the time of the check.
 
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const engines = require('./engines');
 const platform = require('./platform');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -57,12 +54,10 @@ function soap(port, action, inner, timeoutMs) {
 
 // One RCC process and its job.
 class Rcc {
-  constructor(engine, rccDir, soapPort) {
-    this.engine = engines.get(engine);
+  constructor(rccDir, soapPort) {
     this.dir = rccDir;
     this.port = soapPort;
     this.jobId = `Check${soapPort}`;
-    this.written = [];
   }
 
   async start() {
@@ -86,29 +81,15 @@ class Rcc {
     }
     if (this.exited) throw new Error('RCC exited at start');
     const open = await soap(this.port, 'OpenJob', `<ns1:OpenJob><ns1:job><ns1:id>${this.jobId}</ns1:id><ns1:expirationInSeconds>36000</ns1:expirationInSeconds>`
-      + `<ns1:category>0</ns1:category><ns1:cores>2</ns1:cores></ns1:job><ns1:script><ns1:name>Open</ns1:name><ns1:script>${xmlEscape(this.script('return 1'))}</ns1:script>`
+      + `<ns1:category>0</ns1:category><ns1:cores>2</ns1:cores></ns1:job><ns1:script><ns1:name>Open</ns1:name><ns1:script>${xmlEscape('return 1')}</ns1:script>`
       + '<ns1:arguments /></ns1:script></ns1:OpenJob>', 60000);
     if (/<faultstring>/.test(open)) throw new Error(`RCC refused the job: ${xmlUnescape((/<faultstring>([\s\S]*?)<\/faultstring>/.exec(open) || [])[1] || '')}`);
-  }
-
-  // The job script for Lua `source`: itself, or a Thumbnail job running it from a file.
-  script(source) {
-    if (!this.engine.jsonJobs) return source;
-    // Named per RCC too: checks running side by side remove their own files.
-    const type = `RB2017CHECK_${this.port}_${crypto.createHash('sha1').update(source, 'latin1').digest('hex').slice(0, 16)}`;
-    const file = path.join(this.dir, 'internalscripts', 'thumbnails', `${type}.lua`);
-    if (!fs.existsSync(file)) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, source, 'latin1');
-      this.written.push(file);
-    }
-    return JSON.stringify({ Mode: 'Thumbnail', Settings: { Type: type, Arguments: [] } });
   }
 
   // Runs Lua in the job; its first return value as a string ('FAULT ...' when RCC refused it).
   async run(source, timeoutMs = 120000) {
     const xml = await soap(this.port, 'Execute', `<ns1:Execute><ns1:jobID>${this.jobId}</ns1:jobID><ns1:script><ns1:name>Check</ns1:name>`
-      + `<ns1:script>${xmlEscape(this.script(source))}</ns1:script><ns1:arguments /></ns1:script></ns1:Execute>`, timeoutMs);
+      + `<ns1:script>${xmlEscape(source)}</ns1:script><ns1:arguments /></ns1:script></ns1:Execute>`, timeoutMs);
     const value = /<ns1:value>([\s\S]*?)<\/ns1:value>/.exec(xml);
     if (value) return xmlUnescape(value[1]);
     const fault = /<faultstring>([\s\S]*?)<\/faultstring>/.exec(xml);
@@ -117,10 +98,6 @@ class Rcc {
 
   stop() {
     if (this.process && !this.exited) platform.killTree(this.process.pid);
-    for (const file of this.written) {
-      try { fs.unlinkSync(file); } catch (error) { /* gone */ }
-    }
-    this.written = [];
   }
 }
 
@@ -264,9 +241,9 @@ function engineScript(where, known, message) {
 }
 
 async function check(options) {
-  const { engine, rccDir, place, scripts = [], seconds = 20, soapPort, gamePort } = options;
+  const { rccDir, place, scripts = [], seconds = 20, soapPort, gamePort } = options;
   const result = {
-    engine: engines.get(engine).id, compiled: null, scripts: scripts.length, scriptsFailed: null, compileErrors: [],
+    engine: '2017', compiled: null, scripts: scripts.length, scriptsFailed: null, compileErrors: [],
     loads: null, loadError: null, loadMs: null, runErrors: [], warnings: [], hung: false, crashed: false, log: [],
   };
   const token = `p${soapPort}-${crypto.randomBytes(4).toString('hex')}`;
@@ -275,10 +252,9 @@ async function check(options) {
   const file = path.join(dir, `${token}.${ext}`);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, place);
-  // Scripts compile in an RCC of their own, before any place is loaded: the
-  // 2018 RCC turns loadstring off once a game runs.
+  // Scripts compile in an RCC of their own, before any place is loaded.
   const step = async (name, work) => {
-    const rcc = new Rcc(engine, rccDir, soapPort);
+    const rcc = new Rcc(rccDir, soapPort);
     try {
       await rcc.start();
       return await work(rcc);

@@ -30,13 +30,12 @@ const ownership = require('./ownership');
 const robux = require('./robux');
 const missingassets = require('./missingassets');
 const places = require('./places');
-const engines = require('./engines');
 const privateservers = require('./privateservers');
 const rbxm = require('./rbxm');
 const reports = require('./reports');
 const publicnet = require('./publicnet');
 const restorevalues = require('./restorevalues');
-// Converting places for their game's engine, with a report per game (lib/placeconvert.js).
+// Converting places for the 2017 engine, with a report per game (lib/placeconvert.js).
 const placeconvert = require('./placeconvert')({ assetBytes, log: (line) => console.log(`[converter] ${line}`) });
 const social = require('./social');
 const thumbs = require('./thumbs');
@@ -344,9 +343,7 @@ async function assetEndpoint(ctx) {
   const libraryPlace = assetId !== null ? places.load().places[assetId] : null;
   if (assetId !== null && (libraryPlace || assetId === '1818' || games.list().some((game) => String(game.placeId) === String(assetId)))) {
     if (!studio.mayHavePlaceFile(ctx, assetId)) return fail(ctx, 403, 'Only the game\'s editors can download its place file.');
-    // A 2018 RCC of a year the game isn't set to gets that year's file (lib/yearplaces.js).
-    const placeFile = libraryPlace ? require('./yearplaces').fetchedFile(libraryPlace, assetId, { loopback: publicnet.fromLoopback(ctx), userAgent: ctx.req.headers['user-agent'] })
-      : core.rootPath('Server', 'content', 'place.rbxlx');
+    const placeFile = libraryPlace ? places.filePath(libraryPlace) : core.rootPath('Server', 'content', 'place.rbxlx');
     if (!core.isFile(placeFile)) return fail(ctx, 500, 'Local place file is missing');
     return sendFile(ctx, placeFile, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Legacy-Asset-Cache': 'LOCAL' });
   }
@@ -596,12 +593,10 @@ async function placeLauncher(ctx) {
     state = { jobId: game.id, placeId: game.placeId, address: target.ip, port: target.port };
   }
   // Where the client connects. relayport: its launcher's game relay on
-  // 127.0.0.1 (lib/relay.js), which forwards to the game. The 2017 client
-  // before 0.300 only reached 127.0.0.1, the 2018 one always connects to
-  // localhost (lib/engines.js clientConnectPort), and launchers before 1.22.0
-  // relay every game. connect=direct: the game server itself (lib/engines.js
-  // connectsDirectly), for players through the VPS its public name, which
-  // forwards the game ports.
+  // 127.0.0.1 (lib/relay.js), which forwards to the game. The client before
+  // 0.300 only reached 127.0.0.1, and launchers before 1.22.0 relay every
+  // game. connect=direct: the game server itself, for players through the VPS
+  // its public name, which forwards the game ports.
   const relayPort = Number(ctx.queryLower.relayport);
   if (Number.isInteger(relayPort) && relayPort > 0 && relayPort < 65536) {
     state = Object.assign({}, state, { address: '127.0.0.1', port: relayPort });
@@ -1114,20 +1109,6 @@ function hasPass(ctx) {
   send(ctx, 200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, `<Value Type="boolean">${owned}</Value>`);
 }
 
-// The 2018 engine's game pass and badge checks (UserOwnsGamePassAsync,
-// UserHasBadgeAsync), in Roblox's inventory API form: one entry in "data"
-// when the player has it. Its RCC and client ask api.<domain> here
-// (tools/make-engine.py points their inventory.<domain> there).
-function inventoryItem(ctx, match) {
-  const badge = match[2].toLowerCase() === 'badge';
-  const owned = badge ? require('./badges').has(match[1], match[3]) : ownership.owns(match[1], match[3]);
-  sendJson(ctx, 200, {
-    previousPageCursor: null,
-    nextPageCursor: null,
-    data: owned ? [{ type: badge ? 'Badge' : 'GamePass', id: Number(match[3]), name: '', instanceId: null }] : [],
-  });
-}
-
 // The receipt calls are the game server's (players have paid for these).
 function validatePurchase(ctx) {
   if (!fromGameServer(ctx.remote)) return sendJson(ctx, 403, { error: 'Only game servers can check receipts.' });
@@ -1434,9 +1415,6 @@ function placesWithStatus(isAdmin) {
     runner: runner ? { running: !runner.stale, updatedAt: runner.updatedAt, maxGames: runner.maxGames, idleStopMinutes: runner.idleStopMinutes, problems: runner.problems || [] } : { running: false },
     // This PC's Tailscale address (players now come through the VPS relay instead).
     server: { tailscaleUrl: core.tailscaleIPv4() ? `http://${core.tailscaleIPv4()}` : null },
-    // The Roblox versions a game can be set to (lib/engines.js), and whether
-    // this server has each one's game server.
-    engines: engines.list(),
   };
 }
 
@@ -1480,8 +1458,8 @@ async function placeUpload(ctx) {
   return { bytes };
 }
 
-// The uploaded place, converted for `engine` -> { bytes, notes, universeId, original, converted } or { error }.
-async function convertUpload(ctx, query, engine) {
+// The uploaded place, converted -> { bytes, notes, universeId, original, converted } or { error }.
+async function convertUpload(ctx, query) {
   const upload = await placeUpload(ctx);
   if (upload.error) return upload;
   const { bytes } = upload;
@@ -1491,7 +1469,7 @@ async function convertUpload(ctx, query, engine) {
     if (universeId === null) return { error: `could not find the universe of Roblox place ${query.fromplace}` };
   }
   try {
-    const converted = await placeconvert.convert(bytes, { universeId, engine });
+    const converted = await placeconvert.convert(bytes, { universeId });
     return { bytes: converted.bytes, notes: converted.notes, universeId, original: bytes, converted };
   } catch (error) {
     return { error: error.message };
@@ -1519,7 +1497,7 @@ async function placesApi(ctx, match) {
 
   if (placeId === null) {
     if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST to upload' });
-    const converted = await convertUpload(ctx, query, engines.DEFAULT_ENGINE);
+    const converted = await convertUpload(ctx, query);
     if (converted.error) return sendJson(ctx, 400, { error: converted.error });
     const place = places.create({
       name: query.name, description: query.description, universeId: converted.universeId,
@@ -1535,7 +1513,7 @@ async function placesApi(ctx, match) {
     return sendJson(ctx, 200, { ok: true });
   }
   if (action === 'file') {
-    const converted = await convertUpload(ctx, query, places.get(placeId).engine);
+    const converted = await convertUpload(ctx, query);
     if (converted.error) return sendJson(ctx, 400, { error: converted.error });
     let place;
     try {
@@ -1544,6 +1522,7 @@ async function placesApi(ctx, match) {
       if (error.busy) return sendJson(ctx, 409, { error: PLACE_FILE_BUSY });
       throw error;
     }
+    places.set2017(placeId);
     places.storeOriginal(placeId, converted.original, place.version);
     placeconvert.stored(placeId, converted.converted, places.filePath(place));
     return sendJson(ctx, 200, { place, notes: converted.notes });
@@ -1554,13 +1533,14 @@ async function placesApi(ctx, match) {
   }
   if (action === 'reconvert') {
     // The upload this version came from (else the stored file) through the
-    // current converter again, for the game's engine (it learns new fixes
-    // over time): a new version, the old one kept in places/old.
+    // current converter again (it learns new fixes over time): a new version,
+    // the old one kept in places/old. Also how a game that was set to another
+    // Roblox year gets its 2017 file (dedicated.js, places.needs2017).
     const current = places.get(placeId);
     const original = places.originalFile(current, placeId);
     let result;
     try {
-      result = await placeconvert.convert(fs.readFileSync(original || places.filePath(current)), { universeId: current.universeId || null, engine: current.engine });
+      result = await placeconvert.convert(fs.readFileSync(original || places.filePath(current)), { universeId: current.universeId || null });
     } catch (error) {
       return sendJson(ctx, 400, { error: `could not convert the place again: ${error.message}` });
     }
@@ -1572,6 +1552,7 @@ async function placesApi(ctx, match) {
       if (error.busy) return sendJson(ctx, 409, { error: PLACE_FILE_BUSY });
       throw error;
     }
+    places.set2017(placeId);
     if (original) places.keepOriginal(placeId, place.version);
     placeconvert.stored(placeId, result, places.filePath(place));
     return sendJson(ctx, 200, { place, notes });
@@ -1607,7 +1588,7 @@ async function placesApi(ctx, match) {
     const place = places.update(placeId, {
       name: body.name, description: body.description, enabled: body.enabled, universeId: body.universeId,
       teamCreate: body.teamCreate, creator: body.creator, keepRunning: body.keepRunning, maxPlayers: body.maxPlayers,
-      avatarType: body.avatarType, allowGear: body.allowGear, engine: body.engine,
+      avatarType: body.avatarType, allowGear: body.allowGear,
     });
     return sendJson(ctx, 200, { place });
   }
@@ -1659,9 +1640,8 @@ async function assetsApi(ctx, match) {
 // when the version changes). Built by tools/build-client-files.py into
 // RobloxClient/downloads/: <name>.json (the list), <name>.tar.zst (all
 // files), <name>-from-<version>.tar.zst (only what changed since an older
-// version) and <name>.zip (for launchers before 1.7.2); client-files-2016 is
-// the 2016 client (lib/engines.js). Packages resume
-// where a dropped download stopped (Range).
+// version) and <name>.zip (for launchers before 1.7.2). Packages resume where
+// a dropped download stopped (Range).
 function downloadType(name) {
   if (name.endsWith('.json')) return 'application/json; charset=utf-8';
   return name.endsWith('.zip') ? 'application/zip' : 'application/zstd';
@@ -1670,12 +1650,9 @@ function downloadsRoute(ctx, match) {
   const name = match[1].toLowerCase();
   const file = core.rootPath('downloads', name);
   if (!core.isFile(file)) {
-    // client-files-2016...: another year's client (lib/engines.js).
-    const year = (/^client-files-(\d{4})/.exec(name) || [])[1];
     return sendJson(ctx, 404, { error: name.startsWith('studio')
       ? 'this server has no Studio to hand out (run tools/build-client-files.py studio on the PC that has it)'
-      : year ? `this server has no ${year} game files to hand out (run tools/build-client-files.py client${year} on it)`
-        : 'this server has no game files to hand out (run tools/build-client-files.py on it)' });
+      : 'this server has no game files to hand out (run tools/build-client-files.py on it)' });
   }
   if (name.endsWith('.json')) return sendFile(ctx, file, { 'Content-Type': downloadType(name), 'Cache-Control': 'no-cache' });
   const stat = fs.statSync(file);
@@ -2079,8 +2056,6 @@ const ROUTES = [
   ...launcher.routes,
   ...mobile.routes,
   ...xbox.routes,
-  // Server and join scripts for the self-hosted years (2009, 2011, 2013).
-  ...require('./oldyears')({ send, sendJson, jsonBody, launcher }).routes,
   [/^api\/games(?:\/([a-z0-9]+)(?:\/([a-z]+))?)?\/?$/i, gamesApi],
   [/^api\/thumbnails\/(\d{1,15})\/?$/i, thumbnailsApi],
   [/^api\/catalog\/(search|status)\/?$/i, require('./catalogsearch').route(sendJson)],
@@ -2125,7 +2100,6 @@ const ROUTES = [
   [new RegExp(`^my/economy-status${opt}$`, 'i'), fixed('application/json; charset=utf-8', '{"isMarketplaceEnabled":true,"isMarketplaceEnabledForAuthenticatedUser":true,"isMarketplaceEnabledForUser":true,"isMarketplaceEnabledForGroup":true}', { 'Cache-Control': 'no-store' })],
   [new RegExp(`^ownership/hasasset${opt}$`, 'i'), hasAsset],
   [/^game\/gamepass\/gamepasshandler\.ashx$/i, hasPass],
-  [/^v1\/users\/(-?\d{1,15})\/items\/(gamepass|badge)\/(\d{1,15})\/?$/i, inventoryItem],
   [/^game\/badge\/(hasbadge|awardbadge|isbadgedisabled|isbadgelegal)\.ashx$/i, badgeRoute],
   [/^game\/luawebservice\/handlesocialrequest\.(?:ashx|php)$/i, socialRequest],
   [/^game\/tools\/thumbnailasset\.ashx$/i, thumbnailRoute('asset')],

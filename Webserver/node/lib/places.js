@@ -21,7 +21,6 @@
 const fs = require('fs');
 const path = require('path');
 const core = require('./core');
-const engines = require('./engines');
 
 const DATA = core.rootPath('Webserver', 'node', 'data');
 const LIBRARY = path.join(DATA, 'places.json');
@@ -44,10 +43,12 @@ function avatarTypeOf(place) {
   return place && place.avatarType === 'R15' ? 'R15' : 'R6';
 }
 
-// The Roblox version the game runs on (/manage "Version", lib/engines.js):
-// its servers use that year's RCC and its players that year's client.
-function engineOf(place) {
-  return (place && engines.known(place.engine)) || engines.DEFAULT_ENGINE;
+// Games run on Roblox 2017. Until 2026-12 a game could be set to another year
+// ("engine" in its library entry), and its file was then converted for that
+// year: true when it still has to be converted for 2017 (lib/routes.js
+// "reconvert"), which dedicated.js does before the game's next server starts.
+function needs2017(place) {
+  return Boolean(place && place.engine && String(place.engine) !== '2017');
 }
 const KEEP_OLD_VERSIONS = 3;
 
@@ -164,7 +165,6 @@ function describe(placeId, place) {
     // Players' gear loads into this game's backpacks (lib/avatar.js).
     allowGear: place.allowGear === true,
     avatarType: avatarTypeOf(place),
-    engine: engineOf(place),
     maxPlayers: maxPlayersOf(place),
     file: place.file,
     fileSize: size,
@@ -351,7 +351,6 @@ function update(placeId, fields) {
   if (fields.keepRunning !== undefined && fields.keepRunning !== null) place.keepRunning = Boolean(fields.keepRunning);
   if (fields.allowGear !== undefined && fields.allowGear !== null) place.allowGear = Boolean(fields.allowGear);
   if (fields.avatarType === 'R6' || fields.avatarType === 'R15') place.avatarType = fields.avatarType;
-  if (engines.known(fields.engine)) place.engine = engines.known(fields.engine);
   if (fields.maxPlayers !== undefined && fields.maxPlayers !== null && fields.maxPlayers !== '') {
     const n = Math.round(Number(fields.maxPlayers));
     if (n >= 1 && n <= MAX_MAX_PLAYERS) place.maxPlayers = n;
@@ -429,7 +428,7 @@ function remove(placeId) {
 
 // The uploaded file a place's current version was converted from
 // (places/originals/<placeId>.rbxl or .rbxlx, with <placeId>.json naming that
-// version), so "Convert again" converts the original for the game's engine.
+// version), so "Convert again" converts the original again.
 // A restored older version has no original (it was converted from another).
 const ORIGINALS_DIR = path.join(PLACES_DIR, 'originals');
 
@@ -464,6 +463,15 @@ function keepOriginal(placeId, version) {
 
 // --- talking to the always-on server -------------------------------------------------
 
+// The game's file is a 2017 one now (needs2017).
+function set2017(placeId) {
+  const library = load();
+  const place = library.places[placeKey(placeId)];
+  if (!place || place.engine === undefined) return;
+  delete place.engine;
+  save(library);
+}
+
 // Asks dedicated.js to restart (or start) a place soon.
 // extra: more fields for dedicated.js ({ privateId } or { jobId }). -> the request's ID
 function request(action, placeId, extra = {}) {
@@ -482,11 +490,8 @@ function requestRestart(placeId, jobId = null) {
 
 // Asks dedicated.js for a new server of a place (or a private server's
 // server) -> the request's ID, which its status names if it cannot start one.
-// engine: a Roblox year other than the game's own (the launcher's pick).
-function requestStart(placeId, privateId = null, engine = null) {
-  const extra = privateId ? { privateId: String(privateId) } : {};
-  if (engine) extra.engine = String(engine);
-  return request('start', placeId, extra);
+function requestStart(placeId, privateId = null) {
+  return request('start', placeId, privateId ? { privateId: String(privateId) } : {});
 }
 
 // Saves the players of one server and stops it.
@@ -525,7 +530,7 @@ function writeRunnerStatus(status) {
 
 module.exports = {
   load, exists, ensure, list, get, create, replaceFile, oldVersions, oldVersionBytes, removeOldVersion, update, setAccess, remove, filePath, placeKey,
-  creatorOf, setLookedUpCreator, maxPlayersOf, avatarTypeOf, engineOf, storeOriginal, originalFile, keepOriginal,
+  creatorOf, setLookedUpCreator, maxPlayersOf, avatarTypeOf, needs2017, set2017, storeOriginal, originalFile, keepOriginal,
   requestRestart, requestStart, requestStopServer, requestCloudEdit, requestServer, readRequests, runnerStatus, writeRunnerStatus,
   LIBRARY, CONTROL, STATUS,
 };

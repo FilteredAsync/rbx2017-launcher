@@ -14,7 +14,6 @@
 // (stop() called, or RCC exited by itself).
 
 const { spawn, spawnSync } = require('child_process');
-const crypto = require('crypto');
 const dgram = require('dgram');
 const dns = require('dns').promises;
 const fs = require('fs');
@@ -23,15 +22,29 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const core = require('./core');
-const engines = require('./engines');
-const oldyears = require('./oldyears');
 const platform = require('./platform');
 const proxy = require('./proxy');
 
 const CONFIG = core.rootPath('config', 'host.json');
-// Place files live in the 2017 server's content folder (Server/content/places);
-// other engines' RCCs get a hard link of the game's file (linkPlaceFile).
+const RCC_EXE = core.rootPath('Server', 'RCCService.exe');
+// Place files live in the server's content folder (Server/content/places).
 const CONTENT = core.rootPath('Server', 'content');
+// RCC memory patches run after each start (the .exe on disk is untouched),
+// each skipped by its host.json switch set to false:
+// - patch-rcc-place-auth.ps1: once RCC has a web address it holds every
+//   player as "not authenticated"; this changes that one check.
+// - patch-rcc-http-urls.ps1: RCC sends its LuaWebService calls
+//   (IsInGroup, GetRankInGroup, IsFriendsWith...) to https:// and then
+//   refuses them in its own trust check ("LuaWebService error").
+// - patch-rcc-signature.ps1: a 0.300.0.138971 game client (the same build as
+//   RCC) reports its own broken code signature (every client here is
+//   byte-patched) and RCC disconnects it right after joining; this makes RCC
+//   ignore that one report.
+const MEMORY_PATCHES = [
+  { script: 'patch-rcc-place-auth.ps1', label: 'place-auth patch', skip: 'patchPlaceAuth', consequence: 'players may stay "not authenticated"' },
+  { script: 'patch-rcc-http-urls.ps1', label: 'LuaWebService patch', skip: 'patchHttpUrls', consequence: 'group and friend checks in games will fail with "LuaWebService error"' },
+  { script: 'patch-rcc-signature.ps1', label: 'signature-report patch', skip: 'patchSignatureCheck', consequence: '0.300 game clients will be disconnected right after joining' },
+];
 // Each game's RCC listens for SOAP on its own port ("soapPort"; the first
 // game uses RCC's default). Several games can run on one PC side by side.
 const SOAP_PORT = 64989;
@@ -68,35 +81,6 @@ function placeFilePath(name) {
   }
   if (!core.isFile(path.join(CONTENT, ...relative.split('/')))) throw new Error(`place file not found: Server\\content\\${relative.replace(/\//g, '\\')}`);
   return relative;
-}
-
-// Another engine's RCC loads rbxasset://places/... from its own content
-// folder, so the game's place file (kept in Server/content) is put there too
-// at every start: a hard link (no copy; the 2016 RCC won't read through a
-// folder junction, "Unable to load"), or a copy on another drive. Returns the
-// place file name to load: a fresh one when an RCC still holds the old link.
-function linkPlaceFile(engine, placeFile) {
-  if (engine.server === 'Server') return placeFile;
-  const source = path.join(CONTENT, ...placeFile.split('/'));
-  let target = core.rootPath(engine.server, 'content', ...placeFile.split('/'));
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  let current = null;
-  try { current = fs.statSync(target, { bigint: true }); } catch (error) { current = null; }
-  const wanted = fs.statSync(source, { bigint: true });
-  if (current && current.ino === wanted.ino && current.dev === wanted.dev) return placeFile;
-  let name = placeFile;
-  try {
-    fs.rmSync(target, { force: true });
-  } catch (error) {
-    name = placeFile.replace(/(\.rbxlx?)$/i, `-${Date.now()}$1`);
-    target = core.rootPath(engine.server, 'content', ...name.split('/'));
-  }
-  try {
-    fs.linkSync(source, target);
-  } catch (error) {
-    fs.copyFileSync(source, target);
-  }
-  return name;
 }
 
 function sleep(ms) {
@@ -200,30 +184,11 @@ function soap(action, envelope, timeoutMs, port = SOAP_PORT) {
   });
 }
 
-// SOAP port -> folder of an RCC that runs only JSON jobs (lib/engines.js
-// jsonJobs, 2018). There a script runs as a Thumbnail job: RCC runs the file
-// internalscripts/thumbnails/<Type>.lua and returns what it returns (its
-// loadstring is off once a game runs). So each script is written there once,
-// named by its content.
-const JSON_JOB_PORTS = new Map();
-
-function jobScript(script, soapPort) {
-  const server = JSON_JOB_PORTS.get(soapPort);
-  if (!server) return script;
-  const type = `RB2017_${crypto.createHash('sha1').update(script, 'latin1').digest('hex').slice(0, 20)}`;
-  const file = path.join(server, 'internalscripts', 'thumbnails', `${type}.lua`);
-  if (!core.isFile(file)) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, script, 'latin1');
-  }
-  return JSON.stringify({ Mode: 'Thumbnail', Settings: { Type: type, Arguments: [] } });
-}
-
-function executeEnvelope(name, script, soapPort = SOAP_PORT) {
+function executeEnvelope(name, script) {
   return '<?xml version="1.0" encoding="UTF-8"?>\n'
     + '<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ns1="http://localhost./">'
     + `<SOAP-ENV:Body><ns1:Execute><ns1:jobID>GameServer</ns1:jobID><ns1:script><ns1:name>${name}</ns1:name>`
-    + `<ns1:script>${xmlEscape(jobScript(script, soapPort))}</ns1:script><ns1:arguments /></ns1:script></ns1:Execute></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
+    + `<ns1:script>${xmlEscape(script)}</ns1:script><ns1:arguments /></ns1:script></ns1:Execute></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
 }
 
 function openJobEnvelope(name, script) {
@@ -231,12 +196,6 @@ function openJobEnvelope(name, script) {
     + '<SOAP-ENV:Body><ns1:OpenJob><ns1:job><ns1:id>GameServer</ns1:id><ns1:expirationInSeconds>360000</ns1:expirationInSeconds>'
     + `<ns1:category>0</ns1:category><ns1:cores>4</ns1:cores></ns1:job><ns1:script><ns1:name>${name}</ns1:name>`
     + `<ns1:script>${xmlEscape(script)}</ns1:script><ns1:arguments /></ns1:script></ns1:OpenJob></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
-}
-
-// RCC's error text in a SOAP fault, or the HTTP status.
-function soapFault(result) {
-  const match = /<faultstring>([\s\S]*?)<\/faultstring>/i.exec(result.body || '');
-  return match ? xmlUnescape(match[1]).trim().slice(0, 300) : `HTTP ${result.status}`;
 }
 
 // The start() call for gameserver.lua. Its 10th argument (baseUrl, a domain)
@@ -431,23 +390,12 @@ function appearanceHook() {
 // cloudEdit: { saveUrl } for a Team Create server (saveUrl: where RCC posts
 // the place; it carries the place ID and the token the web server checks).
 // maxPlayers: RCC turns away players past it.
-async function startGameJob(placeId, port, domain, scriptTimeout, log, soapPort = SOAP_PORT, placeFile = 'place.rbxlx', cloudEdit = null, maxPlayers = null, engine = engines.get(), gameId = null) {
-  if (engine.jsonJobs) {
-    if (cloudEdit) throw new Error(`Team Create servers run on Roblox 2017 only, not ${engine.label}`);
-    return startGameServerJob(placeId, port, domain, maxPlayers, gameId, log, soapPort);
-  }
+async function startGameJob(placeId, port, domain, scriptTimeout, log, soapPort = SOAP_PORT, placeFile = 'place.rbxlx', cloudEdit = null, maxPlayers = null) {
   const open = await soap('OpenJob', openJobEnvelope('Bootstrap', 'return true'), 15000, soapPort);
   if (open.status < 200 || open.status >= 300) throw new Error(`RCC rejected OpenJob (HTTP ${open.status})`);
 
   let source = fs.readFileSync(core.rootPath('Server', 'gameserver.lua'), 'latin1');
   if (placeFile !== 'place.rbxlx') source = source.split('rbxasset://place.rbxlx').join(`rbxasset://${placeFile}`);
-  // The 2016 RCC has SetIsPlayerAuthenticationRequired (the 2017 one ignores
-  // the call) and then wants each join ticket signed over the job ID, which
-  // our join tickets are not: the player was never installed (no character,
-  // "Infinite yield ... PlayerGui"). The call goes for such engines.
-  if (!engine.playerAuthentication) {
-    source = source.split('pcall(function() game:GetService("NetworkServer"):SetIsPlayerAuthenticationRequired(true) end)').join('');
-  }
   if (cloudEdit) {
     const stock = 'game:SetServerSaveUrl(dataUrl .. "/ide/publish/UploadFromCloudEdit")';
     if (!source.includes(stock)) throw new Error('Server/gameserver.lua has no cloud edit save line');
@@ -459,98 +407,16 @@ async function startGameJob(placeId, port, domain, scriptTimeout, log, soapPort 
   const limit = !cloudEdit && Number(maxPlayers) >= 1
     ? `pcall(function() game:GetService("Players").MaxPlayersInternal = ${Math.round(Number(maxPlayers))} end)\r\n` : '';
   const script = `${source}\r\n${NETWORK_SETTINGS}${creatorCall(placeId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain)}${limit}${startCall(placeId, port, domain, scriptTimeout, Boolean(cloudEdit))}\r\n${limit}${cloudEdit ? '' : `${badgeCall(domain)}${avatarTypeCall(placeId)}${appearanceHook()}\r\n${PLAYERGUI_HOOK}\r\n${adminConsoleCall(placeId)}`}\r\n`;
-  soap('Execute', executeEnvelope('GameServer', script, soapPort), 0, soapPort).then((result) => {
+  soap('Execute', executeEnvelope('GameServer', script), 0, soapPort).then((result) => {
     if (result.status < 200 || result.status >= 300) log(`RCC answered the game job with HTTP ${result.status}`);
   }, (error) => log(`game job connection ended: ${error.code || error.message}`));
-}
-
-// A game on an RCC that runs only JSON jobs (2018): a "GameServer" job. That
-// RCC has none of the Lua calls gameserver.lua makes to set a game up
-// (game:SetPlaceID, the Set...Url calls); it loads the place from
-// assetgame.<domain>/asset/?id=<placeId> (lib/routes.js answers with the
-// game's place file), sets the game up and starts the server on the game port
-// itself. SelfContained: the place's details are all here, so RCC does not ask
-// api.<domain>/game/load-place-info for them. RCC stops with "missing ...
-// setting" without any of these (GameCode, DatacenterId and VipOwnerId may be
-// left out).
-function gameServerJob(placeId, port, domain, maxPlayers, gameId) {
-  let place = null;
-  let creator = null;
-  try {
-    const places = require('./places');
-    if (places.exists()) {
-      place = places.load().places[String(placeId)] || null;
-      creator = places.creatorOf(place);
-    }
-  } catch (error) { /* no place library on this PC */ }
-  const universeId = place && core.decimal(String(place.universeId || '')) ? Number(place.universeId) : Number(placeId);
-  const players = Number(maxPlayers) >= 1 ? Math.round(Number(maxPlayers)) : 50;
-  return JSON.stringify({
-    Mode: 'GameServer',
-    Settings: {
-      SelfContained: true,
-      PlaceId: Number(placeId),
-      UniverseId: universeId,
-      CreatorId: creator && creator.id > 0 ? Math.floor(creator.id) : 1,
-      CreatorType: creator && creator.type === 'Group' ? 'Group' : 'User',
-      PlaceVersion: 1,
-      MatchmakingContextId: 1,
-      PreferredPort: port,
-      MaxPlayers: players,
-      PreferredPlayerCapacity: players,
-      MaxGameInstances: 1,
-      GameId: gameId || crypto.randomUUID(),
-      MachineAddress: '127.0.0.1',
-      BaseUrl: domain || 'localhost.',
-      GsmInterval: 60,
-      ApiKey: '',
-      PlaceVisitAccessKey: '',
-      JobSignature: '',
-    },
-  });
-}
-
-async function startGameServerJob(placeId, port, domain, maxPlayers, gameId, log, soapPort) {
-  const reply = soap('OpenJob', openJobEnvelope('GameServer', gameServerJob(placeId, port, domain, maxPlayers, gameId)), 0, soapPort);
-  // RCC answers once it has read the settings (a refusal comes then); the
-  // place loads on its own thread, which the wait for the game port covers.
-  const first = await Promise.race([reply.catch((error) => ({ error })), sleep(15000).then(() => null)]);
-  if (first && first.error) throw new Error(`RCC did not take the game job: ${first.error.code || first.error.message}`);
-  if (first && (first.status < 200 || first.status >= 300)) throw new Error(`RCC refused the game job: ${soapFault(first)}`);
-  if (!first) {
-    reply.then((result) => {
-      if (result.status < 200 || result.status >= 300) log(`RCC refused the game job: ${soapFault(result)}`);
-    }, (error) => log(`game job connection ended: ${error.code || error.message}`));
-  }
-}
-
-// What start() in gameserver.lua is followed by on the other engines, for a
-// GameServer job: run once RCC takes players, before the game is listed. No
-// appearance hook: this RCC dresses characters itself (and has no
-// game:HttpGet).
-function gameServerHooks(placeId, domain, scriptTimeout, build) {
-  const timeout = scriptTimeout > 0 ? `pcall(function() game:GetService("ScriptContext"):SetTimeout(${scriptTimeout}) end)\r\n` : '';
-  // Outbound HTTP for games is off for now: a place could otherwise reach this
-  // PC's own services over 127.0.0.1. gameserver.lua does the same for the 2017
-  // engine; here it is best effort (this runs once RCC takes players).
-  const noHttp = 'pcall(function() game:GetService("HttpService").HttpEnabled = false end)\r\n';
-  return `${noHttp}${NETWORK_SETTINGS}${timeout}${FRIEND_SERVICE}${gamePassCall(domain)}${badgeCall(domain)}${avatarTypeCall(placeId)}`
-    + `${serverVersionCall(build)}${PLAYERGUI_HOOK}\r\n${adminConsoleCall(placeId)}\r\n`;
-}
-
-// The 2018 client's Esc menu waits for RobloxReplicatedStorage.GetServerVersion,
-// which that year's ServerStarterScript makes; its RCC runs the 2017 one.
-function serverVersionCall(build) {
-  return 'pcall(function() local s = game:GetService("RobloxReplicatedStorage") '
-    + 'if not s:FindFirstChild("GetServerVersion") then local f = Instance.new("RemoteFunction") f.Name = "GetServerVersion" '
-    + `f.OnServerInvoke = function() return ${JSON.stringify(String(build || ''))} end f.Parent = s end end)\r\n`;
 }
 
 // Names of the players in the game, or null when RCC does not answer.
 async function rccPlayers(soapPort = SOAP_PORT) {
   const lua = 'local n = {} for _, x in pairs(game:GetService("Players"):GetPlayers()) do table.insert(n, x.Name) end return table.concat(n, "\\n")';
   try {
-    const result = await soap('Execute', executeEnvelope('Players', lua, soapPort), 8000, soapPort);
+    const result = await soap('Execute', executeEnvelope('Players', lua), 8000, soapPort);
     const match = /<ns1:value>([\s\S]*?)<\/ns1:value>/.exec(result.body);
     if (!match) return result.status === 200 ? [] : null;
     // SOAP escapes the newlines between names as &#xA;.
@@ -584,16 +450,6 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   const soapPort = Number(config.soapPort) || SOAP_PORT;
   const placeId = core.decimal(String(config.placeId || '')) ? String(config.placeId) : '1818';
   const placeFile = placeFilePath(config.placeFile);
-  // The game's engine (/manage "Version"); its RCC must be on this PC.
-  const engine = engines.get(config.engine);
-  // RCC exits at once when started through a junction (sandbox copies link
-  // their folders), so it runs from its real path.
-  let rccExe = engines.rccExe(engine.id);
-  // The place file as this RCC loads it (linkPlaceFile).
-  let rccPlaceFile = placeFile;
-  // A self-hosted year's server reports its players under its job ID, which
-  // its script needs before the game is listed.
-  const selfJobId = engine.selfHosted ? (/^[0-9a-f]{16,32}$/.test(String(config.jobId || '')) ? String(config.jobId) : crypto.randomBytes(8).toString('hex')) : null;
   if (!dedicated && startRcc && dedicatedServerPid()) {
     throw new Error('the always-on server (startServer.bat) is running on this PC and hosts its games; stop it first to host from here');
   }
@@ -613,20 +469,19 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     if (local) {
       if (!(await canConnect(80, '127.0.0.1', 1500))) throw new Error('the web server is not running on this PC; start it first');
     } else {
-      // The 2018 RCC makes its API calls over https (any certificate does).
-      localProxy = await proxy.startProxy(config.centralUrl, log, undefined, { https: Boolean(engine.jsonJobs) });
+      localProxy = await proxy.startProxy(config.centralUrl, log);
       log(`forwarding RCC's web requests to ${config.centralUrl}`);
     }
     try {
-      const list = await fetch(`${config.centralUrl}/api/games`, { signal: AbortSignal.timeout(10000) });
+      // It answers late while it converts a place.
+      const list = await fetch(`${config.centralUrl}/api/games`, { signal: AbortSignal.timeout(40000) });
       if (!list.ok) throw new Error(`HTTP ${list.status}`);
     } catch (error) {
       throw new Error(`could not reach the web server at ${config.centralUrl}: ${error.cause && error.cause.code ? error.cause.code : error.message}`);
     }
-    // RCC builds api.localhost., data.localhost. and similar names itself
-    // (the 2018 one loads the place from assetgame.localhost.).
+    // RCC builds api.localhost., data.localhost. and similar names itself.
     const missing = [];
-    for (const name of platform.hostsNames(['api.localhost', 'data.localhost', 'versioncompatibility.api.localhost', ...(engine.jsonJobs ? ['assetgame.localhost'] : [])])) {
+    for (const name of platform.hostsNames(['api.localhost', 'data.localhost', 'versioncompatibility.api.localhost'])) {
       try {
         const resolved = await dns.lookup(name);
         if (!proxy.isLoopbackHost(resolved.address)) missing.push(`${name} (points at ${resolved.address})`);
@@ -641,53 +496,13 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     }
 
     // 2. RCCService ------------------------------------------------------------
-    if (startRcc && engine.selfHosted) {
-      // A year with no RCC (lib/engines.js selfHosted): its own client hosts
-      // the game, running the server script from lib/oldyears.js (place,
-      // NetworkServer, characters, player reports).
-      if (process.platform !== 'win32') throw new Error(`the ${engine.label} game server runs on Windows only`);
-      if (!core.isFile(rccExe)) {
-        throw new Error(`this game is set to ${engine.label}, but the ${engine.label} game server is not installed (${engine.server}\\${engine.selfHosted.exe})`);
-      }
-      rccExe = fs.realpathSync.native(rccExe);
-      rccPlaceFile = linkPlaceFile(engine, placeFile);
-      let portFree = false;
-      for (let i = 0; i < 20 && !portFree; i++) {
-        portFree = await udpPortFree(gamePort);
-        if (!portFree) await sleep(250);
-      }
-      if (!portFree) throw new Error(`UDP port ${gamePort} is already in use by another program`);
-      const token = oldyears.hostToken(hostKey, selfJobId);
-      const scriptUrl = `${oldyears.BASE}game/oldyears/server.lua?job=${selfJobId}&port=${gamePort}&place=${placeId}`
-        + `&max=${Number(config.maxPlayers) || 12}&file=${encodeURIComponent(rccPlaceFile)}&token=${token}`;
-      const args = engine.selfHosted.run === 'script'
-        ? ['-script', `loadfile('${scriptUrl}')()`]
-        : ['-a', `${oldyears.BASE}Login/Negotiate.ashx`, '-t', '0', '-j', scriptUrl];
-      log(`starting the ${engine.label} game server (that year's client hosts it: place ${placeId}, ${rccPlaceFile})...`);
-      rcc = spawn(rccExe, args, {
-        cwd: path.dirname(rccExe),
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-        env: require('./joining').isolatedEnv(),
-      });
-      const loadStarted = Date.now();
-      const loadLimit = (Number(config.loadTimeoutSeconds) || 600) * 1000;
-      while (await udpPortFree(gamePort)) {
-        if (rcc.exitCode !== null) throw new Error(`the ${engine.label} game server stopped while loading the place (exit code ${rcc.exitCode})`);
-        if (Date.now() - loadStarted > loadLimit) throw new Error(`the ${engine.label} game server did not start within ${Math.round(loadLimit / 1000)} seconds`);
-        await sleep(500);
-      }
-      log(`the ${engine.label} game server takes players on UDP port ${gamePort} (after ${Math.round((Date.now() - loadStarted) / 1000)} s)`);
-    } else if (startRcc) {
+    if (startRcc) {
       const noWine = platform.wineProblem();
       if (noWine) throw new Error(noWine);
-      if (!core.isFile(rccExe)) {
-        throw new Error(engine.id === engines.DEFAULT_ENGINE ? `RCCService not found at ${rccExe}`
-          : `this game is set to ${engine.label}, but the ${engine.label} game server is not installed (${engine.server}\\RCCService.exe)`);
-      }
-      rccExe = fs.realpathSync.native(rccExe);
-      rccPlaceFile = linkPlaceFile(engine, placeFile);
+      if (!core.isFile(RCC_EXE)) throw new Error(`RCCService not found at ${RCC_EXE}`);
+      // RCC exits at once when started through a junction (sandbox copies
+      // link their folders), so it runs from its real path.
+      const rccExe = fs.realpathSync.native(RCC_EXE);
       // Only an RCC on this game's own SOAP port is replaced; other games'
       // RCCs on this PC keep running.
       const previous = rccOnPort(soapPort);
@@ -705,13 +520,9 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       if (previous && processAlive(previous)) throw new Error('a previous RCCService is still running and could not be stopped (if hostGame.bat started it, close that window)');
       if (await canConnect(soapPort, '127.0.0.1', 300)) throw new Error(`TCP port ${soapPort} (RCC's SOAP port) is already in use by another program`);
       if (!portFree) throw new Error(`UDP port ${gamePort} is already in use by another program`);
-      log(`starting RCCService${engine.id === engines.DEFAULT_ENGINE ? '' : ` ${engine.label}`} (place ${placeId}${placeFile !== 'place.rbxlx' ? `, ${placeFile}` : ''}, SOAP port ${soapPort})...`);
-      if (engine.jsonJobs) JSON_JOB_PORTS.set(soapPort, path.dirname(rccExe));
-      else JSON_JOB_PORTS.delete(soapPort);
-      const rccArgs = [String(soapPort), '-Console', '-Start', '-verbose'];
-      if (engine.placeIdArgument) rccArgs.push(`-PlaceId:${placeId}`);
+      log(`starting RCCService (place ${placeId}${placeFile !== 'place.rbxlx' ? `, ${placeFile}` : ''}, SOAP port ${soapPort})...`);
       // On Linux through Wine (lib/platform.js); the PID is RCC's own either way.
-      rcc = platform.spawnExe(rccExe, rccArgs, {
+      rcc = platform.spawnExe(rccExe, [String(soapPort), '-Console', '-Start', '-verbose', `-PlaceId:${placeId}`], {
         cwd: path.dirname(rccExe),
         detached: true,
         stdio: 'ignore',
@@ -723,23 +534,12 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
         ready = await canConnect(soapPort, '127.0.0.1', 400);
       }
       if (!ready) throw new Error(`RCCService did not open its SOAP port ${soapPort}`);
-      // The engine's RCC memory patches (lib/engines.js; the .exe on disk is
-      // untouched), each skipped by its host.json switch set to false. 2017:
-      // - patch-rcc-place-auth.ps1: once RCC has a web address it holds every
-      //   player as "not authenticated"; this changes that one check.
-      // - patch-rcc-http-urls.ps1: RCC sends its LuaWebService calls
-      //   (IsInGroup, GetRankInGroup, IsFriendsWith...) to https:// and then
-      //   refuses them in its own trust check ("LuaWebService error").
-      // - patch-rcc-signature.ps1: a 0.300.0.138971 game client (the same
-      //   build as RCC) reports its own broken code signature (every client
-      //   here is byte-patched) and RCC disconnects it right after joining;
-      //   this makes RCC ignore that one report.
-      for (const patch of engine.memoryPatches) {
+      for (const patch of MEMORY_PATCHES) {
         if (config[patch.skip] !== false) runMemoryPatch(patch.script, rcc.pid, rccExe, patch.label, patch.consequence, log);
       }
       const domain = fixedDomain(config);
       const scriptTimeout = config.scriptTimeout === undefined ? 10 : Number(config.scriptTimeout) || 0;
-      await startGameJob(placeId, gamePort, domain, scriptTimeout, log, soapPort, rccPlaceFile, config.cloudEdit || null, config.maxPlayers || null, engine, config.jobId || null);
+      await startGameJob(placeId, gamePort, domain, scriptTimeout, log, soapPort, placeFile, config.cloudEdit || null, config.maxPlayers || null);
       log(`game job submitted on UDP port ${gamePort} (RCC web address ${domain === null ? 'not set' : `http://${domain}/`}, script timeout ${scriptTimeout ? `${scriptTimeout} s` : 'off'})`);
       // gameserver.lua loads the place first (game:Load) and only then takes
       // players (NetworkServer:Start on the game port): a big place takes a
@@ -753,14 +553,6 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
         await sleep(500);
       }
       log(`place loaded in ${Math.round((Date.now() - loadStarted) / 1000)} s; RCC takes players on UDP port ${gamePort}`);
-      if (engine.jsonJobs) {
-        try {
-          const hooks = await soap('Execute', executeEnvelope('Hooks', gameServerHooks(placeId, domain, scriptTimeout, engine.build), soapPort), 30000, soapPort);
-          if (hooks.status < 200 || hooks.status >= 300) log(`warning: RCC refused the game's extra scripts (avatars, admin console): ${soapFault(hooks)}`);
-        } catch (error) {
-          log(`warning: RCC did not run the game's extra scripts (avatars, admin console): ${error.code || error.message}`);
-        }
-      }
     }
   } catch (error) {
     cleanup();
@@ -773,7 +565,6 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   // The always-on server's own job ID (kept when it registers again), private
   // server and player limit (lib/games.js).
   if (config.jobId) fields.jobId = config.jobId;
-  if (selfJobId) fields.jobId = selfJobId;
   if (config.privateId) fields.privateId = config.privateId;
   if (config.maxPlayers) fields.maxPlayers = config.maxPlayers;
   const listed = !config.cloudEdit;
@@ -818,7 +609,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     const lua = `local n = 0 for _, p in pairs(game:GetService("Players"):GetPlayers()) do n = n + 1 pcall(function() p:Kick(${JSON.stringify(String(message))}) end) end return n`;
     let kicked = 0;
     try {
-      const result = await soap('Execute', executeEnvelope('Kick', lua, soapPort), 10000, soapPort);
+      const result = await soap('Execute', executeEnvelope('Kick', lua), 10000, soapPort);
       kicked = Number((/<ns1:value>(\d+)<\/ns1:value>/.exec(result.body) || [])[1]) || 0;
     } catch (error) {
       return; // RCC not answering: nothing more to save
@@ -845,8 +636,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     if (gameId) {
       try { await api(config.centralUrl, `/api/games/${gameId}/close`, { key: hostKey }); } catch (error) { /* offline */ }
     }
-    // A self-hosted year's server has no SOAP to kick and save players with.
-    if (options.kickMessage && rcc && rcc.exitCode === null && !engine.selfHosted) await savePlayers(options.kickMessage, options.saveWaitSeconds);
+    if (options.kickMessage && rcc && rcc.exitCode === null) await savePlayers(options.kickMessage, options.saveWaitSeconds);
     cleanup();
     resolveStopped({ crashed });
     return stopped;
@@ -855,27 +645,14 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     rcc.on('exit', (code) => {
       if (stopping) return;
       crashed = true;
-      stop(`${engine.selfHosted ? `The ${engine.label} game server` : 'RCCService'} stopped by itself (exit code ${code}); taking the game off the list.`);
+      stop(`RCCService stopped by itself (exit code ${code}); taking the game off the list.`);
     });
   }
 
-  // A self-hosted year's player list, from its server script's reports
-  // (lib/oldyears.js); null until it has reported.
-  const selfHostedPlayers = async () => {
-    try {
-      const result = await api(config.centralUrl, '/api/oldyears/players', { key: hostKey, job: selfJobId });
-      return result.status === 200 && Array.isArray(result.data.players) ? result.data.players : null;
-    } catch (error) {
-      return null;
-    }
-  };
-
-  // True when RCC answers a trivial script within the time limit (a
-  // self-hosted year's server: while its process runs).
+  // True when RCC answers a trivial script within the time limit.
   const ping = async (timeoutMs = 15000) => {
-    if (engine.selfHosted) return Boolean(rcc && rcc.exitCode === null && processAlive(rcc.pid));
     try {
-      const result = await soap('Execute', executeEnvelope('Ping', 'return 1', soapPort), timeoutMs, soapPort);
+      const result = await soap('Execute', executeEnvelope('Ping', 'return 1'), timeoutMs, soapPort);
       return result.status === 200;
     } catch (error) {
       return false;
@@ -886,7 +663,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   // address); true when RCC ran it.
   const saveNow = async (timeoutMs = 60000) => {
     try {
-      const result = await soap('Execute', executeEnvelope('Save', 'game:ServerSave() return 1', soapPort), timeoutMs, soapPort);
+      const result = await soap('Execute', executeEnvelope('Save', 'game:ServerSave() return 1'), timeoutMs, soapPort);
       return result.status === 200;
     } catch (error) {
       return false;
@@ -901,7 +678,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     soapPort,
     gamePort,
     pid: rcc ? rcc.pid : null,
-    players: () => (engine.selfHosted ? selfHostedPlayers() : rccPlayers(soapPort)),
+    players: () => rccPlayers(soapPort),
     memoryMB: () => (rcc ? processMemoryMB(rcc.pid) : null),
     ping,
     stop,

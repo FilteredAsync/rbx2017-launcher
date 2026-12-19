@@ -1,15 +1,16 @@
 'use strict';
 
-// The Roblox API of each engine (lib/engines.js): its classes, their members
-// and its enums, from that engine's API dump (the text its client writes with
+// The 2017 engine's Roblox API: its classes, their members and its enums,
+// from its API dump (the text its client writes with
 // RobloxPlayerBeta.exe --API <file>). The converter (lib/placefile.js,
-// lib/luacompat.js) changes what a game uses that its engine lacks.
+// lib/luacompat.js) changes what a game uses that the engine lacks.
 //
-// Where the dump of engine <year> is read from, first found:
-//   <folder named by RBX_API_DUMPS>/api<year>.txt   (tests: tools/converter-corpus.js)
-//   <the engine's server folder>/apidump.txt        (Server2016/, Server2018/)
-//   <the engine's client folder>/apidump.txt        (Client/apidump.txt for 2017)
-// Without its own dump an engine is converted for with 2017's (api.fallback).
+// Where the dump is read from, first found:
+//   <folder named by RBX_API_DUMPS>/api2017.txt   (tests: tools/converter-corpus.js)
+//   Server/apidump.txt
+//   Client/apidump.txt
+// For another engine (tests) only RBX_API_DUMPS/api<year>.txt is looked for;
+// without it 2017's stands in (api.fallback).
 //
 //   get(engine) -> api or null (no dump at all)
 //   api.engine, api.file, api.fallback
@@ -22,17 +23,17 @@
 const fs = require('fs');
 const path = require('path');
 const core = require('./core');
-const engines = require('./engines');
 
 const DEFAULT = '2017';
 const cache = new Map();
 
+const known = (engine) => (/^\d{4}$/.test(String(engine)) ? String(engine) : DEFAULT);
+
 function dumpFile(engine) {
-  const id = engines.known(engine) || DEFAULT;
-  const info = engines.ENGINES[id];
+  const id = known(engine);
   const candidates = [];
   if (process.env.RBX_API_DUMPS) candidates.push(path.join(process.env.RBX_API_DUMPS, `api${id}.txt`));
-  candidates.push(core.rootPath(info.server, 'apidump.txt'), core.rootPath(info.client, 'apidump.txt'));
+  if (id === DEFAULT) candidates.push(core.rootPath('Server', 'apidump.txt'), core.rootPath('Client', 'apidump.txt'));
   return candidates.find((file) => core.isFile(file)) || null;
 }
 
@@ -101,7 +102,7 @@ function make(engine, file, fallback) {
 }
 
 function get(engine) {
-  const id = engines.known(engine) || DEFAULT;
+  const id = known(engine);
   if (cache.has(id)) return cache.get(id);
   let api = null;
   const own = dumpFile(id);

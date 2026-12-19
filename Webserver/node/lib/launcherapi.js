@@ -5,20 +5,13 @@
 //   POST login            {name, password, mode: "signin"|"signup"} -> {token, account}
 //   POST logout           (session)
 //   GET  me               (session) -> {account}
-//   POST join             (session, or none for a guest) {engines: ["2017", "2016"], anyYear}
-//                         (the launcher's Roblox versions; none means 2017 only; anyYear:
-//                         it fetches any year's client-files-<year>) and one of
+//   POST join             (session, or none for a guest) one of
 //                           {placeId}    any public server of the game with room
 //                           {gameId}     that server (its job ID)
 //                           {privateId}  a private server you may join
-//                         and with placeId or privateId {engine: "2016"}: the year to play
-//                         in, one of the game's "years" (none: the game's own year)
-//                         -> {ticket, name, userId, guest, game: {id, name, placeId, address, engine}}
-//                         (engine: the server's Roblox version, lib/engines.js; the launcher
-//                         starts that year's client, downloading it the first time)
+//                         -> {ticket, name, userId, guest, game: {id, name, placeId, address, engine, connect}}
 //                         or 202 {starting: true}: a server is starting; ask again in a moment
-//   GET  games            the games: each with its public servers (and their year) and
-//                         players, its own year ("engine") and the years it may be played in
+//   GET  games            the games: each with its public servers and players
 //   GET  private-servers  (session) ?placeId= the private servers you may join
 //   POST private-servers  (session) {placeId, name} makes one (you own it)
 //   POST private-servers/redeem       (session) {code}: join one by its invite code
@@ -86,7 +79,6 @@ const follows = require('./follows');
 const blocks = require('./blocks');
 const presence = require('./presence');
 const places = require('./places');
-const engines = require('./engines');
 const privateservers = require('./privateservers');
 const gamethumbs = require('./gamethumbs');
 const creators = require('./creators');
@@ -251,12 +243,9 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
   // Its address stands for the player too, as with joinIdentity.
   function mobileJoin(ctx, body) {
     const who = account(ctx);
-    // Always the game's own year (no picker there).
-    const chosen = chooseServer(Object.assign({}, body, { engine: null }), who);
+    const chosen = chooseServer(body, who);
     if (chosen.error || chosen.starting) return chosen;
-    // The phone and Xbox apps have only a 2017 client.
     const target = gameFor(chosen.game);
-    if (target.engine !== engines.DEFAULT_ENGINE) return { status: 409, error: `This game runs on Roblox ${target.engine}; play it from the PC launcher.` };
     const identity = who ? { name: who.name, userId: who.userId, guest: false } : guestIdentity();
     noteJoin(chosen.game.id, identity.name);
     if (ctx.remote) players.set(addressKey(ctx.remote), Object.assign({ at: Date.now(), placeId: String(chosen.game.placeId) }, identity));
@@ -399,70 +388,28 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     return players.length + coming;
   }
 
-  // --- Roblox years ---------------------------------------------------------------------
-  // A game runs on its own year (/manage "Roblox version"); players may pick
-  // another of the years it allows (/manage Client years, lib/manageapi.js)
-  // whose game server is on this PC. Each year has its own servers (a client
-  // joins only a server of its year), with the place converted for that year
-  // (lib/yearplaces.js).
-
-  // The years whose RCC is here, looked up at most every 30 s.
-  let installedYears = { at: 0, list: [] };
-  function installed() {
-    if (Date.now() - installedYears.at > 30000) {
-      installedYears = { at: Date.now(), list: Object.keys(engines.ENGINES).filter((id) => engines.installed(id)) };
-    }
-    return installedYears.list;
-  }
-
-  // The years players may pick for a game, its own first.
-  function yearsFor(placeId, place) {
-    const own = places.engineOf(place);
-    let allowed = [own];
-    try { allowed = require('./manageapi').clientYearsOf(String(placeId), place || null).years; } catch (error) { /* only its own */ }
-    // The self-hosted years (2009, 2011, 2013) take places only as they were made
-    // then: their games play in their own year only, and other games never
-    // in those years (the converter targets 2016-2018).
-    if (engines.selfHosted(own)) return [own];
-    const here = installed();
-    const years = allowed.filter((year) => year !== own && here.includes(year) && !engines.selfHosted(year)).sort();
-    return [own, ...years];
-  }
-
-  // A server's year: what the always-on server says it runs, else the game's
-  // (a server hosted from another PC).
-  function serverYear(game, servers = runnerServers(), library = null) {
-    const server = servers[game.id];
-    return (server && engines.known(server.engine)) || places.engineOf((library || libraryPlaces())[String(game.placeId)]);
-  }
-
   // The game list (games.listAll) has the address as text already; a server
   // looked up by job ID (games.get, "Join" on a friend) has it as {host, port}.
   function gameFor(game) {
     const address = game.address && typeof game.address === 'object' ? games.addressText(game.address) : game.address;
-    const engine = serverYear(game);
-    const out = { id: game.id, name: game.name, placeId: String(game.placeId), address, privateId: game.privateId || null, engine };
-    // Pre-2016 clients take the join script's own address (lib/joining.js).
-    if (engines.get(engine).directJoin) out.joinMode = 'direct';
-    // Self-hosted years: the launcher starts the client with our join script (lib/oldyears.js).
-    if (engines.selfHosted(engine)) out.joinMode = 'oldscript';
-    // This server's placelauncher puts the game's own address in the join
-    // script on &connect=direct, so a client that connects there itself needs
-    // no game relay (lib/engines.js connectsDirectly). Older servers leave
-    // this out and launchers relay as before.
-    if (engines.get(engine).connectsDirectly) out.connect = 'direct';
-    return out;
+    return {
+      id: game.id, name: game.name, placeId: String(game.placeId), address, privateId: game.privateId || null,
+      // Launchers 1.18 to 1.23 pick the client by "engine"; games are all 2017.
+      engine: '2017',
+      // This server's placelauncher puts the game's own address in the join
+      // script on &connect=direct, and the client connects there itself, so
+      // it needs no game relay. Older servers leave this out and launchers
+      // relay as before.
+      connect: 'direct',
+    };
   }
 
-  // Servers of a game (or a private server) that have room, fullest first;
-  // of one year (null: the game's own).
-  function openServers(placeId, privateId, year = null) {
+  // Servers of a game (or a private server) that have room, fullest first.
+  function openServers(placeId, privateId) {
     const servers = runnerServers();
     const place = libraryPlaces()[placeId];
-    const wanted = year || places.engineOf(place);
     return games.listAll()
-      .filter((game) => String(game.placeId) === String(placeId) && (game.privateId || null) === (privateId || null)
-        && serverYear(game, servers, { [placeId]: place }) === wanted)
+      .filter((game) => String(game.placeId) === String(placeId) && (game.privateId || null) === (privateId || null))
       .map((game) => {
         const server = servers[game.id] || null; // null: hosted from another PC
         const max = game.maxPlayers || (place ? places.maxPlayersOf(place) : 100);
@@ -473,17 +420,14 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
   }
 
   // No server with room: one starting, or ask the always-on server for one.
-  const pendingStarts = new Map(); // "placeId[/privateId][@year]" -> { requestId, at }
+  const pendingStarts = new Map(); // "placeId[/privateId]" -> { requestId, at }
   const START_WAIT_MS = 120 * 1000;
-  const startKey = (placeId, privateId, year) => `${privateId ? `${placeId}/${privateId}` : placeId}${year ? `@${year}` : ''}`;
+  const startKey = (placeId, privateId) => (privateId ? `${placeId}/${privateId}` : String(placeId));
 
-  // year: one other than the game's own (null: its own).
-  function serverComing(placeId, privateId, year = null) {
+  function serverComing(placeId, privateId) {
     const status = runner();
     if (!status) return { status: 503, error: 'The game server PC is not running its games right now. Try again later.' };
-    const own = places.engineOf(libraryPlaces()[placeId]);
-    const wanted = year || own;
-    const key = startKey(placeId, privateId, wanted === own ? null : wanted);
+    const key = startKey(placeId, privateId);
     const pending = pendingStarts.get(key);
     if (pending && Date.now() - pending.at > START_WAIT_MS) pendingStarts.delete(key);
     const failed = pending && (status.startFailures || []).find((entry) => entry.id === pending.requestId);
@@ -492,21 +436,18 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       return { status: 503, error: failed.error };
     }
     const mine = Object.values(runnerServers(status)).filter((server) => String(server.placeId) === String(placeId)
-      && (server.privateId || null) === (privateId || null) && server.state !== 'stopping'
-      && (engines.known(server.engine) || own) === wanted);
-    if (mine.some((server) => server.converting)) return { starting: true, message: `Getting the game ready for ${wanted}…` };
+      && (server.privateId || null) === (privateId || null) && server.state !== 'stopping');
+    if (mine.some((server) => server.converting)) return { starting: true, message: 'Getting the game ready…' };
     if (mine.some((server) => server.state === 'starting' || server.state === 'restarting')) return { starting: true };
     const broken = mine.find((server) => server.state === 'error');
     if (broken) return { status: 503, error: `The game's server could not start (${broken.lastError || 'unknown error'}). Try again in a few minutes.` };
     // Started, but not on the game list yet (it registers as it starts).
     if (mine.some((server) => server.state === 'running' && !games.get(server.jobId))) return { starting: true };
-    if (!pendingStarts.has(key)) pendingStarts.set(key, { requestId: places.requestStart(placeId, privateId, wanted === own ? null : wanted), at: Date.now() });
+    if (!pendingStarts.has(key)) pendingStarts.set(key, { requestId: places.requestStart(placeId, privateId), at: Date.now() });
     return { starting: true };
   }
 
   // -> { game } (a server to join), { starting: true } or { status, error }.
-  // body.engine: the year to play in (placeId and privateId joins; none:
-  // the game's own). A gameId join is that server's year.
   function chooseServer(body, who) {
     const library = libraryPlaces();
     const privateCheck = (privateId) => {
@@ -541,17 +482,10 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     }
     const place = library[placeId];
     if (place && !place.enabled) return { status: 404, error: 'This game is not online right now.' };
-    const own = places.engineOf(place);
-    let year = own;
-    if (body.engine !== undefined && body.engine !== null && body.engine !== '') {
-      year = engines.known(body.engine);
-      if (!year) return { status: 400, error: `Roblox ${String(body.engine).slice(0, 10)} isn't offered here.` };
-      if (year !== own && !(place && yearsFor(placeId, place).includes(year))) return { status: 409, error: `This game can't be played in ${year}.` };
-    }
-    const open = openServers(placeId, privateId, year);
+    const open = openServers(placeId, privateId);
     if (open.length) {
       // A start asked for earlier has done its job: the next full server asks again.
-      pendingStarts.delete(startKey(placeId, privateId, year === own ? null : year));
+      pendingStarts.delete(startKey(placeId, privateId));
       return { game: open[0].game };
     }
     if (!place) {
@@ -559,7 +493,7 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       const any = !privateId && games.list().some((game) => String(game.placeId) === placeId);
       return any ? { status: 409, error: 'Every server of this game is full right now.' } : { status: 404, error: 'This game is not online right now.' };
     }
-    return serverComing(placeId, privateId, year === own ? null : year);
+    return serverComing(placeId, privateId);
   }
 
   // --- the game list ------------------------------------------------------------------------
@@ -575,14 +509,14 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     const result = new Map();
     const entryFor = (placeId, fields) => Object.assign({
       placeId: String(placeId), name: `Place ${placeId}`, description: '', creator: '', thumbnail: gamethumbs.version(placeId),
-      maxPlayers: null, canStart: false, starting: false, playing: 0, servers: [], engine: places.engineOf(null), years: [places.engineOf(null)],
+      maxPlayers: null, canStart: false, starting: false, playing: 0, servers: [],
     }, fields);
     for (const [placeId, place] of Object.entries(library)) {
       if (!place.enabled) continue;
       const creator = places.creatorOf(place);
       result.set(placeId, entryFor(placeId, {
         name: place.name, description: place.description || '', creator: creator ? creator.name : '',
-        maxPlayers: places.maxPlayersOf(place), canStart: Boolean(status), engine: places.engineOf(place), years: yearsFor(placeId, place),
+        maxPlayers: places.maxPlayersOf(place), canStart: Boolean(status),
       }));
     }
     for (const game of games.listAll()) {
@@ -598,7 +532,6 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       if (game.privateId) continue;
       entry.servers.push({
         id: game.id, players, playing: players.length, maxPlayers: game.maxPlayers || entry.maxPlayers, upSeconds: game.upSeconds,
-        engine: serverYear(game, servers, library),
       });
     }
     for (const server of Object.values(servers)) {
@@ -1300,20 +1233,9 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       const chosen = chooseServer(body, who);
       if (chosen.error) return sendJson(ctx, chosen.status || 400, { error: chosen.error });
       if (chosen.starting) return sendJson(ctx, 202, { starting: true, message: chosen.message || 'Starting a server…', retryMs: 1000 });
-      // A server of another Roblox version (lib/engines.js) needs a launcher
-      // that has that year's client; launchers list theirs ("engines"), older
-      // ones nothing, and would start the 2017 client into a 2016 server.
-      const target = gameFor(chosen.game);
-      const playable = Array.isArray(body.engines) ? body.engines.map(String) : [engines.DEFAULT_ENGINE];
-      // A self-hosted year needs a launcher that names it: older ones (with
-      // anyYear) would start its client the 2017 way, which it can't take.
-      const anyYear = body.anyYear === true && /^\d{4}$/.test(target.engine) && !engines.selfHosted(target.engine);
-      if (!playable.includes(target.engine) && !anyYear) {
-        return sendJson(ctx, 409, { error: `This game runs on Roblox ${target.engine}. Update the launcher to play it.` });
-      }
       const identity = who ? { name: who.name, userId: who.userId, guest: false } : guestIdentity();
       noteJoin(chosen.game.id, identity.name);
-      return sendJson(ctx, 200, Object.assign({ ticket: newTicket(identity, chosen.game.id), game: target }, identity));
+      return sendJson(ctx, 200, Object.assign({ ticket: newTicket(identity, chosen.game.id), game: gameFor(chosen.game) }, identity));
     }
     if (action === 'games' && method === 'GET') {
       return sendJson(ctx, 200, { games: gameList() });

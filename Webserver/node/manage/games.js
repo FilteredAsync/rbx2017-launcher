@@ -19,7 +19,6 @@ function gameState(place) {
   return { kind: 'ready', text: 'Ready', title: 'Online. A server starts when someone joins.' };
 }
 const playersIn = (place) => (place.servers || []).reduce((sum, server) => sum + (Array.isArray(server.players) ? server.players.length : 0), 0);
-const engineOf = (place) => place.engine || '2017';
 const reportOf = (placeId) => (data.overview && data.overview.convertReports[placeId]) || null;
 
 // What is wrong with a game, for the Problems filter and its row.
@@ -60,14 +59,11 @@ function liveLine(place) {
   return `${plural(players, 'player')}${servers > 1 ? ` on ${servers} servers` : ''}`;
 }
 
-const engineTag = (id) => h('span', { class: `tag e${id}`, text: engineLabel(id) });
-
 // --- the list ---------------------------------------------------------------------------------
 
 const games = {
   text: '',
   state: 'all',
-  engine: '',
   sort: 'busy',
   selected: new Set(),
   order: [],      // place IDs as sorted when the view opened, so a switched game stays put
@@ -77,7 +73,6 @@ function gameMatches(place) {
   const text = games.text.trim().toLowerCase();
   if (text && !place.name.toLowerCase().includes(text) && !place.placeId.includes(text)
     && !(place.creator && place.creator.name.toLowerCase().includes(text))) return false;
-  if (games.engine && engineOf(place) !== games.engine) return false;
   if (games.state === 'online') return place.enabled;
   if (games.state === 'offline') return !place.enabled;
   if (games.state === 'playing') return playersIn(place) > 0;
@@ -119,7 +114,6 @@ function gameRow(place) {
     h('div', { class: 'game-text' },
       h('div', { class: 'game-name' }, h('span', { text: place.name }), place.avatarType === 'R15' && h('span', { class: 'tag', text: 'R15' })),
       h('div', { class: 'sub' }, h('span', { class: 'mono', text: place.placeId }), creator && h('span', { text: creator }))))),
-  h('td', { class: 'hide-sm' }, engineTag(engineOf(place))),
   h('td', {}, h('span', { class: `state ${state.kind}`, text: state.text, title: state.title || null }),
     live && h('div', { class: 'state-sub', text: live }),
     trouble.length > 0 && h('div', { class: 'state-sub bad', text: trouble.join(', '), title: report && report.convertedAt ? `Converted ${when(report.convertedAt)}` : null })),
@@ -144,10 +138,6 @@ function renderGames() {
     if (!badge) { badge = h('span', { class: 'n' }); button.append(badge); }
     badge.textContent = button.dataset.filter === 'all' ? '' : count || '';
   }
-  const engineSelect = $('games-engine');
-  const engineIds = [...new Set(data.engines.map((engine) => engine.id).concat(data.places.map(engineOf)))].sort();
-  paint(engineSelect, JSON.stringify(engineIds), () => [h('option', { value: '', text: 'Any version' }), ...engineIds.map((id) => h('option', { value: id, text: engineLabel(id) }))]);
-  engineSelect.value = games.engine;
 
   const rows = $('games-rows');
   const wanted = shown.map((place) => {
@@ -162,7 +152,7 @@ function renderGames() {
     const empty = data.places.length ? 'no-match' : 'no-games';
     if (rows.dataset.empty !== empty) {
       rows.dataset.empty = empty;
-      rows.replaceChildren(h('tr', {}, h('td', { class: 'empty-cell', colSpan: 6 }, data.places.length ? 'No game matches.'
+      rows.replaceChildren(h('tr', {}, h('td', { class: 'empty-cell', colSpan: 5 }, data.places.length ? 'No game matches.'
         : h('div', { class: 'empty-start' }, h('div', { text: 'No games yet.' }), btn('Upload one', 'primary', openUpload)))));
     }
   } else {
@@ -194,24 +184,18 @@ function renderBulk() {
   const bar = $('games-bulk');
   bar.hidden = picked.length === 0;
   if (!picked.length) return;
-  const signature = JSON.stringify([picked.map((place) => place.placeId), data.engines.map((engine) => engine.id)]);
+  const signature = JSON.stringify(picked.map((place) => place.placeId));
   // The games as they are when a button is clicked (the bar outlives polling).
   const now = () => [...games.selected].map(placeById).filter(Boolean);
-  paint(bar, signature, () => {
-    const version = h('select', { 'aria-label': 'Roblox version' }, h('option', { value: '', text: 'Roblox version…' }),
-      data.engines.map((engine) => h('option', { value: engine.id, text: engine.installed ? engine.label : `${engine.label} (not on this server)` })));
-    version.addEventListener('change', () => { if (version.value) bulkEngine(now(), version.value).finally(() => { version.value = ''; }); });
-    return [
-      h('b', { text: `${picked.length} selected` }),
-      btn('Online', 'small', () => bulkEnable(now(), true)),
-      btn('Offline', 'small', () => bulkEnable(now(), false)),
-      btn('Restart', 'small', () => bulkRestart(now())),
-      version,
-      btn('Convert again', 'small', () => bulkReconvert(now())),
-      h('span', { class: 'grow' }),
-      btn('Clear', 'small quiet', () => { games.selected.clear(); renderGames(); }),
-    ];
-  });
+  paint(bar, signature, () => [
+    h('b', { text: `${picked.length} selected` }),
+    btn('Online', 'small', () => bulkEnable(now(), true)),
+    btn('Offline', 'small', () => bulkEnable(now(), false)),
+    btn('Restart', 'small', () => bulkRestart(now())),
+    btn('Convert again', 'small', () => bulkReconvert(now())),
+    h('span', { class: 'grow' }),
+    btn('Clear', 'small quiet', () => { games.selected.clear(); renderGames(); }),
+  ]);
 }
 
 async function bulkEnable(picked, on) {
@@ -230,13 +214,6 @@ async function bulkRestart(picked) {
   actEach(todo, (place) => change('POST', `/api/places/${place.placeId}/restart`, '{}'), (i, n) => `Restarting ${i} of ${n}`, (n) => `${plural(n, 'game')} restarting`);
 }
 
-async function bulkEngine(picked, engine) {
-  const todo = picked.filter((place) => engineOf(place) !== engine);
-  if (!todo.length) { toast(`They all use ${engineLabel(engine)}.`); return; }
-  if (!await ask(`Switch ${plural(todo.length, 'game')} to ${engineLabel(engine)}?`, 'New servers use it. Running ones keep the old version until they restart.', 'Switch')) return;
-  await actEach(todo, (place) => change('POST', `/api/places/${place.placeId}`, JSON.stringify({ engine })), (i, n) => `Switching ${i} of ${n}`, (n) => `${plural(n, 'game')} on ${engineLabel(engine)}`);
-}
-
 async function bulkReconvert(picked) {
   if (!await ask(`Convert ${plural(picked.length, 'game')} again?`, 'Each gets a new version from its stored file. Running servers restart, and old files are kept.', 'Convert')) return;
   actEach(picked, (place) => change('POST', `/api/places/${place.placeId}/reconvert`, '{}'), (i, n) => `Converting ${i} of ${n}`, (n) => `${plural(n, 'game')} converted`);
@@ -251,7 +228,6 @@ const game = {
   dirty: false,          // the Settings tab has unsaved changes
   report: { placeId: null, value: undefined, loading: false },
   log: { placeId: null, lines: null, errorsOnly: false, text: '' },
-  years: { placeId: null, value: null },
   reportFilter: 'all',
   reportText: '',
 };
@@ -263,9 +239,9 @@ function renderGame(full) {
     return;
   }
   const state = gameState(place);
-  const meta = h('div', { class: 'meta' }, engineTag(engineOf(place)), h('span', { text: `Place ${place.placeId}` }), h('span', { text: `Version ${place.version}` }),
+  const meta = h('div', { class: 'meta' }, h('span', { text: `Place ${place.placeId}` }), h('span', { text: `Version ${place.version}` }),
     place.creator && h('span', { text: `By ${place.creator.name}` }));
-  paint($('game-head'), JSON.stringify([place.name, place.placeId, place.version, place.thumbnail, place.enabled, state, liveLine(place), engineOf(place), place.creator]), () => [
+  paint($('game-head'), JSON.stringify([place.name, place.placeId, place.version, place.thumbnail, place.enabled, state, liveLine(place), place.creator]), () => [
     h('button', { type: 'button', class: 'thumb-edit', title: 'Change the icon', onclick: () => pick('thumb-file', place) }, thumb(place, true)),
     h('div', { class: 'head-text' }, h('h1', { text: place.name }), meta,
       h('div', { class: 'online' },
@@ -303,8 +279,7 @@ function paintOverview(place) {
   const missing = data.missing.filter((asset) => !asset.replaced && (asset.usedBy || []).some((use) => use.placeId === place.placeId));
   const reports = data.reports.filter((item) => item.placeId === place.placeId && item.status === 'open');
   const errors = data.overview ? data.overview.errors.filter((line) => line.placeId === place.placeId).slice(0, 4) : [];
-  const years = game.years.placeId === place.placeId && game.years.value ? game.years.value.years : [engineOf(place)];
-  const signature = JSON.stringify([place, report, missing.map((asset) => asset.id), reports.map((item) => item.id), errors, years, data.runner.running]);
+  const signature = JSON.stringify([place, report, missing.map((asset) => asset.id), reports.map((item) => item.id), errors, data.runner.running]);
   paint($('pane-overview'), signature, () => {
     const fact = (label, value) => [h('dt', { text: label }), h('dd', {}, value)];
     const card = (title, body, action) => h('div', { class: 'card tile-card' }, h('div', { class: 'tile-head' }, h('h3', { text: title }), action || null), body);
@@ -318,8 +293,6 @@ function paintOverview(place) {
     return [
       h('div', { class: 'overview-grid' },
         h('dl', { class: 'card facts' },
-          fact('Roblox version', engineLabel(engineOf(place))),
-          fact('Client years', years.map(engineLabel).join(', ')),
           fact('Avatars', place.avatarType === 'R15' ? 'R15' : 'R6'),
           fact('Players', `${playersIn(place)} now, ${place.maxPlayers} per server`),
           fact('Servers', servers ? `${servers} running` : 'None running'),
@@ -386,7 +359,7 @@ function paintReport(place) {
           checks.scripts !== undefined && h('span', { class: 'check-chip', text: plural(Number(checks.scripts) || 0, 'script') }),
           h('span', { class: `check-chip ${checks.scriptsFailed ? 'bad' : ''}`, text: `${Number(checks.scriptsFailed) || 0} don't compile` }),
           h('span', { class: `check-chip ${checks.runErrors ? 'bad' : ''}`, text: plural(Number(checks.runErrors) || 0, 'run error') })),
-        h('div', { class: 'muted small' }, `Converted ${when(report.convertedAt)}`, report.converterVersion ? `, converter ${report.converterVersion}` : '', report.engine ? ` for ${engineLabel(report.engine)}` : ''),
+        h('div', { class: 'muted small' }, `Converted ${when(report.convertedAt)}`, report.converterVersion ? `, converter ${report.converterVersion}` : ''),
         btn('Convert again', 'small', () => reconvert(place))),
       h('div', { class: 'toolbar' }, seg, h('span', { class: 'grow' }), search),
       shown.length
@@ -523,18 +496,6 @@ function serversPane(place) {
   return parts;
 }
 
-async function loadYears(place) {
-  try {
-    const result = await getJson(`/api/manage/games/${place.placeId}/client-years`);
-    game.years = { placeId: place.placeId, value: result };
-  } catch (error) {
-    game.years = { placeId: place.placeId, value: null };
-  }
-  if (game.id !== place.placeId) return;
-  if (game.tab === 'overview') paintOverview(place);
-  if (game.tab === 'settings' && !game.dirty) renderGame(true);
-}
-
 function settingsForm(place) {
   const id = place.placeId;
   const ownedHere = Boolean(place.creator && place.creator.source === 'owner');
@@ -544,31 +505,6 @@ function settingsForm(place) {
   const maxPlayers = input({ type: 'number', min: 1, max: 50, value: String(place.maxPlayers) });
   const avatar = h('select', {}, h('option', { value: 'R6', text: 'R6' }), h('option', { value: 'R15', text: 'R15' }));
   avatar.value = place.avatarType === 'R15' ? 'R15' : 'R6';
-  const engineChoices = data.engines.length ? data.engines : [{ id: '2017', label: '2017', installed: true }];
-  const version = h('select', {}, engineChoices.map((engine) => h('option', {
-    value: engine.id, text: engine.installed ? engine.label : `${engine.label} (not on this server)`,
-  })));
-  version.value = engineOf(place);
-  // Client years players may pick on the launcher's game page.
-  const savedYears = game.years.placeId === id && game.years.value ? game.years.value.years : [engineOf(place)];
-  // Not 2009, 2011 and 2013 (self-hosted): their games play in their own year only.
-  const yearBoxes = engineChoices.filter((engine) => !engine.selfHosted).map((engine) => {
-    const box = h('input', { type: 'checkbox', value: engine.id, checked: savedYears.includes(engine.id) || engine.id === engineOf(place) });
-    return { engine, box, label: h('label', { class: 'inline check year' }, box, engine.label) };
-  });
-  const yearsField = h('div', { class: 'field' }, h('span', { text: 'Client years' }), h('div', { class: 'years' }, yearBoxes.map((item) => item.label)),
-    h('small', { text: 'Years players can pick in the launcher.' }));
-  const syncYears = () => {
-    for (const item of yearBoxes) {
-      const own = item.engine.id === version.value;
-      if (own) item.box.checked = true;
-      item.box.disabled = own;
-    }
-    const old = engineChoices.some((engine) => engine.id === version.value && engine.selfHosted);
-    yearsField.hidden = old;
-  };
-  version.addEventListener('change', syncYears);
-  syncYears();
   const keepRunning = input({ type: 'checkbox', class: 'switch', checked: place.keepRunning });
   const allowGear = input({ type: 'checkbox', class: 'switch', checked: place.allowGear });
   const teamCreate = input({ type: 'checkbox', class: 'switch', checked: place.teamCreate });
@@ -601,7 +537,6 @@ function settingsForm(place) {
     field('Name', name),
     field('Description', description),
     h('div', { class: 'pair' }, field('Players per server', maxPlayers), field('Avatars', avatar, 'Used by servers started after saving.')),
-    h('div', { class: 'pair' }, field('Roblox version', version, 'Players get it on their first join. New servers only.'), yearsField),
     h('div', { class: 'switches' },
       toggle('Keep a server running', 'Otherwise one starts on join and stops when empty.', keepRunning),
       toggle('Team Create', 'The owner and editors build it together in Studio.', teamCreate),
@@ -617,7 +552,7 @@ function settingsForm(place) {
       const fields = {
         name: name.value, description: description.value, universeId: universe.value.trim(), teamCreate: teamCreate.checked,
         keepRunning: keepRunning.checked, maxPlayers: Number(maxPlayers.value) || undefined, avatarType: avatar.value,
-        allowGear: allowGear.checked, engine: version.value,
+        allowGear: allowGear.checked,
       };
       if (!ownedHere) fields.creator = creator.value.trim();
       await change('POST', `/api/places/${id}`, JSON.stringify(fields));
@@ -626,10 +561,6 @@ function settingsForm(place) {
       const before = JSON.stringify([place.owner ? place.owner.name : '', (place.editors || []).map((editor) => editor.name)]);
       if (JSON.stringify([owner.value.trim(), names]) !== before) {
         await change('POST', `/api/places/${id}/access`, JSON.stringify({ owner: owner.value.trim(), editors: names }));
-      }
-      const years = yearBoxes.filter((item) => item.box.checked).map((item) => item.engine.id);
-      if (JSON.stringify(years.slice().sort()) !== JSON.stringify(savedYears.slice().sort())) {
-        game.years = { placeId: id, value: await change('POST', `/api/manage/games/${id}/client-years`, JSON.stringify({ years })) };
       }
       game.dirty = false;
       $('pane-settings').dataset.id = '';
@@ -864,7 +795,6 @@ function setUpGames() {
   for (const button of document.querySelectorAll('#games-state button')) {
     button.addEventListener('click', () => { games.state = button.dataset.filter; renderGames(); });
   }
-  $('games-engine').addEventListener('change', () => { games.engine = $('games-engine').value; renderGames(); });
   $('games-sort').addEventListener('change', () => { games.sort = $('games-sort').value; sortGames(); renderGames(); });
   $('games-all').addEventListener('change', () => {
     const shown = data.places.filter(gameMatches).map((place) => place.placeId);
@@ -1022,7 +952,6 @@ views.game = {
       game.reportFilter = 'all';
       game.reportText = '';
       const place = placeById(id);
-      if (place) loadYears(place);
     }
     renderGame(switched);
   },

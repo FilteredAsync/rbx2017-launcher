@@ -32,7 +32,7 @@ const luaulower = require('./luaulower');
 const apidump = require('./apidump');
 
 const LOCAL = 'http://localhost./';
-// The engines a place can be converted for (lib/engines.js; options.engine).
+// The engines the converter knows (options.engine). Games run on 2017.
 const ENGINE_TARGETS = ['2016', '2017', '2018'];
 
 // --- XML text ----------------------------------------------------------------

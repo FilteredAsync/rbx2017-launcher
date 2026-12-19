@@ -3,38 +3,30 @@
 // Joining a multiplayer game, shared by play.js (playGame.bat) and the
 // launcher. A client that only talks to http://localhost./ needs, unless the
 // web server runs on this PC, a local proxy on port 80 that forwards its
-// requests to the central web server. The 2017 client folder may also hold a
-// second client set up for the server's public names (directClient below),
-// which talks to them itself and needs no proxy. The game connection goes
-// straight to the game server when the server offers that (connect: 'direct'
-// in the join answer) and the year's client connects where its join script
-// says (lib/engines.js connectsDirectly, the 2017 one); otherwise through a
-// local UDP relay on 127.0.0.1 (lib/relay.js).
+// requests to the central web server. The client folder may also hold a second
+// client set up for the server's public names (directClient below), which
+// talks to them itself and needs no proxy. The game connection goes straight
+// to the game server when the server offers that (connect: 'direct' in the
+// join answer; the 0.300 client connects where its join script says);
+// otherwise through a local UDP relay on 127.0.0.1 (lib/relay.js).
 
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const core = require('./core');
-const engines = require('./engines');
 const proxy = require('./proxy');
 const relay = require('./relay');
 
 const CONFIG = core.rootPath('config', 'client.json');
 const CLIENT_EXE = core.rootPath('Client', 'RobloxPlayerBeta.exe');
 
-// The client of the game's Roblox version (game.engine from the join answer,
-// lib/engines.js): Client/ for 2017, Client<year>/ for the others.
-function clientExe(engine) {
-  return core.rootPath(engines.clientFolder(engine), engines.clientExeName(engine));
-}
-
 // Windows 7 and 8: their WinInet may not get through TLS with the VPS's
 // certificate, so the client there uses the same names over plain HTTP (the
 // VPS serves both; tools/vps/setup-vps.sh --android).
 const OLD_TLS = process.platform === 'win32' && /^6\.[12]\./.test(os.release());
 
-// The second client next to the 2017 one, set up for the server's public names
+// The second client next to the usual one, set up for the server's public names
 // by tools/patch-0300-client.py --domain: RobloxPlayerBetaDirect.exe (which
 // reads AppSettingD.xml), with ClientDirect.txt holding the base address to
 // start it with (e.g. https://m.rbx2017.com/; http on Windows 7 and 8).
@@ -216,15 +208,14 @@ async function joinTicket(centralUrl, request, token, { onWait = null, cancelled
 // player becomes a guest).
 async function joinGame({ centralUrl, username, ticket = null, name = null, game, log = console.log, dryRun = false }) {
   if (process.platform !== 'win32') throw new Error('the 2017 client runs on Windows only');
-  const exe = clientExe(game && game.engine);
+  const exe = CLIENT_EXE;
   if (!core.isFile(exe)) throw new Error(`The game client is missing (${exe}). If your antivirus removed it, restore it, or download the game files again (Settings > Network).`);
   if (!ticket && !validUsername(username)) throw new Error('the username needs 3-20 letters, digits or _');
   const userId = ticket ? null : core.localUserId(username);
 
   // Shared with Studio (both need port 80); closed when neither runs. A client
   // set up for the public names goes there itself.
-  // (Not the self-hosted years: their join script runs on www.localhost.)
-  const direct = game && (game.joinMode === 'direct' || game.joinMode === 'oldscript') ? null : directClient(exe);
+  const direct = directClient(exe);
   const home = direct ? direct.base : 'http://localhost./';
   let localProxy = null;
   if (direct) {
@@ -234,22 +225,16 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
     log(`Forwarding the client's web requests to ${centralUrl}.`);
   }
   // The game connection: straight to the game server when the server offers
-  // it and this year's client connects there itself; else through a local
-  // relay. A client that always connects to one port (the 2018 one) gets the
-  // relay there.
-  const year = engines.known(game && game.engine);
-  const engine = year ? engines.ENGINES[year] : null;
-  const connectDirect = game.connect === 'direct' && game.joinMode !== 'direct' && Boolean(engine && engine.connectsDirectly);
-  const connectPort = engine ? engine.clientConnectPort || 0 : 0;
+  // it, else through a local relay.
+  const connectDirect = game.connect === 'direct';
   let gameRelay = null;
   if (connectDirect) {
     log(`The client connects to the game server (${game.address}) itself.`);
   } else {
     try {
-      gameRelay = await relay.startRelay(game.address, log, connectPort ? { port: connectPort } : {});
+      gameRelay = await relay.startRelay(game.address, log);
     } catch (error) {
       if (localProxy) localProxy.release();
-      if (error.code === 'EADDRINUSE') throw new Error(`${error.message}. Close other Roblox games and game servers on this PC, then try again.`);
       throw new Error(`could not reach the game address ${game.address}: ${error.message}`);
     }
     log(`Relaying the game connection to ${gameRelay.target}.`);
@@ -261,35 +246,8 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
 
   const who = ticket ? `ticket=${ticket}` : `username=${encodeURIComponent(username)}&id=${userId}`;
   const connect = connectDirect ? 'connect=direct' : `relayport=${gameRelay.port}`;
-  let joinUrl = `${home}game/placelauncher.ashx/?gameId=${encodeURIComponent(game.id)}&${who}&${connect}`;
-  // Clients before 2016 (lib/engines.js directJoin) run their -j address as
-  // the join script itself instead of following placelauncher's answer, so
-  // they get the join script address it names.
-  if (game.joinMode === 'direct') {
-    try {
-      const answer = await (await fetch(`${centralUrl}${joinUrl.slice(home.length - 1)}`, { signal: AbortSignal.timeout(15000) })).json();
-      if (!answer || !answer.joinScriptUrl) throw new Error(answer && answer.message ? answer.message : 'no join script address');
-      joinUrl = answer.joinScriptUrl;
-    } catch (error) {
-      closeAll();
-      throw new Error(`could not get the join script: ${error.message}`);
-    }
-  }
-  let args = ['--play', '-a', `${home}Login/Negotiate.ashx/`, '-t', 'Test', '-j', joinUrl];
-  // Self-hosted years (2009, 2011, 2013; lib/engines.js): our own join script
-  // (lib/oldyears.js), which connects to "localhost", the relay. 2013 runs it
-  // as its -j script; 2009 loads it with -script.
-  const selfHosted = year ? engines.ENGINES[year].selfHosted : null;
-  if (selfHosted || game.joinMode === 'oldscript') {
-    if (!ticket) {
-      closeAll();
-      throw new Error('this game needs a join ticket; join it from the launcher');
-    }
-    joinUrl = `http://www.localhost./game/oldyears/join.lua?game=${encodeURIComponent(game.id)}&ticket=${ticket}&relayport=${gameRelay.port}`;
-    args = selfHosted && selfHosted.run === 'script'
-      ? ['-script', `loadfile('${joinUrl}')()`]
-      : ['-a', 'http://www.localhost./Login/Negotiate.ashx', '-t', 'Test', '-j', joinUrl];
-  }
+  const joinUrl = `${home}game/placelauncher.ashx/?gameId=${encodeURIComponent(game.id)}&${who}&${connect}`;
+  const args = ['--play', '-a', `${home}Login/Negotiate.ashx/`, '-t', 'Test', '-j', joinUrl];
   if (dryRun) {
     log(`Would start the client with ${args.join(' ')}`);
     closeAll();
@@ -351,7 +309,7 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
 }
 
 module.exports = {
-  joinGame, joinTicket, fetchGames, validUsername, loadConfig, saveConfig, CONFIG, CLIENT_EXE, clientExe,
+  joinGame, joinTicket, fetchGames, validUsername, loadConfig, saveConfig, CONFIG, CLIENT_EXE,
   earlyExitProblem, startProblem, exitCodeText, clientLogTail, EARLY_EXIT_SECONDS, isolatedEnv, PROFILE, PROFILE_LOCAL_APPDATA,
   moveStudioPluginsSetting,
 };

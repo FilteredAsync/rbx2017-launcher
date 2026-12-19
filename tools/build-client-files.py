@@ -2,8 +2,6 @@
 
     python tools/build-client-files.py            the game client
     python tools/build-client-files.py studio     Roblox Studio
-    python tools/build-client-files.py client2016 another year's client (Client<year>/, built by
-        tools/make-engine.py <year>), for games set to that year on /manage
     python tools/build-client-files.py --edited-corescripts
         the game client with this PC's edited CoreScripts (see ORIGINALS)
     --out <folder>   write somewhere else than downloads/ (for tests)
@@ -171,13 +169,6 @@ def main():
     args = [arg for i, arg in enumerate(sys.argv[1:], 1) if not arg.startswith('--') and i not in skip]
     edited = '--edited-corescripts' in sys.argv
     kind_name = args[0].lower() if args else 'client'
-    # client<year>: another year's client (lib/engines.js); launchers fetch it
-    # on a player's first game of that year.
-    year = re.fullmatch(r'client(\d{4})', kind_name)
-    if year:
-        # The 2009 and 2011 clients are RobloxApp.exe (lib/engines.js selfHosted.exe).
-        exe = 'RobloxApp.exe' if os.path.isfile(os.path.join(ROOT, f'Client{year.group(1)}', 'RobloxApp.exe')) else 'RobloxPlayerBeta.exe'
-        KINDS[kind_name] = {'folder': f'Client{year.group(1)}', 'exe': exe, 'name': f'client-files-{year.group(1)}', 'exclude': []}
     if kind_name not in KINDS:
         sys.exit(f'usage: python tools/build-client-files.py [{"|".join(KINDS)}]')
     kind = KINDS[kind_name]
@@ -187,12 +178,6 @@ def main():
         sys.exit(f'{kind["folder"]}/{kind["exe"]} not found')
     if kind_name == 'studio':
         check_studio_key(exe)
-    if year:
-        with open(os.path.join(ROOT, 'Server', 'rbxsig_blob.txt'), 'rb') as handle:
-            blob = handle.read().strip()
-        with open(exe, 'rb') as handle:
-            if blob not in handle.read():
-                sys.exit(f'{kind["folder"]} does not carry the server key: build it with tools/make-engine.py.')
     exclude = kind['exclude']
     files = []
     for directory, subdirs, names in os.walk(source):
