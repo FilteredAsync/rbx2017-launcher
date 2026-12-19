@@ -12,14 +12,20 @@
 //   CPU temp               LibreHardwareMonitor / OpenHardwareMonitor, else ACPI thermal zones
 //   RCC, network           lib/hoststats.ps1: one PowerShell for as long as this process runs
 //   players, games         the always-on server's status (passed in by lib/manageapi.js)
+// On Linux the probe's numbers come from /proc and /sys instead (linuxProbe):
+// network from /proc/net/dev (adapters with a device: not lo or WireGuard),
+// RCC from the RCCService.exe processes Wine runs, CPU temp from the hwmon
+// sensors (k10temp, coretemp...), else the thermal zones.
 //
 //   const hoststats = require('./hoststats');
 //   hoststats.start(current)   current() -> { up, players, servers, games }
 //   hoststats.read(since)      -> { interval, keep, info, samples } (the samples after `since`)
 
+const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+const platform = require('./platform');
 
 const INTERVAL_MS = 10 * 1000;
 const KEEP = 360;                       // an hour
@@ -29,7 +35,7 @@ const PROBE_SCRIPT = path.join(__dirname, 'hoststats.ps1');
 
 const samples = [];
 const info = {
-  cpuName: '', cores: 0, ramTotal: os.totalmem(),
+  os: process.platform, cpuName: '', cores: 0, ramTotal: os.totalmem(),
   gpuName: null, vramTotal: null,
   sources: { gpu: null, gpuTemp: null, cpuTemp: null, windows: false },
 };
@@ -191,6 +197,63 @@ function onProbeLine(line) {
   }
 }
 
+// --- the Linux probe: the same line, read from /proc and /sys ------------------------------------
+
+const readSys = (file) => {
+  try { return fs.readFileSync(file, 'utf8').trim(); } catch (error) { return null; }
+};
+const listDir = (dir) => {
+  try { return fs.readdirSync(dir); } catch (error) { return []; }
+};
+// hwmon drivers that report the CPU's own temperature.
+const CPU_HWMON = /^(k10temp|zenpower|coretemp|cpu_thermal|soc_thermal|acpitz)$/;
+
+function linuxProbe() {
+  const out = { t: Date.now() };
+  const sensors = [];
+  for (const hwmon of listDir('/sys/class/hwmon')) {
+    const dir = path.join('/sys/class/hwmon', hwmon);
+    const name = readSys(path.join(dir, 'name'));
+    if (!name || !CPU_HWMON.test(name)) continue;
+    for (const file of listDir(dir)) {
+      const input = /^(temp\d+)_input$/.exec(file);
+      if (!input) continue;
+      const value = Number(readSys(path.join(dir, file))) / 1000;
+      if (!Number.isFinite(value)) continue;
+      sensors.push({ id: `/cpu/${name}/${input[1]}`, name: readSys(path.join(dir, `${input[1]}_label`)) || `CPU ${input[1]}`, type: 'Temperature', value });
+    }
+  }
+  if (sensors.length) {
+    out.monitor = 'hwmon';
+    out.sensors = sensors;
+  } else {
+    // Thermal zones, in kelvin as the Windows probe gives them.
+    const zones = listDir('/sys/class/thermal').filter((name) => name.startsWith('thermal_zone'))
+      .map((name) => Number(readSys(path.join('/sys/class/thermal', name, 'temp'))) / 1000)
+      .filter((value) => Number.isFinite(value) && value > 0);
+    if (zones.length) {
+      out.zones = zones.map((value) => value + 273.15);
+      out.zonesFrom = 'thermal zones';
+    }
+  }
+  let rx = 0;
+  let tx = 0;
+  let nics = 0;
+  for (const line of (readSys('/proc/net/dev') || '').split('\n').slice(2)) {
+    const match = /^\s*([^:\s]+):\s*(.*)$/.exec(line);
+    if (!match || !fs.existsSync(`/sys/class/net/${match[1]}/device`)) continue; // lo, WireGuard, bridges
+    const cols = match[2].trim().split(/\s+/).map(Number);
+    rx += cols[0];
+    tx += cols[8];
+    nics++;
+  }
+  if (nics) Object.assign(out, { rx, tx, nics });
+  const rcc = platform.processesNamed('RCCService.exe');
+  out.rcc = rcc.length;
+  out.rccRam = rcc.reduce((sum, item) => sum + item.bytes, 0);
+  return out;
+}
+
 // --- hardware monitor sensors (LibreHardwareMonitor / OpenHardwareMonitor) -----------------------
 
 // The first sensor whose name matches, in the order of `names`, else the hottest.
@@ -217,7 +280,7 @@ function fromProbe() {
   const line = fresh(windows);
   if (!line) return out;
   if (Array.isArray(line.sensors) && line.sensors.length) {
-    const monitor = line.monitor === 'OpenHardwareMonitor' ? 'OpenHardwareMonitor' : 'LibreHardwareMonitor';
+    const monitor = line.monitor === 'OpenHardwareMonitor' || line.monitor === 'hwmon' ? line.monitor : 'LibreHardwareMonitor';
     out.cpuTemp = celsius(sensorValue(line.sensors, CPU_SENSOR, 'Temperature', CPU_TEMP_NAMES));
     out.gpuTemp = celsius(sensorValue(line.sensors, GPU_SENSOR, 'Temperature', GPU_TEMP_NAMES));
     const load = sensorValue(line.sensors, GPU_SENSOR, 'Load', GPU_LOAD_NAMES);
@@ -231,7 +294,7 @@ function fromProbe() {
     const zones = line.zones.map((kelvin) => celsius(Number(kelvin) - 273.15)).filter((value) => value !== null);
     if (zones.length) {
       out.cpuTemp = Math.max(...zones);
-      out.cpuTempFrom = 'ACPI';
+      out.cpuTempFrom = line.zonesFrom === 'thermal zones' ? line.zonesFrom : 'ACPI';
     }
   }
   if (out.gpu === null && Number.isFinite(line.gpu)) {
@@ -246,6 +309,9 @@ function fromProbe() {
 let current = () => null;
 
 function sample() {
+  if (!platform.WINDOWS) {
+    try { onProbeLine(JSON.stringify(linuxProbe())); } catch (error) { /* n/a this time */ }
+  }
   const t = Math.round(Date.now() / 1000) * 1000;
   const cpu = cpuPercent();
   const ram = os.totalmem() - os.freemem();

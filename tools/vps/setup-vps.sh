@@ -30,6 +30,8 @@
 # Then, on the server PC: install WireGuard for Windows, import the tunnel
 # file this prints (/root/rbx-relay/server-pc.conf), activate it, run
 # wireguardFirewall.bat, and restart the server (restartServer.bat).
+# A Linux server machine instead (not this VPS) takes the same file:
+# setup-linux-server.sh --tunnel server-pc.conf (tools/linux/README.md).
 
 set -euo pipefail
 
@@ -227,3 +229,4 @@ cat "$DIR/server-pc.conf"
 echo "----------------------------------------------------------------------"
 echo "On the server PC: install WireGuard (wireguard.com/install), Import tunnel(s) from file,"
 echo "Activate, run wireguardFirewall.bat, then restartServer.bat. Check with: bash setup-vps.sh --check"
+echo "A Linux server machine takes it with: bash tools/linux/setup-linux-server.sh --tunnel server-pc.conf"

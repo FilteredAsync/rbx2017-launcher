@@ -25,6 +25,7 @@ const path = require('path');
 const core = require('./core');
 const engines = require('./engines');
 const oldyears = require('./oldyears');
+const platform = require('./platform');
 const proxy = require('./proxy');
 
 const CONFIG = core.rootPath('config', 'host.json');
@@ -39,22 +40,12 @@ const DEDICATED_PID = path.join(__dirname, '..', 'dedicated.pid');
 
 // PID of the RCCService listening on a SOAP port, or null.
 function rccOnPort(port) {
-  const result = spawnSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'utf8', windowsHide: true });
-  for (const line of (result.stdout || '').split(/\r?\n/)) {
-    const match = /^\s*TCP\s+(?:127\.0\.0\.1|0\.0\.0\.0):(\d+)\s+\S+\s+LISTENING\s+(\d+)/i.exec(line);
-    if (!match || Number(match[1]) !== port) continue;
-    const pid = Number(match[2]);
-    const task = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
-    return /RCCService\.exe/i.test(task.stdout || '') ? pid : null;
-  }
-  return null;
+  return platform.listeningPid(port);
 }
 
 // Memory in use by a process in MB (its working set), or null.
 function processMemoryMB(pid) {
-  const task = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
-  const match = /"([\d.,\s]+) K"\s*$/m.exec(task.stdout || '');
-  return match ? Math.round(Number(match[1].replace(/[.,\s]/g, '')) / 1024) : null;
+  return platform.processMemoryMB(pid);
 }
 
 function processAlive(pid) {
@@ -261,8 +252,17 @@ function soapFault(result) {
 // with ClientNetwork_ConnectFailed_Timeout). Roblox's own servers used about
 // 10 seconds; "scriptTimeout" in host.json changes it (0 = no limit).
 // Runs one of the RCC memory patch scripts (RobloxClient\patch-rcc-*.ps1)
-// against the running RCC and logs its last line.
-function runMemoryPatch(script, pid, label, consequence, log) {
+// against the running RCC and logs its last line. On Linux (RCC under Wine)
+// lib/rccpatch.js writes the same bytes itself.
+function runMemoryPatch(script, pid, exe, label, consequence, log) {
+  if (!platform.WINDOWS) {
+    try {
+      log(`${label}: ${require('./rccpatch').apply(pid, exe, script)}`);
+    } catch (error) {
+      log(`warning: ${label} failed, ${consequence}: ${error.message}`);
+    }
+    return;
+  }
   const patch = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
     core.rootPath(script), '-ProcessId', String(pid)], { encoding: 'utf8', windowsHide: true });
   const output = `${patch.stdout || ''}\n${patch.stderr || ''}`.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -566,7 +566,8 @@ function resolvePublicAddress(address, log) {
   if (!tailscale) return address;
   const ip = core.tailscaleIPv4();
   if (ip) return `${ip}:${tailscale[1]}`;
-  log('warning: Tailscale is not connected, so only this PC can join. Connect Tailscale and start hosting again.');
+  // Behind the VPS relay, players get the public name instead (publicnet.js).
+  if (!require('./publicnet').tunnelAddress()) log('warning: Tailscale is not connected, so only this PC can join. Connect Tailscale and start hosting again.');
   return `127.0.0.1:${tailscale[1]}`;
 }
 
@@ -603,7 +604,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   let localProxy = null;
   let rcc = null;
   const cleanup = () => {
-    if (rcc && rcc.exitCode === null) spawnSync('taskkill', ['/PID', String(rcc.pid), '/T', '/F']);
+    if (rcc && rcc.exitCode === null) platform.killTree(rcc.pid);
     if (localProxy) localProxy.close();
   };
 
@@ -625,7 +626,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     // RCC builds api.localhost., data.localhost. and similar names itself
     // (the 2018 one loads the place from assetgame.localhost.).
     const missing = [];
-    for (const name of ['api.localhost', 'data.localhost', 'versioncompatibility.api.localhost', ...(engine.jsonJobs ? ['assetgame.localhost'] : [])]) {
+    for (const name of platform.hostsNames(['api.localhost', 'data.localhost', 'versioncompatibility.api.localhost', ...(engine.jsonJobs ? ['assetgame.localhost'] : [])])) {
       try {
         const resolved = await dns.lookup(name);
         if (!proxy.isLoopbackHost(resolved.address)) missing.push(`${name} (points at ${resolved.address})`);
@@ -635,7 +636,8 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     }
     if (missing.length > 0) {
       log(`warning: ${missing.join(', ')} not set up on this PC, so RCC cannot accept players or load characters.`);
-      log('         Add the hosts entries once (Setup, or addHostsEntries.bat).');
+      log(platform.WINDOWS ? '         Add the hosts entries once (Setup, or addHostsEntries.bat).'
+        : '         Add them to /etc/hosts, with and without the final dot (tools/linux/setup-linux-server.sh does).');
     }
 
     // 2. RCCService ------------------------------------------------------------
@@ -678,7 +680,8 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       }
       log(`the ${engine.label} game server takes players on UDP port ${gamePort} (after ${Math.round((Date.now() - loadStarted) / 1000)} s)`);
     } else if (startRcc) {
-      if (process.platform !== 'win32') throw new Error('RCCService runs on Windows only');
+      const noWine = platform.wineProblem();
+      if (noWine) throw new Error(noWine);
       if (!core.isFile(rccExe)) {
         throw new Error(engine.id === engines.DEFAULT_ENGINE ? `RCCService not found at ${rccExe}`
           : `this game is set to ${engine.label}, but the ${engine.label} game server is not installed (${engine.server}\\RCCService.exe)`);
@@ -690,7 +693,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       const previous = rccOnPort(soapPort);
       if (previous) {
         log(`stopping a previous RCCService (SOAP port ${soapPort})...`);
-        spawnSync('taskkill', ['/PID', String(previous), '/T', '/F'], { encoding: 'utf8', windowsHide: true });
+        platform.killTree(previous);
       }
       // taskkill returns before the process is gone and its ports are released.
       let portFree = false;
@@ -707,7 +710,8 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       else JSON_JOB_PORTS.delete(soapPort);
       const rccArgs = [String(soapPort), '-Console', '-Start', '-verbose'];
       if (engine.placeIdArgument) rccArgs.push(`-PlaceId:${placeId}`);
-      rcc = spawn(rccExe, rccArgs, {
+      // On Linux through Wine (lib/platform.js); the PID is RCC's own either way.
+      rcc = platform.spawnExe(rccExe, rccArgs, {
         cwd: path.dirname(rccExe),
         detached: true,
         stdio: 'ignore',
@@ -731,7 +735,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       //   here is byte-patched) and RCC disconnects it right after joining;
       //   this makes RCC ignore that one report.
       for (const patch of engine.memoryPatches) {
-        if (config[patch.skip] !== false) runMemoryPatch(patch.script, rcc.pid, patch.label, patch.consequence, log);
+        if (config[patch.skip] !== false) runMemoryPatch(patch.script, rcc.pid, rccExe, patch.label, patch.consequence, log);
       }
       const domain = fixedDomain(config);
       const scriptTimeout = config.scriptTimeout === undefined ? 10 : Number(config.scriptTimeout) || 0;

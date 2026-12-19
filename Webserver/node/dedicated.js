@@ -41,6 +41,7 @@ const core = require('./lib/core');
 const engines = require('./lib/engines');
 const hosting = require('./lib/hosting');
 const places = require('./lib/places');
+const platform = require('./lib/platform');
 const privateservers = require('./lib/privateservers');
 const updates = require('./lib/updates');
 const yearplaces = require('./lib/yearplaces');
@@ -106,8 +107,12 @@ function canConnect(port, host, timeoutMs) {
 }
 
 function killTree(pid) {
-  if (pid) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+  platform.killTree(pid);
 }
+
+// On Linux the server runs as a systemd service (tools/linux/rbx2017.service,
+// Restart=always): to start again it exits, and systemd starts it anew.
+const UNDER_SYSTEMD = !platform.WINDOWS && Boolean(process.env.INVOCATION_ID);
 
 // --- config --------------------------------------------------------------------------
 
@@ -630,6 +635,13 @@ async function main() {
       log('update', result.ok ? `installed ${result.updates}` : `update failed: ${result.error}`);
     }
   }, 30 * 1000).unref();
+  // Linux: an updated server that is not running within 3 minutes stops, so
+  // systemd starts it again and apply-update.js can put the old files back.
+  const updateWatch = !platform.WINDOWS && core.isFile(path.join(updates.DIR, 'verify.json'))
+    ? setTimeout(() => {
+      log('update', 'the updated server did not get running within 3 minutes; stopping it');
+      process.exit(1);
+    }, 3 * 60 * 1000) : null;
 
   const web = config.webServer ? new WebServer() : null;
   if (web) {
@@ -946,13 +958,21 @@ async function main() {
   // --- updates and whole-server restarts (lib/updates.js, apply-update.js) ---
   // Starts startServer.bat through Explorer, as a double-click does (its
   // window then takes Ctrl+C, and it never runs as administrator).
+  // On Linux: under systemd nothing (this exits and systemd starts it again),
+  // else this script once more, in the background.
   const relaunch = () => {
+    if (UNDER_SYSTEMD) return;
+    if (!platform.WINDOWS) {
+      spawn(process.execPath, [__filename], { cwd: __dirname, env: process.env, detached: true, stdio: 'ignore' }).unref();
+      return;
+    }
     const explorer = path.join(process.env.WINDIR || 'C:\\Windows', 'explorer.exe');
     spawn(explorer, [core.rootPath('startServer.bat')], { detached: true, stdio: 'ignore' }).unref();
   };
 
   // The startServer window this runs in, which the installer waits for.
   const windowPid = () => {
+    if (!platform.WINDOWS) return null;
     const found = spawnSync('powershell.exe', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${process.ppid}").CommandLine`], { encoding: 'utf8', windowsHide: true });
     return /startServer\.bat/i.test(String(found.stdout || '')) ? process.ppid : null;
   };
@@ -972,6 +992,17 @@ async function main() {
       fs.copyFileSync(path.join(__dirname, 'apply-update.js'), applier);
       const job = path.join(updates.DIR, 'apply.json');
       fs.writeFileSync(job, `${JSON.stringify({ root: core.rootPath(), runnerPid: process.pid, windowPid: parentWindow, staged: ready.map((item) => item.dir), reason }, null, 2)}\n`);
+      if (!platform.WINDOWS) {
+        // Linux: the files are copied before the next start (apply-update.js
+        // --before-start: the service's ExecStartPre, or here without systemd),
+        // and the started server confirms the update (--confirm, below).
+        if (!UNDER_SYSTEMD) {
+          spawnSync(process.execPath, [applier, '--before-start'], { cwd: updates.DIR, env: process.env, stdio: 'ignore' });
+          relaunch();
+        }
+        log('update', 'the server stops now and starts again with the update (updates/update.log)');
+        return;
+      }
       spawn(process.execPath, [applier, job], { cwd: updates.DIR, env: process.env, detached: true, windowsHide: true, stdio: 'ignore' }).unref();
       log('update', 'the update installer takes over; the server starts again in about a minute (updates\\update.log)');
     }, MESSAGES.update);
@@ -1065,7 +1096,16 @@ async function main() {
     }
   });
   writeStatus();
-  log('server', 'running. Type "status", "restart", "restart <place ID>" or "stop" (or press Ctrl+C) here.');
+  // Linux: an update installed before this start (apply-update.js
+  // --before-start) is kept now that the server runs; without this, the next
+  // starts put the old files back.
+  clearTimeout(updateWatch);
+  const applier = path.join(updates.DIR, 'apply-update.js');
+  if (!platform.WINDOWS && core.isFile(path.join(updates.DIR, 'verify.json')) && core.isFile(applier)) {
+    spawnSync(process.execPath, [applier, '--confirm'], { cwd: updates.DIR, env: process.env, stdio: 'ignore' });
+  }
+  log('server', UNDER_SYSTEMD ? 'running (systemd service; manage it at http://<this server>/manage)'
+    : 'running. Type "status", "restart", "restart <place ID>" or "stop" (or press Ctrl+C) here.');
 }
 
 main().catch((error) => {
