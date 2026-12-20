@@ -1,14 +1,14 @@
 # The always-on server on Linux (tools/linux/setup-linux-server.sh installs
-# this as /etc/systemd/system/rbx2017.service, with @DIR@, @HOME@ and @USER@
-# filled in). It runs Webserver/node/dedicated.js: the web server on port 80
-# and the game servers, RCCService under Wine.
+# this as /etc/systemd/system/rbx2017.service, with @DIR@, @HOME@, @USER@
+# and @TUNNEL@ filled in). It runs Webserver/node/dedicated.js: the web server
+# on port 80 and the game servers, RCCService under Wine.
 #   systemctl status rbx2017       is it running
 #   journalctl -u rbx2017 -f       its log (also Webserver/node/logs/dedicated.log)
 #   systemctl restart rbx2017      players are saved first
 
 [Unit]
 Description=rbx2017 always-on server (web server, RCCService under Wine)
-After=network-online.target wg-quick@wg-rbx.service
+After=network-online.target wg-quick@@TUNNEL@.service
 Wants=network-online.target
 # Never give up starting it again.
 StartLimitIntervalSec=0

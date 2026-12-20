@@ -18,7 +18,61 @@ Tested on Debian 13 (headless), Wine 11 (WineHQ stable), Node.js 22
 - 2 GB RAM or more (more for many games at once)
 - No screen or X server: RCC runs headless under Wine
 
-## Move the server here
+## One-file installer
+
+On the developer's PC:
+
+```sh
+python tools/build-linux-installer.py      # share/RobloxServer-Linux-<date>.run
+```
+
+It has everything but the games, accounts and saves, which come from the old
+server's folder. It also has Roblox's files and the key that signs join
+scripts: give it to the server's owner only, never publish it.
+
+On the Linux machine:
+
+```sh
+sudo bash RobloxServer-Linux-<date>.run --data /path/to/RobloxServer --tunnel server-pc.conf
+sudo bash RobloxServer-Linux-<date>.run --check
+```
+
+- `--data` takes the old `C:\RobloxServer`: a copy, a zip, or the Windows disk
+  mounted read-only. Stop the old server first. If this machine already has
+  accounts, they are set aside in `/var/lib/rbx2017/before-data-<date>`.
+- `--tunnel` is the VPS's `/root/rbx-relay/server-pc.conf`. Leave it out when
+  the tunnel is already up.
+- Without `--data` the installer changes nothing and lists the old server
+  folders and unmounted Windows disks it can see. `--fresh` starts empty.
+- Running a newer file with no options updates the server and keeps its data
+  and settings.
+- The server needs port 80. The installer stops if another program has it
+  (PufferPanel's usual nginx setup does).
+
+## Remote access
+
+Lets the developer's PC log in to the Linux machine, through the VPS and the
+tunnel. Nothing is opened to the internet.
+
+1. On the Linux machine, with the developer's public key:
+
+   ```sh
+   sudo bash allow-remote.sh --key "ssh-ed25519 AAAA..." --tunnel server-pc.conf
+   ```
+
+2. On the VPS, as root, the same key as one line in `/root/.ssh/authorized_keys`.
+   It can only pass through to the Linux machine, not use the VPS:
+
+   ```
+   restrict,port-forwarding,permitopen="10.66.0.2:22",command="false" ssh-ed25519 AAAA...
+   ```
+
+3. On the developer's PC: `ssh -J root@<VPS> root@10.66.0.2`.
+
+The key is root on the Linux machine, but works only from the VPS's end of the
+tunnel. `sudo bash allow-remote.sh --remove` takes it back.
+
+## Move the server here by hand
 
 1. On the Windows server PC: stop the server (players are saved), then zip
    the whole server folder (`C:\RobloxServer`) and copy the zip to the Linux
@@ -68,9 +122,13 @@ the kernel's sensors (none in most VMs) and has no GPU temperature.
 
 ## Updates
 
-Released server updates don't include this port yet. Until one does:
+A server from the one-file installer only takes released updates newer than
+the installer, so the older Windows-only ones are skipped.
 
-- Setup turns `autoUpdate` off when the code comes from a git checkout.
+Released server updates don't include this port yet. Until one does, for a
+server set up from a git checkout:
+
+- Setup turns `autoUpdate` off.
 - Don't press Install on /manage: it would put the Windows-only code back.
 - To update, pull the repo and run the setup script again.
 
