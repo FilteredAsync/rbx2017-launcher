@@ -1,12 +1,12 @@
 {
   "announcements": [
     {
-      "id": "released-1.23.0",
-      "title": "Launcher 1.23.0 is out",
-      "text": "Games from 2009, 2011 and 2013, and your own menu music in Settings > Sound. The Xbox looks are gone. It installs by itself the next time you open the launcher.",
+      "id": "released-1.24.0",
+      "title": "Launcher 1.24.0 is out",
+      "text": "Every game runs on Roblox 2017 again, and the year picker is gone. It installs by itself the next time you open the launcher.",
       "level": "info",
-      "postedAt": "2026-11-27T19:37:41.000Z",
-      "expiresAt": "2026-11-29T19:37:41.000Z"
+      "postedAt": "2026-12-20T23:30:40.000Z",
+      "expiresAt": "2026-12-22T23:30:40.000Z"
     }
   ]
 }
