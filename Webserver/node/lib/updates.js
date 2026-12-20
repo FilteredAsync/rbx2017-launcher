@@ -154,8 +154,12 @@ function installed() {
   };
 }
 
-// Packages waiting to be installed, oldest first.
-function listStaged() {
+// Packages waiting to be installed, oldest first. One that is not newer than
+// what is installed is left out (the Linux installer or a newer setup put newer
+// code over a server that had it waiting): installing it would bring old code
+// back. { all: true } lists those too, to delete them.
+function listStaged({ all } = {}) {
+  const now = installed();
   let names = [];
   try { names = fs.readdirSync(STAGED); } catch (error) { return []; }
   const list = [];
@@ -163,7 +167,7 @@ function listStaged() {
     if (!/^(public|private)-\d{14}$/.test(name)) continue;
     const dir = path.join(STAGED, name);
     const header = core.readJsonFile(path.join(dir, 'update.json'));
-    if (!header) continue;
+    if (!header || (!all && Number(header.build) <= now[header.kind])) continue;
     const failed = core.readJsonFile(path.join(dir, 'failed.json'));
     list.push(Object.assign(summary(header), { dir, stagedAt: header.stagedAt || null, source: header.source || null, failed: failed ? failed.error || 'failed' : null }));
   }
@@ -187,7 +191,7 @@ function stage(buffer, source) {
   }
   fs.writeFileSync(path.join(temp, 'update.json'), `${JSON.stringify(Object.assign({}, header, { stagedAt: new Date().toISOString(), source }), null, 2)}\n`);
   // One waiting package per kind: a newer one replaces an older one.
-  for (const old of listStaged()) {
+  for (const old of listStaged({ all: true })) {
     if (old.kind === info.kind) fs.rmSync(old.dir, { recursive: true, force: true });
   }
   fs.rmSync(dir, { recursive: true, force: true });
@@ -196,7 +200,7 @@ function stage(buffer, source) {
 }
 
 function discard(build, kind) {
-  for (const item of listStaged()) {
+  for (const item of listStaged({ all: true })) {
     if (item.build === Number(build) && (!kind || item.kind === kind)) fs.rmSync(item.dir, { recursive: true, force: true });
   }
 }
