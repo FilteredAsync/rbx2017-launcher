@@ -15,11 +15,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const core = require('./core');
+const platform = require('./platform');
 const proxy = require('./proxy');
 const relay = require('./relay');
 
 const CONFIG = core.rootPath('config', 'client.json');
 const CLIENT_EXE = core.rootPath('Client', 'RobloxPlayerBeta.exe');
+
+// Linux: the client runs under Wine (lib/clientwine.js), and only the
+// rbx2017.com client (directClient below): the other one needs a proxy on
+// port 80, which needs root there.
+const LINUX = process.platform === 'linux';
 
 // Windows 7 and 8: their WinInet may not get through TLS with the VPS's
 // certificate, so the client there uses the same names over plain HTTP (the
@@ -70,6 +76,7 @@ function earlyExitProblem({ code, seconds, stopped }) {
   const hint = code === null || code === undefined ? '' : EXIT_HINTS[code >>> 0] || '';
   const after = Math.round(seconds);
   const when = after < 1 ? 'right after starting' : `${after} second${after === 1 ? '' : 's'} after starting`;
+  if (LINUX) return `Roblox closed ${when} (exit code ${exitCodeText(code)}). Check that Wine runs 32-bit programs (wine32 installed), then try again.`;
   return `Roblox closed ${when} (exit code ${exitCodeText(code)}).${hint ? ` ${hint}` : ''}`
     + ' If your antivirus put RobloxPlayerBeta.exe in quarantine, restore and allow it. If the real Roblox is open, close it and try again.';
 }
@@ -77,6 +84,7 @@ function earlyExitProblem({ code, seconds, stopped }) {
 // A spawn failure, for the player.
 function startProblem(error) {
   const code = error && error.code;
+  if (LINUX && code === 'ENOENT') return require('./clientwine').INSTALL_HINT;
   if (code === 'ENOENT') return 'RobloxPlayerBeta.exe is missing from the game files. If your antivirus removed it, restore it, or download the game files again (Settings > Network).';
   if (['EACCES', 'EPERM', 'UNKNOWN', 'EBUSY'].includes(code)) return `Windows or your antivirus did not let RobloxPlayerBeta.exe start (${code}). Check your antivirus's quarantine and allow it.`;
   return `could not start the client: ${error && error.message ? error.message : error}`;
@@ -120,7 +128,7 @@ function moveStudioPluginsSetting(home = require('os').homedir()) {
 // (<profile>\AppData\Local\Roblox\logs\log_<hex>_<n>.txt; before 1.9.0 in
 // %LOCALAPPDATA%\Roblox\logs), or [].
 function clientLogTail(startedAt, lines = 15) {
-  const dirs = [path.join(PROFILE_LOCAL_APPDATA, 'Roblox', 'logs')];
+  const dirs = [path.join(LINUX ? require('./clientwine').localAppData() : PROFILE_LOCAL_APPDATA, 'Roblox', 'logs')];
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Roblox', 'logs'));
   let newest = null;
   try {
@@ -207,7 +215,7 @@ async function joinTicket(centralUrl, request, token, { onWait = null, cancelled
 // username works only on servers with "allowNamedJoins" (otherwise the
 // player becomes a guest).
 async function joinGame({ centralUrl, username, ticket = null, name = null, game, log = console.log, dryRun = false }) {
-  if (process.platform !== 'win32') throw new Error('the 2017 client runs on Windows only');
+  if (process.platform !== 'win32' && !LINUX) throw new Error('the 2017 client runs on Windows, and on Linux with Wine');
   const exe = CLIENT_EXE;
   if (!core.isFile(exe)) throw new Error(`The game client is missing (${exe}). If your antivirus removed it, restore it, or download the game files again (Settings > Network).`);
   if (!ticket && !validUsername(username)) throw new Error('the username needs 3-20 letters, digits or _');
@@ -216,6 +224,12 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
   // Shared with Studio (both need port 80); closed when neither runs. A client
   // set up for the public names goes there itself.
   const direct = directClient(exe);
+  if (LINUX && !dryRun) {
+    const clientwine = require('./clientwine');
+    if (!direct) throw new Error('These game files have no client for the server\'s public address, which Linux needs. Download the game files again (Settings > Network).');
+    if (!clientwine.wineVersion()) throw new Error(clientwine.INSTALL_HINT);
+    await clientwine.ensurePrefix(log);
+  }
   const home = direct ? direct.base : 'http://localhost./';
   let localProxy = null;
   if (direct) {
@@ -259,11 +273,15 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
   let stopped = false;
   let child;
   try {
-    child = spawn(direct ? direct.exe : exe, args, {
-      cwd: path.dirname(exe),
-      stdio: 'ignore',
-      env: isolatedEnv(),
-    });
+    // Linux: "wine RobloxPlayerBetaDirect.exe ..." in the client's own prefix;
+    // Wine keeps the PID, so stop() and the exit code are the client's.
+    child = LINUX
+      ? platform.spawnExe(direct.exe, args, { cwd: path.dirname(exe), stdio: 'ignore', env: require('./clientwine').env() })
+      : spawn(direct ? direct.exe : exe, args, {
+        cwd: path.dirname(exe),
+        stdio: 'ignore',
+        env: isolatedEnv(),
+      });
   } catch (error) {
     // Windows refuses some files at once (spawn UNKNOWN: blocked, damaged or
     // not a program) instead of through the 'error' event.

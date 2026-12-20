@@ -12,7 +12,8 @@
     "icon": "electron build/make-icon.js",
     "dist": "electron-builder --win nsis --x64 --publish never",
     "dist:full": "electron-builder --win nsis --x64 --publish never --config build/full.config.js",
-    "dist:win7": "electron-builder --win nsis --ia32 --publish never --config build/win7.config.js"
+    "dist:win7": "electron-builder --win nsis --ia32 --publish never --config build/win7.config.js",
+    "dist:linux": "electron-builder --linux AppImage --x64 --publish never --config build/linux.config.js"
   },
   "devDependencies": {
     "@electron/packager": "20.3.0",

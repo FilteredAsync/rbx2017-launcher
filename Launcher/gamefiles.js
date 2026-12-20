@@ -36,6 +36,8 @@ const KINDS = {
 
 // zstd is in Node 22.15 and newer (the launcher's Electron has it).
 const HAS_ZSTD = typeof zlib.createZstdDecompress === 'function';
+// Windows' own tar; elsewhere the tar on PATH.
+const WINDOWS_TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : null;
 // Tries per download when the connection drops (each resumes).
 const RETRIES = 4;
 
@@ -211,8 +213,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
 
   function runTar(args, input) {
     return new Promise((resolve, reject) => {
-      const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
-      const child = spawn(tar, args, { windowsHide: true, stdio: [input ? 'pipe' : 'ignore', 'ignore', 'pipe'] });
+      const child = spawn(WINDOWS_TAR || 'tar', args, { windowsHide: true, stdio: [input ? 'pipe' : 'ignore', 'ignore', 'pipe'] });
       let errors = '';
       let failed = null;
       child.stderr.on('data', (chunk) => { errors += chunk; });
@@ -229,12 +230,13 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
     });
   }
 
-  // A .zip (Windows' tar reads zip) or a .tar.zst (unpacked here, fed to tar).
+  // A .zip (Windows' tar reads zip) or a .tar.zst (unpacked here, fed to tar;
+  // on Linux the system's tar, which then needs no zstd of its own).
   // Windows 7, 8 and 8.1 have no tar.exe; their launcher (Node 16, no zstd)
-  // only gets zips, and unzip.js unpacks them.
+  // only gets zips, and unzip.js unpacks them, as on Linux (GNU tar reads no zip).
   function unpack(file, destination) {
     if (!/\.tar\.zst(\.part)?$/.test(file)) {
-      if (!fs.existsSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'))) {
+      if (!WINDOWS_TAR || !fs.existsSync(WINDOWS_TAR)) {
         return require('./unzip')(file, destination).catch((error) => { throw new Error(`Could not unpack ${k.what}: ${error.message}`); });
       }
       return runTar(['-xf', file, '-C', destination]);

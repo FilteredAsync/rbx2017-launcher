@@ -573,7 +573,17 @@
   }
 
   function create(canvas) {
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    } catch (error) {
+      // No WebGL (no graphics driver, or one the browser blocks, as on some
+      // Linux PCs): the launcher works on without the 3D avatar; its pictures
+      // fail, and the callers already skip them then.
+      console.warn(`3D avatar off: ${error.message}`);
+      const off = () => Promise.reject(new Error('the 3D avatar needs WebGL'));
+      return { show: async () => {}, rotateBy() {}, setRotation() {}, resize() {}, render() {}, snapshot: off, current: () => null };
+    }
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     const scene = new THREE.Scene();

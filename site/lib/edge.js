@@ -209,11 +209,13 @@ export async function image(url, maxAge) {
 }
 
 // The newest launcher release: { version, file, size, date, url } for
-// channel 'latest' (Windows 10 and 11) or 'win7' (Windows 7, 8 and 8.1).
+// channel 'latest' (Windows 10 and 11), 'win7' (Windows 7, 8 and 8.1) or
+// 'latest-linux' (the Linux AppImage).
 // From the .yml electron-builder publishes, or else GitHub's API.
 const SETUP_NAMES = {
   latest: /^RobloxClient-Setup-(\d+\.\d+\.\d+)\.exe$/,
   win7: /^RobloxClient-Setup-Win7-(\d+\.\d+\.\d+)\.exe$/,
+  'latest-linux': /^RobloxClient-Linux-(\d+\.\d+\.\d+)\.AppImage$/,
 };
 
 async function releaseFromYml(channel) {

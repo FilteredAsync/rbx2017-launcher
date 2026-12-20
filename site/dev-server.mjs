@@ -73,6 +73,7 @@ const ROUTES = [
   [/^\/forum\/(.+)$/, 'functions/forum/[[path]].js'],
   [/^\/download\/latest$/, 'functions/download/latest.js'],
   [/^\/download\/win7$/, 'functions/download/win7.js'],
+  [/^\/download\/linux$/, 'functions/download/linux.js'],
 ];
 
 async function handle(request) {

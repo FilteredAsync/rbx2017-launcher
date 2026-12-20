@@ -27,12 +27,14 @@ const CHANGELOG = path.join(LAUNCHER, 'changelog.json');
 
 const launcherVersion = () => JSON.parse(fs.readFileSync(path.join(LAUNCHER, 'package.json'), 'utf8')).version;
 
-// The two installers each release has: Windows 10 and 11 (latest.yml), and
-// Windows 7, 8 and 8.1 (Electron 22, win7.yml). Installed launchers update
-// from their own .yml in the newest release, so both must be in every one.
+// The three builds each release has: Windows 10 and 11 (latest.yml),
+// Windows 7, 8 and 8.1 (Electron 22, win7.yml) and Linux (an AppImage with
+// its block map inside, latest-linux.yml). Installed launchers update from
+// their own .yml in the newest release, so all three must be in every one.
 const BUILDS = [
-  { setup: (version) => `RobloxClient-Setup-${version}.exe`, yml: 'latest.yml', command: 'npm run dist' },
-  { setup: (version) => `RobloxClient-Setup-Win7-${version}.exe`, yml: 'win7.yml', command: 'npm run dist:win7' },
+  { setup: (version) => `RobloxClient-Setup-${version}.exe`, yml: 'latest.yml', command: 'npm run dist', blockmap: true },
+  { setup: (version) => `RobloxClient-Setup-Win7-${version}.exe`, yml: 'win7.yml', command: 'npm run dist:win7', blockmap: true },
+  { setup: (version) => `RobloxClient-Linux-${version}.AppImage`, yml: 'latest-linux.yml', command: 'wsl -d Debian -- bash tools/linux/build-launcher.sh', blockmap: false },
 ];
 
 // The built installer files for the version in package.json -> { version, tag, files }, or throws why not.
@@ -41,7 +43,8 @@ function checkBuild(version = launcherVersion()) {
   for (const build of BUILDS) {
     const setup = path.join(DIST, build.setup(version));
     const yml = path.join(DIST, build.yml);
-    for (const file of [setup, `${setup}.blockmap`, yml]) {
+    const parts = build.blockmap ? [setup, `${setup}.blockmap`, yml] : [setup, yml];
+    for (const file of parts) {
       if (!fs.existsSync(file)) throw new Error(`Missing ${path.relative(ROOT, file)}: run "${build.command}" in Launcher first.`);
     }
     const text = fs.readFileSync(yml, 'utf8');
@@ -54,7 +57,7 @@ function checkBuild(version = launcherVersion()) {
     if (!new RegExp(`^path: ${build.setup(version).replace(/\./g, '\\.')}\\s*$`, 'm').test(text)) {
       throw new Error(`${build.yml} does not point at ${build.setup(version)}: run "${build.command}" again.`);
     }
-    files.push(setup, `${setup}.blockmap`, yml);
+    files.push(...parts);
   }
   return { version, tag: `v${version}`, files };
 }

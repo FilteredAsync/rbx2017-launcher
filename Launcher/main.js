@@ -29,7 +29,17 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 // The RobloxClient folder: the first folder above this app that has the client.
+// The Linux AppImage runs from a read-only image: there it is
+// ~/.local/share/rbx2017, with the app's server code copied in (linux.js).
 function findRoot() {
+  if (app.isPackaged && process.platform === 'linux') {
+    try {
+      return require('./linux').prepareRoot(path.dirname(process.execPath), app.getVersion());
+    } catch (error) {
+      console.error(`Could not set up the game folder: ${error.message}`);
+      return null;
+    }
+  }
   const start = app.isPackaged ? path.dirname(process.execPath) : __dirname;
   const hasWeb = (dir) => fs.existsSync(path.join(dir, 'Webserver', 'node', 'lib'));
   let firstWeb = null;
@@ -162,7 +172,14 @@ async function webStop() {
     // Started outside the launcher (startWeb.bat): stop it through its PID file.
     const pidFile = path.join(ROOT, 'Webserver', 'node', 'server.pid');
     const pid = fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8').trim() : '';
-    if (/^\d+$/.test(pid)) {
+    if (/^\d+$/.test(pid) && process.platform !== 'win32') {
+      try {
+        process.kill(Number(pid));
+        log(`stopped the web server (PID ${pid})`);
+      } catch (error) {
+        log(`could not stop the web server: ${error.message}`);
+      }
+    } else if (/^\d+$/.test(pid)) {
       const result = spawnSync('taskkill', ['/PID', pid, '/F'], { encoding: 'utf8', windowsHide: true });
       log(result.status === 0 ? `stopped the web server (PID ${pid})` : `could not stop the web server: ${(result.stderr || '').trim()}`);
     } else {
@@ -178,9 +195,10 @@ async function webStop() {
 // only; hosting and running the web server need the server files too.
 const STUDIO_EXE = () => path.join(ROOT, 'Studio', 'RobloxStudioBeta.exe');
 
+// Studio is Windows-only (it needs a proxy on port 80, which needs root on Linux).
 function capabilities() {
   return {
-    canStudio: fs.existsSync(STUDIO_EXE()),
+    canStudio: process.platform === 'win32' && fs.existsSync(STUDIO_EXE()),
     canPlay: fs.existsSync(path.join(ROOT, 'Client', 'RobloxPlayerBeta.exe')),
     canHost: fs.existsSync(path.join(ROOT, 'Server', 'RCCService.exe')) && fs.existsSync(path.join(ROOT, 'Webserver', 'www')),
   };
@@ -713,6 +731,7 @@ function startStudioWatch() {
 }
 
 async function openStudio(centralUrl) {
+  if (process.platform !== 'win32') throw new Error('Studio runs on Windows only for now.');
   const joining = lib('joining');
   const url = lib('proxy').normalizeCentralUrl(centralUrl || (joining.loadConfig() || {}).centralUrl || '');
   if (url === null) throw new Error('Enter your server address first (GAMES tab).');
@@ -910,6 +929,11 @@ async function checks() {
     if (canPlay) {
       const update = await filesUpdate((lib('joining').loadConfig() || {}).centralUrl);
       if (update) add('files-update', 'Game files update', false, `Version ${update.available} is on the server (you have ${update.installed}, ${Math.round(update.size / 1e6)} MB).`, 'download-files');
+    }
+    if (process.platform === 'linux') {
+      const clientwine = lib('clientwine');
+      const wineVersion = clientwine.wineVersion();
+      add('wine', 'Wine (runs the game on Linux)', Boolean(wineVersion), wineVersion || clientwine.INSTALL_HINT);
     }
     return result;
   }
@@ -1216,7 +1240,8 @@ function registerIpc() {
     playSession.placeId = target.placeId ? String(target.placeId) : null;
     send('status-changed');
     sendPresence();
-    if (embed) embedClient(playSession);
+    // Putting the game inside the launcher's window is Windows-only (embed.js).
+    if (embed && process.platform === 'win32') embedClient(playSession);
     // joinGame logs how the client closed; a client that closed soon after
     // starting (or could not start) is shown on the loading screen.
     playSession.exited.then(
@@ -1436,6 +1461,13 @@ function registerIpc() {
 
 // --- window -------------------------------------------------------------------------
 
+function windowIcon() {
+  const linuxIcon = app.isPackaged && process.platform === 'linux' ? path.join(process.resourcesPath, 'icon.png') : null;
+  if (linuxIcon && fs.existsSync(linuxIcon)) return { icon: linuxIcon };
+  const fromSource = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+  return fs.existsSync(fromSource) ? { icon: fromSource } : {};
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -1444,8 +1476,9 @@ function createWindow() {
     minHeight: 600,
     backgroundColor: '#121820',
     title: 'RobloxClient Launcher',
-    // Packaged builds take the icon from the .exe; running from source uses this.
-    ...(fs.existsSync(path.join(__dirname, 'build', 'icon.ico')) ? { icon: path.join(__dirname, 'build', 'icon.ico') } : {}),
+    // Packaged Windows builds take the icon from the .exe; running from source
+    // uses this; the Linux build has icon.png next to its resources.
+    ...windowIcon(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -1566,7 +1599,17 @@ function linkIn(argv) {
 // take the links from the installed one.
 function registerLinkScheme() {
   if (!app.isPackaged) return;
-  if (!app.setAsDefaultProtocolClient(LINK_SCHEME)) logger('launcher')('Could not register rbx2017:// links (share links will not open the launcher).');
+  let ok;
+  if (process.platform === 'linux') {
+    try {
+      ok = require('./linux').registerLinks({ scheme: LINK_SCHEME, name: 'RobloxClient Launcher', icon: path.join(process.resourcesPath, 'icon.png'), root: ROOT });
+    } catch (error) {
+      ok = false;
+    }
+  } else {
+    ok = app.setAsDefaultProtocolClient(LINK_SCHEME);
+  }
+  if (!ok) logger('launcher')('Could not register rbx2017:// links (share links will not open the launcher).');
 }
 
 // The window takes the link when it is ready for it (link:take), or at once
@@ -1618,7 +1661,7 @@ app.whenReady().then(() => {
   startPresence();
   startStudioWatch();
   const files = installedFiles();
-  logger('launcher')(`Launcher ${app.getVersion()} started (${app.isPackaged ? 'installed' : 'from source'}, Windows ${os.release()}, folder ${ROOT}, `
+  logger('launcher')(`Launcher ${app.getVersion()} started (${app.isPackaged ? 'installed' : 'from source'}, ${process.platform === 'win32' ? 'Windows' : process.platform === 'linux' ? 'Linux' : process.platform} ${os.release()}, folder ${ROOT}, `
     + `game files ${files ? files.version : capabilities().canPlay ? 'local' : 'none'}, server ${(lib('joining').loadConfig() || {}).centralUrl || 'not set'}).`);
   // Before the first update check (8 s), which may download into the
   // updater's folder.
