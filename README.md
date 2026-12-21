@@ -3,9 +3,8 @@
 A launcher, web server and hosting tools for playing a 2017-era Roblox client
 (RobloxPlayerBeta 0.299 / RCCService 0.300) together over Tailscale.
 
-- **Launcher** (`Launcher/`, Electron): laid out like the 2016-2017 Xbox One
-  app, with a "press A" start screen, sign-in (accounts on your server, or
-  play as a guest), Home with your avatar, friends, recently played and
+- **Launcher** (`Launcher/`, Electron): styled like the 2017 Roblox website,
+  with sign-in (accounts on your server, or play as a guest), Home with your avatar, friends, recently played and
   online games, a 3D avatar editor (hats, faces, clothes, packages and body
   colors from the Roblox catalog, and saved outfits), People (find players,
   profiles with a bio, friends and which game they are in, join them), a
@@ -105,38 +104,6 @@ cache and downloaded game files.
 
 Players also need [Tailscale](https://tailscale.com/download), signed in to
 your tailnet.
-
-## Android (private)
-
-The 2017 Roblox app (2.299.137632) can play here too, rebuilt as "rbx2017"
-(`com.rbx2017.client`, next to the real Roblox app). Like the full
-installer, it contains Roblox's app: share it privately, never on GitHub or
-the website.
-
-```
-python tools/build-android-apk.py roblox-2-299-137632.apk --apktool apktool.jar
-```
-
-This writes `share/rbx2017-android.apk`. It needs Java, [apktool](https://apktool.org),
-the Android build-tools and openssl, and signs with `config/android-signing.*`
-(made on the first build; keep them, or phones can't update the app).
-
-The app uses `m.<domain>` (its pages and the game engine) and `api.<domain>`,
-and its game engine also asks `assetgame.`, `clientsettings.api.` and
-`ephemeralcounters.api.<domain>`. All five A records point at the VPS ("DNS
-only"), and the VPS serves them with `bash setup-vps.sh --android` (once;
-later runs keep it). The server's side
-is `Webserver/node/lib/mobile.js`. Phones need 32-bit app support: the app
-has 32-bit ARM code only, which many phones from 2023 on can't run.
-
-## Xbox One app on Windows (private)
-
-The 2016 Xbox One app can also be built as a Windows 10/11 app from the 2016
-engine source. It contains Roblox's code, so it is shared privately like the
-Android app. It has no Xbox Live here: it signs in with an account's username
-and password, asks `api.<domain>` and `assetgame.<domain>` (the same DNS
-names as the Android app) and joins through the same
-`Game/PlaceLauncher.ashx`. The server's side is `Webserver/node/lib/xbox.js`.
 
 ## The always-on server: RobloxServer.zip
 
