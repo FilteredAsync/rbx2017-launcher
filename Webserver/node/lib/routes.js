@@ -572,6 +572,9 @@ async function placeLauncher(ctx) {
   const connectDirect = ctx.queryLower.connect === 'direct';
   if (direct && ctx.queryLower.relayport === undefined && !connectDirect) return mobile.placeLauncher(ctx);
   const base = direct ? mobile.directBase(ctx) : 'http://localhost./';
+  // The game client's own requests (TeleportService; request=RequestGame...)
+  // carry no launcher ticket.
+  if (ctx.queryLower.request !== undefined && ctx.queryLower.ticket === undefined) return clientPlaceLauncher(ctx, base);
   const q = ctx.query;
   let state = gameServerState();
   const gameId = ctx.queryLower.gameid;
@@ -615,6 +618,7 @@ async function placeLauncher(ctx) {
   // true in config/assets.json brings back joining under any typed name.
   let userId;
   let username;
+  let cookie = null;
   if (core.assetConfig().allowNamedJoins === true && q.ticket === undefined) {
     userId = ctypeDigit(q.id) ? q.id : '1';
     const activeUser = avatar.activeUsername();
@@ -623,6 +627,8 @@ async function placeLauncher(ctx) {
     const who = launcher.joinIdentity(q.ticket, ctx.remote);
     userId = String(who.userId);
     username = who.name;
+    // Names the player for their teleports (launcher.clientJoin).
+    cookie = launcher.playCookie(ctx, who);
   }
   const appearance = `${base}v1.1/avatar-fetch/?placeId=${rawurlencode(placeId)}&userId=${rawurlencode(userId)}`;
   const joinUrl = `${base}game/join.php`
@@ -633,7 +639,7 @@ async function placeLauncher(ctx) {
     + `&user=${rawurlencode(username)}`
     + `&app=${rawurlencode(appearance)}`
     + `&sig=${launcher.joinSignature(userId, username, placeId)}`;
-  send(ctx, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, core.phpJson({
+  send(ctx, 200, Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, cookie ? { 'Set-Cookie': cookie } : {}), core.phpJson({
     jobId: state.jobId,
     status: 2,
     joinScriptUrl: joinUrl,
@@ -641,6 +647,44 @@ async function placeLauncher(ctx) {
     authenticationTicket: 'Test',
     message: null,
   }));
+}
+
+// PlaceLauncher.ashx asked by the game client itself, on this server's
+// localhost. name (the public names go to lib/mobile.js): a teleport
+// (TeleportService:Teleport sends request=RequestGame&placeId=...&isTeleport=true,
+// TeleportToPlaceInstance RequestGameJob&gameId=). The server is chosen, or
+// started while the client asks again every second (status 0), as for the
+// launcher's join, and the player stays who they were (launcher.clientJoin).
+// The client connects to the game server itself, as with connect=direct.
+async function clientPlaceLauncher(ctx, base) {
+  const q = ctx.queryLower;
+  let cookie = null;
+  const reply = (fields) => send(ctx, 200, Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, cookie ? { 'Set-Cookie': cookie } : {}),
+    core.phpJson(Object.assign({ jobId: '', status: 4, joinScriptUrl: null, authenticationUrl: null, authenticationTicket: null, message: null }, fields)));
+  const request = String(q.request || '').toLowerCase();
+  if (request === 'requestprivategame') return reply({ message: 'Reserved servers are not supported here.' });
+  if (request !== 'requestgame' && request !== 'requestgamejob') return reply({ message: 'Unknown request.' });
+  const body = request === 'requestgamejob' && q.gameid ? { gameId: String(q.gameid) } : { placeId: q.placeid };
+  const result = launcher.clientJoin(ctx, body, { teleport: String(q.isteleport || '').toLowerCase() === 'true' });
+  if (result.starting) return reply({ status: 0, message: 'Starting a server…' });
+  if (result.error) return reply({ status: result.status === 409 ? 6 : 4, message: result.error });
+  cookie = result.cookie;
+  const { game, identity } = result;
+  const match = /^\[?([^\]\s]+?)\]?:(\d{1,5})$/.exec(publicnet.publicAddress(ctx, String(game.address || '')));
+  const ip = match && (net.isIP(match[1]) !== 0 ? match[1] : await publicnet.ipv4Of(match[1]));
+  if (!ip) return reply({ jobId: game.id, message: `Could not look up the game server address${match ? ` ${match[1]}` : ''}.` });
+  const placeId = String(game.placeId);
+  const userId = String(identity.userId);
+  const appearance = `${base}v1.1/avatar-fetch/?placeId=${rawurlencode(placeId)}&userId=${rawurlencode(userId)}`;
+  const joinUrl = `${base}game/join.php`
+    + `?placeid=${rawurlencode(placeId)}`
+    + `&ip=${rawurlencode(ip)}`
+    + `&port=${rawurlencode(match[2])}`
+    + `&id=${rawurlencode(userId)}`
+    + `&user=${rawurlencode(identity.name)}`
+    + `&app=${rawurlencode(appearance)}`
+    + `&sig=${launcher.joinSignature(userId, identity.name, placeId)}`;
+  reply({ jobId: game.id, status: 2, joinScriptUrl: joinUrl, authenticationUrl: `${base}Login/Negotiate.ashx/`, authenticationTicket: 'Test' });
 }
 
 // www/game/join.php
@@ -1329,7 +1373,9 @@ async function gamesApi(ctx, match) {
     // not known, e.g. a game hosted from another PC).
     const runner = places.runnerStatus();
     const running = runner && !runner.stale && runner.servers ? runner.servers : {};
-    const list = games.list().map((game) => {
+    // A game's subplaces are reached by teleport, not listed.
+    const subplace = (game) => Boolean(library[game.placeId] && places.rootIn({ places: library }, game.placeId) !== String(game.placeId));
+    const list = games.list().filter((game) => !subplace(game)).map((game) => {
       const place = library[game.placeId];
       const creator = place ? places.creatorOf(place) : null;
       const status = running[game.id];
@@ -1366,10 +1412,12 @@ async function gamesApi(ctx, match) {
 
 // --- Place library (lib/places.js) and the /manage page ----------------------------
 //   GET    /api/places                        library + what the always-on server runs
-//   POST   /api/places?name=&description=&fromPlace=&universeId=&enabled=1
+//   POST   /api/places?name=&description=&fromPlace=&universeId=&enabled=1&parentId=
 //                                            body: a .rbxlx or .rbxl; converted, given the next place ID
+//                                            (parentId: a subplace of that game; enabled then follows it)
 //   POST   /api/places/<id>/file?fromPlace=   new file for a place (same ID)
-//   POST   /api/places/<id>                   JSON {name, description, enabled, universeId}
+//   POST   /api/places/<id>                   JSON {name, description, enabled, universeId, parentId}
+//                                            (parentId: move it into that game; '' makes it a game of its own)
 //   POST   /api/places/<id>/restart           ask the always-on server to restart its servers
 //   POST   /api/places/<id>/reconvert         run the stored file through the converter again (a new version)
 //   POST   /api/places/<id>/restore-values?name=   body: the original file; IntValues left at 0 by
@@ -1497,12 +1545,25 @@ async function placesApi(ctx, match) {
 
   if (placeId === null) {
     if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST to upload' });
-    const converted = await convertUpload(ctx, query);
+    // A subplace takes its game's Roblox universe unless the upload names one.
+    const parent = query.parentid ? places.get(query.parentid) : null;
+    if (query.parentid && (!parent || parent.parentId)) {
+      return sendJson(ctx, 400, { error: parent ? 'That place is a subplace itself. Pick the start place of its game.' : 'That game does not exist.' });
+    }
+    const converted = await convertUpload(ctx, parent && parent.universeId && !query.universeid && !query.fromplace
+      ? Object.assign({}, query, { universeid: parent.universeId }) : query);
     if (converted.error) return sendJson(ctx, 400, { error: converted.error });
-    const place = places.create({
-      name: query.name, description: query.description, universeId: converted.universeId,
-      enabled: query.enabled === '1' || query.enabled === 'true', bytes: converted.bytes, notes: converted.notes, from,
-    });
+    let place;
+    try {
+      place = places.create({
+        name: query.name, description: query.description, universeId: converted.universeId,
+        enabled: query.enabled === '1' || query.enabled === 'true', bytes: converted.bytes, notes: converted.notes, from,
+        parentId: parent ? parent.placeId : null,
+      });
+    } catch (error) {
+      if (error.badParent) return sendJson(ctx, 400, { error: error.message });
+      throw error;
+    }
     places.storeOriginal(place.placeId, converted.original, place.version);
     placeconvert.stored(place.placeId, converted.converted, places.filePath(place));
     return sendJson(ctx, 200, { place, notes: converted.notes });
@@ -1585,6 +1646,11 @@ async function placesApi(ctx, match) {
   }
   if (action === null) {
     const body = await jsonBody(ctx);
+    // First, so "enabled" below already knows whether it is a subplace.
+    if (body.parentId !== undefined) {
+      const moved = places.setParent(placeId, body.parentId === null ? '' : String(body.parentId));
+      if (moved.error) return sendJson(ctx, 400, { error: moved.error });
+    }
     const place = places.update(placeId, {
       name: body.name, description: body.description, enabled: body.enabled, universeId: body.universeId,
       teamCreate: body.teamCreate, creator: body.creator, keepRunning: body.keepRunning, maxPlayers: body.maxPlayers,

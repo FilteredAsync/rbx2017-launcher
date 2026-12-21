@@ -652,6 +652,8 @@ section[data-view="game"] .pane .empty { text-align: left; }
 .mini-list li { display: flex; justify-content: space-between; gap: 10px; }
 .mini-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini-list small { color: var(--muted); flex: none; }
+.mini-list a, .head-text .meta a { color: var(--accent-ink); text-decoration: none; }
+.mini-list a:hover, .head-text .meta a:hover { text-decoration: underline; }
 .checks { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 .check-chip { font-size: 13px; font-weight: 600; padding: 2px 9px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text); }
 .check-chip.good { background: var(--good-soft); border-color: transparent; color: var(--good); }

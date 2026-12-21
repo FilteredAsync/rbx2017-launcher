@@ -161,21 +161,28 @@ module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessio
 
   // --- joining a game -----------------------------------------------------------------------
 
-  // Game/PlaceLauncher.ashx from the app's game engine. The player is the
-  // signed-in account (its cookie), else a guest. There is no local relay
-  // (as for the PC launcher's 2017 games): the engine connects straight to the game
-  // server's public address (the VPS forwards the game ports).
+  // Game/PlaceLauncher.ashx from the app's game engine, and teleports
+  // (TeleportService) of the PC client set up for the public names, which ask
+  // assetgame.<domain>. The player is the signed-in account (its cookie),
+  // else the player the play cookie names (launcher.clientJoin), else a
+  // guest. There is no local relay (as for the PC launcher's 2017 games): the
+  // engine connects straight to the game server's public address (the VPS
+  // forwards the game ports).
   async function placeLauncher(ctx) {
     const q = ctx.queryLower;
-    const reply = (fields) => send(ctx, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, core.phpJson(Object.assign({
-      jobId: '', status: 4, joinScriptUrl: null, authenticationUrl: null, authenticationTicket: null, message: null,
-    }, fields)));
-    const body = String(q.request || '') === 'RequestGameJob' && q.gameid ? { gameId: String(q.gameid) } : { placeId: q.placeid };
-    const result = launcher.mobileJoin(ctx, body);
+    let cookie = null;
+    const reply = (fields) => send(ctx, 200, Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, cookie ? { 'Set-Cookie': cookie } : {}),
+      core.phpJson(Object.assign({ jobId: '', status: 4, joinScriptUrl: null, authenticationUrl: null, authenticationTicket: null, message: null }, fields)));
+    const request = String(q.request || '').toLowerCase();
+    if (request === 'requestprivategame') return reply({ message: 'Reserved servers are not supported here.' });
+    const body = request === 'requestgamejob' && q.gameid ? { gameId: String(q.gameid) } : { placeId: q.placeid };
+    const teleport = String(q.isteleport || '').toLowerCase() === 'true';
+    const result = launcher.clientJoin(ctx, body, { teleport });
     // Status 0: waiting for a server (the engine asks again); 6: full; 4: an error.
     if (result.starting) return reply({ status: 0, message: 'Starting a server…' });
     if (result.error) return reply({ status: result.status === 409 ? 6 : 4, message: result.error });
     const { game, identity } = result;
+    cookie = result.cookie;
     const match = /^\[?([^\]\s]+?)\]?:(\d{1,5})$/.exec(publicnet.publicAddress(ctx, String(game.address || '')));
     if (!match) return reply({ jobId: game.id, status: 4, message: 'The game server has no address.' });
     let ip = match[1];
@@ -183,7 +190,9 @@ module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessio
       ip = await publicnet.ipv4Of(match[1]);
       if (!ip) return reply({ jobId: game.id, status: 4, message: `Could not look up ${match[1]}.` });
     }
-    const base = baseUrl(ctx);
+    // A teleport keeps the scheme it came in on: the PC client's base address
+    // is plain http://m.<domain>/ (Windows 7 and 8 have no working TLS).
+    const base = teleport ? directBase(ctx) : baseUrl(ctx);
     const placeId = String(game.placeId);
     const userId = String(identity.userId);
     const app = `${base}v1.1/avatar-fetch/?placeId=${encodeURIComponent(placeId)}&userId=${encodeURIComponent(userId)}`;

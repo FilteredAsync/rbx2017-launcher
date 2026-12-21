@@ -353,7 +353,7 @@
   <dialog class="modal" id="upload">
     <form id="upload-form" autocomplete="off">
       <header class="modal-head">
-        <h2>Upload a game</h2>
+        <h2 id="upload-title">Upload a game</h2>
         <button type="button" class="icon-btn" id="upload-close" aria-label="Close">&times;</button>
       </header>
       <div class="modal-body" id="upload-fields">
@@ -367,6 +367,11 @@
           <input id="upload-name" maxlength="60" required>
         </label>
         <label class="field">
+          <span>Game</span>
+          <select id="upload-parent"><option value="">A new game</option></select>
+          <small id="upload-parent-hint" hidden>Reached by teleport. Shares the game's saves.</small>
+        </label>
+        <label class="field">
           <span>Roblox place ID <em>optional</em></span>
           <input id="upload-from" inputmode="numeric" maxlength="15" placeholder="For its icon and creator">
         </label>
@@ -374,7 +379,7 @@
           <span>Description <em>optional</em></span>
           <textarea id="upload-description" maxlength="1000" rows="2"></textarea>
         </label>
-        <label class="inline check"><input type="checkbox" id="upload-enabled" checked> Online right away</label>
+        <label class="inline check" id="upload-enabled-row"><input type="checkbox" id="upload-enabled" checked> Online right away</label>
       </div>
       <div class="modal-body" id="upload-done" hidden>
         <p class="done-line" id="upload-done-line"></p>

@@ -38,7 +38,20 @@ function thumb(place, big) {
   return box;
 }
 
+// A subplace's game (its start place), or null.
+const gameOf = (place) => (place && place.parentId ? placeById(place.parentId) : null);
+// A game's other places.
+const subplacesOf = (place) => data.places.filter((other) => other.parentId === place.placeId).sort((a, b) => Number(a.placeId) - Number(b.placeId));
+
 function onlineSwitch(place) {
+  // A subplace is online when its game is.
+  const parent = gameOf(place);
+  if (parent) {
+    return h('input', {
+      type: 'checkbox', class: 'switch', checked: place.enabled, disabled: true, title: `Goes ${place.enabled ? 'offline' : 'online'} with ${parent.name}`,
+      'aria-label': `${place.name} online`, onclick: (event) => event.stopPropagation(),
+    });
+  }
   return h('input', {
     type: 'checkbox', class: 'switch', checked: place.enabled, title: place.enabled ? 'Online' : 'Offline',
     'aria-label': `${place.name} online`,
@@ -92,7 +105,8 @@ function sortGames() {
 
 function gameRow(place) {
   const state = gameState(place);
-  const creator = place.creator ? place.creator.name : null;
+  const parent = gameOf(place);
+  const creator = parent ? `in ${parent.name}` : place.creator ? place.creator.name : null;
   const open = () => { location.hash = `games/${place.placeId}`; };
   const live = liveLine(place);
   const trouble = troubleOf(place);
@@ -141,7 +155,7 @@ function renderGames() {
 
   const rows = $('games-rows');
   const wanted = shown.map((place) => {
-    const signature = JSON.stringify([place, data.runner.running, games.selected.has(place.placeId), reportOf(place.placeId)]);
+    const signature = JSON.stringify([place, data.runner.running, games.selected.has(place.placeId), reportOf(place.placeId), gameOf(place) && gameOf(place).name]);
     const old = rows.querySelector(`tr[data-id="${place.placeId}"]`);
     if (old && (old.dataset.sig === signature || old.contains(document.activeElement))) return old;
     const row = gameRow(place);
@@ -167,7 +181,7 @@ function renderGames() {
   const live = data.places.reduce((sum, place) => sum + (place.servers || []).filter((server) => server.state === 'running').length, 0);
   const players = data.places.reduce((sum, place) => sum + playersIn(place), 0);
   $('games-sub').textContent = data.placesError || (data.places.length
-    ? `${plural(data.places.filter((place) => place.enabled).length, 'game')} online, ${plural(live, 'server')}, ${plural(players, 'player')}`
+    ? `${plural(data.places.filter((place) => place.enabled && !gameOf(place)).length, 'game')} online, ${plural(live, 'server')}, ${plural(players, 'player')}`
     : '');
   const banner = $('runner-banner');
   banner.replaceChildren();
@@ -199,7 +213,7 @@ function renderBulk() {
 }
 
 async function bulkEnable(picked, on) {
-  const todo = picked.filter((place) => place.enabled !== on);
+  const todo = picked.filter((place) => place.enabled !== on && !gameOf(place));
   if (!todo.length) { toast(on ? 'They are all online.' : 'They are all offline.'); return; }
   const players = todo.reduce((sum, place) => sum + playersIn(place), 0);
   if (!on && players && !await ask(`Take ${plural(todo.length, 'game')} offline?`, `${plural(players, 'player')} are saved and sent back to the launcher.`, 'Take offline', true)) return;
@@ -239,9 +253,10 @@ function renderGame(full) {
     return;
   }
   const state = gameState(place);
+  const parent = gameOf(place);
   const meta = h('div', { class: 'meta' }, h('span', { text: `Place ${place.placeId}` }), h('span', { text: `Version ${place.version}` }),
-    place.creator && h('span', { text: `By ${place.creator.name}` }));
-  paint($('game-head'), JSON.stringify([place.name, place.placeId, place.version, place.thumbnail, place.enabled, state, liveLine(place), place.creator]), () => [
+    parent ? h('span', {}, 'In ', link(parent.name, `games/${parent.placeId}`)) : place.creator && h('span', { text: `By ${place.creator.name}` }));
+  paint($('game-head'), JSON.stringify([place.name, place.placeId, place.version, place.thumbnail, place.enabled, state, liveLine(place), place.creator, parent && parent.name]), () => [
     h('button', { type: 'button', class: 'thumb-edit', title: 'Change the icon', onclick: () => pick('thumb-file', place) }, thumb(place, true)),
     h('div', { class: 'head-text' }, h('h1', { text: place.name }), meta,
       h('div', { class: 'online' },
@@ -279,7 +294,11 @@ function paintOverview(place) {
   const missing = data.missing.filter((asset) => !asset.replaced && (asset.usedBy || []).some((use) => use.placeId === place.placeId));
   const reports = data.reports.filter((item) => item.placeId === place.placeId && item.status === 'open');
   const errors = data.overview ? data.overview.errors.filter((line) => line.placeId === place.placeId).slice(0, 4) : [];
-  const signature = JSON.stringify([place, report, missing.map((asset) => asset.id), reports.map((item) => item.id), errors, data.runner.running]);
+  // The game's places: its start place first, then its subplaces.
+  const root = gameOf(place) || place;
+  const family = [root, ...subplacesOf(root)];
+  const signature = JSON.stringify([place, report, missing.map((asset) => asset.id), reports.map((item) => item.id), errors, data.runner.running,
+    family.map((member) => [member.placeId, member.name, playersIn(member)])]);
   paint($('pane-overview'), signature, () => {
     const fact = (label, value) => [h('dt', { text: label }), h('dd', {}, value)];
     const card = (title, body, action) => h('div', { class: 'card tile-card' }, h('div', { class: 'tile-head' }, h('h3', { text: title }), action || null), body);
@@ -299,6 +318,10 @@ function paintOverview(place) {
           fact('Added', when(place.createdAt)),
           fact('Changed', when(place.updatedAt))),
         h('div', { class: 'overview-side' },
+          card('Places', h('ul', { class: 'mini-list' }, family.map((member) => h('li', {},
+            h('span', {}, member.placeId === place.placeId ? member.name : link(member.name, `games/${member.placeId}`)),
+            h('small', { text: member === root ? 'Start' : member.placeId })))),
+          btn('Add', 'small', () => openUpload(root.placeId))),
           card('Converter', reportBody, link('Report', `games/${place.placeId}/report`, 'more')),
           card('Missing assets', missing.length
             ? h('ul', { class: 'mini-list' }, missing.slice(0, 4).map((asset) => h('li', {}, h('span', { text: asset.name || asset.id }), h('small', { text: asset.type || '' }))))
@@ -514,6 +537,12 @@ function settingsForm(place) {
     value: place.creator && !ownedHere ? place.creator.name : '',
     placeholder: ownedHere ? `${place.creator.name} (Studio owner)` : 'From the universe, or type a name',
   });
+  // The game it is part of: its own, or another game's start place.
+  const hasPlaces = subplacesOf(place).length > 0;
+  const parentPick = h('select', { disabled: hasPlaces }, h('option', { value: '', text: 'Its own game' }),
+    data.places.filter((other) => !other.parentId && other.placeId !== id).sort((a, b) => a.name.localeCompare(b.name))
+      .map((other) => h('option', { value: other.placeId, text: `${other.name} (${other.placeId})` })));
+  parentPick.value = place.parentId || '';
   const owner = input({ value: place.owner ? place.owner.name : '', placeholder: 'Admins only' });
   const editors = input({ value: (place.editors || []).map((editor) => editor.name).join(', '), placeholder: 'Names, separated by commas' });
   const field = (label, control, hint) => h('label', { class: 'field' }, h('span', { text: label }), control, hint && h('small', { text: hint }));
@@ -536,6 +565,7 @@ function settingsForm(place) {
   const form = h('form', { class: 'settings card', autocomplete: 'off', oninput: markDirty, onchange: markDirty },
     field('Name', name),
     field('Description', description),
+    field('Game', parentPick, hasPlaces ? 'It has subplaces of its own.' : 'Subplaces share their game\'s saves.'),
     h('div', { class: 'pair' }, field('Players per server', maxPlayers), field('Avatars', avatar, 'Used by servers started after saving.')),
     h('div', { class: 'switches' },
       toggle('Keep a server running', 'Otherwise one starts on join and stops when empty.', keepRunning),
@@ -555,6 +585,7 @@ function settingsForm(place) {
         allowGear: allowGear.checked,
       };
       if (!ownedHere) fields.creator = creator.value.trim();
+      if (parentPick.value !== (place.parentId || '')) fields.parentId = parentPick.value;
       await change('POST', `/api/places/${id}`, JSON.stringify(fields));
       // Access only when it changed, so an owner whose account is gone doesn't block other saves.
       const names = editors.value.split(',').map((item) => item.trim()).filter(Boolean);
@@ -593,7 +624,9 @@ function filePane(place) {
   parts.push(h('div', { class: 'danger-zone' },
     h('div', {}, h('b', { text: 'Delete this game' }), h('p', { text: `Saves are kept, and place ${place.placeId} is never given to another game.` })),
     btn('Delete', 'danger', async () => {
-      if (!await ask(`Delete ${place.name}?`, `The file moves to places\\deleted. Saves and the icon stay, and place ${place.placeId} is never reused.`, 'Delete', true)) return;
+      const subs = subplacesOf(place).length;
+      const orphans = subs === 1 ? ' Its subplace becomes a game of its own, offline.' : subs ? ` Its ${subs} subplaces become games of their own, offline.` : '';
+      if (!await ask(`Delete ${place.name}?`, `The file moves to places\\deleted. Saves and the icon stay, and place ${place.placeId} is never reused.${orphans}`, 'Delete', true)) return;
       const done = await act(() => change('DELETE', `/api/places/${place.placeId}`), `Deleting ${place.name}`, `${place.name} deleted`);
       if (done) location.hash = 'games';
     })));
@@ -775,8 +808,15 @@ function restoreCard(result) {
 // --- upload a game ---------------------------------------------------------------------------
 
 let uploadedId = null;
-function openUpload() {
+// parentId: add a subplace to that game (the game page's Places card).
+function openUpload(parentId) {
   $('upload-form').reset();
+  const pickParent = $('upload-parent');
+  pickParent.replaceChildren(h('option', { value: '', text: 'A new game' }),
+    ...data.places.filter((place) => !place.parentId).sort((a, b) => a.name.localeCompare(b.name))
+      .map((place) => h('option', { value: place.placeId, text: `Subplace of ${place.name}` })));
+  pickParent.value = typeof parentId === 'string' && placeById(parentId) ? parentId : '';
+  pickParent.dispatchEvent(new Event('change'));
   $('upload-enabled').checked = true;
   $('upload-file-name').textContent = 'Choose a .rbxl or .rbxlx file, or drop it here';
   $('upload-fields').hidden = false;
@@ -802,7 +842,14 @@ function setUpGames() {
     renderGames();
   });
 
-  $('upload-open').addEventListener('click', openUpload);
+  $('upload-open').addEventListener('click', () => openUpload());
+  // A subplace is online with its game.
+  $('upload-parent').addEventListener('change', () => {
+    const sub = Boolean($('upload-parent').value);
+    $('upload-enabled-row').hidden = sub;
+    $('upload-parent-hint').hidden = !sub;
+    $('upload-title').textContent = sub ? 'Add a subplace' : 'Upload a game';
+  });
   $('upload-close').addEventListener('click', closeUpload);
   $('upload-cancel').addEventListener('click', closeUpload);
   $('upload').addEventListener('cancel', (event) => { if ($('upload-button').disabled) event.preventDefault(); });
@@ -853,6 +900,7 @@ function setUpGames() {
     }
     const query = new URLSearchParams({ name: $('upload-name').value.trim(), description: $('upload-description').value.trim(), enabled: $('upload-enabled').checked ? '1' : '0' });
     if (from) query.set('fromPlace', from);
+    if ($('upload-parent').value) query.set('parentId', $('upload-parent').value);
     $('upload-button').disabled = true;
     $('upload-cancel').disabled = true;
     $('upload-progress').hidden = false;

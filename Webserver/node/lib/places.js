@@ -17,6 +17,11 @@
 // "maxPlayers": players per server; more players get another server. The web server changes the library (lib/routes.js, /manage);
 // dedicated.js reads it, takes restart requests from data/control.json and
 // reports what runs in data/runner-status.json.
+// "parentId": the place is a subplace of that game (its start place), as in
+// a Roblox universe: it is not listed as a game of its own, players reach it
+// with TeleportService, it shares the start place's DataStores, and it is
+// online when the start place is (its "enabled" follows the start place's).
+// Only one level: a start place is never a subplace itself.
 
 const fs = require('fs');
 const path = require('path');
@@ -118,12 +123,58 @@ function ensure() {
 }
 
 function save(library) {
+  rootCache = { at: 0, library: null };
   fs.mkdirSync(DATA, { recursive: true });
   if (!core.writeFileAtomic(LIBRARY, `${JSON.stringify(library, null, 2)}\n`)) throw new Error('could not save the place library');
 }
 
 function filePath(place) {
   return path.join(CONTENT, ...String(place.file).split('/'));
+}
+
+// --- games with several places ---------------------------------------------------------
+
+// The start place of the game a place belongs to (its own ID for a start
+// place or a place on its own); a subplace whose start place is gone counts
+// as its own game.
+function rootIn(library, placeId) {
+  const id = placeKey(placeId);
+  const place = id === null ? null : library.places[id];
+  const parent = place && place.parentId ? String(place.parentId) : null;
+  return parent && library.places[parent] ? parent : id;
+}
+
+// The game (universe) of a place: its start place's ID. DataStores are kept
+// per game (lib/datastore.js). Reads the library at most once a second.
+let rootCache = { at: 0, library: null };
+function universeOf(placeId) {
+  if (Date.now() - rootCache.at > 1000) rootCache = { at: Date.now(), library: load() };
+  return rootIn(rootCache.library, placeId) || placeKey(placeId);
+}
+
+// A game's subplaces (place IDs, lowest first).
+function subplacesIn(library, rootId) {
+  return Object.keys(library.places)
+    .filter((id) => id !== String(rootId) && String(library.places[id].parentId || '') === String(rootId))
+    .sort((a, b) => Number(a) - Number(b));
+}
+
+// Why a place cannot become a subplace of parentId, or null.
+function parentProblem(library, id, parentId) {
+  const parent = library.places[parentId];
+  if (!parent) return 'That game does not exist.';
+  if (parentId === id) return 'A place cannot be a place of itself.';
+  if (parent.parentId) return 'That place is a subplace itself. Pick the start place of its game.';
+  if (id !== null && subplacesIn(library, id).length) return 'This place has places of its own. Move them out first.';
+  return null;
+}
+
+// Joins a place to a game: it goes online and offline with the start place,
+// and takes the game's Roblox universe (icons, badges, passes) if it has none.
+function attach(place, parent, parentId) {
+  place.parentId = parentId;
+  place.enabled = Boolean(parent.enabled);
+  if (!place.universeId && parent.universeId) place.universeId = parent.universeId;
 }
 
 // Who made a game -> { id, name, type: 'User' | 'Group', source } or null:
@@ -143,6 +194,11 @@ function creatorOf(place) {
     return { id: Number(place.owner.userId), name, type: 'User', source: 'owner' };
   }
   const creator = place.creator;
+  // A subplace with no creator of its own: its game's.
+  if (creator === undefined && place.parentId) {
+    const parent = load().places[String(place.parentId)];
+    return parent && !parent.parentId ? creatorOf(parent) : null;
+  }
   if (!creator || !creator.name) return null;
   return {
     id: Number(creator.id) || 0,
@@ -169,6 +225,8 @@ function describe(placeId, place) {
     file: place.file,
     fileSize: size,
     universeId: place.universeId || '',
+    // The game's start place when this is a subplace, else null.
+    parentId: place.parentId ? String(place.parentId) : null,
     version: place.version || 1,
     createdAt: place.createdAt,
     updatedAt: place.updatedAt,
@@ -279,8 +337,15 @@ function removeOldVersion(placeId, versionId, savedAt) {
 }
 
 // A new place from an already converted .rbxlx -> its description.
-function create({ name, description, universeId, enabled, bytes, notes, from, owner }) {
+// parentId: make it a subplace of that game (checked first: a bad one
+// throws with badParent: true and stores nothing).
+function create({ name, description, universeId, enabled, bytes, notes, from, owner, parentId }) {
   const library = load();
+  const parentKey = placeKey(parentId);
+  if (parentKey !== null) {
+    const problem = parentProblem(library, null, parentKey);
+    if (problem) throw Object.assign(new Error(problem), { badParent: true });
+  }
   let id = Math.max(library.nextPlaceId, FIRST_UPLOAD_ID);
   while (library.places[String(id)]) id++;
   const placeId = String(id);
@@ -301,6 +366,7 @@ function create({ name, description, universeId, enabled, bytes, notes, from, ow
     notes: Array.isArray(notes) ? notes.slice(0, 60) : [],
   };
   if (owner && owner.userId) library.places[placeId].owner = { userId: Number(owner.userId), name: String(owner.name || '') };
+  if (parentKey !== null) attach(library.places[placeId], library.places[parentKey], parentKey);
   library.nextPlaceId = id + 1;
   save(library);
   return describe(placeId, library.places[placeId]);
@@ -347,7 +413,12 @@ function update(placeId, fields) {
   if (!place) return null;
   if (fields.name !== undefined) place.name = cleanText(fields.name, 60) || place.name;
   if (fields.description !== undefined) place.description = cleanText(fields.description, 1000);
-  if (fields.enabled !== undefined) place.enabled = Boolean(fields.enabled);
+  // A subplace is online when its game is: turning the start place on or off
+  // turns its places too, and a subplace's own switch does nothing.
+  if (fields.enabled !== undefined && !(place.parentId && library.places[place.parentId])) {
+    place.enabled = Boolean(fields.enabled);
+    for (const sub of subplacesIn(library, id)) library.places[sub].enabled = place.enabled;
+  }
   if (fields.keepRunning !== undefined && fields.keepRunning !== null) place.keepRunning = Boolean(fields.keepRunning);
   if (fields.allowGear !== undefined && fields.allowGear !== null) place.allowGear = Boolean(fields.allowGear);
   if (fields.avatarType === 'R6' || fields.avatarType === 'R15') place.avatarType = fields.avatarType;
@@ -367,6 +438,28 @@ function update(placeId, fields) {
   place.updatedAt = now();
   save(library);
   return describe(id, place);
+}
+
+// Makes a place a subplace of the game parentId, or its own game again
+// (parentId '' or null; it keeps its online state). -> { place } or { error }.
+function setParent(placeId, parentId) {
+  const id = placeKey(placeId);
+  const library = load();
+  const place = id === null ? null : library.places[id];
+  if (!place) return { error: 'no such place' };
+  const parentKey = placeKey(parentId);
+  if (parentKey === null) {
+    if (!place.parentId) return { place: describe(id, place) };
+    delete place.parentId;
+  } else {
+    if (String(place.parentId || '') === parentKey) return { place: describe(id, place) };
+    const problem = parentProblem(library, id, parentKey);
+    if (problem) return { error: problem };
+    attach(place, library.places[parentKey], parentKey);
+  }
+  place.updatedAt = now();
+  save(library);
+  return { place: describe(id, place) };
 }
 
 // A new universe ID: a creator looked up from the old one is looked up again.
@@ -411,11 +504,16 @@ function setAccess(placeId, { owner, editors }) {
 
 // Takes a place off the library. Its file moves to places/deleted; its saves
 // and thumbnail stay, and its place ID is never given to another place.
+// A start place's subplaces become games of their own, offline.
 function remove(placeId) {
   const id = placeKey(placeId);
   const library = load();
   const place = id === null ? null : library.places[id];
   if (!place) return false;
+  for (const sub of subplacesIn(library, id)) {
+    delete library.places[sub].parentId;
+    library.places[sub].enabled = false;
+  }
   if (place.file !== 'place.rbxlx') {
     const deletedDir = path.join(PLACES_DIR, 'deleted');
     fs.mkdirSync(deletedDir, { recursive: true });
@@ -530,6 +628,7 @@ function writeRunnerStatus(status) {
 
 module.exports = {
   load, exists, ensure, list, get, create, replaceFile, oldVersions, oldVersionBytes, removeOldVersion, update, setAccess, remove, filePath, placeKey,
+  setParent, universeOf, rootIn, subplacesIn,
   creatorOf, setLookedUpCreator, maxPlayersOf, avatarTypeOf, needs2017, set2017, storeOriginal, originalFile, keepOriginal,
   requestRestart, requestStart, requestStopServer, requestCloudEdit, requestServer, readRequests, runnerStatus, writeRunnerStatus,
   LIBRARY, CONTROL, STATUS,

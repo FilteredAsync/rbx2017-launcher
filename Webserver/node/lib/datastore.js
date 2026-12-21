@@ -1,7 +1,9 @@
 'use strict';
 
 // DataStoreService for RCC (the 2017 "persistence" web API), kept in one JSON
-// file per place: Webserver/node/data/datastore-<placeId>.json.
+// file per game: Webserver/node/data/datastore-<placeId>.json, where placeId
+// is the game's start place. A subplace (lib/places.js "parentId") uses its
+// game's file, so all places of a game share their DataStores, as on Roblox.
 //
 // RCC's calls, as seen from Lumber Tycoon 2:
 //   POST persistence/getV2?placeId=&type=standard&scope=
@@ -33,7 +35,10 @@ const places = new Map(); // placeId -> { file, values: {id: string}, timer }
 
 function placeKey(placeId) {
   const id = String(placeId || '0').replace(/[^0-9]/g, '');
-  return id === '' ? '0' : id;
+  if (id === '') return '0';
+  let game = null;
+  try { game = require('./places').universeOf(id); } catch (error) { /* no library: per place */ }
+  return game || id;
 }
 
 function load(placeId) {

@@ -67,6 +67,7 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 const core = require('./core');
 const assets = require('./assets');
@@ -237,19 +238,73 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     return who;
   }
 
-  // The Android app's placelauncher (lib/mobile.js): the player is the
-  // signed-in account (its cookie), else a guest; body { placeId } or
-  // { gameId }. -> { game, identity }, { starting: true } or { status, error }.
-  // Its address stands for the player too, as with joinIdentity.
-  function mobileJoin(ctx, body) {
+  // --- who a teleport is for ---------------------------------------------------------------
+  // TeleportService in the game client asks Game/PlaceLauncher.ashx itself
+  // (request=RequestGame&placeId=, or RequestGameJob&gameId= for one
+  // server), without the launcher's ticket. Each join answer sets a play
+  // cookie naming the player, which the client sends back; without it the
+  // player is the one who joined last from that address, if they are in a
+  // game now (the client asks before it leaves its server).
+  const PLAY_COOKIE = 'rbxplay';
+  const PLAY_MS = 24 * 60 * 60 * 1000;
+  const playTokens = new Map(); // token -> { name, userId, guest, at }, oldest first
+  const PLAY_TOKENS_MAX = 20000;
+
+  // The Set-Cookie value that names this player for their teleports. A
+  // public name shares it with the domain: the client starts on m.<domain>
+  // and teleports through assetgame.<domain>.
+  function playCookie(ctx, identity) {
+    const now = Date.now();
+    for (const [key, entry] of playTokens) if (now - entry.at > PLAY_MS || playTokens.size > PLAY_TOKENS_MAX) playTokens.delete(key);
+    const token = crypto.randomBytes(16).toString('hex');
+    playTokens.set(token, { name: identity.name, userId: identity.userId, guest: Boolean(identity.guest), at: now });
+    const host = String(ctx.publicHost || ctx.req.headers.host || '').replace(/:\d+$/, '').replace(/\.$/, '').toLowerCase();
+    const publicName = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) && !/(^|\.)localhost$/.test(host) && net.isIP(host) === 0;
+    const domain = publicName ? `; Domain=.${host.split('.').slice(-2).join('.')}` : '';
+    return `${PLAY_COOKIE}=${token}; Path=/; Max-Age=${PLAY_MS / 1000}; HttpOnly${domain}`;
+  }
+
+  function playTokenIdentity(ctx) {
+    const match = new RegExp(`(?:^|;\\s*)${PLAY_COOKIE}=([0-9a-f]{32})(?:;|$)`).exec(String(ctx.req.headers.cookie || ''));
+    const entry = match ? playTokens.get(match[1]) : null;
+    if (!entry || Date.now() - entry.at > PLAY_MS) return null;
+    return { name: entry.name, userId: entry.userId, guest: entry.guest, via: 'cookie' };
+  }
+
+  // The player who last joined from this address, while they are in a game
+  // (or were handed a server in the last minute).
+  function addressIdentity(remote) {
+    const entry = remote ? players.get(addressKey(remote)) : null;
+    if (!entry || entry.at < Date.now() - PLAY_MS) return null;
+    const inGame = onlinePlayers().some((player) => player.name === entry.name)
+      || [...recentJoins.values()].some((list) => list.has(entry.name) && Date.now() - list.get(entry.name) < RECENT_MS);
+    return inGame ? { name: entry.name, userId: entry.userId, guest: entry.guest, via: 'address' } : null;
+  }
+
+  // A join asked by the game client itself (the Android app's, or the PC
+  // client's TeleportService): body { placeId } or { gameId }; teleport: the
+  // client is in a game and moves to another place.
+  // -> { game, identity, cookie } (cookie: Set-Cookie value), { starting: true } or { status, error }.
+  // The account comes from its sign-in cookie; a teleport keeps the player
+  // it is for (playTokenIdentity, addressIdentity); anyone else is a guest.
+  function clientJoin(ctx, body, { teleport = false } = {}) {
     const who = account(ctx);
-    const chosen = chooseServer(body, who);
+    const kept = who ? null : playTokenIdentity(ctx) || (teleport ? addressIdentity(ctx.remote) : null);
+    const signedIn = who || (kept && !kept.guest && kept.userId > 0 ? accounts.byUserId(kept.userId) : null);
+    const chosen = chooseServer(body, signedIn);
     if (chosen.error || chosen.starting) return chosen;
     const target = gameFor(chosen.game);
-    const identity = who ? { name: who.name, userId: who.userId, guest: false } : guestIdentity();
+    const identity = who ? { name: who.name, userId: who.userId, guest: false }
+      : kept ? { name: kept.name, userId: kept.userId, guest: kept.guest } : guestIdentity();
     noteJoin(chosen.game.id, identity.name);
     if (ctx.remote) players.set(addressKey(ctx.remote), Object.assign({ at: Date.now(), placeId: String(chosen.game.placeId) }, identity));
-    return { game: target, identity };
+    if (teleport) core.appendLog(core.rootPath('local-api-requests.log'), `${core.isoDate()} teleport: ${identity.name} (${identity.userId}) to place ${chosen.game.placeId}, server ${chosen.game.id}${kept ? ` (player from the ${kept.via})` : who ? ' (signed in)' : ' (new guest)'}`);
+    return { game: target, identity, cookie: playCookie(ctx, identity) };
+  }
+
+  // The Android app's placelauncher (lib/mobile.js), the same as clientJoin.
+  function mobileJoin(ctx, body, options) {
+    return clientJoin(ctx, body, options);
   }
 
   // The game the player at that address joined last (missing assets name it), or null.
@@ -499,7 +554,9 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
   // --- the game list ------------------------------------------------------------------------
 
   // Every game players can join: library games that are online (their
-  // servers start when someone joins) and games hosted from other PCs.
+  // servers start when someone joins) and games hosted from other PCs. A
+  // game with subplaces is listed once, by its start place: players in its
+  // other places count towards it, but only start place servers are listed.
   function gameList() {
     const library = libraryPlaces();
     creators.fillMissing();
@@ -507,12 +564,13 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     const status = runner();
     const servers = runnerServers(status);
     const result = new Map();
+    const rootOf = (placeId) => places.rootIn({ places: library }, placeId) || String(placeId);
     const entryFor = (placeId, fields) => Object.assign({
       placeId: String(placeId), name: `Place ${placeId}`, description: '', creator: '', thumbnail: gamethumbs.version(placeId),
       maxPlayers: null, canStart: false, starting: false, playing: 0, servers: [],
     }, fields);
     for (const [placeId, place] of Object.entries(library)) {
-      if (!place.enabled) continue;
+      if (!place.enabled || rootOf(placeId) !== placeId) continue;
       const creator = places.creatorOf(place);
       result.set(placeId, entryFor(placeId, {
         name: place.name, description: place.description || '', creator: creator ? creator.name : '',
@@ -520,7 +578,8 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       }));
     }
     for (const game of games.listAll()) {
-      let entry = result.get(String(game.placeId));
+      const root = library[game.placeId] ? rootOf(game.placeId) : String(game.placeId);
+      let entry = result.get(root);
       if (!entry) {
         if (library[game.placeId]) continue; // turned off: its servers are stopping
         entry = entryFor(game.placeId, { name: game.name, maxPlayers: game.maxPlayers });
@@ -529,7 +588,7 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       const server = servers[game.id] || null;
       const players = namesIn(server && server.players);
       entry.playing += players.length;
-      if (game.privateId) continue;
+      if (game.privateId || root !== String(game.placeId)) continue;
       entry.servers.push({
         id: game.id, players, playing: players.length, maxPlayers: game.maxPlayers || entry.maxPlayers, upSeconds: game.upSeconds,
       });
@@ -1617,6 +1676,8 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     checkJoinSignature,
     guestIdentity,
     mobileJoin,
+    clientJoin,
+    playCookie,
     gameList,
     talk,
     groupApi,
