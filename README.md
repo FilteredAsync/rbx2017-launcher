@@ -9,8 +9,11 @@ A launcher, web server and hosting tools for playing a 2017-era Roblox client
   colors from the Roblox catalog, and saved outfits), People (find players,
   profiles with a bio, friends and which game they are in, join them), a
   loading screen, menu music and controller support. Joins games (a local proxy and UDP relay let the 2017 client
-  reach servers on other PCs), opens Roblox Studio, hosts games, runs the
-  web server, and converts places.
+  reach servers on other PCs), opens Roblox Studio (on Linux too, under
+  Wine), hosts games, runs the web server, and converts places. The
+  website's Play starts the game client straight from the launcher, and
+  Play a file plays an `.rbxl` or `.rbxlx` on a game server on your own PC
+  (offline play, `Launcher/offline.js`).
 - **Web server** (`Webserver/node/`, Node.js, no dependencies): accounts,
   guests, friends and each account's avatar, assets
   (with mesh conversion, thumbnails and `rbxgameasset://` names),
