@@ -8,12 +8,18 @@
 const fs = require('fs');
 const path = require('path');
 
-// .../RobloxClient/Webserver/node/lib -> .../RobloxClient
-const ROOT = path.resolve(__dirname, '..', '..', '..');
+// .../RobloxClient/Webserver/node/lib -> .../RobloxClient. The launcher's
+// offline play (Launcher/offline.js) runs this server in a folder of its own:
+// RBX2017_ROOT for its settings, data, caches and logs, and RBX2017_FILES for
+// the server files it downloaded (Server/, Webserver/www, Client/apidump.txt
+// and the RCC patch scripts).
+const ROOT = process.env.RBX2017_ROOT ? path.resolve(process.env.RBX2017_ROOT) : path.resolve(__dirname, '..', '..', '..');
+const FILES = process.env.RBX2017_FILES ? path.resolve(process.env.RBX2017_FILES) : null;
 const WEBSERVER = path.join(ROOT, 'Webserver');
-const WWW = path.join(WEBSERVER, 'www');
+const WWW = FILES ? path.join(FILES, 'Webserver', 'www') : path.join(WEBSERVER, 'www');
 
 function rootPath(...parts) {
+  if (FILES && (parts[0] === 'Server' || parts[0] === 'Client' || /^patch-rcc-.*\.ps1$/i.test(parts[0] || ''))) return path.join(FILES, ...parts);
   return path.join(ROOT, ...parts);
 }
 

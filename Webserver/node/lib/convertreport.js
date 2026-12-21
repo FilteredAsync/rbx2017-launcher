@@ -18,7 +18,7 @@ const path = require('path');
 const core = require('./core');
 const { setupError } = require('./convertcheck');
 
-const REPORTS_DIR = path.join(__dirname, '..', 'data', 'convert-reports');
+const REPORTS_DIR = core.rootPath('Webserver', 'node', 'data', 'convert-reports');
 const CONVERTER_FILES = ['placefile.js', 'luacompat.js', 'luaulower.js', 'attributes.js', 'unionshapes.js', 'gamepatches.js', 'rbxbinary.js', 'apidump.js'];
 const MAX_ISSUES = 300;
 

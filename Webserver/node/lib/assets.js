@@ -142,6 +142,14 @@ function classify(response, via) {
 // kind: 'id', 'assetversionid', or 'named' with value "<universeId>:<name>"
 // (an rbxgameasset:// name, resolved by Roblox for that universe).
 async function downloadAsset(kind, value) {
+  // Offline play (Launcher/offline.js): the player's server has no Roblox
+  // credentials, so it asks its rbx2017 server first, which has them (and
+  // its cache).
+  const upstream = process.env.RBX2017_ASSET_SERVER;
+  if (upstream && /^https?:\/\/[^/?#]+$/i.test(upstream) && kind !== 'named') {
+    const fromServer = classify(await httpGet(`${upstream}/asset/?${kind === 'id' ? 'id' : 'assetversionid'}=${encodeURIComponent(value)}`, {}, 60000), 'rbx2017');
+    if (fromServer.ok) return fromServer;
+  }
   let legacyUrl;
   if (kind === 'named') {
     const split = String(value).indexOf(':');

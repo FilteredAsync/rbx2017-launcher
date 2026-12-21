@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const core = require('./core');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
+const DATA_DIR = core.rootPath('Webserver', 'node', 'data');
 const SAVE_DELAY_MS = 1000;
 
 const places = new Map(); // placeId -> { file, values: {id: string}, timer }

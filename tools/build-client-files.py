@@ -2,12 +2,15 @@
 
     python tools/build-client-files.py            the game client
     python tools/build-client-files.py studio     Roblox Studio
+    python tools/build-client-files.py offline    the game server for offline play
     python tools/build-client-files.py --edited-corescripts
         the game client with this PC's edited CoreScripts (see ORIGINALS)
     --out <folder>   write somewhere else than downloads/ (for tests)
 
 Writes, in downloads/ (client-files for this folder's Client/, as Client/...;
-studio-files for Studio/ with "studio"):
+studio-files for Studio/ with "studio"; offline-files with "offline": RCC,
+the web root and the RCC patch scripts as Offline/..., for the launcher's
+offline play, Launcher/offline.js, without any key or place):
   <name>.tar.zst   every file, zstd-compressed (launchers 1.7.2 and newer)
   <name>-from-<old version>.tar.zst   only the files that changed since one
                    of the last few versions (history/<name>/ keeps their file
@@ -60,7 +63,44 @@ KINDS = {
                     'Studio/roblox-auto-patcher.exe', 'Studio/RobloxStudioBeta_unPatched.exe',
                     'Studio/*.bak', 'Studio/*.before-key-patch', 'Studio/ClientSettings/*.original'],
     },
+    # Packed as Offline/<path>. The keys stay here: each launcher makes its own
+    # (Launcher/offline.js) and patches its copies of RCC and the client.
+    'offline': {
+        'folder': 'Offline',
+        'exe': 'Server/RCCService.exe',
+        'name': 'offline-files',
+        'parts': ['Server', 'Webserver/www', 'Client/apidump.txt', 'patch-rcc-place-auth.ps1',
+                  'patch-rcc-http-urls.ps1', 'patch-rcc-signature.ps1'],
+        # As tools/build-linux-installer.py, and no places, keys or backups.
+        'exclude': ['Server/Regshot-1.9.0', 'Server/battest.bat', 'Server/roblox-auto-patcher.exe', 'Server/gameserver - Copy.lua',
+                    'Server/content/place.before-localhost.rbxlx', 'Server/content/place.rbxlx.orig', 'Server/content/*.bak',
+                    'Server/content/scripts-unsigned-backup', 'Server/content/places', 'Server/*.pem', 'Server/*.pub',
+                    'Server/rbxsig_blob.txt', 'Server/*.bak', 'Server/*.before-*',
+                    'Server/content/place.rbxlx', 'Webserver/www/.*', 'Webserver/www/content/LT2.rbxl',
+                    'Webserver/www/v1/dump', 'Webserver/www/Error/captures', 'Webserver/www/*.pem', 'Webserver/www/*/*.pem',
+                    'Webserver/www/*/*.PEM', 'Webserver/www/*/*/*.pem', 'Webserver/www/game/server-state.json',
+                    'Webserver/www/game/current-user.txt', 'Webserver/www/device/initialize/post.txt'],
+    },
 }
+
+# Never packed, wherever they turn up (as tools/build-linux-installer.py).
+NEVER = {'host-key.txt', 'roblox-api-key.txt', '.roblosecurity', 'client.json', 'host.json', 'session.json', 'moved.json',
+         'accounts.json', 'local-users.json', 'studio-secret.txt', 'menu-music.mp3', 'update-signing-key.pem', 'default-server.txt'}
+
+
+def walk(top, exclude):
+    """Files under ROOT/top (or top itself, a file), as paths relative to ROOT."""
+    found = []
+    if os.path.isfile(os.path.join(ROOT, top)):
+        return [top] if not any(fnmatch.fnmatch(top, p) for p in exclude) else []
+    for directory, subdirs, names in os.walk(os.path.join(ROOT, top)):
+        rel_dir = os.path.relpath(directory, ROOT).replace(os.sep, '/')
+        subdirs[:] = sorted(s for s in subdirs if not any(fnmatch.fnmatch(f'{rel_dir}/{s}', p) for p in exclude))
+        for name in sorted(names):
+            rel = f'{rel_dir}/{name}'
+            if name not in NEVER and not any(fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(rel.lower(), p.lower()) for p in exclude):
+                found.append(rel)
+    return found
 
 
 def check_studio_key(exe):
@@ -172,21 +212,23 @@ def main():
     if kind_name not in KINDS:
         sys.exit(f'usage: python tools/build-client-files.py [{"|".join(KINDS)}]')
     kind = KINDS[kind_name]
-    source = os.path.join(ROOT, kind['folder'])
-    exe = os.path.join(source, kind['exe'])
+    parts = kind.get('parts')
+    exe = os.path.join(ROOT, kind['exe']) if parts else os.path.join(ROOT, kind['folder'], kind['exe'])
     if not os.path.isfile(exe):
-        sys.exit(f'{kind["folder"]}/{kind["exe"]} not found')
+        sys.exit(f'{kind["exe"] if parts else kind["folder"] + "/" + kind["exe"]} not found')
     if kind_name == 'studio':
         check_studio_key(exe)
     exclude = kind['exclude']
-    files = []
-    for directory, subdirs, names in os.walk(source):
-        rel_dir = os.path.relpath(directory, ROOT).replace(os.sep, '/')
-        subdirs[:] = sorted(s for s in subdirs if not any(fnmatch.fnmatch(f'{rel_dir}/{s}', p) for p in exclude))
-        for name in sorted(names):
-            rel = f'{rel_dir}/{name}'
-            if not any(fnmatch.fnmatch(rel, p) for p in exclude):
-                files.append(rel)
+    # packed name -> path under ROOT (the same, except for kinds with parts)
+    origin = {}
+    for top in (parts or [kind['folder']]):
+        for rel in walk(top, exclude):
+            origin[f'{kind["folder"]}/{rel}' if parts else rel] = rel
+    files = sorted(origin)
+    if parts:
+        leaked = [rel for rel in files if rel.lower().endswith(('.pem', '.key')) or os.path.basename(rel) in NEVER]
+        if leaked:
+            sys.exit(f'refusing to pack keys: {leaked[:5]}')
     os.makedirs(OUT_DIR, exist_ok=True)
     name = kind['name']
     # Where each packed file comes from (the original CoreScripts unless
@@ -194,7 +236,7 @@ def main():
     sources = {}
     originals = 0
     for rel in files:
-        source = os.path.join(ROOT, *rel.split('/'))
+        source = os.path.join(ROOT, *origin[rel].split('/'))
         original = os.path.join(ROOT, 'Client', 'corescripts-original', ORIGINALS[rel]) if rel in ORIGINALS else None
         if original and not edited and os.path.isfile(original):
             source = original

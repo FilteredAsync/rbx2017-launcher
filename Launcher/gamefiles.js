@@ -32,6 +32,7 @@ const zlib = require('zlib');
 const KINDS = {
   client: { file: 'client-files', folder: 'Client', what: 'the game files', missing: 'the client is missing', build: 'tools/build-client-files.py' },
   studio: { file: 'studio-files', folder: 'Studio', what: 'Studio', missing: 'Studio is missing', build: 'tools/build-client-files.py studio' },
+  offline: { file: 'offline-files', folder: 'Offline', what: 'the offline server', missing: 'RCC is missing', build: 'tools/build-client-files.py offline' },
 };
 
 // zstd is in Node 22.15 and newer (the launcher's Electron has it).
@@ -101,7 +102,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
     } catch (error) {
       throw new Error(`Could not reach ${url}. Is the server running?`);
     }
-    if (response.status === 404) throw new Error(`That server has no ${kind === 'studio' ? 'Studio' : 'game files'} to hand out yet (its host runs ${k.build}).`);
+    if (response.status === 404) throw new Error(`That server has no ${kind === 'studio' ? 'Studio' : kind === 'offline' ? 'offline server files' : 'game files'} to hand out yet (its host runs ${k.build}).`);
     if (!response.ok) throw new Error(`The server answered HTTP ${response.status}.`);
     const manifest = await response.json().catch(() => null);
     if (!manifest || !/^[0-9a-f]{64}$/.test(String(manifest.sha256)) || !Number.isFinite(manifest.size)) {

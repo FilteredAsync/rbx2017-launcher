@@ -1650,7 +1650,7 @@ function downloadsRoute(ctx, match) {
   const name = match[1].toLowerCase();
   const file = core.rootPath('downloads', name);
   if (!core.isFile(file)) {
-    return sendJson(ctx, 404, { error: name.startsWith('studio')
+    return sendJson(ctx, 404, { error: name.startsWith('offline') ? 'this server has no offline server files to hand out (run tools/build-client-files.py offline on it)' : name.startsWith('studio')
       ? 'this server has no Studio to hand out (run tools/build-client-files.py studio on the PC that has it)'
       : 'this server has no game files to hand out (run tools/build-client-files.py on it)' });
   }

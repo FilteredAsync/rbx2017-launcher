@@ -95,5 +95,6 @@ contextBridge.exposeInMainWorld('launcher', {
   onUpdateStatus: (callback) => ipcRenderer.on('update-status', (event, status) => callback(status)),
   onFilesProgress: (callback) => ipcRenderer.on('files-progress', (event, info) => callback(info)),
   openStudio: (centralUrl) => ipcRenderer.invoke('studio:open', centralUrl),
+  playOffline: () => ipcRenderer.invoke('offline:play'),
   onStudioProgress: (callback) => ipcRenderer.on('studio-progress', (event, info) => callback(info)),
 });

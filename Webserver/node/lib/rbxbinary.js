@@ -28,7 +28,7 @@ const { isUtf8 } = require('buffer');
 const MAGIC = '<roblox!';
 const SIGNATURE = Buffer.from([0x89, 0xff, 0x0d, 0x0a, 0x1a, 0x0a]);
 const ZSTD_MAGIC = 0xfd2fb528;
-const API_DUMP = path.join(__dirname, '..', '..', '..', 'Client', 'apidump.txt');
+const API_DUMP = require('./core').rootPath('Client', 'apidump.txt');
 
 const T = {
   String: 0x01, Bool: 0x02, Int32: 0x03, Float32: 0x04, Float64: 0x05, UDim: 0x06, UDim2: 0x07, Ray: 0x08,

@@ -213,20 +213,21 @@ async function joinTicket(centralUrl, request, token, { onWait = null, cancelled
 // closes (proxy and relay are closed then too).
 // With a ticket (from joinTicket) the server decides who joins; a bare
 // username works only on servers with "allowNamedJoins" (otherwise the
-// player becomes a guest).
-async function joinGame({ centralUrl, username, ticket = null, name = null, game, log = console.log, dryRun = false }) {
+// player becomes a guest). exe: another client that talks to
+// http://localhost./ (the launcher's offline play, Launcher/offline.js).
+async function joinGame({ centralUrl, username, ticket = null, name = null, game, log = console.log, dryRun = false, exe: localExe = null }) {
   if (process.platform !== 'win32' && !LINUX) throw new Error('the 2017 client runs on Windows, and on Linux with Wine');
-  const exe = CLIENT_EXE;
+  const exe = localExe || CLIENT_EXE;
   if (!core.isFile(exe)) throw new Error(`The game client is missing (${exe}). If your antivirus removed it, restore it, or download the game files again (Settings > Network).`);
   if (!ticket && !validUsername(username)) throw new Error('the username needs 3-20 letters, digits or _');
   const userId = ticket ? null : core.localUserId(username);
 
   // Shared with Studio (both need port 80); closed when neither runs. A client
   // set up for the public names goes there itself.
-  const direct = directClient(exe);
+  const direct = localExe ? null : directClient(exe);
   if (LINUX && !dryRun) {
     const clientwine = require('./clientwine');
-    if (!direct) throw new Error('These game files have no client for the server\'s public address, which Linux needs. Download the game files again (Settings > Network).');
+    if (!direct && !localExe) throw new Error('These game files have no client for the server\'s public address, which Linux needs. Download the game files again (Settings > Network).');
     if (!clientwine.wineVersion()) throw new Error(clientwine.INSTALL_HINT);
     await clientwine.ensurePrefix(log);
   }
@@ -276,7 +277,7 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
     // Linux: "wine RobloxPlayerBetaDirect.exe ..." in the client's own prefix;
     // Wine keeps the PID, so stop() and the exit code are the client's.
     child = LINUX
-      ? platform.spawnExe(direct.exe, args, { cwd: path.dirname(exe), stdio: 'ignore', env: require('./clientwine').env() })
+      ? platform.spawnExe(direct ? direct.exe : exe, args, { cwd: path.dirname(exe), stdio: 'ignore', env: require('./clientwine').env() })
       : spawn(direct ? direct.exe : exe, args, {
         cwd: path.dirname(exe),
         stdio: 'ignore',

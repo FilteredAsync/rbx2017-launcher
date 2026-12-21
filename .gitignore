@@ -38,6 +38,7 @@
 !/Launcher/linux.js
 !/Launcher/exeicon.js
 !/Launcher/linuxstudio.js
+!/Launcher/offline.js
 !/Launcher/changelog.json
 # Launcher/default-server.txt (the server address packed into builds) stays untracked.
 !/Launcher/package.json

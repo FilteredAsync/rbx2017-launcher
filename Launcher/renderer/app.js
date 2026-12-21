@@ -1897,6 +1897,25 @@ $('play-studio').addEventListener('click', async () => {
     button.disabled = false;
   }
 });
+// A place file played on a game server on this PC (main.js offline:play).
+let offlineBusy = false;
+$('play-file').addEventListener('click', async () => {
+  if (offlineBusy) return;
+  offlineBusy = true;
+  $('play-file').disabled = true;
+  try {
+    const result = await api.playOffline();
+    if (result) setStatus('play-status', 'Playing offline.', 'good');
+  } catch (error) {
+    setStatus('play-status', message(error), 'error');
+  } finally {
+    offlineBusy = false;
+    $('play-file').disabled = false;
+  }
+});
+api.onPlayProgress((info) => {
+  if (offlineBusy && info && info.text) setStatus('play-status', info.text);
+});
 api.onStudioProgress((info) => {
   if (info.phase === 'checking') setStatus('play-status', 'Contacting the server…');
   if (info.phase === 'download') setStatus('play-status', `Downloading Studio… ${mbText(info.received)} of ${mbText(info.total)} MB`);

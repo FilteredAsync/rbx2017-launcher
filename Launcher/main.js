@@ -687,6 +687,27 @@ function studioFiles() {
   return studioFilesModule;
 }
 
+// Offline play (offline.js) and its server files (gamefiles.js "offline").
+let offlineModule = null;
+function offlinePlay() {
+  if (!offlineModule) offlineModule = require('./offline')({ root: ROOT, nodeScript, log: logger('play') });
+  return offlineModule;
+}
+let offlineFilesModule = null;
+function offlineFiles() {
+  if (!offlineFilesModule) {
+    offlineFilesModule = require('./gamefiles')({
+      root: ROOT,
+      kind: 'offline',
+      normalizeUrl: (url) => lib('proxy').normalizeCentralUrl(url),
+      canPlay: () => fs.existsSync(path.join(ROOT, 'Offline', 'Server', 'RCCService.exe')),
+      onProgress: (info) => send('studio-progress', info),
+      log: logger('play'),
+    });
+  }
+  return offlineFilesModule;
+}
+
 // Studio windows from this install (each opened place is its own process),
 // and the proxy hold that keeps them reaching the server (studiowatch.js).
 let studioWatchModule = null;
@@ -1262,23 +1283,26 @@ function registerIpc() {
     }
   }
   // preset: a join ticket made elsewhere (the website's Play), { ticket, name, game }.
-  async function startJoin({ request, game, guest, embed, preset = null }, log) {
+  // local: { url, exe } for offline play (the server on this PC, its own client copy).
+  async function startJoin({ request, game, guest, embed, preset = null, local = null }, log) {
     const joining = lib('joining');
-    const url = account.serverUrl();
+    const url = local ? local.url : account.serverUrl();
     joinCancelled = false;
-    await updateFilesBeforePlay(url, log);
+    if (!local) await updateFilesBeforePlay(url, log);
     if (playSession) throw new Error('The client is already running. Close it first.');
     // The ticket comes after any update, so a long download cannot outlast it.
-    const ticket = preset || await account.joinTicket(url, request || { gameId: game && game.id }, Boolean(guest), {
-      onWait: (text) => send('play-progress', { text }),
-      cancelled: () => joinCancelled,
-    });
+    const waiting = { onWait: (text) => send('play-progress', { text }), cancelled: () => joinCancelled };
+    const ticket = preset || (local
+      ? await joining.joinTicket(url, request, null, waiting)
+      : await account.joinTicket(url, request || { gameId: game && game.id }, Boolean(guest), waiting));
     if (joinCancelled) throw new Error('Cancelled.');
     // Older servers name no server: then it is the one asked for.
     const target = ticket.game || { id: request && request.gameId, name: game && game.name, placeId: game && game.placeId, address: request && request.address };
     if (!target.address && target.connect !== 'direct') throw new Error('The server did not say where the game runs. Update its server files.');
-    playSession = await joining.joinGame({ centralUrl: url, ticket: ticket.ticket, name: ticket.name, game: target, log });
-    playSession.placeId = target.placeId ? String(target.placeId) : null;
+    playSession = await joining.joinGame({ centralUrl: url, ticket: ticket.ticket, name: ticket.name, game: target, log, exe: local ? local.exe : null });
+    // Presence tells friends on the real server; an offline game is not there.
+    playSession.placeId = target.placeId && !local ? String(target.placeId) : null;
+    if (local && local.done) playSession.exited.finally(local.done);
     send('status-changed');
     sendPresence();
     // Putting the game inside the launcher's window is Windows-only (embed.js).
@@ -1304,6 +1328,63 @@ function registerIpc() {
       return await joinFromLauncher(options || {}, log);
     } catch (error) {
       if (!/^Cancelled\.?$/.test(error.message)) log(`Could not join: ${error.message}`);
+      throw error;
+    }
+  });
+
+  // Offline play (offline.js): a place file on a game server on this PC.
+  ipcMain.handle('offline:play', async () => {
+    const log = logger('play');
+    if (playSession) throw new Error('The game is already running. Leave it first.');
+    const picked = await dialog.showOpenDialog(win, {
+      title: 'Play a place file',
+      filters: [{ name: 'Roblox places', extensions: ['rbxl', 'rbxlx'] }],
+      properties: ['openFile'],
+    });
+    if (picked.canceled || !picked.filePaths.length) return null;
+    const file = picked.filePaths[0];
+    try {
+      const offline = offlinePlay();
+      const url = account.serverUrl();
+      const status = (text) => send('play-progress', { text });
+      if (!offline.running()) {
+        const kit = offlineFiles();
+        if (!offline.installed()) {
+          log('Downloading the offline server files from your server...');
+          await kit.download(url);
+        } else {
+          const update = await kit.update(url).catch(() => null);
+          if (update) {
+            log(`Updating the offline server files (${update.installed} -> ${update.available})...`);
+            await kit.download(url);
+          }
+        }
+      }
+      if (process.platform === 'linux') {
+        await studioSetupOnLinux(log); // the same ports and names as Studio
+        await lib('clientwine').ensurePrefix(log);
+      }
+      const { clientExe } = offline.prepare();
+      const lan = (lib('joining').loadConfig() || {}).offlineOthersCanJoin === true;
+      status('Starting the game server…');
+      await offline.start({ assetServer: url, lan });
+      status('Adding the place…');
+      const placeId = await offline.addPlace(file);
+      const name = path.basename(file).replace(/\.rbxlx?$/i, '');
+      log(`Playing ${path.basename(file)} offline (place ${placeId} on this PC${lan ? ', others on this network can join' : ''}).`);
+      wearClientIcon(true);
+      try {
+        return await startJoin({
+          request: { placeId }, game: { placeId, name }, guest: true, embed: false,
+          // The server stops with the game unless others may join.
+          local: { url: 'http://127.0.0.1', exe: clientExe, done: () => { if (!lan) offline.stop(); } },
+        }, log);
+      } catch (error) {
+        if (!playSession) wearClientIcon(false);
+        throw error;
+      }
+    } catch (error) {
+      log(`Offline play failed: ${error.message}`);
       throw error;
     }
   });
@@ -1798,6 +1879,8 @@ if (!app.requestSingleInstanceLock()) {
 
 // Windows shows notifications under the installed app's ID (package.json build.appId).
 if (process.platform === 'win32') app.setAppUserModelId('com.rbx2017.launcher');
+// The offline game server (offline.js) saves its players and stops with the launcher.
+app.on('will-quit', () => { if (offlineModule) offlineModule.stop(); });
 
 // The game inside the launcher's window (embed.js) showed only black: with
 // DirectComposition, Chromium's picture of the page is drawn over the child
