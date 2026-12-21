@@ -1,6 +1,7 @@
 // The site's look (Settings > Theme), loaded in <head> so the saved theme is
 // on <html> before anything draws:
-//   data-theme   always "web2017", the one built-in look (site.css)
+//   data-theme   "web2017-dark" (Dark, the default) or "web2017" (Light),
+//                the two built-in looks (site.css)
 //   data-nav     "side" (the 2017 left column, docked on wide screens)
 //   data-me      set while this browser was last seen signed in, so the
 //                docked left column has its room before the page knows
@@ -13,14 +14,19 @@
 (function () {
   'use strict';
   var BUILTIN = [
-    { id: 'web2017', name: '2017', year: 2017, nav: 'side' },
+    { id: 'web2017-dark', name: 'Dark', year: 2017, nav: 'side', dark: true },
+    { id: 'web2017', name: 'Light', year: 2017, nav: 'side' },
   ];
-  var DEFAULT = 'web2017';
-  // Looks the site and launcher had before (and the launcher's console looks):
-  // a saved one, or a pack built on one, gets 2017.
-  var ALIAS = {};
-  ['web2014', 'web2015', 'web2016', 'web2017-dark', 'web2018', 'web2018-dark', 'web2019', 'web2019-dark',
-    'studio-light', 'studio-dark', 'bc', 'midnight', 'light', 'contrast', 'xbox', 'xbox2016'].forEach(function (id) { ALIAS[id] = DEFAULT; });
+  var DEFAULT = 'web2017-dark';
+  // Looks the site and launcher had before (and the launcher's console
+  // looks): a saved one, or a pack built on one, gets Light or Dark,
+  // whichever it was closer to.
+  var ALIAS = {
+    web2014: 'web2017', web2015: 'web2017', web2016: 'web2017', web2018: 'web2017', web2019: 'web2017',
+    'studio-light': 'web2017', light: 'web2017',
+    'web2018-dark': 'web2017-dark', 'web2019-dark': 'web2017-dark', 'studio-dark': 'web2017-dark',
+    bc: 'web2017-dark', midnight: 'web2017-dark', contrast: 'web2017-dark', xbox: 'web2017-dark', xbox2016: 'web2017-dark',
+  };
   var CUSTOM = 'custom:';
   var KEY = 'rbx2017.theme';
   var PACK_KEY = 'rbx2017.themePack';

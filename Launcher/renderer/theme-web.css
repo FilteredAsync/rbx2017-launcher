@@ -3,7 +3,8 @@
    rule is scoped to <html data-family="web"> (style.css is the layout
    underneath).
 
-   Everything is drawn from the custom properties below; a theme pack
+   Everything is drawn from the custom properties below (Light, then Dark,
+   the default); a theme pack
    (themepack.js, imported or made in Settings > Theme) sets its own. Our own
    recreation: no Roblox CSS, logo or art; the wordmark is text. Chromium 108
    safe (Windows 7 build): no nesting. */
@@ -103,6 +104,49 @@
   font-family: var(--font);
   font-weight: var(--w-text);
   color-scheme: light;
+}
+/* Dark, the default: our own night version of the 2017 look (Light is the
+   block above). Also on the gallery's pictures, which carry data-theme. */
+[data-family="web"][data-theme="web2017-dark"] {
+  --page: #191b1d;
+  --text: #f0f1f2;
+  --muted: #a3a8ad;
+  --faint: #6f757b;
+  --line: #383c40;
+  --link: #4cb8ff;
+  --card: #26292c;
+  --card-shadow: 0 1px 4px rgba(0, 0, 0, .55);
+  --card-hover: 0 1px 8px rgba(0, 0, 0, .8);
+  --soft: #303337;
+  --pale: #123a57;
+  --hdr: #005a94;
+  --side: #212427;
+  --side-text: #f0f1f2;
+  --side-icon: #9aa1a8;
+  --side-hover: #2c2f33;
+  --side-on: #303337;
+  --side-on-line: #32b5ff;
+  --side-shadow: 0 0 4px rgba(0, 0, 0, .6);
+  --btn: #26292c;
+  --btn-line: #5b6066;
+  --btn-text: #f0f1f2;
+  --btn-hover-line: #9aa1a8;
+  --btn-shadow: 0 1px 3px rgba(0, 0, 0, .6);
+  --input: #1f2124;
+  --input-line: #4b5056;
+  --input-text: #f0f1f2;
+  --select: #32b5ff;
+  --good-text: #3fd17f;
+  --good-bg: #133222;
+  --bad-text: #ff8a80;
+  --bad-bg: #3a1e1e;
+  --warn: #ffab40;
+  --warn-bg: #3a2c12;
+  --rbx-text: #3fd17f;
+  --silhouette: rgba(255, 255, 255, .14);
+  --overlay: rgba(0, 0, 0, .7);
+  --tile: #303337;
+  color-scheme: dark;
 }
 [data-family="web"][data-nav="side"] { --nav-w: var(--side-w); }
 html[data-family="web"] { background: var(--page-img) center / cover fixed, var(--page); }

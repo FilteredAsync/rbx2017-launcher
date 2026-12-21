@@ -1,7 +1,8 @@
 /* rbx2017 site: the 2017 website's look, written from scratch (no Roblox CSS,
    logo or art; the wordmark is text). Every color, size and font comes from
    the custom properties below: the 2017 look, checked against Wayback
-   captures. Theme packs (js/theme.js, js/themepack.js) set their own. The
+   captures (Light; Dark, the default, follows). Theme packs (js/theme.js,
+   js/themepack.js) set their own. The
    names are the launcher's, so one theme pack works in both. */
 
 :root, [data-theme="web2017"] {
@@ -95,6 +96,48 @@
   --tag-gold: #f6b900;
   --tag-gold-text: #2a1a00;
   color-scheme: light;
+}
+/* Dark, the default: our own night version of the 2017 look (Light is the
+   block above). js/theme.js sets data-dark with it. */
+[data-theme="web2017-dark"] {
+  --page: #191b1d;
+  --text: #f0f1f2;
+  --muted: #a3a8ad;
+  --faint: #6f757b;
+  --line: #383c40;
+  --link: #4cb8ff;
+  --card: #26292c;
+  --card-shadow: 0 1px 4px rgba(0, 0, 0, .55);
+  --card-hover: 0 1px 8px rgba(0, 0, 0, .8);
+  --soft: #303337;
+  --pale: #123a57;
+  --hdr: #005a94;
+  --side: #212427;
+  --side-text: #f0f1f2;
+  --side-icon: #9aa1a8;
+  --side-hover: #2c2f33;
+  --side-on: #303337;
+  --side-on-line: #32b5ff;
+  --side-shadow: 0 0 4px rgba(0, 0, 0, .6);
+  --btn: #26292c;
+  --btn-line: #5b6066;
+  --btn-text: #f0f1f2;
+  --btn-hover-line: #9aa1a8;
+  --btn-shadow: 0 1px 3px rgba(0, 0, 0, .6);
+  --input: #1f2124;
+  --input-line: #4b5056;
+  --input-text: #f0f1f2;
+  --select: #32b5ff;
+  --good-text: #3fd17f;
+  --good-bg: #133222;
+  --bad-text: #ff8a80;
+  --bad-bg: #3a1e1e;
+  --warn: #ffab40;
+  --warn-bg: #3a2c12;
+  --rbx-text: #3fd17f;
+  --silhouette: rgba(255, 255, 255, .14);
+  --overlay: rgba(0, 0, 0, .7);
+  --tile: #303337;
 }
 [data-dark] { color-scheme: dark; }
 
@@ -1084,7 +1127,7 @@ a.item-card:hover, .item-card:has(> a:hover) { text-decoration: none; box-shadow
 .settings-section h2 { font-size: 20px; font-weight: var(--w-strong); margin-bottom: 8px; }
 .settings-section h2 + .item-note { margin-top: -4px; margin-bottom: 10px; }
 
-/* Theme: the 2017 look and your own, import and a small editor. */
+/* Theme: Dark, Light and your own, import and a small editor. */
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; margin-bottom: 4px; }
 .theme-card { display: flex; flex-direction: column; gap: 6px; padding: 6px 6px 8px; background: var(--card); border: 2px solid transparent; border-radius: calc(var(--r) + 2px); box-shadow: var(--card-shadow); color: var(--text); cursor: pointer; text-align: left; min-width: 0; }
 .theme-card:hover { box-shadow: var(--card-hover); }

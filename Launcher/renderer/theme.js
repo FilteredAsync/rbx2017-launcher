@@ -2,7 +2,8 @@
 
 // The launcher's look (Settings > Theme). Loaded in <head>, so the saved theme
 // is on <html> before anything draws:
-//   data-theme   always "web2017", the one built-in look (theme-web.css)
+//   data-theme   "web2017-dark" (Dark, the default) or "web2017" (Light),
+//                the two built-in looks (theme-web.css)
 //   data-family  always "web" (theme-web.css scopes its rules by it)
 //   data-nav     "side": the tabs are a column on the left
 // A theme pack (imported, or made in Settings > Theme) runs on top of it: its
@@ -10,14 +11,19 @@
 // The active pack is cached in localStorage so it, too, is there before paint.
 (function () {
   const BUILTIN = [
-    { id: 'web2017', name: '2017', year: 2017, nav: 'side' },
+    { id: 'web2017-dark', name: 'Dark', year: 2017, nav: 'side', dark: true },
+    { id: 'web2017', name: 'Light', year: 2017, nav: 'side' },
   ];
-  const DEFAULT = 'web2017';
-  // Looks older launchers had (1.20 to 1.25): a saved one, or a pack built on
-  // one, gets 2017 now. The Xbox looks ("xbox", "xbox2016") are not here:
-  // packs built on them aren't used.
-  const RETIRED = ['site', 'web2014', 'web2015', 'web2016', 'web2017-dark', 'web2018', 'web2018-dark',
-    'web2019', 'web2019-dark', 'studio-light', 'studio-dark', 'bc', 'midnight', 'light', 'contrast'];
+  const DEFAULT = 'web2017-dark';
+  // Looks older launchers had (1.17 to 1.25): a saved one, or a pack built on
+  // one, gets Light or Dark now, whichever it was closer to. The Xbox looks
+  // ("xbox", "xbox2016") are not here: packs built on them aren't used.
+  const RETIRED = {
+    site: 'web2017', web2014: 'web2017', web2015: 'web2017', web2016: 'web2017', web2018: 'web2017',
+    web2019: 'web2017', 'studio-light': 'web2017', light: 'web2017',
+    'web2018-dark': 'web2017-dark', 'web2019-dark': 'web2017-dark', 'studio-dark': 'web2017-dark',
+    bc: 'web2017-dark', midnight: 'web2017-dark', contrast: 'web2017-dark',
+  };
   const CUSTOM = 'custom:';
 
   function read(key) {
@@ -25,7 +31,7 @@
   }
 
   function find(id) {
-    if (RETIRED.includes(id)) id = DEFAULT;
+    if (Object.prototype.hasOwnProperty.call(RETIRED, id)) id = RETIRED[id];
     return BUILTIN.find((theme) => theme.id === id) || null;
   }
 

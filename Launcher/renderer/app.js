@@ -959,8 +959,9 @@ function nudgeSlider(slider, direction) {
 }
 
 // --- theme (Settings > Theme) -----------------------------------------------------------
-// theme.js put the saved theme on <html> before the page drew. The one built-in
-// look is theme-web.css; theme packs (themepack.js), imported or made below,
+// theme.js put the saved theme on <html> before the page drew. The built-in
+// looks (Dark, the default, and Light) are theme-web.css; theme packs
+// (themepack.js), imported or made below,
 // are kept by the main process in the launcher's app data, never sent anywhere.
 const Themes = window.LauncherThemes;
 let customThemes = []; // checked packs, oldest first
@@ -1011,7 +1012,7 @@ function renderThemes() {
   const focused = document.activeElement && document.activeElement.classList.contains('theme-card') ? document.activeElement.dataset.key : null;
   gallery.textContent = '';
   const grid = el('div', 'theme-grid');
-  for (const theme of Themes.BUILTIN) grid.append(themeCard(theme.id, theme.name, 'Default', themePreview(theme)));
+  for (const theme of Themes.BUILTIN) grid.append(themeCard(theme.id, theme.name, theme.id === Themes.DEFAULT ? 'Default' : '', themePreview(theme)));
   for (const pack of customThemes) {
     const base = Themes.find(pack.base) || Themes.find(Themes.DEFAULT);
     const wrap = el('div', 'theme-card-wrap');
@@ -1168,11 +1169,11 @@ function lighterColor(hex) {
   }).join('')}`;
 }
 
-// The built-in look's own values, whatever is on <html> now.
-function baseThemeValues() {
+// A built-in look's own values, whatever is on <html> now.
+function baseThemeValues(id) {
   const probe = el('span');
   probe.dataset.family = 'web';
-  probe.dataset.theme = Themes.DEFAULT;
+  probe.dataset.theme = id;
   probe.style.display = 'none';
   document.body.append(probe);
   const style = getComputedStyle(probe);
@@ -1198,7 +1199,9 @@ function openThemeEditor(start) {
   if (themeEditor) closeThemeEditor(true);
   setStatus('theme-status', '');
   themeEditor = { id: start ? start.id : null, before: themeKey() };
-  const base = baseThemeValues();
+  // It starts from the pack's look when editing, else from the one on now.
+  const baseTheme = Themes.find(start ? start.base : document.documentElement.dataset.theme) || Themes.find(Themes.DEFAULT);
+  let base = baseThemeValues(baseTheme.id);
   const startVars = (start && start.vars) || {};
   const startCompiled = start ? ThemePack.compile(start) : null;
   const box = $('theme-editor');
@@ -1218,6 +1221,14 @@ function openThemeEditor(start) {
   name.maxLength = 40;
   name.value = start ? start.name : 'My theme';
   field('Name', name, 'wide');
+  const from = el('select');
+  for (const theme of Themes.BUILTIN) {
+    const option = el('option', null, theme.name);
+    option.value = theme.id;
+    from.append(option);
+  }
+  from.value = baseTheme.id;
+  field('Starts from', from);
   const font = el('select');
   const fonts = [['Default', base.font]].concat(THEME_FONTS);
   const startFont = startVars['--font'];
@@ -1228,7 +1239,7 @@ function openThemeEditor(start) {
     font.append(option);
   }
   font.value = startFont || base.font;
-  field('Font', font, 'wide');
+  field('Font', font);
   const colors = {};
   for (const [key, label] of THEME_COLORS) {
     const input = el('input');
@@ -1244,7 +1255,7 @@ function openThemeEditor(start) {
   field('Corners', radius, 'wide');
   const dark = el('input');
   dark.type = 'checkbox';
-  dark.checked = Boolean(start && start.dark);
+  dark.checked = start && typeof start.dark === 'boolean' ? start.dark : Boolean(baseTheme.dark);
   field('Dark', dark, 'theme-dark');
   box.append(form);
 
@@ -1266,7 +1277,7 @@ function openThemeEditor(start) {
   };
   const draft = () => {
     const pack = {
-      rbx2017Theme: 1, name: name.value.trim() || 'My theme', base: Themes.DEFAULT, dark: dark.checked,
+      rbx2017Theme: 1, name: name.value.trim() || 'My theme', base: from.value, dark: dark.checked,
       targets: ['launcher', 'site'], vars: Object.assign({}, startVars, makerVars()),
     };
     if (start) {
@@ -1277,12 +1288,20 @@ function openThemeEditor(start) {
   const preview = () => {
     radius.style.setProperty('--fill', `${(Number(radius.value) / 12) * 100}%`);
     Themes.apply({
-      id: 'editing', base: Themes.DEFAULT, dark: dark.checked,
+      id: 'editing', base: from.value, dark: dark.checked,
       vars: Object.assign({}, startCompiled ? startCompiled.vars : {}, makerVars()),
       css: startCompiled ? startCompiled.css : '',
     });
     showTheme();
   };
+  // Another starting look: its colors and dark, then the preview.
+  from.addEventListener('change', (event) => {
+    event.stopPropagation();
+    base = baseThemeValues(from.value);
+    for (const [key] of THEME_COLORS) colors[key].value = base.colors[key];
+    dark.checked = Boolean((Themes.find(from.value) || {}).dark);
+    preview();
+  });
   form.addEventListener('input', preview);
   form.addEventListener('change', preview);
   preview();
