@@ -306,26 +306,47 @@ function physicsData(boxes) {
 // --- Which unions, and building their shapes -----------------------------------------------
 
 // The box the converter gives box-like unions without collision data.
+// Newer Studio writes the same bytes as PhysicalConfigData for a union whose
+// collision is its box.
 const BLOCK_PHYSICS = Buffer.concat([Buffer.from('CSGPHS', 'latin1'), Buffer.alloc(4), Buffer.from('BLOCK', 'latin1')]).toString('base64');
 
+// The shared strings (md5 keys) of a newer place file's text that hold a box
+// collision: the unions whose PhysicalConfigData is one of them collide as
+// their box in Roblox too. -> Set
+function boxSharedStrings(text, into = new Set()) {
+  for (const match of text.matchAll(/<SharedString\s+md5="([^"]+)">\s*([A-Za-z0-9+/=\s]{1,64}?)\s*<\/SharedString>/g)) {
+    if (match[2].replace(/\s+/g, '') === BLOCK_PHYSICS) into.add(match[1]);
+  }
+  return into;
+}
+
 // What lib/placefile.js needs to know about one union's properties (XML).
-function unionInfo(props) {
-  const asset = /<Content(?:Id)?\s+name="AssetId">\s*<ur[il]>[^<]*?(?:rbxassetid:\/\/|[?&]id=)(\d{1,15})/i.exec(props);
+// Newer files name the union's asset "Content" (with <uri>), 2017 ones
+// "AssetId"; boxKeys: boxSharedStrings of the file.
+function unionInfo(props, boxKeys) {
+  const asset = /<Content(?:Id)?\s+name="(?:AssetId|Content)">\s*<ur[il]>[^<]*?(?:rbxassetid:\/\/|[?&]id=)(\d{1,15})/i.exec(props);
   const physics = /<BinaryString\s+name="PhysicsData">([^<]*)<\/BinaryString>/.exec(props);
+  const config = /<SharedString\s+name="PhysicalConfigData">\s*([^<\s]+)\s*<\/SharedString>/.exec(props);
   const volume = Number((/<float\s+name="UnscaledVolume">([^<]+)<\/float>/.exec(props) || [])[1]);
   const initial = /<Vector3\s+name="InitialSize">\s*<X>([^<]+)<\/X>\s*<Y>([^<]+)<\/Y>\s*<Z>([^<]+)<\/Z>/.exec(props);
   const box = initial ? Number(initial[1]) * Number(initial[2]) * Number(initial[3]) : 0;
   return {
     assetId: asset ? asset[1] : null,
     physics: physics ? physics[1].replace(/\s+/g, '') : '',
+    // Roblox itself gives it box collision.
+    sourceBox: Boolean(config && boxKeys && boxKeys.has(config[1])),
+    // Not reliable in newer files: many give the box's volume (fill 1) for
+    // any shape.
     fill: volume > 0 && box > 0 ? volume / box : null,
   };
 }
 
-// Whether a union gets a shape built from its mesh: it has no collision data,
-// or only the converter's box while it is not a box.
+// Whether a union gets a shape built from its mesh: it has no collision data
+// and is not a box in Roblox, or has only the converter's box while it is not
+// a box.
 function wantsShape(info) {
-  return info.assetId !== null && (info.physics === '' || (info.physics === BLOCK_PHYSICS && info.fill !== null && info.fill < 0.999));
+  return info.assetId !== null && !info.sourceBox
+    && (info.physics === '' || (info.physics === BLOCK_PHYSICS && info.fill !== null && info.fill < 0.999));
 }
 
 // assetIds (lib/placefile.js unionsNeedingShapes), fetchAsset(id) -> Buffer|null
@@ -349,4 +370,4 @@ async function buildShapes(assetIds, fetchAsset) {
   return shapes;
 }
 
-module.exports = { BLOCK_PHYSICS, unionInfo, wantsShape, buildShapes, unionMesh, shapeBoxes, physicsData };
+module.exports = { BLOCK_PHYSICS, boxSharedStrings, unionInfo, wantsShape, buildShapes, unionMesh, shapeBoxes, physicsData };

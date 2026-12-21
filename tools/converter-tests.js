@@ -24,6 +24,7 @@ const placefile = require(path.join(lib, 'placefile'));
 const attributes = require(path.join(lib, 'attributes'));
 const rbxbinary = require(path.join(lib, 'rbxbinary'));
 const convertreport = require(path.join(lib, 'convertreport'));
+const unionshapes = require(path.join(lib, 'unionshapes'));
 
 const has = { 2016: Boolean(apidump.get('2016') && !apidump.get('2016').fallback), 2017: Boolean(apidump.get('2017')), 2018: Boolean(apidump.get('2018') && !apidump.get('2018').fallback) };
 let passed = 0;
@@ -170,6 +171,28 @@ test('a UIAspectRatioConstraint without AspectRatio gets 1', [], () => {
     + '<Item class="UIAspectRatioConstraint" referent="B"><Properties></Properties></Item></roblox>', 'latin1');
   const out = placefile.convertPlace(xml, { engine: '2017' }).output.toString('latin1');
   assert.strictEqual((out.match(/<float name="AspectRatio">1<\/float>/g) || []).length, 2, out);
+});
+
+test('newer unions: box collision only where Roblox has it, else a shape from the mesh; CanCollide kept', [], () => {
+  // Two newer unions (asset in "Content" with <uri>, UnscaledVolume = the box's):
+  // one Roblox gives box collision, one it gives a shape; one of them non-collidable.
+  const union = (ref, asset, config, canCollide) => `<Item class="UnionOperation" referent="${ref}"><Properties>`
+    + `<Content name="Content"><uri>http://www.roblox.com//asset/?id=${asset}</uri></Content>`
+    + '<Vector3 name="InitialSize"><X>2</X><Y>2</Y><Z>2</Z></Vector3><float name="UnscaledVolume">8</float>'
+    + `<BinaryString name="PhysicsData"></BinaryString><SharedString name="PhysicalConfigData">${config}</SharedString>`
+    + `<bool name="CanCollide">${canCollide}</bool><SharedString name="MeshData2">E</SharedString></Properties></Item>`;
+  const xml = Buffer.from(`<roblox version="4">${union('A', 111, 'BOX', 'true')}${union('B', 222, 'HULL', 'false')}`
+    + `<SharedStrings><SharedString md5="BOX">${unionshapes.BLOCK_PHYSICS}</SharedString>`
+    + '<SharedString md5="HULL">Q1NHUEhTCAAAAA==</SharedString><SharedString md5="E"></SharedString></SharedStrings></roblox>', 'latin1');
+  assert.deepStrictEqual([...placefile.unionsNeedingShapes(xml)], ['222']);
+  const result = placefile.convertPlace(xml, { engine: '2017', unionShapes: new Map([['222', 'U0hBUEU=']]) });
+  const out = result.output.toString('latin1');
+  const item = (ref) => new RegExp(`referent="${ref}"[\\s\\S]*?</Item>`).exec(out)[0];
+  assert.ok(item('A').includes(`<BinaryString name="PhysicsData">${unionshapes.BLOCK_PHYSICS}</BinaryString>`), item('A'));
+  assert.ok(item('A').includes('<bool name="CanCollide">true</bool>'), item('A'));
+  assert.ok(item('B').includes('<BinaryString name="PhysicsData">U0hBUEU=</BinaryString>'), item('B'));
+  assert.ok(item('B').includes('<bool name="CanCollide">false</bool>'), item('B'));
+  assert.ok(!result.summary.some((line) => /will not show/.test(line)), result.summary.join('\n'));
 });
 
 test('scriptsOf gives full names', [], () => {
