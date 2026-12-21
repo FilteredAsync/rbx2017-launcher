@@ -1637,6 +1637,13 @@ if (!app.requestSingleInstanceLock()) {
 // Windows shows notifications under the installed app's ID (package.json build.appId).
 if (process.platform === 'win32') app.setAppUserModelId('com.rbx2017.launcher');
 
+// The game inside the launcher's window (embed.js) showed only black: with
+// DirectComposition, Chromium's picture of the page is drawn over the child
+// windows, so a game that presents the old way (blt model) is hidden. Windows
+// switches some games to the newer flip model itself, which is why it showed
+// for some players. Without DirectComposition, the game is on top again.
+if (process.platform === 'win32') app.commandLine.appendSwitch('disable-direct-composition');
+
 app.whenReady().then(() => {
   if (ROOT === null) {
     dialog.showErrorBox('RobloxClient Launcher', 'Put the launcher inside the RobloxClient folder (next to Client, Server and Webserver).');

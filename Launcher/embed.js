@@ -7,6 +7,7 @@
 // makes it a child window of the launcher's (no title bar or frame), and
 // moves it when the launcher's window changes size. "Pop out" puts it back as
 // a window of its own. The helper is DPI aware, so sizes are real pixels.
+// It needs main.js's disable-direct-composition switch, or the game is black.
 //
 //   const embedder = require('./embed')({ log });
 //   const handle = await embedder.attach(pid, parentHwnd, rect, timeoutMs)  -> child HWND or null
