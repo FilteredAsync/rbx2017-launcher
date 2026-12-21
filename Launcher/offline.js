@@ -190,7 +190,20 @@ module.exports = function offlinePlay({ root, nodeScript, log = () => {} }) {
     const known = saved.places[sha];
     if (known) {
       const list = await fetch('http://127.0.0.1/api/places', { signal: AbortSignal.timeout(10000) }).then((response) => response.json()).catch(() => null);
-      if (list && Array.isArray(list.places) && list.places.some((place) => String(place.placeId) === String(known))) return String(known);
+      if (list && Array.isArray(list.places) && list.places.some((place) => String(place.placeId) === String(known))) {
+        const placesDir = path.join(files, 'Server', 'content', 'places');
+        if (['rbxl', 'rbxlx'].some((ext) => fs.existsSync(path.join(placesDir, `${known}.${ext}`)))) return String(known);
+        // The file went with the Offline folder: the same ID again, so its saves stay.
+        log(`Adding ${path.basename(file)} again (converting it for 2017 can take a minute)...`);
+        const response = await fetch(`http://127.0.0.1/api/places/${encodeURIComponent(known)}/file`, {
+          method: 'POST', body: bytes, headers: { 'X-Host-Key': hostKey(), 'Content-Type': 'application/octet-stream' },
+          signal: AbortSignal.timeout(10 * 60 * 1000),
+        });
+        if (response.ok) return String(known);
+        let result = {};
+        try { result = await response.json(); } catch (error) { result = {}; }
+        throw new Error(result.error || `The place could not be added (HTTP ${response.status}).`);
+      }
     }
     const name = path.basename(file).replace(/\.rbxlx?$/i, '').slice(0, 50) || 'Offline game';
     log(`Adding ${path.basename(file)} (converting it for 2017 can take a minute)...`);

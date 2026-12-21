@@ -1917,10 +1917,11 @@ api.onPlayProgress((info) => {
   if (offlineBusy && info && info.text) setStatus('play-status', info.text);
 });
 api.onStudioProgress((info) => {
+  const what = info.label || 'Studio'; // 'the offline server' for Play a file
   if (info.phase === 'checking') setStatus('play-status', 'Contacting the server…');
-  if (info.phase === 'download') setStatus('play-status', `Downloading Studio… ${mbText(info.received)} of ${mbText(info.total)} MB`);
-  if (info.phase === 'retry') setStatus('play-status', `The connection dropped. Continuing Studio from ${mbText(info.received)} MB (try ${info.attempt})…`);
-  if (info.phase === 'unpack') setStatus('play-status', 'Unpacking Studio…');
+  if (info.phase === 'download') setStatus('play-status', `Downloading ${what}… ${mbText(info.received)} of ${mbText(info.total)} MB`);
+  if (info.phase === 'retry') setStatus('play-status', `The connection dropped. Continuing ${what} from ${mbText(info.received)} MB (try ${info.attempt})…`);
+  if (info.phase === 'unpack') setStatus('play-status', `Unpacking ${what}…`);
 });
 $('play-close').addEventListener('click', () => api.stopClient());
 

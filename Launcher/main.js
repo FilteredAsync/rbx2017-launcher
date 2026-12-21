@@ -701,7 +701,7 @@ function offlineFiles() {
       kind: 'offline',
       normalizeUrl: (url) => lib('proxy').normalizeCentralUrl(url),
       canPlay: () => fs.existsSync(path.join(ROOT, 'Offline', 'Server', 'RCCService.exe')),
-      onProgress: (info) => send('studio-progress', info),
+      onProgress: (info) => send('studio-progress', Object.assign({}, info, { label: 'the offline server' })),
       log: logger('play'),
     });
   }
@@ -1343,6 +1343,7 @@ function registerIpc() {
     });
     if (picked.canceled || !picked.filePaths.length) return null;
     const file = picked.filePaths[0];
+    let lan = false;
     try {
       const offline = offlinePlay();
       const url = account.serverUrl();
@@ -1365,7 +1366,7 @@ function registerIpc() {
         await lib('clientwine').ensurePrefix(log);
       }
       const { clientExe } = offline.prepare();
-      const lan = (lib('joining').loadConfig() || {}).offlineOthersCanJoin === true;
+      lan = (lib('joining').loadConfig() || {}).offlineOthersCanJoin === true;
       status('Starting the game server…');
       await offline.start({ assetServer: url, lan });
       status('Adding the place…');
@@ -1385,6 +1386,8 @@ function registerIpc() {
       }
     } catch (error) {
       log(`Offline play failed: ${error.message}`);
+      // No game: the server would only hold port 80 until the launcher quits.
+      if (!lan && !playSession && offlineModule) offlineModule.stop();
       throw error;
     }
   });

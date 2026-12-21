@@ -32,7 +32,9 @@ const zlib = require('zlib');
 const KINDS = {
   client: { file: 'client-files', folder: 'Client', what: 'the game files', missing: 'the client is missing', build: 'tools/build-client-files.py' },
   studio: { file: 'studio-files', folder: 'Studio', what: 'Studio', missing: 'Studio is missing', build: 'tools/build-client-files.py studio' },
-  offline: { file: 'offline-files', folder: 'Offline', what: 'the offline server', missing: 'RCC is missing', build: 'tools/build-client-files.py offline' },
+  // keep: folders the launcher fills itself (offline play's places), moved
+  // into each new download.
+  offline: { file: 'offline-files', folder: 'Offline', what: 'the offline server', missing: 'RCC is missing', build: 'tools/build-client-files.py offline', keep: ['Server/content/places'] },
 };
 
 // zstd is in Node 22.15 and newer (the launcher's Electron has it).
@@ -285,6 +287,18 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
           try { fs.renameSync(old, target); } catch (restoreError) { /* left in downloads */ }
         }
         throw new Error(`Could not put ${k.what} in place: ${error.message}`);
+      }
+      for (const rel of movedOld ? k.keep || [] : []) {
+        const from = path.join(old, ...rel.split('/'));
+        const to = path.join(target, ...rel.split('/'));
+        if (!fs.existsSync(from)) continue;
+        try {
+          fs.rmSync(to, { recursive: true, force: true });
+          fs.mkdirSync(path.dirname(to), { recursive: true });
+          fs.renameSync(from, to);
+        } catch (error) {
+          log(`Could not keep ${rel} from the old ${k.folder} folder: ${error.message}`);
+        }
       }
       fs.rm(old, { recursive: true, force: true }, () => {});
     } finally {
