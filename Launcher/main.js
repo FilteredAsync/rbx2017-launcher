@@ -8,7 +8,7 @@
 
 // Fills in what Electron 22 (the Windows 7 build) lacks; first, before anything uses fetch.
 const legacy = require('./legacy');
-const { app, BrowserWindow, ipcMain, shell, clipboard, dialog, protocol, screen, globalShortcut, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, clipboard, dialog, protocol, screen, globalShortcut, Notification, nativeImage } = require('electron');
 const { spawn, spawnSync } = require('child_process');
 const dns = require('dns').promises;
 const crypto = require('crypto');
@@ -1220,8 +1220,17 @@ function registerIpc() {
   // a join ticket that decides who the player is.
   // request: { placeId } | { gameId } | { privateId } (lib/joining.js).
   let joinCancelled = false;
-  async function joinFromLauncher({ request, game, guest, embed }, log) {
+  async function joinFromLauncher(options, log) {
     if (playSession) throw new Error('The client is already running. Close it first.');
+    wearClientIcon(true);
+    try {
+      return await startJoin(options, log);
+    } catch (error) {
+      if (!playSession) wearClientIcon(false);
+      throw error;
+    }
+  }
+  async function startJoin({ request, game, guest, embed }, log) {
     const joining = lib('joining');
     const url = account.serverUrl();
     joinCancelled = false;
@@ -1249,6 +1258,7 @@ function registerIpc() {
       (error) => send('play-failed', { text: error.message, game }),
     ).finally(() => {
       playSession = null;
+      wearClientIcon(false);
       gameClosed();
       send('status-changed');
       sendPresence();
@@ -1466,6 +1476,43 @@ function windowIcon() {
   if (linuxIcon && fs.existsSync(linuxIcon)) return { icon: linuxIcon };
   const fromSource = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
   return fs.existsSync(fromSource) ? { icon: fromSource } : {};
+}
+
+// While the game client starts and runs, the launcher's window and taskbar
+// button wear the client's own icon, read from the client program
+// (exeicon.js: nothing of Roblox's is shipped); the launcher's comes back
+// when the game closes.
+let launcherIconImage = null;
+let clientIconCache = null; // { key, image }
+function launcherIcon() {
+  if (!launcherIconImage) {
+    const file = windowIcon().icon;
+    const png = file ? null : require('./exeicon').largestPng(process.execPath);
+    launcherIconImage = file ? nativeImage.createFromPath(file) : (png ? nativeImage.createFromBuffer(png) : null);
+  }
+  return launcherIconImage;
+}
+function clientIcon() {
+  for (const name of ['RobloxPlayerBetaDirect.exe', 'RobloxPlayerBeta.exe']) {
+    const exe = path.join(ROOT, 'Client', name);
+    let key;
+    try { key = `${exe}|${fs.statSync(exe).mtimeMs}`; } catch (error) { continue; }
+    if (clientIconCache && clientIconCache.key === key) return clientIconCache.image;
+    const png = require('./exeicon').largestPng(exe);
+    if (!png) continue;
+    clientIconCache = { key, image: nativeImage.createFromBuffer(png) };
+    return clientIconCache.image;
+  }
+  return null;
+}
+function wearClientIcon(on) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    const icon = on ? clientIcon() : launcherIcon();
+    if (icon && !icon.isEmpty()) win.setIcon(icon);
+  } catch (error) {
+    logger('launcher')(`Could not change the window icon: ${error.message}`);
+  }
 }
 
 function createWindow() {
