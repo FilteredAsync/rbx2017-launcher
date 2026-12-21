@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.25.0",
+    "date": "2026-12-21",
+    "title": "Play from the website",
+    "items": [
+      "Play on rbx2017.com starts the game right away, without opening the launcher's window.",
+      "Play a file: pick an .rbxl or .rbxlx place and play it on your own PC.",
+      "Studio works in the Linux launcher.",
+      "The launcher shows the Roblox icon while a game is running."
+    ]
+  },
+  {
     "version": "1.24.1",
     "date": "2026-12-20",
     "title": "Game screen fix",
