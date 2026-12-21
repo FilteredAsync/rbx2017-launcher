@@ -8,6 +8,7 @@
 //   POST /api/signup  {name, password, turnstile?} -> {account}
 //   POST /api/logout
 //   GET  /api/me        -> {account|null, robux|null, turnstile: site key|null}
+//   POST /api/play    {placeId, server?}         -> {ticket, game, name} (202 {starting} while a server starts; {ticket: null} signed out)
 //   GET  /api/friends   -> {friends: [{userId, name, presence, placeId, gameName, gameId}], requests}
 //   GET  /api/avatar/<userId>   an account's avatar picture (cached 5 minutes)
 //   GET  /api/friends/all       friends, requests to you and from you
@@ -404,6 +405,39 @@ function socialRoute(context, route) {
   return null;
 }
 
+// Play: a join ticket for the signed-in account. The page puts it in the
+// rbx2017:// link; launchers from 1.25.0 start the game client with it at
+// once, older ones open their window and join by themselves. Signed out:
+// {ticket: null}, and the launcher plays as its own account (or a guest).
+// Tickets last 5 minutes and name one server.
+async function playTicket(context) {
+  const { request } = context;
+  if (request.method !== 'POST') return reply({ error: 'Use POST.' }, 405);
+  if (!sameOrigin(request)) return reply({ error: 'Play from this site.' }, 403);
+  const body = await readBody(request);
+  const placeId = body && /^\d{1,15}$/.test(String(body.placeId || '')) ? String(body.placeId) : null;
+  const server = body && /^[0-9a-f]{8,64}$/i.test(String(body.server || '')) ? String(body.server).toLowerCase() : null;
+  if (!placeId) return reply({ error: 'No such game.' }, 400);
+  const token = sessionOf(request);
+  if (!token) return reply({ ticket: null });
+  const result = await ask(context, 'POST', 'join', { token, body: server ? { gameId: server } : { placeId } });
+  if (result.status === 401) return reply({ error: 'Your sign-in ran out. Log in again.' }, 401, token ? clearedCookie() : null);
+  if (result.status === 202) {
+    return reply({ starting: true, message: String(result.data.message || 'Starting a server…').slice(0, 120), retryMs: Math.min(5000, Math.max(1000, Number(result.data.retryMs) || 2000)) }, 202);
+  }
+  const ticket = String(result.data.ticket || '');
+  const game = result.data.game || {};
+  if (result.status !== 200 || !/^[0-9a-f]{32}$/.test(ticket) || !/^[0-9a-f]{8,64}$/i.test(String(game.id || ''))) {
+    return reply({ error: String(result.data.error || 'That did not work. Try again.').slice(0, 300) }, result.status === 200 || result.status >= 500 ? 502 : result.status);
+  }
+  return reply({
+    ticket,
+    game: { id: String(game.id).toLowerCase(), placeId: String(game.placeId || placeId), name: String(game.name || ''), connect: game.connect === 'direct' ? 'direct' : '' },
+    name: String(result.data.name || ''),
+    guest: Boolean(result.data.guest),
+  });
+}
+
 // Handles the account routes -> a Response, or null for other routes.
 export async function accountRoute(context, route) {
   const social = socialRoute(context, route);
@@ -411,6 +445,7 @@ export async function accountRoute(context, route) {
   if (route === 'login') return signIn(context, 'signin');
   if (route === 'signup') return signIn(context, 'signup');
   if (route === 'logout') return signOut(context);
+  if (route === 'play') return playTicket(context);
   if (route === 'me' || route === 'friends') {
     if (context.request.method !== 'GET') return reply({ error: 'Use GET.' }, 405);
     return route === 'me' ? me(context) : friends(context);

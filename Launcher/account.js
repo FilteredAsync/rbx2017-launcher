@@ -251,6 +251,8 @@ module.exports = function accountModule({ ROOT, lib }) {
 
   return {
     serverUrl,
+    // True when the launcher is signed in on that server (no check with it).
+    signedIn: (centralUrl) => Boolean(session(serverUrl(centralUrl))),
     carrySession,
     signIn,
     signOut,

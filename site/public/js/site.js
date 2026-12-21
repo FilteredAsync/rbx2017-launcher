@@ -429,24 +429,29 @@
       : 'rbx2017://play/' + game.placeId + '?host=' + encodeURIComponent(GAME_HOST) + (serverId ? '&server=' + serverId : '');
     closeDialog();
     dialog = el('div', 'modal-backdrop');
+    var mine = dialog;
     var box = el('div', 'modal');
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
     box.setAttribute('aria-labelledby', 'play-title');
-    box.appendChild(el('div', 'spinner'));
-    var title = el('h2', null, android ? 'Opening the app' : 'Opening the launcher');
+    var spinner = el('div', 'spinner');
+    box.appendChild(spinner);
+    var title = el('h2', null, android ? 'Opening the app' : 'Starting ' + game.name);
     title.id = 'play-title';
     box.appendChild(title);
-    box.appendChild(el('p', null, serverId ? 'Joining a server in ' + game.name + '.' : game.name));
+    var status = el('p', null, android ? game.name : serverId ? 'Joining a server.' : 'Finding a server.');
+    box.appendChild(status);
     var help = el('p', 'hidden', android ? 'Nothing happened? You need the rbx2017 app.' : 'Nothing happened? You need the launcher first.');
     box.appendChild(help);
     var buttons = el('div', 'buttons');
     var get = el('a', 'btn btn-green btn-lg hidden', 'Download the launcher');
     get.href = '/download';
+    var inLauncher = el('a', 'btn btn-secondary hidden', 'Open the launcher');
+    inLauncher.href = link;
     var close = el('button', 'btn btn-secondary', 'Close');
     close.type = 'button';
     close.addEventListener('click', closeDialog);
-    if (!android) buttons.appendChild(get);
+    if (!android) { buttons.appendChild(get); buttons.appendChild(inLauncher); }
     buttons.appendChild(close);
     box.appendChild(buttons);
     dialog.appendChild(box);
@@ -454,11 +459,49 @@
     document.addEventListener('keydown', onDialogKey);
     document.body.appendChild(dialog);
     close.focus();
-    setTimeout(function () {
-      help.classList.remove('hidden');
-      get.classList.remove('hidden');
-    }, 2500);
-    location.href = link;
+
+    function open(target) {
+      location.href = target;
+      setTimeout(function () {
+        if (dialog !== mine) return;
+        help.classList.remove('hidden');
+        get.classList.remove('hidden');
+      }, 2500);
+    }
+    if (android) { open(link); return; }
+
+    // Signed in, the site gets the join ticket for your account; the
+    // launcher starts the game client with it without opening its window
+    // (signed out, the launcher's own account or a guest). Launchers before
+    // 1.25.0 ignore this and join in their window.
+    function ask(tries) {
+      if (dialog !== mine) return;
+      post('play', { placeId: game.placeId, server: serverId || '' }).then(function (result) {
+        if (dialog !== mine) return;
+        var data = result.data;
+        if (result.ok && data.starting && tries < 90) {
+          status.textContent = data.message || 'Starting a server…';
+          setTimeout(function () { ask(tries + 1); }, data.retryMs || 2000);
+          return;
+        }
+        if (result.ok && data.ticket === null) {
+          status.textContent = 'Opening the game.';
+          open(link + '&launch=client');
+          return;
+        }
+        if (result.ok && data.ticket && data.game) {
+          status.textContent = 'Playing as ' + data.name + '.';
+          open(link + '&launch=client&ticket=' + data.ticket + '&game=' + encodeURIComponent(data.game.id)
+            + (data.game.connect ? '&connect=' + data.game.connect : ''));
+          return;
+        }
+        spinner.classList.add('hidden');
+        title.textContent = "Couldn't start " + game.name;
+        status.textContent = data.error || 'Try again in a minute.';
+        inLauncher.classList.remove('hidden');
+      });
+    }
+    ask(0);
   }
 
   // ---- pages ----

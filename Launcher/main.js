@@ -1220,6 +1220,7 @@ function registerIpc() {
   // a join ticket that decides who the player is.
   // request: { placeId } | { gameId } | { privateId } (lib/joining.js).
   let joinCancelled = false;
+  joinGameFor = (options, log) => joinFromLauncher(options, log);
   async function joinFromLauncher(options, log) {
     if (playSession) throw new Error('The client is already running. Close it first.');
     wearClientIcon(true);
@@ -1230,21 +1231,22 @@ function registerIpc() {
       throw error;
     }
   }
-  async function startJoin({ request, game, guest, embed }, log) {
+  // preset: a join ticket made elsewhere (the website's Play), { ticket, name, game }.
+  async function startJoin({ request, game, guest, embed, preset = null }, log) {
     const joining = lib('joining');
     const url = account.serverUrl();
     joinCancelled = false;
     await updateFilesBeforePlay(url, log);
     if (playSession) throw new Error('The client is already running. Close it first.');
     // The ticket comes after any update, so a long download cannot outlast it.
-    const ticket = await account.joinTicket(url, request || { gameId: game && game.id }, Boolean(guest), {
+    const ticket = preset || await account.joinTicket(url, request || { gameId: game && game.id }, Boolean(guest), {
       onWait: (text) => send('play-progress', { text }),
       cancelled: () => joinCancelled,
     });
     if (joinCancelled) throw new Error('Cancelled.');
     // Older servers name no server: then it is the one asked for.
     const target = ticket.game || { id: request && request.gameId, name: game && game.name, placeId: game && game.placeId, address: request && request.address };
-    if (!target.address) throw new Error('The server did not say where the game runs. Update its server files.');
+    if (!target.address && target.connect !== 'direct') throw new Error('The server did not say where the game runs. Update its server files.');
     playSession = await joining.joinGame({ centralUrl: url, ticket: ticket.ticket, name: ticket.name, game: target, log });
     playSession.placeId = target.placeId ? String(target.placeId) : null;
     send('status-changed');
@@ -1262,6 +1264,7 @@ function registerIpc() {
       gameClosed();
       send('status-changed');
       sendPresence();
+      setImmediate(quitIfIdle);
     });
     return { name: ticket.name, guest: Boolean(ticket.guest) };
   }
@@ -1616,6 +1619,8 @@ function createWindow() {
 // rbx2017://play/<placeId>?host=<server>&server=<job ID>, from a game's share
 // page (the server's /play/<placeId>): the window joins that game, or that
 // server of it. A link arrives as an argument, at start or in a second start.
+// The website's Play adds &launch=client (&ticket=&game=&connect=): then the
+// game client starts at once and the window stays closed (playFromLink).
 const LINK_SCHEME = 'rbx2017';
 let pendingLink = null;
 
@@ -1627,10 +1632,18 @@ function parseLink(text) {
     if (!/^\d{1,15}$/.test(placeId)) return null;
     const server = url.searchParams.get('server') || '';
     const host = url.searchParams.get('host') || '';
+    const ticket = url.searchParams.get('ticket') || '';
+    const gameId = url.searchParams.get('game') || '';
     return {
       placeId,
       server: /^[0-9a-f]{8,64}$/i.test(server) ? server.toLowerCase() : '',
       host: /^[A-Za-z0-9.:[\]-]{1,255}$/.test(host) ? host.toLowerCase() : '',
+      // From the website's Play (1.25.0): start the game client without the
+      // window, with the site's join ticket for that server when it has one.
+      launch: url.searchParams.get('launch') === 'client' ? 'client' : '',
+      ticket: /^[0-9a-f]{32}$/.test(ticket) ? ticket : '',
+      gameId: /^[0-9a-f]{8,64}$/i.test(gameId) ? gameId.toLowerCase() : '',
+      connect: url.searchParams.get('connect') === 'direct' ? 'direct' : '',
     };
   } catch (error) {
     return null;
@@ -1659,6 +1672,71 @@ function registerLinkScheme() {
   if (!ok) logger('launcher')('Could not register rbx2017:// links (share links will not open the launcher).');
 }
 
+// The window, made on first need (a launcher started by a website Play link
+// has none), or brought forward.
+function showWindow() {
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    startPresence();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+// A launcher started only for a website Play link closes with the game,
+// unless its window was opened meanwhile or it still has work.
+function quitIfIdle() {
+  if ((win && !win.isDestroyed()) || playSession || hostSession || linkPlaying) return;
+  app.quit();
+}
+
+// The website's Play (launch=client): the game client starts at once, with
+// the site's join ticket when it gave one (the site's account or a guest),
+// else as this launcher's account or a guest. The window opens only when the
+// player is needed: no game files yet, a link for another server, an error.
+let linkPlaying = false;
+let joinGameFor = null; // registerIpc's join (the same as the window's Play)
+async function playFromLink(link) {
+  if (linkPlaying) return;
+  linkPlaying = true;
+  const log = logger('play');
+  try {
+    if (playSession) throw new Error('The game is already running. Leave it first, then press Play again.');
+    const url = account.serverUrl();
+    let host = '';
+    try { host = new URL(url).host.toLowerCase(); } catch (error) { host = ''; }
+    // The window explains these (and follows a server that moved).
+    if (!capabilities().canPlay || (link.host && link.host !== host)) {
+      log('A website Play link needs the launcher: opening it.');
+      showWindow();
+      deliverLink(Object.assign({}, link, { launch: '' }));
+      return;
+    }
+    const preset = link.ticket && link.gameId && link.connect === 'direct'
+      ? { ticket: link.ticket, name: 'the website\'s player', game: { id: link.gameId, name: `place ${link.placeId}`, placeId: link.placeId, address: host, connect: 'direct' } }
+      : null;
+    log(`Website Play: place ${link.placeId}${preset ? ' with the website\'s join ticket' : ''}, without the launcher window.`);
+    await joinGameFor({
+      request: link.server ? { gameId: link.server } : { placeId: link.placeId },
+      game: { placeId: link.placeId, name: `place ${link.placeId}` },
+      guest: !preset && !account.signedIn(url),
+      embed: false,
+      preset,
+    }, log);
+  } catch (error) {
+    log(`Could not start the game from the website: ${error.message}`);
+    const owner = win && !win.isDestroyed() && win.isVisible() ? win : null;
+    const options = { type: 'error', message: 'Could not start the game.', detail: error.message, buttons: ['Open the launcher', 'Close'], defaultId: 1, cancelId: 1, noLink: true };
+    const answer = await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
+    if (answer.response === 0) showWindow();
+  } finally {
+    linkPlaying = false;
+    quitIfIdle();
+  }
+}
+
 // The window takes the link when it is ready for it (link:take), or at once
 // when it already runs.
 function deliverLink(link) {
@@ -1674,10 +1752,17 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   pendingLink = linkIn(process.argv);
   app.on('second-instance', (event, argv) => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
-    deliverLink(linkIn(argv));
+    const link = linkIn(argv);
+    if (!app.isReady()) {
+      if (link) pendingLink = link;
+      return;
+    }
+    if (link && link.launch === 'client') {
+      playFromLink(link);
+      return;
+    }
+    showWindow();
+    deliverLink(link);
   });
 }
 
@@ -1711,8 +1796,13 @@ app.whenReady().then(() => {
   applyFixedServer();
   registerLinkScheme();
   registerIpc();
-  createWindow();
-  startPresence();
+  if (pendingLink && pendingLink.launch === 'client') {
+    const link = pendingLink;
+    pendingLink = null;
+    playFromLink(link);
+  } else {
+    showWindow();
+  }
   startStudioWatch();
   const files = installedFiles();
   logger('launcher')(`Launcher ${app.getVersion()} started (${app.isPackaged ? 'installed' : 'from source'}, ${process.platform === 'win32' ? 'Windows' : process.platform === 'linux' ? 'Linux' : process.platform} ${os.release()}, folder ${ROOT}, `
