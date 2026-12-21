@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.24.1",
+    "date": "2026-12-20",
+    "title": "Game screen fix",
+    "items": [
+      "Games inside the launcher's window showed only black on some PCs. They show again."
+    ]
+  },
+  {
     "version": "1.24.0",
     "date": "2026-12-20",
     "title": "Back to 2017",
