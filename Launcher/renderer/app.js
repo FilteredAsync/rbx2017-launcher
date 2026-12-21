@@ -959,24 +959,19 @@ function nudgeSlider(slider, direction) {
 }
 
 // --- theme (Settings > Theme) -----------------------------------------------------------
-// theme.js put the saved theme on <html> before the page drew. Built-in themes
-// are styled by theme-web.css and themes.css; imported packs (themepack.js)
+// theme.js put the saved theme on <html> before the page drew. The one built-in
+// look is theme-web.css; theme packs (themepack.js), imported or made below,
 // are kept by the main process in the launcher's app data, never sent anywhere.
 const Themes = window.LauncherThemes;
 let customThemes = []; // checked packs, oldest first
-
-const THEME_GROUPS = [
-  ['Website', (theme) => /^web/.test(theme.id)],
-  ['More', (theme) => !/^web/.test(theme.id)],
-];
 
 function themeKey() {
   const root = document.documentElement;
   return root.dataset.custom ? Themes.CUSTOM + root.dataset.custom : root.dataset.theme;
 }
 
-// A small picture of a theme, drawn with its own colors (themes.css styles
-// .theme-preview by data-theme, like the page itself).
+// A small picture of a theme, drawn with its own colors (the preview carries
+// data-family="web", so theme-web.css gives it the base colors).
 function themePreview(theme, compiled, picture) {
   const box = el('span', 'theme-preview');
   box.setAttribute('aria-hidden', 'true');
@@ -1015,29 +1010,23 @@ function renderThemes() {
   const gallery = $('theme-gallery');
   const focused = document.activeElement && document.activeElement.classList.contains('theme-card') ? document.activeElement.dataset.key : null;
   gallery.textContent = '';
-  for (const [title, test] of THEME_GROUPS) {
-    const list = Themes.BUILTIN.filter(test);
-    if (!list.length) continue;
-    gallery.append(el('div', 'theme-group', title));
-    const grid = el('div', 'theme-grid');
-    for (const theme of list) grid.append(themeCard(theme.id, theme.name, theme.id === Themes.DEFAULT ? 'Default' : '', themePreview(theme)));
-    gallery.append(grid);
-  }
-  if (customThemes.length) {
-    gallery.append(el('div', 'theme-group', 'Yours'));
-    const grid = el('div', 'theme-grid');
-    for (const pack of customThemes) {
-      const base = Themes.find(pack.base) || Themes.find(Themes.DEFAULT);
-      const wrap = el('div', 'theme-card-wrap');
-      const card = themeCard(Themes.CUSTOM + pack.id, pack.name, pack.author ? `By ${pack.author}` : '',
-        themePreview(base, ThemePack.compile(pack), pack.preview ? pack.assets[pack.preview] : null));
-      const remove = el('button', 'link theme-remove', 'Remove');
-      remove.addEventListener('click', () => removeTheme(pack));
-      wrap.append(card, remove);
-      grid.append(wrap);
+  const grid = el('div', 'theme-grid');
+  for (const theme of Themes.BUILTIN) grid.append(themeCard(theme.id, theme.name, 'Default', themePreview(theme)));
+  for (const pack of customThemes) {
+    const base = Themes.find(pack.base) || Themes.find(Themes.DEFAULT);
+    const wrap = el('div', 'theme-card-wrap');
+    const card = themeCard(Themes.CUSTOM + pack.id, pack.name, pack.author ? `By ${pack.author}` : '',
+      themePreview(base, ThemePack.compile(pack), pack.preview ? pack.assets[pack.preview] : null));
+    const actions = el('div', 'theme-actions');
+    for (const [label, run] of [['Edit', () => openThemeEditor(pack)], ['Export', () => exportTheme(pack, 'theme-status')], ['Remove', () => removeTheme(pack)]]) {
+      const button = el('button', 'link', label);
+      button.addEventListener('click', run);
+      actions.append(button);
     }
-    gallery.append(grid);
+    wrap.append(card, actions);
+    grid.append(wrap);
   }
+  gallery.append(grid);
   showTheme();
   if (focused) {
     const again = [...gallery.querySelectorAll('.theme-card')].find((card) => card.dataset.key === focused);
@@ -1103,6 +1092,7 @@ async function removeTheme(pack) {
     setStatus('theme-status', message(error), 'error');
     return;
   }
+  if (themeEditor && themeEditor.id === pack.id) closeThemeEditor(true);
   const wasOn = themeKey() === Themes.CUSTOM + pack.id;
   customThemes = customThemes.filter((entry) => entry.id !== pack.id);
   if (wasOn) setTheme(Themes.DEFAULT);
@@ -1110,11 +1100,22 @@ async function removeTheme(pack) {
   setStatus('theme-status', `Removed ${pack.name}.`);
 }
 
+async function exportTheme(pack, statusId) {
+  setStatus(statusId, '');
+  try {
+    const result = await api.exportTheme(pack);
+    if (result && result.file) setStatus(statusId, `Saved ${result.file}.`, 'good');
+  } catch (error) {
+    setStatus(statusId, message(error), 'error');
+  }
+}
+
 $('theme-import').addEventListener('click', async () => {
   setStatus('theme-status', '');
   try {
     const result = await api.importTheme();
     if (!result || result.canceled || !result.theme) return;
+    if (themeEditor) closeThemeEditor(true);
     customThemes = customThemes.filter((entry) => entry.id !== result.theme.id).concat([result.theme]);
     renderThemes();
     setTheme(Themes.CUSTOM + result.theme.id);
@@ -1124,11 +1125,206 @@ $('theme-import').addEventListener('click', async () => {
   }
 });
 
+// --- theme maker (Settings > Theme > Make your own) ------------------------------------------
+// Colors, font, corners and dark, shown on the whole launcher as you go. It
+// saves a theme pack like any other (the website's maker writes the same), so
+// it can be exported and used on the site too. Leaving Settings keeps the
+// draft on, to see it on other pages; Cancel puts the old look back.
+const THEME_COLORS = [
+  ['--hdr', 'Header'], ['--hdr-text', 'Header text'], ['--page', 'Page'], ['--card', 'Cards'],
+  ['--text', 'Text'], ['--muted', 'Second text'], ['--link', 'Links'], ['--accent', 'Blue buttons'],
+  ['--play', 'Green buttons'], ['--side', 'Left column'], ['--side-text', 'Left column text'], ['--side-on-line', 'Chosen line'],
+];
+const THEME_FONTS = [
+  ['Arial', 'Arial, Helvetica, sans-serif'],
+  ['Helvetica', '"Helvetica Neue", Helvetica, Arial, sans-serif'],
+  ['Segoe UI', '"Segoe UI", Tahoma, sans-serif'],
+  ['Verdana', 'Verdana, Geneva, sans-serif'],
+  ['Tahoma', 'Tahoma, Verdana, sans-serif'],
+  ['Trebuchet', '"Trebuchet MS", Helvetica, sans-serif'],
+  ['Georgia', 'Georgia, "Times New Roman", serif'],
+  ['Comic Sans', '"Comic Sans MS", "Comic Sans", cursive'],
+  ['Courier', '"Courier New", Courier, monospace'],
+];
+let themeEditor = null; // { id (the pack being edited, or null), before (the look to go back to) }
+
+// Any CSS color as #rrggbb, for <input type="color">.
+function hexColor(value) {
+  const probe = el('span');
+  probe.style.display = 'none';
+  probe.style.color = value;
+  document.body.append(probe);
+  const rgb = /(\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(probe).color);
+  probe.remove();
+  return rgb ? `#${[rgb[1], rgb[2], rgb[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('')}` : '#000000';
+}
+
+// A color a fifth of the way to white (hover shades).
+function lighterColor(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return `#${[16, 8, 0].map((shift) => {
+    const c = (n >> shift) & 255;
+    return Math.round(c + (255 - c) * 0.2).toString(16).padStart(2, '0');
+  }).join('')}`;
+}
+
+// The built-in look's own values, whatever is on <html> now.
+function baseThemeValues() {
+  const probe = el('span');
+  probe.dataset.family = 'web';
+  probe.dataset.theme = Themes.DEFAULT;
+  probe.style.display = 'none';
+  document.body.append(probe);
+  const style = getComputedStyle(probe);
+  const out = { colors: {} };
+  for (const [name] of THEME_COLORS) out.colors[name] = hexColor(style.getPropertyValue(name).trim());
+  out.font = style.getPropertyValue('--font').trim();
+  out.radius = parseInt(style.getPropertyValue('--r'), 10) || 0;
+  probe.remove();
+  return out;
+}
+
+function closeThemeEditor(restore) {
+  if (!themeEditor) return;
+  const { before } = themeEditor;
+  themeEditor = null;
+  const box = $('theme-editor');
+  box.classList.add('hidden');
+  box.textContent = '';
+  if (restore) setTheme(before);
+}
+
+function openThemeEditor(start) {
+  if (themeEditor) closeThemeEditor(true);
+  setStatus('theme-status', '');
+  themeEditor = { id: start ? start.id : null, before: themeKey() };
+  const base = baseThemeValues();
+  const startVars = (start && start.vars) || {};
+  const startCompiled = start ? ThemePack.compile(start) : null;
+  const box = $('theme-editor');
+  box.textContent = '';
+  box.classList.remove('hidden');
+  box.append(el('div', 'label', start ? `Edit ${start.name}` : 'Make your own'));
+
+  const form = el('div', 'theme-editor');
+  const field = (text, control, className) => {
+    const label = el('label', className);
+    label.append(el('span', 'theme-field-name', text), control);
+    form.append(label);
+    return control;
+  };
+  const name = el('input');
+  name.type = 'text';
+  name.maxLength = 40;
+  name.value = start ? start.name : 'My theme';
+  field('Name', name, 'wide');
+  const font = el('select');
+  const fonts = [['Default', base.font]].concat(THEME_FONTS);
+  const startFont = startVars['--font'];
+  if (startFont && !fonts.some(([, value]) => value === startFont)) fonts.unshift(['The theme’s own', startFont]);
+  for (const [label, value] of fonts) {
+    const option = el('option', null, label);
+    option.value = value;
+    font.append(option);
+  }
+  font.value = startFont || base.font;
+  field('Font', font, 'wide');
+  const colors = {};
+  for (const [key, label] of THEME_COLORS) {
+    const input = el('input');
+    input.type = 'color';
+    input.value = startVars[key] ? hexColor(startVars[key]) : base.colors[key];
+    colors[key] = field(label, input, 'theme-color');
+  }
+  const radius = el('input', 'volume');
+  radius.type = 'range';
+  radius.min = '0';
+  radius.max = '12';
+  radius.value = String(startVars['--r'] ? parseInt(startVars['--r'], 10) || 0 : base.radius);
+  field('Corners', radius, 'wide');
+  const dark = el('input');
+  dark.type = 'checkbox';
+  dark.checked = Boolean(start && start.dark);
+  field('Dark', dark, 'theme-dark');
+  box.append(form);
+
+  // The colors the maker sets (on top of the pack's own when editing one).
+  const makerVars = () => {
+    const vars = {};
+    for (const [key] of THEME_COLORS) vars[key] = colors[key].value;
+    vars['--hdr-img'] = 'none';
+    vars['--font'] = font.value;
+    vars['--r'] = `${radius.value}px`;
+    vars['--r-btn'] = `${radius.value}px`;
+    vars['--r-btn-big'] = `${Math.max(Number(radius.value), 5)}px`;
+    vars['--accent-hover'] = lighterColor(colors['--accent'].value);
+    vars['--play-hover'] = lighterColor(colors['--play'].value);
+    vars['--side-on-icon'] = colors['--side-on-line'].value;
+    vars['--select'] = colors['--accent'].value;
+    vars['--rbx-text'] = colors['--play'].value;
+    return vars;
+  };
+  const draft = () => {
+    const pack = {
+      rbx2017Theme: 1, name: name.value.trim() || 'My theme', base: Themes.DEFAULT, dark: dark.checked,
+      targets: ['launcher', 'site'], vars: Object.assign({}, startVars, makerVars()),
+    };
+    if (start) {
+      for (const key of ['targets', 'css', 'assets', 'preview', 'author', 'description', 'year']) if (start[key]) pack[key] = start[key];
+    }
+    return pack;
+  };
+  const preview = () => {
+    radius.style.setProperty('--fill', `${(Number(radius.value) / 12) * 100}%`);
+    Themes.apply({
+      id: 'editing', base: Themes.DEFAULT, dark: dark.checked,
+      vars: Object.assign({}, startCompiled ? startCompiled.vars : {}, makerVars()),
+      css: startCompiled ? startCompiled.css : '',
+    });
+    showTheme();
+  };
+  form.addEventListener('input', preview);
+  form.addEventListener('change', preview);
+  preview();
+
+  const row = el('div', 'row');
+  const save = el('button', 'primary', 'Save and use');
+  const exportButton = el('button', 'ghost', 'Export…');
+  const cancel = el('button', 'ghost', 'Cancel');
+  const note = el('span', 'status');
+  note.id = 'theme-editor-status';
+  row.append(save, exportButton, cancel, note);
+  box.append(row);
+
+  cancel.addEventListener('click', () => closeThemeEditor(true));
+  exportButton.addEventListener('click', () => exportTheme(draft(), 'theme-editor-status'));
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    setStatus('theme-editor-status', '');
+    try {
+      const result = await api.saveTheme(draft(), start ? start.id : null);
+      customThemes = customThemes.filter((entry) => entry.id !== result.theme.id && !(start && entry.id === start.id)).concat([result.theme]);
+      closeThemeEditor(false);
+      renderThemes();
+      setTheme(Themes.CUSTOM + result.theme.id);
+      setStatus('theme-status', `${result.theme.name} is on.`, 'good');
+    } catch (error) {
+      save.disabled = false;
+      setStatus('theme-editor-status', message(error), 'error');
+    }
+  });
+  focusEl(name);
+  box.scrollIntoView({ block: 'nearest' });
+}
+
+$('theme-make').addEventListener('click', () => openThemeEditor(null));
+
 // Ctrl+Shift+T: the default look again, so a theme that hides too much
 // can't lock anyone out.
 document.addEventListener('keydown', (event) => {
   if (event.ctrlKey && event.shiftKey && (event.key === 'T' || event.key === 't')) {
     event.preventDefault();
+    closeThemeEditor(false);
     setTheme(Themes.DEFAULT);
     showToast('Back to the default theme.', 4000);
   }

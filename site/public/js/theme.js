@@ -1,12 +1,11 @@
 // The site's look (Settings > Theme), loaded in <head> so the saved theme is
 // on <html> before anything draws:
-//   data-theme   the built-in theme's id (site.css has its colors)
-//   data-nav     "side" (the 2016+ left column, docked on wide screens) or
-//                "top" (the left column only opens from the menu button)
+//   data-theme   always "web2017", the one built-in look (site.css)
+//   data-nav     "side" (the 2017 left column, docked on wide screens)
 //   data-me      set while this browser was last seen signed in, so the
 //                docked left column has its room before the page knows
-// The ids are the launcher's (theme-pack-format.md), so a theme pack made for
-// one starts from the same look in the other. A pack (themepack.js, checked
+// The launcher has the same look, so a theme pack made for one works in the
+// other. A pack (themepack.js, checked
 // when imported) goes on top of its base theme: its colors as custom
 // properties on <html>, its CSS in an adopted sheet. Nothing here is ever
 // uploaded: packs stay in this browser (localStorage and IndexedDB).
@@ -14,25 +13,14 @@
 (function () {
   'use strict';
   var BUILTIN = [
-    { id: 'web2014', name: '2014', year: 2014, nav: 'top' },
-    { id: 'web2015', name: '2015', year: 2015, nav: 'top' },
-    { id: 'web2016', name: '2016', year: 2016, nav: 'side' },
     { id: 'web2017', name: '2017', year: 2017, nav: 'side' },
-    { id: 'web2017-dark', name: '2017 dark', year: 2017, nav: 'side', dark: true },
-    { id: 'web2018', name: '2018', year: 2018, nav: 'side' },
-    { id: 'web2018-dark', name: '2018 dark', year: 2018, nav: 'side', dark: true },
-    { id: 'web2019', name: '2019', year: 2019, nav: 'side' },
-    { id: 'web2019-dark', name: '2019 dark', year: 2019, nav: 'side', dark: true },
-    { id: 'studio-light', name: 'Studio', year: 2017, nav: 'side' },
-    { id: 'studio-dark', name: 'Studio dark', year: 2018, nav: 'side', dark: true },
-    { id: 'bc', name: 'Builders Club', nav: 'top', dark: true },
-    { id: 'midnight', name: 'Midnight', nav: 'side', dark: true },
-    { id: 'light', name: 'Light', nav: 'top' },
-    { id: 'contrast', name: 'High contrast', nav: 'top', dark: true },
   ];
   var DEFAULT = 'web2017';
-  // The launcher's console looks have no website version.
-  var ALIAS = { xbox: 'web2017', xbox2016: 'web2017' };
+  // Looks the site and launcher had before (and the launcher's console looks):
+  // a saved one, or a pack built on one, gets 2017.
+  var ALIAS = {};
+  ['web2014', 'web2015', 'web2016', 'web2017-dark', 'web2018', 'web2018-dark', 'web2019', 'web2019-dark',
+    'studio-light', 'studio-dark', 'bc', 'midnight', 'light', 'contrast', 'xbox', 'xbox2016'].forEach(function (id) { ALIAS[id] = DEFAULT; });
   var CUSTOM = 'custom:';
   var KEY = 'rbx2017.theme';
   var PACK_KEY = 'rbx2017.themePack';

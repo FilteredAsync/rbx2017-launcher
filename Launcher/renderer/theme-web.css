@@ -1,13 +1,12 @@
-/* Website looks (Settings > Theme): the launcher laid out like the Roblox
-   site of a year: a header bar with the "rbx2017" wordmark, tabs in it or in
-   a column on the left, a plain page and white cards. Every rule is scoped to
-   <html data-family="web"> (every theme is a website look; style.css is the
-   layout underneath).
+/* The launcher's look: the 2017 Roblox site. A header bar with the "rbx2017"
+   wordmark, tabs in a column on the left, a plain page and white cards. Every
+   rule is scoped to <html data-family="web"> (style.css is the layout
+   underneath).
 
-   Everything is drawn from the custom properties below (the 2017 look); each
-   theme in themes.css sets its own, and so can an imported theme pack
-   (themepack.js). Our own recreation: no Roblox CSS, logo or art; the
-   wordmark is text. Chromium 108 safe (Windows 7 build): no nesting. */
+   Everything is drawn from the custom properties below; a theme pack
+   (themepack.js, imported or made in Settings > Theme) sets its own. Our own
+   recreation: no Roblox CSS, logo or art; the wordmark is text. Chromium 108
+   safe (Windows 7 build): no nesting. */
 
 [data-family="web"] {
   /* Type */
@@ -266,7 +265,6 @@ html[data-family="web"] { background: var(--page-img) center / cover fixed, var(
 [data-family="web"] .set-link.active, [data-family="web"] .cat-link.active { color: var(--text); font-weight: var(--w-strong); background: var(--soft); border-left-color: var(--side-on-line); }
 [data-family="web"] .account-line { font-family: var(--font-head); font-size: 24px; font-weight: var(--w-head); }
 
-[data-family="web"] .theme-group { color: var(--text); font-size: 15px; font-weight: var(--w-strong); }
 [data-family="web"] .theme-card { padding: 6px 6px 9px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); }
 [data-family="web"] .theme-card:hover { background: var(--card); box-shadow: var(--card-shadow); }
 [data-family="web"] .theme-card[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

@@ -1111,10 +1111,11 @@ async function hostThumbnail({ action, centralUrl, placeId, hostKey }) {
 
 // --- IPC ----------------------------------------------------------------------------
 
-// --- theme packs (Settings > Theme > Import) -------------------------------------------
-// Imported themes stay on this PC, in the launcher's app data (themes\<id>.json),
-// checked and cleaned by renderer/themepack.js: CSS and pictures only, nothing
-// fetched from elsewhere. They are never sent anywhere.
+// --- theme packs (Settings > Theme: Import, Make your own) ------------------------------
+// Imported and made themes stay on this PC, in the launcher's app data
+// (themes\<id>.json), checked and cleaned by renderer/themepack.js: CSS and
+// pictures only, nothing fetched from elsewhere. Never sent anywhere; Export
+// writes one to a file the player picks.
 const THEME_LIMIT = 30;
 function themesDir() {
   return path.join(app.getPath('userData'), 'themes');
@@ -1135,6 +1136,21 @@ function storedThemes() {
   return themes.sort((a, b) => a.added - b.added);
 }
 
+// Checks a pack (JSON text) and stores it; replacing: the id of the one it
+// takes the place of (an edited pack gets a new id when it changes).
+function keepTheme(text, replacing) {
+  const ThemePack = require('./renderer/themepack.js');
+  const pack = ThemePack.check(text);
+  const old = /^[a-z0-9-]{1,48}$/.test(String(replacing || '')) && replacing !== pack.id ? replacing : null;
+  fs.mkdirSync(themesDir(), { recursive: true });
+  const target = path.join(themesDir(), `${pack.id}.json`);
+  if (!fs.existsSync(target) && !old && storedThemes().length >= THEME_LIMIT) throw new Error(`You have ${THEME_LIMIT} themes. Remove one first.`);
+  fs.writeFileSync(target, JSON.stringify(pack));
+  if (old) fs.rmSync(path.join(themesDir(), `${old}.json`), { force: true });
+  pack.added = Date.now();
+  return pack;
+}
+
 function registerThemeIpc() {
   ipcMain.handle('themes:list', () => storedThemes());
   ipcMain.handle('themes:import', async () => {
@@ -1147,14 +1163,32 @@ function registerThemeIpc() {
     if (pick.canceled || pick.filePaths.length === 0) return { canceled: true };
     const file = pick.filePaths[0];
     if (fs.statSync(file).size > ThemePack.LIMITS.file) throw new Error('That file is too big for a theme (8 MB at most).');
-    const pack = ThemePack.check(fs.readFileSync(file, 'utf8'));
-    fs.mkdirSync(themesDir(), { recursive: true });
-    const target = path.join(themesDir(), `${pack.id}.json`);
-    if (!fs.existsSync(target) && storedThemes().length >= THEME_LIMIT) throw new Error(`You have ${THEME_LIMIT} themes. Remove one first.`);
-    fs.writeFileSync(target, JSON.stringify(pack));
+    const pack = keepTheme(fs.readFileSync(file, 'utf8'), null);
     logger('launcher')(`Theme imported: ${pack.name} (${pack.id}).`);
-    pack.added = Date.now();
     return { theme: pack };
+  });
+  // From the maker: the pack, and the id of the one it replaces when editing.
+  ipcMain.handle('themes:save', (event, input, replacing) => {
+    const pack = keepTheme(JSON.stringify(input || null), replacing);
+    logger('launcher')(`Theme saved: ${pack.name} (${pack.id}).`);
+    return { theme: pack };
+  });
+  ipcMain.handle('themes:export', async (event, input) => {
+    const ThemePack = require('./renderer/themepack.js');
+    const pack = ThemePack.check(JSON.stringify(input || null));
+    const name = `${pack.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'theme'}.rbx2017theme.json`;
+    const pick = await dialog.showSaveDialog(win, {
+      title: 'Export a theme',
+      defaultPath: path.join(app.getPath('documents'), name),
+      filters: [{ name: 'Theme pack', extensions: ['json'] }],
+    });
+    if (pick.canceled || !pick.filePath) return { canceled: true };
+    const out = {};
+    for (const key of ['rbx2017Theme', 'name', 'year', 'author', 'description', 'targets', 'base', 'dark', 'vars', 'css', 'assets', 'preview']) {
+      if (pack[key] !== undefined && pack[key] !== '') out[key] = pack[key];
+    }
+    fs.writeFileSync(pick.filePath, JSON.stringify(out, null, 2));
+    return { file: path.basename(pick.filePath) };
   });
   ipcMain.handle('themes:remove', (event, id) => {
     if (!/^[a-z0-9-]{1,48}$/.test(String(id))) throw new Error('Unknown theme.');

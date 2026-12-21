@@ -2108,7 +2108,7 @@
     root.appendChild(section);
   }
 
-  // ---- themes: the built-in looks, your own packs (this browser only) and an editor ----
+  // ---- themes: the 2017 look, your own packs (this browser only) and an editor ----
   // Packs are checked by js/themepack.js (CSS and pictures only: nothing that
   // runs or loads from elsewhere), kept in IndexedDB and never uploaded.
   var MAX_PACKS = 30;
@@ -2295,7 +2295,7 @@
           var pack = record.pack;
           var base = Themes.find(pack.base) || Themes.find(Themes.DEFAULT);
           var picture = pack.preview && pack.assets ? pack.assets[pack.preview] : null;
-          mine.appendChild(card(pack.name, pack.author ? 'By ' + pack.author : 'From ' + base.name,
+          mine.appendChild(card(pack.name, pack.author ? 'By ' + pack.author : '',
             themePreview(base.id, base.nav, record.compiled.vars, picture), current === Themes.CUSTOM + record.id, function () {
               Themes.choose(record.compiled);
               draw();
@@ -2378,9 +2378,8 @@
         holder.remove();
         return out;
       }
-      var values = { base: start ? start.base : (Themes.find(Themes.current()) ? Themes.current() : Themes.DEFAULT), name: start ? start.name : 'My theme', vars: {} };
-      var theme = Themes.find(values.base) || Themes.find(Themes.DEFAULT);
-      values.dark = start && typeof start.dark === 'boolean' ? start.dark : Boolean(theme.dark);
+      var values = { base: Themes.DEFAULT, name: start ? start.name : 'My theme', vars: {} };
+      values.dark = Boolean(start && start.dark);
       var defaults = baseValues(values.base);
       EDITOR_COLORS.forEach(function (pair) {
         values.vars[pair[0]] = start && start.vars && start.vars[pair[0]] ? hex(start.vars[pair[0]]) : defaults[pair[0]];
@@ -2404,14 +2403,6 @@
       name.maxLength = 40;
       name.value = values.name;
       row('Name', name, true);
-      var baseSelect = el('select');
-      Themes.BUILTIN.forEach(function (option) {
-        var node = el('option', null, option.name);
-        node.value = option.id;
-        baseSelect.appendChild(node);
-      });
-      baseSelect.value = values.base;
-      row('Starts from', baseSelect);
       var font = el('select');
       var fontKnown = false;
       EDITOR_FONTS.forEach(function (pair) {
@@ -2461,7 +2452,7 @@
         vars['--select'] = inputs['--accent'].value;
         vars['--rbx-text'] = inputs['--play'].value;
         var out = {
-          rbx2017Theme: 1, name: name.value.trim() || 'My theme', base: baseSelect.value, dark: dark.checked,
+          rbx2017Theme: 1, name: name.value.trim() || 'My theme', base: values.base, dark: dark.checked,
           targets: ['launcher', 'site'], vars: vars,
         };
         if (start) {
@@ -2475,12 +2466,7 @@
         Themes.apply({ id: 'editing', base: draft.base, dark: draft.dark, vars: draft.vars, css: start && record ? record.compiled.css : '' });
       }
       form.addEventListener('input', preview);
-      baseSelect.addEventListener('change', function () {
-        var fresh = baseValues(baseSelect.value);
-        EDITOR_COLORS.forEach(function (pair) { inputs[pair[0]].value = fresh[pair[0]]; });
-        dark.checked = Boolean((Themes.find(baseSelect.value) || {}).dark);
-        preview();
-      });
+      form.addEventListener('change', preview);
       preview();
 
       var buttons = el('div', 'theme-tools');

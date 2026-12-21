@@ -4,7 +4,7 @@
 // launcher (Settings > Theme > Import) and the website. CSS and pictures only:
 // no scripts, nothing fetched from the internet. The format is described in
 // theme-pack-format.md (shared notes); in short:
-//   { "rbx2017Theme": 1, "name": "Sunset", "base": "web2016", "dark": false,
+//   { "rbx2017Theme": 1, "name": "Sunset", "base": "web2017", "dark": false,
 //     "vars": { "--accent": "#ff7a00" }, "css": "...",
 //     "assets": { "sky.jpg": "data:image/jpeg;base64,..." }, "preview": "sky.jpg" }
 // CSS refers to its pictures by name: url("sky.jpg").

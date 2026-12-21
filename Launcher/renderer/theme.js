@@ -2,34 +2,22 @@
 
 // The launcher's look (Settings > Theme). Loaded in <head>, so the saved theme
 // is on <html> before anything draws:
-//   data-theme   the theme's id (themes.css has its colors and touches)
-//   data-family  always "web": every look is a website look (theme-web.css)
-//   data-nav     "top" (tabs in the header) or "side" (a column on the left)
-// An imported theme pack (themepack.js) runs on top of its base theme: its
+//   data-theme   always "web2017", the one built-in look (theme-web.css)
+//   data-family  always "web" (theme-web.css scopes its rules by it)
+//   data-nav     "side": the tabs are a column on the left
+// A theme pack (imported, or made in Settings > Theme) runs on top of it: its
 // colors go on <html> as custom properties and its CSS in an adopted sheet.
 // The active pack is cached in localStorage so it, too, is there before paint.
 (function () {
   const BUILTIN = [
-    { id: 'web2014', name: '2014', year: 2014, nav: 'top' },
-    { id: 'web2015', name: '2015', year: 2015, nav: 'top' },
-    { id: 'web2016', name: '2016', year: 2016, nav: 'top' },
     { id: 'web2017', name: '2017', year: 2017, nav: 'side' },
-    { id: 'web2017-dark', name: '2017 dark', year: 2017, nav: 'side', dark: true },
-    { id: 'web2018', name: '2018', year: 2018, nav: 'side' },
-    { id: 'web2018-dark', name: '2018 dark', year: 2018, nav: 'side', dark: true },
-    { id: 'web2019', name: '2019', year: 2019, nav: 'side' },
-    { id: 'web2019-dark', name: '2019 dark', year: 2019, nav: 'side', dark: true },
-    { id: 'studio-light', name: 'Studio', year: 2017, nav: 'side' },
-    { id: 'studio-dark', name: 'Studio dark', year: 2018, nav: 'side', dark: true },
-    { id: 'bc', name: 'Builders Club', nav: 'top', dark: true },
-    { id: 'midnight', name: 'Midnight', nav: 'side', dark: true },
-    { id: 'light', name: 'Light', nav: 'top' },
-    { id: 'contrast', name: 'High contrast', nav: 'top', dark: true },
   ];
   const DEFAULT = 'web2017';
-  // Values saved by older launchers: "site" (before 1.20). The Xbox looks
-  // ("xbox", "xbox2016") are gone; they and anything unknown get the default.
-  const OLD = { site: 'web2017' };
+  // Looks older launchers had (1.20 to 1.25): a saved one, or a pack built on
+  // one, gets 2017 now. The Xbox looks ("xbox", "xbox2016") are not here:
+  // packs built on them aren't used.
+  const RETIRED = ['site', 'web2014', 'web2015', 'web2016', 'web2017-dark', 'web2018', 'web2018-dark',
+    'web2019', 'web2019-dark', 'studio-light', 'studio-dark', 'bc', 'midnight', 'light', 'contrast'];
   const CUSTOM = 'custom:';
 
   function read(key) {
@@ -37,6 +25,7 @@
   }
 
   function find(id) {
+    if (RETIRED.includes(id)) id = DEFAULT;
     return BUILTIN.find((theme) => theme.id === id) || null;
   }
 
@@ -50,8 +39,8 @@
   }
 
   // id: a built-in id, or a pack: { id, base, dark, vars, css } (css with
-  // its pictures already in place, from ThemePack.compile). A pack whose
-  // base is no longer here (an Xbox one) isn't used: the default instead.
+  // its pictures already in place, from ThemePack.compile). A pack built on
+  // an Xbox look isn't used: the default instead.
   function apply(choice) {
     const root = document.documentElement;
     let pack = choice && typeof choice === 'object' ? choice : null;
@@ -88,8 +77,8 @@
       } catch (error) { /* a broken cache: the default */ }
       return DEFAULT;
     }
-    if (value && OLD[value]) return OLD[value];
-    return find(value) ? value : DEFAULT;
+    const theme = find(value);
+    return theme ? theme.id : DEFAULT;
   }
 
   window.LauncherThemes = { BUILTIN, DEFAULT, CUSTOM, find, apply, saved };

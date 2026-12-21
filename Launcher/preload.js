@@ -73,6 +73,8 @@ contextBridge.exposeInMainWorld('launcher', {
   themes: () => ipcRenderer.invoke('themes:list'),
   importTheme: () => ipcRenderer.invoke('themes:import'),
   removeTheme: (id) => ipcRenderer.invoke('themes:remove', id),
+  saveTheme: (pack, replacing) => ipcRenderer.invoke('themes:save', pack, replacing || null),
+  exportTheme: (pack) => ipcRenderer.invoke('themes:export', pack),
   addMusic: () => ipcRenderer.invoke('music:add'),
   removeMusic: (id) => ipcRenderer.invoke('music:remove', id),
   setMusicSource: (source) => ipcRenderer.invoke('music:source', source),

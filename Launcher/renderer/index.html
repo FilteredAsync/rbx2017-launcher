@@ -6,7 +6,6 @@
   <title>RobloxClient Launcher</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="theme-web.css">
-  <link rel="stylesheet" href="themes.css">
   <script src="theme.js"></script>
 </head>
 <body class="on-start">
@@ -463,11 +462,13 @@
               <div class="label">Theme</div>
               <div class="theme-gallery" id="theme-gallery" role="radiogroup" aria-label="Theme"></div>
               <div class="row theme-import-row">
+                <button class="primary" id="theme-make">Make your own</button>
                 <button class="ghost" id="theme-import">Import a theme…</button>
                 <span class="status" id="theme-status"></span>
               </div>
               <p class="hint">Ctrl+Shift+T puts the default look back.</p>
             </div>
+            <div class="panel theme-editor-panel hidden" id="theme-editor"></div>
           </div>
 
           <div class="set-panel hidden" id="set-host">
