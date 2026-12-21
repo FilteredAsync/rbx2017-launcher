@@ -32,9 +32,9 @@ const path = require('path');
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 const LOG_TEXT = /^log_[0-9A-F]{4,8}_\d+\.txt$/i;
 const LOG_CRASH = /^log_[0-9A-F]{4,8} 0, \d{3}, \d, \d+(?:\.[A-Za-z]+)+$/i;
-const LEFTOVER_DIR = /^(?:client|studio)-files(?:-\d{4})?-(?:new|old-\d+)$/;
+const LEFTOVER_DIR = /^(?:client|studio|offline)-files(?:-\d{4})?-(?:new|old-\d+)$/;
 // Unfinished downloads (gamefiles.js): kept a day at start so they can continue.
-const LEFTOVER_FILE = /^(?:client|studio)-files.*\.part(?:\.json)?$/;
+const LEFTOVER_FILE = /^(?:client|studio|offline)-files.*\.part(?:\.json)?$/;
 const PART_KEEP_MS = 24 * 3600 * 1000;
 
 // "1.7.10" > "1.7.9"
