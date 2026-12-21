@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.25.1",
+    "date": "2026-12-21",
+    "title": "Play a file fixes",
+    "items": [
+      "Places added with Play a file are kept when its server files update.",
+      "If Play a file fails, its server closes instead of staying on.",
+      "The download message for Play a file no longer says Studio."
+    ]
+  },
+  {
     "version": "1.25.0",
     "date": "2026-12-21",
     "title": "Play from the website",
