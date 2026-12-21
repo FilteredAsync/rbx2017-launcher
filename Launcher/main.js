@@ -195,10 +195,10 @@ async function webStop() {
 // only; hosting and running the web server need the server files too.
 const STUDIO_EXE = () => path.join(ROOT, 'Studio', 'RobloxStudioBeta.exe');
 
-// Studio is Windows-only (it needs a proxy on port 80, which needs root on Linux).
+// Studio runs on Windows, and on Linux under Wine (linuxstudio.js).
 function capabilities() {
   return {
-    canStudio: process.platform === 'win32' && fs.existsSync(STUDIO_EXE()),
+    canStudio: (process.platform === 'win32' || process.platform === 'linux') && fs.existsSync(STUDIO_EXE()),
     canPlay: fs.existsSync(path.join(ROOT, 'Client', 'RobloxPlayerBeta.exe')),
     canHost: fs.existsSync(path.join(ROOT, 'Server', 'RCCService.exe')) && fs.existsSync(path.join(ROOT, 'Webserver', 'www')),
   };
@@ -696,6 +696,7 @@ function studioWatch() {
       studioDir: path.join(ROOT, 'Studio'),
       acquire: (url) => lib('proxy').acquireProxy(url, logger('play')),
       log: logger('play'),
+      ...(process.platform === 'linux' ? { listPaths: require('./linuxstudio').studioProcessPaths } : {}),
     });
   }
   return studioWatchModule;
@@ -721,7 +722,7 @@ async function holdProxyForStudio(url) {
 // Every 20 s while Studio is installed: holds the proxy for a Studio this
 // launcher did not start, and lets go once Studio is closed.
 function startStudioWatch() {
-  if (process.platform !== 'win32') return;
+  if (process.platform !== 'win32' && process.platform !== 'linux') return;
   const look = () => {
     if (!fs.existsSync(STUDIO_EXE()) && !(studioWatchModule && studioWatchModule.held())) return;
     studioWatch().check(studioServerUrl()).catch((error) => logger('play')(`Studio check failed: ${error.message}`));
@@ -730,8 +731,27 @@ function startStudioWatch() {
   setInterval(look, 20000);
 }
 
+// Linux: the one-time setup for Studio's proxy (linuxstudio.js), after a yes.
+async function studioSetupOnLinux(log) {
+  const linuxStudio = require('./linuxstudio');
+  const missing = await linuxStudio.missing();
+  if (!missing.length) return;
+  const options = {
+    type: 'question',
+    message: 'Studio needs a one-time setup.',
+    detail: `It connects through ports 80 and 443 on this computer${missing.includes('names') ? ' and needs the *.localhost names in /etc/hosts' : ''}. Your system asks for your password next.`,
+    buttons: ['Continue', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
+  };
+  const answer = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+  if (answer.response !== 0) throw new Error('Studio was not set up.');
+  log(`Setting up Studio (${missing.join(', ')})...`);
+  await linuxStudio.setUp(missing);
+  log('Studio is set up.');
+}
+
 async function openStudio(centralUrl) {
-  if (process.platform !== 'win32') throw new Error('Studio runs on Windows only for now.');
+  if (process.platform !== 'win32' && process.platform !== 'linux') throw new Error('Studio runs on Windows and Linux only.');
+  const linux = process.platform === 'linux';
   const joining = lib('joining');
   const url = lib('proxy').normalizeCentralUrl(centralUrl || (joining.loadConfig() || {}).centralUrl || '');
   if (url === null) throw new Error('Enter your server address first (GAMES tab).');
@@ -747,14 +767,24 @@ async function openStudio(centralUrl) {
       await files.download(url);
     }
   }
+  let clientwine = null;
+  if (linux) {
+    clientwine = lib('clientwine');
+    if (!clientwine.wineVersion()) throw new Error(clientwine.INSTALL_HINT);
+    await studioSetupOnLinux(log);
+    await clientwine.ensurePrefix(log);
+  }
   await holdProxyForStudio(url);
   try {
-    if (joining.moveStudioPluginsSetting()) log('Studio plugins now load from AppData\\Local\\ROBLOX2017 Revival\\Plugins.');
+    if (!linux && joining.moveStudioPluginsSetting()) log('Studio plugins now load from AppData\\Local\\ROBLOX2017 Revival\\Plugins.');
   } catch (error) {
     log(`Could not update Studio's plugins folder setting: ${error.message}`);
   }
-  // Its own profile folder, like the client's (lib/joining.js isolatedEnv).
-  const child = spawn(STUDIO_EXE(), [], { cwd: path.dirname(STUDIO_EXE()), detached: true, stdio: 'ignore', env: lib('joining').isolatedEnv() });
+  // Its own profile folder, like the client's (lib/joining.js isolatedEnv);
+  // on Linux the client's Wine prefix.
+  const child = linux
+    ? lib('platform').spawnExe(STUDIO_EXE(), [], { cwd: path.dirname(STUDIO_EXE()), detached: true, stdio: 'ignore', env: clientwine.env() })
+    : spawn(STUDIO_EXE(), [], { cwd: path.dirname(STUDIO_EXE()), detached: true, stdio: 'ignore', env: lib('joining').isolatedEnv() });
   child.on('error', (error) => log(`Could not start Studio: ${error.message}`));
   child.unref();
   studioPid = child.pid || null;

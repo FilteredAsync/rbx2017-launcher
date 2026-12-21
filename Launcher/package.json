@@ -41,6 +41,7 @@
       "cleanup.js",
       "studiowatch.js",
       "embed.js",
+      "exeicon.js",
       "changelog.json",
       "default-server.txt",
       "package.json",
