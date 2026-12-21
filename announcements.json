@@ -1,12 +1,12 @@
 {
   "announcements": [
     {
-      "id": "released-1.24.0",
-      "title": "Launcher 1.24.0 is out",
-      "text": "Every game runs on Roblox 2017 again, and the year picker is gone. It installs by itself the next time you open the launcher.",
+      "id": "released-1.24.1",
+      "title": "Launcher 1.24.1 is out",
+      "text": "Fixes the black screen when a game plays inside the launcher. It installs by itself the next time you open the launcher.",
       "level": "info",
-      "postedAt": "2026-12-20T23:30:40.000Z",
-      "expiresAt": "2026-12-22T23:30:40.000Z"
+      "postedAt": "2026-12-21T01:59:53.000Z",
+      "expiresAt": "2026-12-23T01:59:53.000Z"
     }
   ]
 }
