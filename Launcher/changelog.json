@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.26.0",
+    "date": "2026-12-21",
+    "title": "Dark theme",
+    "items": [
+      "Dark is the default look. Light is the other choice.",
+      "The other built-in themes are gone. Themes you made or imported still work.",
+      "Make your own theme in Settings: pick colors, a font and corners, then save it or export it to share."
+    ]
+  },
+  {
     "version": "1.25.1",
     "date": "2026-12-21",
     "title": "Play a file fixes",
