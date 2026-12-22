@@ -58,7 +58,8 @@ function log(message) {
 // Login tickets and Studio edit tokens stay out of the log.
 function loggedUrl(url) {
   // password: the Xbox app signs in with ?username=&password= (lib/xbox.js).
-  return String(url).replace(/([?&](?:t|suggest|ticket|password)=)[^&#]*/gi, '$1…');
+  // key: a game server's own key for /game/join-check (lib/hosting.js).
+  return String(url).replace(/([?&](?:t|suggest|ticket|password|key)=)[^&#]*/gi, '$1…');
 }
 
 function accessLog(ctx, status, bytes, started) {

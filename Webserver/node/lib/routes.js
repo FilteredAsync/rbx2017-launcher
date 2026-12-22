@@ -630,6 +630,8 @@ async function placeLauncher(ctx) {
     // Names the player for their teleports (launcher.clientJoin).
     cookie = launcher.playCookie(ctx, who);
   }
+  // The game server lets this player in for the next few minutes (games.checkJoin).
+  games.allowJoin(state.jobId, userId);
   const appearance = `${base}v1.1/avatar-fetch/?placeId=${rawurlencode(placeId)}&userId=${rawurlencode(userId)}`;
   const joinUrl = `${base}game/join.php`
     + `?placeid=${rawurlencode(placeId)}`
@@ -754,6 +756,26 @@ function join(ctx) {
   const signed = sign(payload);
   if (signed === null) return send(ctx, 500, { 'Content-Type': 'text/plain' }, 'Unable to sign join script');
   send(ctx, 200, { 'Content-Type': 'text/plain' }, signed);
+}
+
+// GET /game/join-check?key=<game server's key>&userId=<id>: asked by a game
+// server when a player joins (hosting.js); "ok" when this web server handed
+// that player a join script for it (lib/games.js checkJoin). The server
+// kicks the player on anything else. "allowNamedJoins" (join under any
+// typed name) lets everyone in.
+function joinCheck(ctx) {
+  const given = String(ctx.queryLower.userid || '');
+  const userId = /^-?\d{1,15}$/.test(given) ? given : null;
+  const reply = (answer) => send(ctx, 200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }, answer);
+  if (userId === null) return reply('no');
+  if (core.assetConfig().allowNamedJoins === true) return reply('ok');
+  const result = games.checkJoin(ctx.queryLower.key, userId);
+  if (result.answer !== 'ok') {
+    const where = result.game ? `server ${result.game.id} (place ${result.game.placeId})` : 'a game server this web server does not know';
+    core.appendLog(path.join(__dirname, '..', 'logs', 'server.log'),
+      `${core.gmdate()}  join check: user ${userId} joined ${where} without a join script from here; the server kicks them`, 5 * 1024 * 1024);
+  }
+  reply(result.answer);
 }
 
 // www/game/join.lua/index.php (Lua text read from the PHP file itself)
@@ -2146,6 +2168,7 @@ const ROUTES = [
   [new RegExp(`^game/characterappearance\\.ashx${opt}$`, 'i'), characterAppearance],
   [new RegExp(`^game/placelauncher\\.ashx${opt}$`, 'i'), placeLauncher],
   [/^game\/join\.php$/i, join],
+  [/^game\/join-check\/?$/i, joinCheck],
   [new RegExp(`^game/join\\.lua${opt}$`, 'i'), joinLua],
   [/^game\/(join[123]\.php|joinbuildersclub\.php|joinnone\.php|joinoutrageousbuildersclub\.php|jointurbobuildersclub\.php|placelauncherr\.php)$/i, templateJoin],
   [new RegExp(`^game/(studio|global|oldstudio)\\.ashx${opt}$`, 'i'), unsignedStartScript],

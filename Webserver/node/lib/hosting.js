@@ -14,6 +14,7 @@
 // (stop() called, or RCC exited by itself).
 
 const { spawn, spawnSync } = require('child_process');
+const crypto = require('crypto');
 const dgram = require('dgram');
 const dns = require('dns').promises;
 const fs = require('fs');
@@ -346,6 +347,37 @@ const PLAYERGUI_HOOK = [
   'end)',
 ].join('\r\n');
 
+// RCC lets in whoever connects: it never checks the join script's
+// ClientTicket, and a player's user ID is the client's word, so a patched
+// client could join as anyone. Each game server gets a random key, sent with
+// its registration, and asks the web server with it whether each joining
+// player was handed a join script for this server (lib/games.js checkJoin,
+// /game/join-check); anyone else is kicked. A few tries in case the web
+// server is slow to answer; no answer at all also kicks.
+function joinCheckCall(domain, joinKey) {
+  if (domain === null || !joinKey) return '';
+  const url = JSON.stringify(`http://${domain}/game/join-check?key=${joinKey}&userId=`);
+  return [
+    'pcall(function()',
+    '  local players = game:GetService("Players")',
+    `  local url = ${url}`,
+    '  local function check(p)',
+    '    local answer = nil',
+    '    for i = 1, 3 do',
+    '      local ok, text = pcall(function() return game:HttpGet(url .. tostring(p.userId), true) end)',
+    '      if ok and type(text) == "string" then answer = text break end',
+    '      wait(1)',
+    '    end',
+    '    if answer == "ok" then return end',
+    '    print("[host] join check: " .. p.Name .. " (" .. tostring(p.userId) .. ") got " .. tostring(answer or "no answer") .. ", kicked")',
+    '    pcall(function() p:Kick("Join this game from the launcher or rbx2017.com.") end)',
+    '  end',
+    '  players.PlayerAdded:connect(check)',
+    '  for _, p in pairs(players:GetPlayers()) do coroutine.wrap(check)(p) end',
+    'end)',
+  ].join('\r\n');
+}
+
 // game.CreatorId and CreatorType for a library place (places.creatorOf): its
 // Studio owner, or the imported game's original Roblox creator, so scripts
 // that check the creator (admin commands, "is this the real game") see the
@@ -390,7 +422,8 @@ function appearanceHook() {
 // cloudEdit: { saveUrl } for a Team Create server (saveUrl: where RCC posts
 // the place; it carries the place ID and the token the web server checks).
 // maxPlayers: RCC turns away players past it.
-async function startGameJob(placeId, port, domain, scriptTimeout, log, soapPort = SOAP_PORT, placeFile = 'place.rbxlx', cloudEdit = null, maxPlayers = null) {
+// joinKey: the key the server checks its players with (joinCheckCall).
+async function startGameJob(placeId, port, domain, scriptTimeout, log, soapPort = SOAP_PORT, placeFile = 'place.rbxlx', cloudEdit = null, maxPlayers = null, joinKey = null) {
   const open = await soap('OpenJob', openJobEnvelope('Bootstrap', 'return true'), 15000, soapPort);
   if (open.status < 200 || open.status >= 300) throw new Error(`RCC rejected OpenJob (HTTP ${open.status})`);
 
@@ -406,7 +439,7 @@ async function startGameJob(placeId, port, domain, scriptTimeout, log, soapPort 
   // before and after the place loads, in case the place file has its own) is not.
   const limit = !cloudEdit && Number(maxPlayers) >= 1
     ? `pcall(function() game:GetService("Players").MaxPlayersInternal = ${Math.round(Number(maxPlayers))} end)\r\n` : '';
-  const script = `${source}\r\n${NETWORK_SETTINGS}${creatorCall(placeId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain)}${limit}${startCall(placeId, port, domain, scriptTimeout, Boolean(cloudEdit))}\r\n${limit}${cloudEdit ? '' : `${badgeCall(domain)}${avatarTypeCall(placeId)}${appearanceHook()}\r\n${PLAYERGUI_HOOK}\r\n${adminConsoleCall(placeId)}`}\r\n`;
+  const script = `${source}\r\n${NETWORK_SETTINGS}${creatorCall(placeId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain)}${limit}${startCall(placeId, port, domain, scriptTimeout, Boolean(cloudEdit))}\r\n${limit}${cloudEdit ? '' : `${badgeCall(domain)}${avatarTypeCall(placeId)}${appearanceHook()}\r\n${PLAYERGUI_HOOK}\r\n${joinCheckCall(domain, joinKey)}\r\n${adminConsoleCall(placeId)}`}\r\n`;
   soap('Execute', executeEnvelope('GameServer', script), 0, soapPort).then((result) => {
     if (result.status < 200 || result.status >= 300) log(`RCC answered the game job with HTTP ${result.status}`);
   }, (error) => log(`game job connection ended: ${error.code || error.message}`));
@@ -457,6 +490,9 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   const hostKey = local ? localHostKey() : config.hostKey;
   if (!hostKey) throw new Error(local ? 'no host key yet: start the web server once so it creates config/host-key.txt' : 'enter the host key from config/host-key.txt on the web server PC');
 
+  // The game server's key for checking its players (joinCheckCall); none on a
+  // Team Create server, which only Studio joins.
+  const joinKey = config.cloudEdit ? null : crypto.randomBytes(16).toString('hex');
   let localProxy = null;
   let rcc = null;
   const cleanup = () => {
@@ -539,7 +575,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       }
       const domain = fixedDomain(config);
       const scriptTimeout = config.scriptTimeout === undefined ? 10 : Number(config.scriptTimeout) || 0;
-      await startGameJob(placeId, gamePort, domain, scriptTimeout, log, soapPort, placeFile, config.cloudEdit || null, config.maxPlayers || null);
+      await startGameJob(placeId, gamePort, domain, scriptTimeout, log, soapPort, placeFile, config.cloudEdit || null, config.maxPlayers || null, joinKey);
       log(`game job submitted on UDP port ${gamePort} (RCC web address ${domain === null ? 'not set' : `http://${domain}/`}, script timeout ${scriptTimeout ? `${scriptTimeout} s` : 'off'})`);
       // gameserver.lua loads the place first (game:Load) and only then takes
       // players (NetworkServer:Start on the game port): a big place takes a
@@ -567,6 +603,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   if (config.jobId) fields.jobId = config.jobId;
   if (config.privateId) fields.privateId = config.privateId;
   if (config.maxPlayers) fields.maxPlayers = config.maxPlayers;
+  if (joinKey && startRcc) fields.joinKey = joinKey;
   const listed = !config.cloudEdit;
   let gameId = null;
   let heartbeatSeconds = 15;

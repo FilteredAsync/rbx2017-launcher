@@ -97,6 +97,8 @@ function register(fields, remote) {
     placeId,
     privateId,
     maxPlayers: maxPlayers >= 1 && maxPlayers <= 100 ? maxPlayers : null,
+    // The game server's own key for /game/join-check (hosting.js); never listed.
+    joinKey: /^[0-9a-f]{32}$/.test(String(fields.joinKey || '')) ? String(fields.joinKey) : null,
     address,
     registeredFrom: remote,
     startedAt: before ? before.startedAt : now,
@@ -183,7 +185,54 @@ async function resolve(game) {
   }
 }
 
+// --- join passes ----------------------------------------------------------------
+// RCC lets in whoever connects: it never checks the join script's
+// ClientTicket, and a player's user ID is the client's word. So a game server
+// keeps a player only when this web server handed that player a join script
+// for it in the last few minutes: each join answer (routes.js placeLauncher,
+// launcherapi.js clientJoin) leaves a pass, and the game server asks
+// /game/join-check with its own key when someone joins (hosting.js). A
+// patched client could otherwise join as any user.
+const PASS_MS = 10 * 60 * 1000;
+// A used pass still answers for a moment, in case the game server asks again.
+const PASS_REUSE_MS = 60 * 1000;
+const passes = new Map(); // "<game id> <user id>" -> { expires, usedAt }
+
+function prunePasses() {
+  const now = Date.now();
+  for (const [key, pass] of passes) {
+    if (pass.expires < now || (pass.usedAt !== null && now - pass.usedAt > PASS_REUSE_MS)) passes.delete(key);
+  }
+}
+
+function allowJoin(gameId, userId) {
+  if (!gameId || userId === undefined || userId === null) return;
+  prunePasses();
+  passes.set(`${gameId} ${userId}`, { expires: Date.now() + PASS_MS, usedAt: null });
+}
+
+function sameKey(a, b) {
+  const left = Buffer.from(String(a), 'utf8');
+  const right = Buffer.from(String(b), 'utf8');
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+// For the game server with that key: { answer: 'ok' | 'no', game }, or
+// { answer: 'unknown' } when no listed server has it.
+function checkJoin(joinKey, userId) {
+  if (!/^[0-9a-f]{32}$/.test(String(joinKey || ''))) return { answer: 'unknown', game: null };
+  prune();
+  const game = [...games.values()].find((entry) => entry.joinKey && sameKey(entry.joinKey, joinKey)) || null;
+  if (!game) return { answer: 'unknown', game: null };
+  prunePasses();
+  const pass = passes.get(`${game.id} ${userId}`);
+  if (!pass) return { answer: 'no', game };
+  if (pass.usedAt === null) pass.usedAt = Date.now();
+  return { answer: 'ok', game };
+}
+
 module.exports = {
   HEARTBEAT_SECONDS, ensureHostKey, checkHostKey, parseAddress,
   register, heartbeat, close, get, list, listAll, resolve, addressText, hostedFrom,
+  allowJoin, checkJoin,
 };

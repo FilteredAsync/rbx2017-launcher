@@ -297,6 +297,8 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     const identity = who ? { name: who.name, userId: who.userId, guest: false }
       : kept ? { name: kept.name, userId: kept.userId, guest: kept.guest } : guestIdentity();
     noteJoin(chosen.game.id, identity.name);
+    // The game server lets this player in for the next few minutes (games.checkJoin).
+    games.allowJoin(chosen.game.id, identity.userId);
     if (ctx.remote) players.set(addressKey(ctx.remote), Object.assign({ at: Date.now(), placeId: String(chosen.game.placeId) }, identity));
     if (teleport) core.appendLog(core.rootPath('local-api-requests.log'), `${core.isoDate()} teleport: ${identity.name} (${identity.userId}) to place ${chosen.game.placeId}, server ${chosen.game.id}${kept ? ` (player from the ${kept.via})` : who ? ' (signed in)' : ' (new guest)'}`);
     return { game: target, identity, cookie: playCookie(ctx, identity) };
