@@ -17,6 +17,9 @@
 //   POST /api/manage/asset-search/<id>/<n>/approve | reject
 //   GET  /api/manage/stats?since=<t>            the Performance view: CPU, RAM, GPU, temperatures,
 //                                               players, games, RCC, network (lib/hoststats.js)
+//   GET  /api/manage/converter                  the converter's steps and the server's defaults
+//   POST /api/manage/converter                  { defaults: { step: bool } } (lib/convertsettings.js;
+//                                               a game's own rule: POST /api/places/<id> { converter })
 //
 //   const manage = require('./manageapi')({ send, sendJson, sendFile, jsonBody });
 //   manage.routes: [pattern, handler] pairs for the route table
@@ -28,6 +31,7 @@ const admin = require('./admin');
 const places = require('./places');
 const assetsearch = require('./assetsearch');
 const hoststats = require('./hoststats');
+const convertsettings = require('./convertsettings');
 
 const PAGE_DIR = path.join(__dirname, '..', 'manage');
 const PAGE_TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
@@ -271,6 +275,18 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
       return sendJson(ctx, 200, hoststats.read(ctx.queryLower.since));
     }
 
+    if (area === 'converter' && parts.length === 1) {
+      if (ctx.method === 'POST') {
+        const body = await jsonBody(ctx);
+        if (!body.defaults || typeof body.defaults !== 'object') return sendJson(ctx, 400, { error: 'send { defaults }' });
+        // Steps the request leaves out keep their setting.
+        convertsettings.saveDefaults(Object.assign(convertsettings.defaults(), convertsettings.clean(body.defaults) || {}));
+      } else if (ctx.method !== 'GET') {
+        return sendJson(ctx, 405, { error: 'use GET or POST' });
+      }
+      return sendJson(ctx, 200, { steps: convertsettings.STEPS, defaults: convertsettings.defaults() });
+    }
+
     if (area === 'games' && /^\d{1,15}$/.test(id || '') && parts.length === 3) {
       if (!places.get(id)) return sendJson(ctx, 404, { error: 'no such place' });
       if (action === 'log') {
@@ -317,7 +333,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
   return {
     routes: [
       [/^manage(?:\/([a-z0-9-]+\.(?:js|css|html)))?\/?$/i, page],
-      [/^api\/manage\/((?:overview|games|asset-search|stats)(?:\/[a-z0-9-]+){0,3})\/?$/i, api],
+      [/^api\/manage\/((?:overview|games|asset-search|stats|converter)(?:\/[a-z0-9-]+){0,3})\/?$/i, api],
     ],
   };
 };

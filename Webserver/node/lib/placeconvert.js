@@ -6,7 +6,8 @@
 // background (lib/convertcheck.js: scripts
 // compile, the place loads and runs) and the report gets the results; one
 // check at a time, none when config/host.json has "convertCheck": false.
-// lib/routes.js uses it for uploads and "Convert again".
+// lib/routes.js uses it for uploads and "Convert again", with the steps
+// /manage turned on or off for the game (lib/convertsettings.js).
 
 const dgram = require('dgram');
 const fs = require('fs');
@@ -18,6 +19,7 @@ const rbxbinary = require('./rbxbinary');
 const unionshapes = require('./unionshapes');
 const convertreport = require('./convertreport');
 const convertcheck = require('./convertcheck');
+const convertsettings = require('./convertsettings');
 
 const CHECK_SECONDS = 15;
 const ENGINE = '2017';
@@ -63,10 +65,14 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
 
   // A place file (XML, or binary read into XML: lib/rbxbinary.js) through the
   // converter -> { bytes, notes, engine, counts, scripts }; bytes are what the
-  // server stores (binary when it can).
-  async function convert(bytes, { universeId = null } = {}) {
+  // server stores (binary when it can). steps: which steps run
+  // (convertsettings.stepsFor), else all.
+  async function convert(bytes, { universeId = null, steps = null } = {}) {
     const input = rbxbinary.placeXml(bytes);
-    const result = placefile.convertPlace(input.xml, { universeId, engine: ENGINE, unionShapes: await unionShapes(input.xml) });
+    const shapes = steps && steps.unionShapes === false ? new Map() : await unionShapes(input.xml);
+    const result = placefile.convertPlace(input.xml, { universeId, engine: ENGINE, unionShapes: shapes, steps });
+    const off = convertsettings.off(steps);
+    const offNote = off.length > 0 ? [`Turned off: ${off.map(convertsettings.labelOf).join(', ')}`] : [];
     const stored = rbxbinary.placeToStore(result.output);
     let scripts = [];
     try {
@@ -82,7 +88,7 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
         return Object.assign({ path: x.path, className: x.className, source: x.source }, original === undefined ? {} : original !== x.source ? { original } : { unchanged: true });
       });
     } catch (error) { /* no compile check then */ }
-    return { bytes: stored.bytes, notes: [...input.notes, ...result.summary, ...stored.notes], engine: ENGINE, counts: result.counts, scripts };
+    return { bytes: stored.bytes, notes: [...input.notes, ...result.summary, ...offNote, ...stored.notes], engine: ENGINE, counts: result.counts, scripts };
   }
 
   // A model (Studio's Toolbox inserts it) through the same converter, for

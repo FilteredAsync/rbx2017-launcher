@@ -682,6 +682,24 @@ section[data-view="game"] .pane .empty { text-align: left; }
 a.chip { text-decoration: none; }
 a.chip:hover { border-color: var(--accent); color: var(--accent-ink); }
 
+/* Games > Converter */
+.conv-note { margin: -4px 0 12px; font-size: 14px; }
+.table.conv .center { text-align: center; width: 90px; }
+.table.conv td.right { width: 1%; white-space: nowrap; }
+.table.conv .seg { flex-wrap: nowrap; }
+a.btn { text-decoration: none; }
+.table.conv td b { display: block; color: var(--strong); font-weight: 600; }
+.table.conv td small { color: var(--muted); font-size: 13px; }
+.table.conv td .switch { vertical-align: middle; }
+.table.conv tr.group td { background: var(--surface-2); color: var(--muted); font-size: 13px; font-weight: 600; padding: 6px 14px; }
+.table.conv tr.set td:first-child { box-shadow: inset 3px 0 var(--accent); }
+#games-converter .table-wrap { overflow-x: auto; }
+@media (max-width: 600px) {
+  .table.conv td, .table.conv th { padding-left: 10px; padding-right: 10px; }
+  .table.conv .center { width: auto; }
+  .table.conv .seg.small button { padding: 3px 7px; }
+}
+
 /* --- assets ------------------------------------------------------------------------------- */
 
 .big-seg { margin-bottom: 14px; }

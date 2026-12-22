@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const core = require('./core');
 const { setupError } = require('./convertcheck');
+const convertsettings = require('./convertsettings');
 
 const REPORTS_DIR = core.rootPath('Webserver', 'node', 'data', 'convert-reports');
 const CONVERTER_FILES = ['placefile.js', 'luacompat.js', 'luaulower.js', 'attributes.js', 'unionshapes.js', 'gamepatches.js', 'rbxbinary.js', 'apidump.js'];
@@ -55,6 +56,7 @@ function conversionIssues(counts) {
   if (thumbs.length > 0) add('info', 'thumbnail', '', `rbxthumb types left as they were: ${thumbs.join(', ')}`);
   if (counts.chatSetAside > 0) add('info', 'chat', 'Chat', 'Newer chat set aside; the game uses the built-in chat');
   if (counts.coreGuiSetAside > 0) add('info', 'coregui', 'StarterGui.RobloxGui', 'Saved copy of Roblox UI set aside');
+  for (const key of counts.stepsOff || []) add('info', 'settings', '', `Turned off: ${convertsettings.labelOf(key)}`);
   return issues;
 }
 

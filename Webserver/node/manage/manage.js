@@ -307,13 +307,13 @@ function renderNav() {
 
 // --- router -----------------------------------------------------------------------------------
 
-// #dashboard, #games, #games/<id>[/<tab>], #assets[/<tab>], #reports, #players[/<name>], #news, #performance, #server
+// #dashboard, #games, #games/converter[/<id>], #games/<id>[/<tab>], #assets[/<tab>], #reports, #players[/<name>], #news, #performance, #server
 const ALIASES = { announcements: 'news', accounts: 'players' };   // older links
 async function route() {
   const [asked, ...args] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent);
   const name = ALIASES[asked] || asked;
   let next = views[name] ? name : 'dashboard';
-  if (next === 'games' && args[0]) next = 'game';
+  if (next === 'games' && args[0] && args[0] !== 'converter') next = 'game';
   const leaving = views[view];
   if (leaving && leaving.leave && !await leaving.leave(next, args)) return;
   const changed = next !== view;

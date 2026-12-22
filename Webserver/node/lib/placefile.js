@@ -34,6 +34,9 @@ const apidump = require('./apidump');
 const LOCAL = 'http://localhost./';
 // The engines the converter knows (options.engine). Games run on 2017.
 const ENGINE_TARGETS = ['2016', '2017', '2018'];
+// Whether a step runs: options.steps (lib/convertsettings.js) turns steps
+// off by key; without it every step runs.
+const stepOn = (options, key) => !options || !options.steps || options.steps[key] !== false;
 
 // --- XML text ----------------------------------------------------------------
 
@@ -232,16 +235,17 @@ function expandCompound(line) {
   return `${indent}${target} = ${target} ${op} (${expr})${comment}`;
 }
 
-function convertScript(source, counts, scriptName, api) {
+function convertScript(source, counts, scriptName, api, options) {
   // Fixes for single games' own scripts (lib/gamepatches.js).
-  let text = gamepatches.apply(source, counts.gamePatches);
+  let text = stepOn(options, 'gamePatches') ? gamepatches.apply(source, counts.gamePatches) : source;
   let changed = text !== source;
+  const luau = stepOn(options, 'luau');
   // (task.wait/spawn/delay/defer/cancel get stand-ins in lib/luacompat.js:
   // 2017's spawn and delay pass no arguments and return no thread.)
   // Line by line, outside long strings and long comments.
   const lines = text.split('\n');
   let inLong = false;
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; luau && i < lines.length; i++) {
     const line = lines[i].replace(/\r$/, '');
     const startsLong = /\[=*\[/.test(line);
     if (!inLong) {
@@ -260,7 +264,10 @@ function convertScript(source, counts, scriptName, api) {
   }
   if (changed) text = lines.join('\n');
   // Functions and features newer than 2017 (lib/luacompat.js).
-  const compat = luacompat.convertSource(text, { api, attributes: counts.attributesInUse, newerProperties: counts.newerProperties });
+  const compat = luacompat.convertSource(text, {
+    api, attributes: counts.attributesInUse, newerProperties: counts.newerProperties,
+    lower: luau, standIns: stepOn(options, 'standIns'),
+  });
   if (compat.changes.length > 0) {
     text = compat.text;
     changed = true;
@@ -362,7 +369,7 @@ function convertProperties(className, props, options, counts) {
   // frames and hollow unions solid boxes.
   if (className === 'UnionOperation') {
     const info = unionshapes.unionInfo(out, options.boxCollisionKeys);
-    const shape = options.unionShapes && unionshapes.wantsShape(info) ? options.unionShapes.get(info.assetId) : undefined;
+    const shape = stepOn(options, 'unionShapes') && options.unionShapes && unionshapes.wantsShape(info) ? options.unionShapes.get(info.assetId) : undefined;
     const box = info.physics === '' && (info.sourceBox || (info.fill !== null && info.fill >= BOX_COLLISION_FILL));
     const physics = shape || (box ? unionshapes.BLOCK_PHYSICS : null);
     if (physics) {
@@ -379,7 +386,7 @@ function convertProperties(className, props, options, counts) {
   // (a menu script moving the lobby, a gun's effects) reach the server and
   // all the other players. Games made since 2018 expect it on. Files from a
   // 2017-era Studio always have it and keep their setting.
-  if (className === 'Workspace' && !/<bool\s+name="FilteringEnabled">/.test(out)) {
+  if (className === 'Workspace' && stepOn(options, 'filteringEnabled') && !/<bool\s+name="FilteringEnabled">/.test(out)) {
     const before = out;
     out = out.replace(/(\r?\n[ \t]*)?(<\/?[A-Za-z]+[\s>])/, (match, lead, tag) => `${lead || ''}<bool name="FilteringEnabled">true</bool>${lead || ''}${tag}`);
     if (out !== before) counts.filteringEnabled++;
@@ -389,7 +396,7 @@ function convertProperties(className, props, options, counts) {
   // older solver, in which VectorForce, Torque and the other newer
   // constraints do nothing (Jailbreak's cars, which run on them, would not
   // move). It cannot be changed by a script, only in the place file.
-  if (className === 'Workspace' && !/<bool\s+name="PGSPhysicsSolverEnabled">/.test(out)) {
+  if (className === 'Workspace' && stepOn(options, 'pgsSolver') && !/<bool\s+name="PGSPhysicsSolverEnabled">/.test(out)) {
     const before = out;
     out = out.replace(/(\r?\n[ \t]*)?(<\/?[A-Za-z]+[\s>])/, (match, lead, tag) => `${lead || ''}<bool name="PGSPhysicsSolverEnabled">true</bool>${lead || ''}${tag}`);
     if (out !== before) counts.pgsSolver++;
@@ -397,7 +404,7 @@ function convertProperties(className, props, options, counts) {
   // StreamingEnabled. 2017 has an early streaming that newer games' scripts
   // do not expect: they wait for far-away parts that never arrive (Clone
   // Tycoon 2's tycoons). Off, every player gets the whole map.
-  if (className === 'Workspace' && /<bool\s+name="StreamingEnabled">true<\/bool>/.test(out)) {
+  if (className === 'Workspace' && stepOn(options, 'streaming') && /<bool\s+name="StreamingEnabled">true<\/bool>/.test(out)) {
     out = out.replace(/<bool\s+name="StreamingEnabled">true<\/bool>/, '<bool name="StreamingEnabled">false</bool>');
     counts.streaming++;
   }
@@ -413,8 +420,9 @@ function convertProperties(className, props, options, counts) {
     return '';
   });
   // <uri> is the newer spelling of <url>; then fix the address itself.
+  const assetLinks = stepOn(options, 'assetLinks');
   out = out.replace(/<(url|uri)>([^<]*)<\/\1>/g, (match, tag, value) => {
-    const converted = convertUrl(xmlUnescape(value), options, counts);
+    const converted = assetLinks ? convertUrl(xmlUnescape(value), options, counts) : null;
     if (converted === null) {
       if (tag === 'url') return match;
       counts.contentIds++;
@@ -538,11 +546,11 @@ function convertProperties(className, props, options, counts) {
     out = out.replace(/(<ProtectedString\s+name="Source">)([\s\S]*?)(<\/ProtectedString>)/, (match, open, body, close) => {
       const cdata = /^<!\[CDATA\[([\s\S]*)\]\]>$/.exec(body);
       if (cdata && !cdata[1].includes(']]>')) {
-        const converted = convertScript(cdata[1], counts, name, api);
+        const converted = convertScript(cdata[1], counts, name, api, options);
         return converted === null ? match : `${open}<![CDATA[${converted}]]>${close}`;
       }
       if (body.includes('<![CDATA[')) return match;
-      const converted = convertScript(xmlUnescape(body), counts, name, api);
+      const converted = convertScript(xmlUnescape(body), counts, name, api, options);
       return converted === null ? match : `${open}${xmlEscape(converted).replace(/\r/g, '&#13;')}${close}`;
     });
   }
@@ -801,7 +809,8 @@ function unsetAside(name) {
 }
 
 // input: Buffer of an .rbxlx/.rbxmx. options.universeId: the Roblox universe
-// the place came from, for rbxgameasset:// names.
+// the place came from, for rbxgameasset:// names. options.steps: { key: false }
+// skips those steps (lib/convertsettings.js lists them).
 // -> { output: Buffer, counts, summary: [lines] }
 function convertPlace(input, options) {
   options = Object.assign({}, options || {});
@@ -832,17 +841,22 @@ function convertPlace(input, options) {
   // Classes of the open <Item>s (as written out), across pieces; a model's
   // top-level items have no parent and are left as they are.
   const openItems = [];
-  const newerChat = hasNewerChat(input);
+  // Steps turned off (options.steps), by key.
+  counts.stepsOff = options.steps ? Object.keys(options.steps).filter((key) => options.steps[key] === false) : [];
+  const newerChat = stepOn(options, 'chat') && hasNewerChat(input);
   const setAsideRefs = new Set();
-  const coreGuiRefs = dumpedCoreGui(input);
-  const translations = localizationTables(input);
-  const playerModule = needsPlayerModule(input);
-  // Attributes in the file or set by a script: GetChildren then leaves out
-  // the __2017Attributes folders (lib/luacompat.js).
-  counts.attributesInUse = [...pieces(input)].some((piece) => /AttributesSerialize">[^<]|:SetAttribute\s*\(/.test(piece.toString('latin1')));
+  const coreGuiRefs = stepOn(options, 'coreGui') ? dumpedCoreGui(input) : new Set();
+  const translations = stepOn(options, 'localization') ? localizationTables(input) : new Map();
+  const playerModule = stepOn(options, 'playerModule') && needsPlayerModule(input);
+  const fileAttributes = stepOn(options, 'attributes');
+  // Attributes in the file (kept as folders) or set by a script: GetChildren
+  // then leaves out the __2017Attributes folders (lib/luacompat.js).
+  const attributeUse = fileAttributes ? /AttributesSerialize">[^<]|:SetAttribute\s*\(/ : /:SetAttribute\s*\(/;
+  counts.attributesInUse = [...pieces(input)].some((piece) => attributeUse.test(piece.toString('latin1')));
   // Newer properties the file has: scripts setting them are guarded.
   counts.newerProperties = new Set();
-  for (const piece of pieces(input)) luacompat.newerPropertyNames(piece.toString('latin1'), counts.newerProperties, { api });
+  const standIns = stepOn(options, 'standIns');
+  if (standIns) for (const piece of pieces(input)) luacompat.newerPropertyNames(piece.toString('latin1'), counts.newerProperties, { api });
   for (const piece of pieces(dropSharedStrings(input, counts))) {
     // Latin-1 keeps every byte as it was; only ASCII markup is touched.
     let text = piece.toString('latin1');
@@ -851,7 +865,7 @@ function convertPlace(input, options) {
         if (match === '</Item>') openItems.pop();
         return match;
       }
-      if (CLASS_STANDINS.has(className)) {
+      if (standIns && CLASS_STANDINS.has(className)) {
         const standIn = CLASS_STANDINS.get(className);
         counts.standIns.set(className, standIn);
         openItems.push(standIn);
@@ -884,7 +898,7 @@ function convertPlace(input, options) {
       const serialized = /<BinaryString\s+name="AttributesSerialize">([^<]+)<\/BinaryString>/.exec(props);
       // A model's scale (Model:ScaleTo, 2023) as an attribute for the GetScale stand-in.
       const scale = className === 'Model' ? /<float\s+name="ScaleFactor">([^<]+)<\/float>/.exec(props) : null;
-      if (serialized || (scale && Number(scale[1]) !== 1)) {
+      if (fileAttributes && (serialized || (scale && Number(scale[1]) !== 1))) {
         try {
           const list = serialized ? attributes.decode(serialized[1]) : [];
           if (scale && Number(scale[1]) !== 1 && Number.isFinite(Number(scale[1]))) list.push({ name: '__2017Scale', type: 'number', value: Number(scale[1]) });
@@ -896,7 +910,7 @@ function convertPlace(input, options) {
       }
       let converted = convertProperties(className, props, options, counts);
       // A UIListLayout that wraps (Wraps, 2023) -> a UIGridLayout of the same name.
-      if (className === 'UIListLayout' && /<bool\s+name="Wraps">\s*true\s*<\/bool>/.test(props) && !attributeItems) {
+      if (className === 'UIListLayout' && stepOn(options, 'wrapLists') && /<bool\s+name="Wraps">\s*true\s*<\/bool>/.test(props) && !attributeItems) {
         const pad = /<UDim\s+name="Padding">\s*<S>([^<]*)<\/S>\s*<O>([^<]*)<\/O>\s*<\/UDim>/.exec(props);
         const [s, o] = pad ? [pad[1], pad[2]] : ['0', '0'];
         counts.wrappingLists++;

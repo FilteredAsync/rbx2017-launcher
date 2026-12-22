@@ -37,6 +37,7 @@ const publicnet = require('./publicnet');
 const restorevalues = require('./restorevalues');
 // Converting places for the 2017 engine, with a report per game (lib/placeconvert.js).
 const placeconvert = require('./placeconvert')({ assetBytes, log: (line) => console.log(`[converter] ${line}`) });
+const convertsettings = require('./convertsettings');
 const social = require('./social');
 const thumbs = require('./thumbs');
 const www = require('./www');
@@ -1439,7 +1440,8 @@ async function gamesApi(ctx, match) {
 //                                            (parentId: a subplace of that game; enabled then follows it)
 //   POST   /api/places/<id>/file?fromPlace=   new file for a place (same ID)
 //   POST   /api/places/<id>                   JSON {name, description, enabled, universeId, parentId}
-//                                            (parentId: move it into that game; '' makes it a game of its own)
+//                                            (parentId: move it into that game; '' makes it a game of its own;
+//                                            converter: its converter rule, null for the defaults)
 //   POST   /api/places/<id>/restart           ask the always-on server to restart its servers
 //   POST   /api/places/<id>/reconvert         run the stored file through the converter again (a new version)
 //   POST   /api/places/<id>/restore-values?name=   body: the original file; IntValues left at 0 by
@@ -1456,7 +1458,7 @@ async function gamesApi(ctx, match) {
 const PLACE_FILE_BUSY = 'A server of this game is still loading the current version, so it cannot be replaced yet. Try again in a minute.';
 
 // Fields of a library place only admins see.
-const ADMIN_PLACE_FIELDS = ['file', 'uploadedFrom', 'notes'];
+const ADMIN_PLACE_FIELDS = ['file', 'uploadedFrom', 'notes', 'converter'];
 function forViewer(place, isAdmin) {
   if (!isAdmin) for (const field of ADMIN_PLACE_FIELDS) delete place[field];
   return place;
@@ -1529,7 +1531,8 @@ async function placeUpload(ctx) {
 }
 
 // The uploaded place, converted -> { bytes, notes, universeId, original, converted } or { error }.
-async function convertUpload(ctx, query) {
+// place: the game it replaces the file of (its converter rule), else null.
+async function convertUpload(ctx, query, place = null) {
   const upload = await placeUpload(ctx);
   if (upload.error) return upload;
   const { bytes } = upload;
@@ -1539,7 +1542,7 @@ async function convertUpload(ctx, query) {
     if (universeId === null) return { error: `could not find the universe of Roblox place ${query.fromplace}` };
   }
   try {
-    const converted = await placeconvert.convert(bytes, { universeId });
+    const converted = await placeconvert.convert(bytes, { universeId, steps: convertsettings.stepsFor(place) });
     return { bytes: converted.bytes, notes: converted.notes, universeId, original: bytes, converted };
   } catch (error) {
     return { error: error.message };
@@ -1596,7 +1599,7 @@ async function placesApi(ctx, match) {
     return sendJson(ctx, 200, { ok: true });
   }
   if (action === 'file') {
-    const converted = await convertUpload(ctx, query);
+    const converted = await convertUpload(ctx, query, places.get(placeId));
     if (converted.error) return sendJson(ctx, 400, { error: converted.error });
     let place;
     try {
@@ -1623,7 +1626,7 @@ async function placesApi(ctx, match) {
     const original = places.originalFile(current, placeId);
     let result;
     try {
-      result = await placeconvert.convert(fs.readFileSync(original || places.filePath(current)), { universeId: current.universeId || null });
+      result = await placeconvert.convert(fs.readFileSync(original || places.filePath(current)), { universeId: current.universeId || null, steps: convertsettings.stepsFor(current) });
     } catch (error) {
       return sendJson(ctx, 400, { error: `could not convert the place again: ${error.message}` });
     }
@@ -1676,7 +1679,7 @@ async function placesApi(ctx, match) {
     const place = places.update(placeId, {
       name: body.name, description: body.description, enabled: body.enabled, universeId: body.universeId,
       teamCreate: body.teamCreate, creator: body.creator, keepRunning: body.keepRunning, maxPlayers: body.maxPlayers,
-      avatarType: body.avatarType, allowGear: body.allowGear,
+      avatarType: body.avatarType, allowGear: body.allowGear, converter: body.converter,
     });
     return sendJson(ctx, 200, { place });
   }

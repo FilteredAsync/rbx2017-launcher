@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/manage/manage.css">
   <script src="/manage/manage.js" defer></script>
   <script src="/manage/games.js" defer></script>
+  <script src="/manage/converter.js" defer></script>
   <script src="/manage/dash.js" defer></script>
   <script src="/manage/assets.js" defer></script>
   <script src="/manage/people.js" defer></script>
@@ -100,32 +101,39 @@
           </div>
         </header>
         <div class="banner bad" id="runner-banner" hidden></div>
-        <div class="toolbar">
-          <div class="seg" id="games-state">
-            <button type="button" data-filter="all">All</button>
-            <button type="button" data-filter="online">Online</button>
-            <button type="button" data-filter="playing">Playing</button>
-            <button type="button" data-filter="problems">Problems</button>
-            <button type="button" data-filter="offline">Offline</button>
+        <div class="seg big-seg" id="games-tabs">
+          <button type="button" data-tab="list">Games</button>
+          <button type="button" data-tab="converter">Converter</button>
+        </div>
+        <div id="games-list">
+          <div class="toolbar">
+            <div class="seg" id="games-state">
+              <button type="button" data-filter="all">All</button>
+              <button type="button" data-filter="online">Online</button>
+              <button type="button" data-filter="playing">Playing</button>
+              <button type="button" data-filter="problems">Problems</button>
+              <button type="button" data-filter="offline">Offline</button>
+            </div>
+            <select id="games-sort" aria-label="Sort">
+              <option value="busy">Busiest</option>
+              <option value="name">Name</option>
+              <option value="changed">Recently changed</option>
+              <option value="id">Place ID</option>
+            </select>
+            <span class="grow"></span>
+            <input class="search" id="games-filter" type="search" placeholder="Find a game" aria-label="Find a game">
           </div>
-          <select id="games-sort" aria-label="Sort">
-            <option value="busy">Busiest</option>
-            <option value="name">Name</option>
-            <option value="changed">Recently changed</option>
-            <option value="id">Place ID</option>
-          </select>
-          <span class="grow"></span>
-          <input class="search" id="games-filter" type="search" placeholder="Find a game" aria-label="Find a game">
+          <div class="bulk" id="games-bulk" hidden></div>
+          <div class="table-wrap">
+            <table class="table games">
+              <thead>
+                <tr><th class="pick"><input type="checkbox" id="games-all" aria-label="Select all shown"></th><th>Game</th><th>Status</th><th class="num hide-sm">Players</th><th class="right">Online</th></tr>
+              </thead>
+              <tbody id="games-rows"></tbody>
+            </table>
+          </div>
         </div>
-        <div class="bulk" id="games-bulk" hidden></div>
-        <div class="table-wrap">
-          <table class="table games">
-            <thead>
-              <tr><th class="pick"><input type="checkbox" id="games-all" aria-label="Select all shown"></th><th>Game</th><th>Status</th><th class="num hide-sm">Players</th><th class="right">Online</th></tr>
-            </thead>
-            <tbody id="games-rows"></tbody>
-          </table>
-        </div>
+        <div id="games-converter" hidden></div>
       </section>
 
       <!-- One game -->

@@ -22,10 +22,13 @@
 // with TeleportService, it shares the start place's DataStores, and it is
 // online when the start place is (its "enabled" follows the start place's).
 // Only one level: a start place is never a subplace itself.
+// "converter": the game's own rule for which converter steps run, over the
+// server's defaults (lib/convertsettings.js); missing means the defaults.
 
 const fs = require('fs');
 const path = require('path');
 const core = require('./core');
+const convertsettings = require('./convertsettings');
 
 const DATA = core.rootPath('Webserver', 'node', 'data');
 const LIBRARY = path.join(DATA, 'places.json');
@@ -243,6 +246,8 @@ function describe(placeId, place) {
     // Where the current version came from: "teamcreate" (autosaves of a
     // Team Create server) goes live once nobody is playing; others at once.
     versionSource: place.versionSource || 'upload',
+    // Converter steps this game turns on or off ({ key: bool }), or null.
+    converter: convertsettings.clean(place.converter),
   };
 }
 
@@ -428,6 +433,12 @@ function update(placeId, fields) {
   }
   if (fields.universeId !== undefined) setUniverse(place, placeKey(fields.universeId) || '');
   if (fields.teamCreate !== undefined) place.teamCreate = Boolean(fields.teamCreate);
+  // The game's converter rule; null or {} goes back to the defaults.
+  if (fields.converter !== undefined) {
+    const rule = convertsettings.clean(fields.converter);
+    if (rule) place.converter = rule;
+    else delete place.converter;
+  }
   // A typed creator name (/manage); empty means "nobody".
   if (fields.creator !== undefined && fields.creator !== null) {
     const name = cleanText(fields.creator, 60);

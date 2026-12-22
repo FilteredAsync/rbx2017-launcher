@@ -1,8 +1,9 @@
 'use strict';
 
-// Games: the list (filters, sorting, picking several for one change) and a
-// page per game (#games/<id>/<tab>): overview, servers, converter report,
-// log, settings and file.
+// Games: the list (filters, sorting, picking several for one change), the
+// converter's settings (#games/converter, converter.js) and a page per game
+// (#games/<id>/<tab>): overview, servers, converter report, log, settings
+// and file.
 
 // --- state of a game ----------------------------------------------------------------------
 
@@ -75,6 +76,7 @@ function liveLine(place) {
 // --- the list ---------------------------------------------------------------------------------
 
 const games = {
+  tab: 'list',    // or 'converter'
   text: '',
   state: 'all',
   sort: 'busy',
@@ -399,7 +401,7 @@ function paintReport(place) {
 }
 
 async function reconvert(place) {
-  if (!await ask(`Convert ${place.name} again?`, 'It picks up converter fixes made since the upload. Running servers restart on the new version, and the old file is kept.', 'Convert')) return;
+  if (!await ask(`Convert ${place.name} again?`, 'It uses the current converter and settings. Running servers restart on the new version, and the old file is kept.', 'Convert')) return;
   await act(() => change('POST', `/api/places/${place.placeId}/reconvert`, '{}'), `Converting ${place.name}`, 'Converted');
   game.report.placeId = null;
   loadOverview();
@@ -614,6 +616,7 @@ function filePane(place) {
     versionsList(place),
     h('div', { class: 'btn-row' },
       btn('Convert again', '', () => reconvert(place)),
+      link(place.converter ? 'Converter: own rule' : 'Converter settings', `games/converter/${place.placeId}`, 'btn'),
       btn('Fix zeroed numbers', '', () => pick('restore-file', place), { title: 'Fill IntValues that are 0 from the original place file' }),
       btn('Change icon', '', () => pick('thumb-file', place))),
   ];
@@ -842,6 +845,10 @@ function setUpGames() {
     renderGames();
   });
 
+  for (const button of document.querySelectorAll('#games-tabs button')) {
+    button.addEventListener('click', () => { location.hash = button.dataset.tab === 'converter' ? 'games/converter' : 'games'; });
+  }
+
   $('upload-open').addEventListener('click', () => openUpload());
   // A subplace is online with its game.
   $('upload-parent').addEventListener('change', () => {
@@ -978,12 +985,23 @@ function setUpGames() {
 }
 
 views.games = {
+  // args: [] for the list, ['converter', placeId?] for the converter's settings.
   show(args, changed) {
+    games.tab = args[0] === 'converter' ? 'converter' : 'list';
+    for (const button of document.querySelectorAll('#games-tabs button')) button.classList.toggle('active', button.dataset.tab === games.tab);
+    $('games-list').hidden = games.tab !== 'list';
+    $('games-converter').hidden = games.tab !== 'converter';
     if (changed) sortGames();
     renderGames();
+    if (games.tab === 'converter') {
+      conv.placeId = args[1] && placeById(args[1]) ? args[1] : '';
+      renderConverter();
+      loadConverter();
+    }
   },
   render(what) {
     if (['places', 'overview'].includes(what)) renderGames();
+    if (what === 'places' && games.tab === 'converter') renderConverter();
   },
 };
 

@@ -1374,106 +1374,112 @@ function convertWith(source, options) {
   let text = source;
   const changes = new Set();
   const helpers = new Set();
+  // Steps lib/placefile.js can turn off: Luau's syntax in Lua 5.1 (lower),
+  // and the stand-ins and guards for what the engine lacks (standIns).
+  const lower = options.lower !== false;
+  const standIns = options.standIns !== false;
 
   // 0. Luau type annotations.
-  const untyped = marked ? text : stripTypes(text);
+  const untyped = marked || !lower ? text : stripTypes(text);
   if (untyped !== text) {
     text = untyped;
     changes.add('type annotations');
   }
   // Luau-only syntax (continue, if-expressions, `strings`, //...) in Lua 5.1
   // (lib/luaulower.js); scripts converted before may still have it.
-  const lowered = luaulower.lower(text);
+  const lowered = lower ? luaulower.lower(text) : { text, changes: [], helpers: [] };
   if (lowered.text !== text) {
     text = lowered.text;
     for (const change of lowered.changes) changes.add(change);
     for (const helper of lowered.helpers) helpers.add(helper);
   }
-  // a.Locked, a.CastShadow = true, false: newer properties among several targets.
-  const split = luaulower.guardMultipleAssignments(text, (name) => settable(name) || (newerProperties !== null && newerProperties.has(name)));
-  if (split.count > 0) {
-    text = split.text;
-    changes.add('newer properties set with others');
-  }
-  // GetUserCFrame(("Floor")) from earlier conversions (a string can't be passed
-  // for an enum): Head, as Enum.UserCFrame.Floor now becomes (see ENUM_NEAREST).
-  text = text.replace(/(:GetUserCFrame(?:Enabled)?\(\s*)\(\s*"Floor"\s*\)(\s*\))/g, (match, open, close) => {
-    changes.add('newer Enum items');
-    return `${open}Enum.UserCFrame.Head${close}`;
-  });
-  // BasePart.AssemblyLinearVelocity/AssemblyAngularVelocity (2020) are the
-  // part's Velocity/RotVelocity in 2017.
-  text = text.replace(/\.Assembly(Linear|Angular)Velocity\b/g, (match, kind) => {
-    changes.add(`.Assembly${kind}Velocity`);
-    return kind === 'Linear' ? '.Velocity' : '.RotVelocity';
-  });
-  // RunService.PreRender / PostSimulation (2023) -> RenderStepped / Heartbeat
-  // (both pass the frame time, as these do).
-  if (unknownTo2017('PreRender')) {
-    text = text.replace(/\.(PreRender|PostSimulation)\b(?!\s*=(?!=))/g, (match, name) => {
-      changes.add(`RunService.${name}`);
-      return name === 'PreRender' ? '.RenderStepped' : '.Heartbeat';
+  if (standIns) {
+    // a.Locked, a.CastShadow = true, false: newer properties among several targets.
+    const split = luaulower.guardMultipleAssignments(text, (name) => settable(name) || (newerProperties !== null && newerProperties.has(name)));
+    if (split.count > 0) {
+      text = split.text;
+      changes.add('newer properties set with others');
+    }
+    // GetUserCFrame(("Floor")) from earlier conversions (a string can't be passed
+    // for an enum): Head, as Enum.UserCFrame.Floor now becomes (see ENUM_NEAREST).
+    text = text.replace(/(:GetUserCFrame(?:Enabled)?\(\s*)\(\s*"Floor"\s*\)(\s*\))/g, (match, open, close) => {
+      changes.add('newer Enum items');
+      return `${open}Enum.UserCFrame.Head${close}`;
+    });
+    // BasePart.AssemblyLinearVelocity/AssemblyAngularVelocity (2020) are the
+    // part's Velocity/RotVelocity in 2017.
+    text = text.replace(/\.Assembly(Linear|Angular)Velocity\b/g, (match, kind) => {
+      changes.add(`.Assembly${kind}Velocity`);
+      return kind === 'Linear' ? '.Velocity' : '.RotVelocity';
+    });
+    // RunService.PreRender / PostSimulation (2023) -> RenderStepped / Heartbeat
+    // (both pass the frame time, as these do).
+    if (unknownTo2017('PreRender')) {
+      text = text.replace(/\.(PreRender|PostSimulation)\b(?!\s*=(?!=))/g, (match, name) => {
+        changes.add(`RunService.${name}`);
+        return name === 'PreRender' ? '.RenderStepped' : '.Heartbeat';
+      });
+    }
+    // alignOrientation.CFrame = x (OneAttachment mode, 2022): 2017's
+    // AlignOrientation turns Attachment0 to Attachment1, so one is made to hold x.
+    text = text.split('\n').map((line) => {
+      const m = /^(\s*)([A-Za-z_][\w.]*[Aa]lign\w*|[A-Za-z_][\w.]*\.AlignOrientation)\.CFrame\s*=\s*([^=].*?)\s*(\r?)$/.exec(line);
+      if (!m || m[3].includes('--') || m[3].includes(';') || /\b(?:then|do|end|local)\b/.test(m[3])) return line;
+      helpers.add('SetAlignCF');
+      changes.add('AlignOrientation.CFrame =');
+      return `${m[1]}__rbx2017.SetAlignCF(${m[2]}, ${m[3]})${m[4]}`;
+    }).join('\n');
+    // attachment.WorldCFrame = expression (a whole line) -> __rbx2017.SetWorldCF(attachment, expression).
+    text = text.split('\n').map((line) => {
+      const m = /^(\s*)([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[[^[\]\n]+\])*)\.WorldCFrame\s*=\s*([^=].*?)\s*(\r?)$/.exec(line);
+      if (!m || m[3].includes('--') || m[3].includes(';') || /\b(?:then|do|end|local)\b/.test(m[3])) return line;
+      helpers.add('SetWorldCF');
+      changes.add('.WorldCFrame =');
+      return `${m[1]}__rbx2017.SetWorldCF(${m[2]}, ${m[3]})${m[4]}`;
+    }).join('\n');
+    // typeof(x) == "buffer": buffers are byte arrays here (the buffer stand-in),
+    // and arrive as plain arrays through remotes.
+    text = text.replace(/\btypeof\s*\(\s*([A-Za-z_][\w.:[\]"']*)\s*\)\s*(==|~=)\s*(["'])buffer\3/g, (match, value, op) => {
+      helpers.add('IsBuffer');
+      changes.add('typeof buffer');
+      return `${op === '~=' ? 'not ' : ''}__rbx2017.IsBuffer(${value})`;
+    });
+    // require("./Module"), require("@self/Module"), require("@game/Service/X")
+    // (Luau's require by string, 2024) -> require of that instance; another
+    // alias such as require("@rbx/Package") (Roblox's own packages) -> a
+    // stand-in that takes any call. Before, every "@..." became the stand-in,
+    // so packages that load their own parts this way (charm's @self/system)
+    // silently did nothing.
+    text = text.replace(/\brequire\s*\(\s*(["'])((?:\.{1,2}|@[\w-]+)(?:\/[^"'\\/\r\n]+)*)\1\s*\)/g, (match, quote, spec) => {
+      const target = requireTarget(spec);
+      if (target) {
+        changes.add('require("./...")');
+        return `require(${target})`;
+      }
+      if (!spec.startsWith('@')) return match;
+      helpers.add('Stub');
+      changes.add('require("@rbx/...")');
+      return '__rbx2017.Stub()';
+    });
+    // "UnreliableRemoteEvent" (2023) anywhere (Instance.new(if u then "UnreliableRemoteEvent"
+    // else "RemoteEvent"), IsA...) -> "RemoteEvent".
+    text = text.replace(/(["'])UnreliableRemoteEvent\1/g, (match, quote) => {
+      changes.add('UnreliableRemoteEvent');
+      return `${quote}RemoteEvent${quote}`;
+    });
+    // Instance.new("NewerClass") -> a stand-in (UnreliableRemoteEvent -> RemoteEvent;
+    // others take any property and method and do nothing).
+    text = text.replace(/\bInstance\.new\s*\(\s*(["'])(\w+)\1/g, (match, quote, className) => {
+      if (classKnownTo2017(className)) return match;
+      helpers.add('New');
+      changes.add(`Instance.new("${className}")`);
+      return `__rbx2017.New(${quote}${className}${quote}`;
     });
   }
-  // alignOrientation.CFrame = x (OneAttachment mode, 2022): 2017's
-  // AlignOrientation turns Attachment0 to Attachment1, so one is made to hold x.
-  text = text.split('\n').map((line) => {
-    const m = /^(\s*)([A-Za-z_][\w.]*[Aa]lign\w*|[A-Za-z_][\w.]*\.AlignOrientation)\.CFrame\s*=\s*([^=].*?)\s*(\r?)$/.exec(line);
-    if (!m || m[3].includes('--') || m[3].includes(';') || /\b(?:then|do|end|local)\b/.test(m[3])) return line;
-    helpers.add('SetAlignCF');
-    changes.add('AlignOrientation.CFrame =');
-    return `${m[1]}__rbx2017.SetAlignCF(${m[2]}, ${m[3]})${m[4]}`;
-  }).join('\n');
-  // attachment.WorldCFrame = expression (a whole line) -> __rbx2017.SetWorldCF(attachment, expression).
-  text = text.split('\n').map((line) => {
-    const m = /^(\s*)([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[[^[\]\n]+\])*)\.WorldCFrame\s*=\s*([^=].*?)\s*(\r?)$/.exec(line);
-    if (!m || m[3].includes('--') || m[3].includes(';') || /\b(?:then|do|end|local)\b/.test(m[3])) return line;
-    helpers.add('SetWorldCF');
-    changes.add('.WorldCFrame =');
-    return `${m[1]}__rbx2017.SetWorldCF(${m[2]}, ${m[3]})${m[4]}`;
-  }).join('\n');
-  // typeof(x) == "buffer": buffers are byte arrays here (the buffer stand-in),
-  // and arrive as plain arrays through remotes.
-  text = text.replace(/\btypeof\s*\(\s*([A-Za-z_][\w.:[\]"']*)\s*\)\s*(==|~=)\s*(["'])buffer\3/g, (match, value, op) => {
-    helpers.add('IsBuffer');
-    changes.add('typeof buffer');
-    return `${op === '~=' ? 'not ' : ''}__rbx2017.IsBuffer(${value})`;
-  });
-  // require("./Module"), require("@self/Module"), require("@game/Service/X")
-  // (Luau's require by string, 2024) -> require of that instance; another
-  // alias such as require("@rbx/Package") (Roblox's own packages) -> a
-  // stand-in that takes any call. Before, every "@..." became the stand-in,
-  // so packages that load their own parts this way (charm's @self/system)
-  // silently did nothing.
-  text = text.replace(/\brequire\s*\(\s*(["'])((?:\.{1,2}|@[\w-]+)(?:\/[^"'\\/\r\n]+)*)\1\s*\)/g, (match, quote, spec) => {
-    const target = requireTarget(spec);
-    if (target) {
-      changes.add('require("./...")');
-      return `require(${target})`;
-    }
-    if (!spec.startsWith('@')) return match;
-    helpers.add('Stub');
-    changes.add('require("@rbx/...")');
-    return '__rbx2017.Stub()';
-  });
-  // "UnreliableRemoteEvent" (2023) anywhere (Instance.new(if u then "UnreliableRemoteEvent"
-  // else "RemoteEvent"), IsA...) -> "RemoteEvent".
-  text = text.replace(/(["'])UnreliableRemoteEvent\1/g, (match, quote) => {
-    changes.add('UnreliableRemoteEvent');
-    return `${quote}RemoteEvent${quote}`;
-  });
-  // Instance.new("NewerClass") -> a stand-in (UnreliableRemoteEvent -> RemoteEvent;
-  // others take any property and method and do nothing).
-  text = text.replace(/\bInstance\.new\s*\(\s*(["'])(\w+)\1/g, (match, quote, className) => {
-    if (classKnownTo2017(className)) return match;
-    helpers.add('New');
-    changes.add(`Instance.new("${className}")`);
-    return `__rbx2017.New(${quote}${className}${quote}`;
-  });
 
   // 1. object:Method(...) -> __rbx2017.Method(object, ...), one at a time
   //    (each rewrite moves text, so the tokens are read again).
-  for (let guard = 0; guard < 5000; guard++) {
+  for (let guard = 0; standIns && guard < 5000; guard++) {
     const tokens = tokenize(text);
     // An end marker, so the patterns see the last tokens of the script too.
     tokens.push({ type: 'eof', value: '', start: text.length, end: text.length });
@@ -1872,7 +1878,7 @@ function convertWith(source, options) {
   const fontEdits = [];
   // A script with its own Enum table (local Enum = {}) keeps its Enum.x.
   const ownEnum = declaresOwn(tokens, 'Enum', from);
-  for (let i = from; i < tokens.length; i++) {
+  for (let i = from; standIns && i < tokens.length; i++) {
     const t = tokens[i];
     if (t.type !== 'name') continue;
     const before = tokens[i - 1];
@@ -1950,14 +1956,14 @@ function convertWith(source, options) {
   }
   // typeof (2016 has only type): declared before the helpers, which use it
   // too (attributes, spatial queries); see the end.
-  const typeofFirst = older && !declaresOwn(tokens, 'typeof', from) && !existing.includes('local typeof = ');
+  const typeofFirst = standIns && older && !declaresOwn(tokens, 'typeof', from) && !existing.includes('local typeof = ');
   if (typeofFirst && /\btypeof\s*\(/.test(text)) changes.add('typeof (2016)');
   if (random && !declaresOwn(tokens, 'Random', from) && !existing.includes('local Random = {new = ')) {
     prelude.push(RANDOM);
     changes.add('Random');
   }
   if (marked) {
-    for (const [name, [change, uses]] of Object.entries(REFRESHED)) {
+    for (const [name, [change, uses]] of Object.entries(standIns ? REFRESHED : {})) {
       if (new RegExp(`[{,] ?${name} = function`).test(existing) && !existing.includes(`${name} = ${HELPERS[name]}`) && text.includes(uses)) {
         helpers.add(name);
         changes.add(change);
