@@ -79,6 +79,7 @@
     let saveTimer = null;
     let saving = false;
     let pendingSave = false;
+    let edits = 0; // changes made here, so a slow save's answer can't undo newer ones
     let colorPart = 'all';
     let ownedOnly = false;
     const bundles = new Map(); // bundle ID -> its body part items
@@ -103,37 +104,55 @@
     }
 
     function changed() {
+      edits++;
       preview();
       renderItems(false);
       if (mode !== 'account') return;
       setStatus('Saving…');
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(save, 700);
+      saveTimer = setTimeout(() => { saveTimer = null; save(); }, 700);
     }
 
     async function save() {
       if (saving) { pendingSave = true; return; }
       saving = true;
+      const sent = edits;
+      const newer = () => edits !== sent || pendingSave || saveTimer;
       try {
         const result = await api.saveAvatar({ bodyColors: avatar.bodyColors, assets: avatar.assets.map((asset) => ({ id: asset.id })) });
-        avatar = { bodyColors: result.bodyColors, assets: result.assets };
-        setStatus('Saved', 'good');
-        await preview();
-        renderItems(false);
-        if (onSaved) onSaved(true);
+        // Changed again while this was saving: the next save sends that.
+        if (!newer()) {
+          avatar = { bodyColors: result.bodyColors, assets: result.assets };
+          setStatus('Saved', 'good');
+          await preview();
+          renderItems(false);
+          if (onSaved) onSaved(true);
+        }
       } catch (error) {
         setStatus(message(error), 'error');
         // The server kept the avatar it had (an item not owned, say): show that.
         try {
           const kept = await api.getAvatar();
-          avatar = { bodyColors: kept.bodyColors, assets: kept.assets };
-          await preview();
-          renderItems(false);
+          if (!newer()) {
+            avatar = { bodyColors: kept.bodyColors, assets: kept.assets };
+            await preview();
+            renderItems(false);
+          }
         } catch (ignored) { /* keep what is shown */ }
       } finally {
         saving = false;
         if (pendingSave) { pendingSave = false; save(); }
       }
+    }
+
+    // Waits for the last change to be saved (before outfits and copying).
+    async function settle() {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        save();
+      }
+      while (saving) await new Promise((resolve) => setTimeout(resolve, 100));
     }
 
     function isWorn(id) {
@@ -334,7 +353,7 @@
       outfitBusy = true;
       setCatStatus('Saving the outfit…');
       try {
-        if (saveTimer || saving) await new Promise((resolve) => setTimeout(resolve, 900)); // the last change first
+        await settle(); // the last change first
         const shots = await pictures();
         const image = shots ? await blobToBase64(shots.full) : '';
         const data = await api.saveOutfit({ name: name.trim() || suggested, image });
@@ -359,6 +378,7 @@
       outfitBusy = true;
       setCatStatus(verb === 'wear' ? `Putting on "${outfit.name}"…` : '');
       try {
+        if (verb === 'wear') await settle();
         const data = await api.outfitAction(outfit.id, verb, body);
         if (verb === 'wear') {
           avatar = { bodyColors: data.bodyColors, assets: data.assets };
@@ -578,6 +598,7 @@
       $('avatar-copy').textContent = 'Copy my Roblox avatar';
       setStatus('Copying from Roblox…');
       try {
+        await settle();
         const result = await api.copyAvatar();
         avatar = { bodyColors: result.bodyColors, assets: result.assets };
         await preview();
