@@ -8,7 +8,8 @@
 //   GET  catalog/?category=&Keyword=&cursor=   items of a category, or a search
 //   GET  catalog/<id>[/<name>]                 an item's page
 //   POST catalog/buy                           kind, id, price, back -> back to that page
-//   GET  users/<id>/inventory?category=        what a player owns
+//   GET  users/<id>/inventory?category=        what a player owns (All first)
+//   GET  users/inventory                       yours (the app's link for guests)
 //   GET  my/account                            settings: change the password
 //   POST my/account/password                   current, password, again
 
@@ -151,12 +152,19 @@ module.exports = function mobileShop({ page, escapeHtml, send, launcher, hostOf 
   async function inventoryPage(ctx, match) {
     const owner = accounts.byUserId(match[1]);
     if (!owner) return page(ctx, 'Inventory', `${SHOP_STYLE}<p class="note">No such player.</p>`);
-    const categories = launcher.shop.categories().concat([{ key: 'gear', label: 'Gear' }]);
-    const category = categories.some((entry) => entry.key === q(ctx, 'category')) ? q(ctx, 'category') : 'hats';
+    const categories = [{ key: 'all', label: 'All' }].concat(launcher.shop.categories(), [{ key: 'gear', label: 'Gear' }]);
+    const category = categories.some((entry) => entry.key === q(ctx, 'category')) ? q(ctx, 'category') : 'all';
     const items = await launcher.shop.inventory(owner.userId, category);
     page(ctx, 'Inventory', `${SHOP_STYLE}<h1>${escapeHtml(owner.name)}'s Inventory</h1>`
       + chips(categories, category, (key) => `/users/${owner.userId}/inventory?category=${key}`)
       + (items.length ? `<div class="grid">${items.map((item) => card(Object.assign({ owned: true }, item), null, '')).join('')}</div>` : '<p class="note">Nothing here yet.</p>'));
+  }
+
+  // More > Inventory opens users/inventory when the app has no user ID (guests).
+  function ownInventory(ctx) {
+    const who = accounts.fromRequest(ctx.req);
+    if (who) return redirect(ctx, `/users/${who.userId}/inventory`);
+    page(ctx, 'Inventory', `${SHOP_STYLE}<p class="note">Guests don't have an inventory. Sign up to get one.</p>`);
   }
 
   function accountPage(ctx) {
@@ -189,6 +197,7 @@ module.exports = function mobileShop({ page, escapeHtml, send, launcher, hostOf 
       [/^catalog\/buy\/?$/i, methodIs('POST', buy)],
       [/^catalog\/(\d{1,15})(?:\/[^/]*)?\/?$/i, methodIs('GET', itemPage)],
       [/^users\/(\d{1,15})\/inventory\/?$/i, methodIs('GET', inventoryPage)],
+      [/^users\/inventory\/?$/i, methodIs('GET', ownInventory)],
       [/^my\/account\/?$/i, methodIs('GET', accountPage)],
       [/^my\/account\/password\/?$/i, methodIs('POST', changePassword)],
     ],

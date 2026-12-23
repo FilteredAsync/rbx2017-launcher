@@ -154,8 +154,8 @@ def manifest_and_name(src):
 
 # --- the game engine (libroblox.so) ------------------------------------------------------------
 
-def patch_cstring(data, old, new):
-    """Every zero-terminated string equal to old -> new, padded with zeros."""
+def patch_cstring(data, old, new, pad=b'\0'):
+    """Every zero-terminated string equal to old -> new, padded to the same length."""
     old_b, new_b = old.encode(), new.encode()
     if len(new_b) > len(old_b):
         fail(f'"{new}" is longer than "{old}" ({len(new_b)} > {len(old_b)}): pick a shorter domain.')
@@ -164,7 +164,7 @@ def patch_cstring(data, old, new):
     while at >= 0:
         end = at + len(old_b)
         if (at == 0 or data[at - 1] == 0) and end < len(data) and data[end] == 0:
-            data[at:end] = new_b + b'\0' * (len(old_b) - len(new_b))
+            data[at:end] = new_b + pad * (len(old_b) - len(new_b))
             count += 1
         at = data.find(old_b, end)
     if count == 0:
@@ -186,10 +186,20 @@ def patch_engine(src, domain, public_pem):
         fail('Server/rbxsig_private.pem is not a 1024-bit RSA key like the engine\'s.')
     data[at:at + len(new_key)] = new_key
     tail = lambda width: domain[-width:]
+    # The engine copies some of these with their original length built in, so
+    # zero padding would end up inside the address. These two are padded with
+    # "/" instead (the server reads "//asset" as "/asset"):
+    # - assetgame.roblox.com: the host it gives asset links of other sites,
+    #   such as http://www.roblox.com/asset/?id= in item files and places
+    #   (with zeros, clothes, faces, hats and meshes never load)
+    # - http://www.roblox.com: animations (KeyframeSequenceProvider)
+    for old, new, pad in [
+        ('http://www.roblox.com', f'http://m.{domain}', b'/'),
+        ('assetgame.roblox.com', f'm.{domain}', b'/'),
+    ]:
+        patch_cstring(data, old, new, pad)
     for old, new in [
-        ('http://www.roblox.com', f'http://m.{domain}'),
         ('http://www.roblox.com/Asset?id=%s', f'http://m.{domain}/Asset?id=%s'),
-        ('assetgame.roblox.com', f'm.{domain}'),
         ('%s://%sapi.roblox.com/%s/?apiKey=%s', f'%s://%sapi.{domain}/%s?apiKey=%s'),
         ('http://test.public.ecs.roblox.com/', f'http://m.{domain}/'),
         # Domain checks (which sites it trusts): a suffix of the domain where

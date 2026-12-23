@@ -81,6 +81,23 @@ module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessio
   const APP_PREFIX = /^(?:clientsettings\.api|ephemeralcounters\.api|api|chat|www\.m|avatar\.m|inventory\.m|m|assetgame)\.(?=[a-z0-9-]+\.)/;
   const appBase = (ctx) => `https://m.${hostOf(ctx).replace(APP_PREFIX, '')}/`;
 
+  // When a game starts, the app hands the game engine its cookies for the
+  // domain (RobloxSettings.updateNativeSettings). A guest has none, and the
+  // engine crashes on the missing value, so every app gets this one (signing
+  // out removes only .ROBLOSECURITY). Sent with its settings and its pages.
+  const APP_COOKIE = 'rbxapp';
+  function keepAppCookie(ctx) {
+    if (/(?:^|;\s*)rbxapp=/.test(String(ctx.req.headers.cookie || ''))) return;
+    const host = hostOf(ctx);
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host) || /^[\d.]+$/.test(host) || /(?:^|\.)localhost$/.test(host)) return;
+    ctx.res.setHeader('Set-Cookie', `${APP_COOKIE}=1; Path=/; Max-Age=315360000; Domain=.${host.split('.').slice(-2).join('.')}`);
+  }
+
+  function appSettings(ctx) {
+    keepAppCookie(ctx);
+    sendJson(ctx, 200, Object.assign({}, APP_SETTINGS, { SignalRUrl: `${appBase(ctx)}notifications` }));
+  }
+
   // --- the app's API calls --------------------------------------------------------------
 
   function accountInfo(ctx) {
@@ -219,6 +236,7 @@ main{padding:12px;max-width:720px;margin:0 auto}h1{font-size:20px;font-weight:60
 .empty,.note{background:#fff;border-radius:4px;padding:16px;text-align:center;color:#555}.note a{color:#00a2ff}`;
 
   function page(ctx, title, body) {
+    keepAppCookie(ctx);
     sendUtf8(ctx, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`);
@@ -289,7 +307,7 @@ main{padding:12px;max-width:720px;margin:0 auto}h1{font-size:20px;font-weight:60
     placeLauncher,
     notHerePage,
     routes: [
-      [/^setting\/get\/androidappsettings\/?$/i, (ctx) => sendJson(ctx, 200, Object.assign({}, APP_SETTINGS, { SignalRUrl: `${appBase(ctx)}notifications` }))],
+      [/^setting\/get\/androidappsettings\/?$/i, appSettings],
       [/^mobileapi\/check-app-version\/?$/i, json({ data: { UpgradeAction: 'None' } })],
       [/^ab\/v1\/(?:get-enrollments|enroll)\/?$/i, json({ data: [] })],
       [/^sponsoredpage\/list-json\/?$/i, json([])],

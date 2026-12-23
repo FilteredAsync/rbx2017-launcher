@@ -1,11 +1,11 @@
 'use strict';
 
 // The Android app's Builders Club and Trade pages (More > Builders Club opens
-// mobile-app-upgrades/, More > Trade opens My/Money.aspx): plain HTML and
+// mobile-app-upgrades/native-ios/bc, More > Trade opens My/Money.aspx): plain HTML and
 // forms on m.<domain> with the app's session cookie (lib/mobile.js). Rules:
 // lib/membership.js, lib/limiteds.js, lib/trades.js.
 //
-//   GET  mobile-app-upgrades/           the tiers and your membership
+//   GET  mobile-app-upgrades/[native-ios/bc]  the tiers and your membership
 //   POST mobile-app-upgrades/join       tier
 //   GET  My/Money.aspx                  ?kind=inbound|outbound|completed|inactive
 //   GET  my/trades/<id>                 one trade; POST my/trades/<id>/accept | decline
@@ -186,7 +186,8 @@ module.exports = function mobileEconomy({ page, escapeHtml, send, hostOf, NEXT }
 
   return {
     pageRoutes: [
-      [/^mobile-app-upgrades\/?$/i, upgrades],
+      // The More tab's Builders Club tile opens mobile-app-upgrades/native-ios/bc.
+      [/^mobile-app-upgrades(?:\/native-ios\/bc)?\/?$/i, upgrades],
       [/^mobile-app-upgrades\/join\/?$/i, join],
       [/^my\/money\.aspx$/i, money],
       [/^my\/trades\/new\/?$/i, newTrade],
