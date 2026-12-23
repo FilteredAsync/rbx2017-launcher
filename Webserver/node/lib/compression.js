@@ -1,13 +1,15 @@
 'use strict';
 
-// Compression between this server and players' launchers. The 2017 client,
-// RCC and Studio never see it: they talk to the launcher's local proxy
-// (lib/proxy.js), which asks for compressed answers (X-Launcher-Proxy plus
-// an Accept-Encoding), undoes the compression itself, and hands them plain
-// bytes. Only routes that set ctx.compress (assets and place files) compress,
-// and only bytes that are not already compressed (pictures, sounds, archives).
+// Compression between this server and players. The launcher's local proxy
+// (lib/proxy.js) asks for compressed answers (X-Launcher-Proxy plus an
+// Accept-Encoding), undoes the compression itself, and hands the 2017 client
+// and Studio plain bytes. The engines that ask this server directly (the
+// Android and Xbox apps, the PC's direct client: routes.js directEngine) get
+// gzip when they offer it; their HTTP code undoes it. RCC never gets it. Only
+// routes that set ctx.compress (assets and place files) compress, and only
+// bytes that are not already compressed (pictures, sounds, archives).
 //
-//   encodingFor(req)          'zstd' | 'br' | 'gzip' | null
+//   encodingFor(req, direct)  'zstd' | 'br' | 'gzip' | null
 //   worthCompressing(head)    false for PNG, JPEG, GIF, WebP, OGG, MP3, zip, gzip, zstd
 //   compressSync(encoding, buffer) / encoder(encoding)
 
@@ -16,9 +18,10 @@ const zlib = require('zlib');
 const MIN_BYTES = 1024;
 const HAS_ZSTD = typeof zlib.createZstdCompress === 'function';
 
-// What the launcher's proxy asked for, best first; null for everyone else.
-function encodingFor(req) {
-  if (!req || !req.headers['x-launcher-proxy']) return null;
+// What the launcher's proxy or a direct engine asked for, best first; null for
+// everyone else.
+function encodingFor(req, direct = false) {
+  if (!req || !(req.headers['x-launcher-proxy'] || direct)) return null;
   const offered = new Set();
   for (const part of String(req.headers['accept-encoding'] || '').toLowerCase().split(',')) {
     const [name, ...params] = part.trim().split(';');

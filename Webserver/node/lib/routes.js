@@ -44,10 +44,17 @@ const www = require('./www');
 
 // --- Response helpers --------------------------------------------------------
 
-// A launcher's proxy asked for compression on a route that allows it
-// (ctx.compress: assets and place files; see lib/compression.js).
+// A launcher's proxy or a direct engine asked for compression on a route that
+// allows it (ctx.compress: assets and place files; see lib/compression.js).
 function compressionFor(ctx, status) {
-  return ctx.compress && status === 200 && ctx.method !== 'HEAD' ? compression.encodingFor(ctx.req) : null;
+  return ctx.compress && status === 200 && ctx.method !== 'HEAD' ? compression.encodingFor(ctx.req, directEngine(ctx)) : null;
+}
+
+// A player's engine asking this server itself, not through a launcher's
+// proxy: the Android and Xbox apps and the PC's direct client, on
+// m./assetgame.<domain>. RCC and the localhost. client never are.
+function directEngine(ctx) {
+  return mobile.isMobile(ctx) && !ctx.req.headers['x-launcher-proxy'];
 }
 
 function send(ctx, status, headers, body) {
@@ -225,11 +232,41 @@ function notModified(ctx, etag, headers) {
   return true;
 }
 
+// The engines keep an asset on the device only when its address answers with
+// a redirect: the address they are sent to names the stored copy (Roblox's
+// CDN worked like this), and the copy never expires. So a direct engine is
+// sent to the same address plus &hash= of the asset's bytes, and a later
+// join reads it from the device. Without this, every join downloaded every
+// asset again (27 MB for one game on a phone).
+const assetHashes = new Map();
+function assetHash(file) {
+  let stat;
+  try { stat = fs.statSync(file); } catch (error) { return null; }
+  const key = `${stat.size}-${stat.mtimeMs}`;
+  const known = assetHashes.get(file);
+  if (known && known.key === key) return known.hash;
+  const hash = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 32);
+  if (assetHashes.size >= 50000) assetHashes.delete(assetHashes.keys().next().value);
+  assetHashes.set(file, { key, hash });
+  return hash;
+}
+
+// true when it answered with the redirect; false: send the asset.
+function redirectToCopy(ctx, file) {
+  if (!directEngine(ctx) || ctx.method !== 'GET') return false;
+  const hash = assetHash(file);
+  if (!hash || ctx.queryLower.hash === hash) return false;
+  const params = Object.entries(ctx.query).filter(([name]) => name.toLowerCase() !== 'hash').concat([['hash', hash]]);
+  send(ctx, 302, { Location: `/asset/?${new URLSearchParams(params)}`, 'Cache-Control': 'no-store' }, '');
+  return true;
+}
+
 // A replacement asset (assets-override/, uploaded on /manage). Launchers may
 // keep it too, but check every few minutes, so a new replacement reaches
 // players soon (a 304 costs next to nothing).
 const OVERRIDE_MAX_AGE = 300;
 function sendOverride(ctx, file) {
+  if (redirectToCopy(ctx, file)) return;
   const etag = fileEtag(file);
   const headers = Object.assign({ 'Content-Type': assets.contentTypeFor(file), 'Cache-Control': `public, max-age=${OVERRIDE_MAX_AGE}`, 'X-Legacy-Asset-Cache': 'OVERRIDE' }, etag ? { ETag: etag } : {});
   if (notModified(ctx, etag, headers)) return;
@@ -394,9 +431,11 @@ async function assetEndpoint(ctx) {
       }
       if (changes.some((change) => change !== 'mesh-unconverted')) {
         core.writeFileAtomic(cachePath, bytes);
+        if (redirectToCopy(ctx, cachePath)) return;
         return send(ctx, 200, cachedHeaders('HIT-REPAIRED', cachedContentType(metadataPath), fileEtag(cachePath)), bytes);
       }
     }
+    if (redirectToCopy(ctx, cachePath)) return;
     const headers = cachedHeaders('HIT', cachedContentType(metadataPath), fileEtag(cachePath));
     if (notModified(ctx, headers.ETag, headers)) return;
     return sendFile(ctx, cachePath, headers);
@@ -430,6 +469,7 @@ async function assetEndpoint(ctx) {
     if (kind === 'id' && outcome.status === 404) noteMissing(ctx, assetId);
     return fail(ctx, outcome.status, outcome.message);
   }
+  if (redirectToCopy(ctx, cachePath)) return;
   return send(ctx, 200, cachedHeaders('MISS', outcome.contentType, fileEtag(cachePath)), outcome.bytes);
 }
 
