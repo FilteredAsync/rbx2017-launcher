@@ -1,8 +1,8 @@
 [
   {
-    "version": "1.27.0",
+    "version": "2.0.0",
     "date": "2026-12-24",
-    "title": "New look",
+    "title": "rbx2017 2.0",
     "items": [
       "The launcher is redrawn to match the new website.",
       "Your game settings are kept: sound, mouse and graphics no longer reset.",

@@ -39,7 +39,7 @@ const DISCORD = 'https://discord.gg/wSc6drqbkJ';
 const DEFAULTS = {
   autoAction: true,
   // Off by default: the launcher already locks and watches the game on every
-  // 1.27.0 launcher. On, Windows players whose launcher cannot protect them
+  // 2.0.0 launcher. On, Windows players whose launcher cannot protect them
   // (an old one, or a tampered one) are turned away -- the host switches this
   // on once players have had the new launcher (lib/playguard.js).
   protection: false,
