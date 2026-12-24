@@ -1,84 +1,84 @@
 'use strict';
 
-// Dashboard: players and servers, players over time, what needs a look, and
-// the always-on server's recent errors.
+// Overview: players and servers now, players over time, what needs a look,
+// and the always-on server's recent errors.
 
 const dash = { range: 'day' };   // 'day' (24 h) or 'week'
+
+function todoList(overview) {
+  const todo = [];
+  const add = (kind, tag, text, hash) => todo.push({ kind, tag, text, hash });
+  for (const problem of overview.problems) {
+    const found = problem.placeId ? placeById(problem.placeId) : null;
+    const name = problem.name || (found && found.name) || '';
+    add('bad', problem.kind === 'start' ? "Didn't start" : problem.kind === 'server' ? 'Server error' : 'Server', `${name}${name ? ': ' : ''}${problem.text}`,
+      problem.placeId ? `games/${problem.placeId}/${problem.kind === 'server' ? 'servers' : 'log'}` : 'server');
+  }
+  if (openAppeals()) add('hot', 'Appeals', `${plural(openAppeals(), 'appeal')} to answer`, 'moderation/appeals');
+  if (openFlags()) add('hot', 'Moderation', `${plural(openFlags(), 'flagged message')} to check`, 'moderation/flags');
+  const reports = openReports();
+  if (reports.length) add('hot', 'Reports', `${plural(reports.length, 'open report')}, newest ${ago(reports[0].at)}`, 'reports');
+  for (const [placeId, report] of Object.entries(overview.convertReports)) {
+    const found = placeById(placeId);
+    if (!found || (!report.errors && report.loads !== false)) continue;
+    add('bad', 'Converter', `${found.name}: ${report.loads === false ? "doesn't load" : plural(report.errors, 'error')}`, `games/${placeId}/report`);
+  }
+  if (reviewCount()) add('warn', 'Assets', `${plural(reviewCount(), 'copy', 'copies')} of missing assets to review`, 'assets/review');
+  const info = data.serverInfo;
+  if (info && info.staged.some((item) => !item.failed)) add('warn', 'Update', 'An update is ready to install', 'server');
+  if (info && info.staged.some((item) => item.failed)) add('bad', 'Update', 'An update failed', 'server');
+  return todo;
+}
 
 function renderDash() {
   const overview = data.overview;
   $('dash-sub').textContent = data.overviewError || '';
   if (!overview) return;
-  const open = data.missing.filter((asset) => !asset.replaced);
-  const review = data.search ? Object.values(data.search.assets).reduce((sum, entry) => sum + entry.found.filter((item) => item.status === 'pending').length, 0) : 0;
-  const openReports = data.reports.filter((report) => report.status === 'open');
-
-  // Tiles
   const now = overview.now;
-  const tile = (label, value, sub, hash, kind) => h(hash ? 'a' : 'div', { class: `card tile ${kind || ''}`, href: hash ? `#${hash}` : null },
-    h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value', text: value }), sub && h('div', { class: 'tile-sub', text: sub }));
-  paint($('dash-tiles'), JSON.stringify([now, open.length, review, openReports.length, data.runner.running]), () => [
-    tile('Playing now', String(now.players), now.up ? `on ${plural(now.servers, 'server')}` : 'Server not running', 'games', now.up ? '' : 'bad'),
-    tile('Games running', String(now.games), null, 'games'),
-    tile('Missing assets', String(open.length), review ? `${review} found to review` : 'Nothing to review', review ? 'assets/review' : 'assets', review ? 'hot' : ''),
-    tile('Open reports', String(openReports.length), openReports.length ? `Newest ${ago(openReports[0].at)}` : 'All clear', 'reports'),
+  const missing = data.missing.filter((asset) => !asset.replaced).length;
+  const online = data.places.filter((place) => place.enabled && !gameOf(place)).length;
+  const fresh = data.accounts.filter((account) => Date.now() - Date.parse(account.createdAt) < 7 * 86400000).length;
+  const cell = (label, value, note, hash, kind) => h('a', { href: `#${hash}` },
+    h('div', { class: 'strip-label', text: label }), h('div', { class: `strip-value ${kind || ''}`, text: value }), h('div', { class: 'strip-note', text: note || '' }));
+  paint($('dash-tiles'), JSON.stringify([now, missing, reviewCount(), online, fresh, data.accounts.length, data.places.length]), () => [
+    cell('Playing now', number(now.players), now.up ? `on ${plural(now.servers, 'server')}` : 'Server not running', 'games', now.up ? '' : 'bad'),
+    cell('Games running', number(now.games), `${online} online`, 'games'),
+    cell('Accounts', number(data.accounts.length), `${fresh} new this week`, 'players'),
+    cell('Missing assets', number(missing), reviewCount() ? `${reviewCount()} found to review` : 'Nothing to review', reviewCount() ? 'assets/review' : 'assets'),
   ]);
 
-  paintChart(overview);
+  paintDashChart(overview);
 
-  // Needs a look
-  const todo = [];
-  for (const problem of overview.problems) {
-    const game = problem.placeId ? placeById(problem.placeId) : null;
-    todo.push({
-      kind: 'bad', tag: problem.kind === 'start' ? "Didn't start" : problem.kind === 'server' ? 'Server error' : 'Server',
-      text: `${problem.name || (game && game.name) || ''}${problem.name || game ? ': ' : ''}${problem.text}`,
-      hash: problem.placeId ? `games/${problem.placeId}/${problem.kind === 'server' ? 'servers' : 'log'}` : 'server',
-    });
-  }
-  for (const [placeId, report] of Object.entries(overview.convertReports)) {
-    const game = placeById(placeId);
-    if (!game || (!report.errors && report.loads !== false)) continue;
-    todo.push({ kind: 'bad', tag: 'Converter', text: `${game.name}: ${report.loads === false ? "doesn't load" : plural(report.errors, 'error')}`, hash: `games/${placeId}/report` });
-  }
-  if (review) todo.push({ kind: 'hot', tag: 'Assets', text: `${plural(review, 'copy', 'copies')} of missing assets to review`, hash: 'assets/review' });
-  if (openReports.length) todo.push({ kind: 'warn', tag: 'Reports', text: `${plural(openReports.length, 'open report')}`, hash: 'reports' });
-  const info = data.serverInfo;
-  if (info && info.staged.some((item) => !item.failed)) todo.push({ kind: 'warn', tag: 'Update', text: 'An update is ready to install', hash: 'server' });
-  if (info && info.staged.some((item) => item.failed)) todo.push({ kind: 'bad', tag: 'Update', text: 'An update failed', hash: 'server' });
+  const todo = todoList(overview);
   paint($('dash-todo'), JSON.stringify(todo), () => (todo.length
-    ? todo.map((item) => h('a', { class: 'todo', href: `#${item.hash}` }, h('span', { class: `todo-tag ${item.kind}`, text: item.tag }), h('span', { class: 'todo-text', text: item.text })))
+    ? todo.map((item) => h('a', { class: 'todo', href: `#${item.hash}` }, h('span', { class: `todo-tag ${item.kind}`, text: item.tag }), h('span', { class: 'todo-text', text: item.text, title: item.text })))
     : h('p', { class: 'muted pad', text: 'Nothing needs a look.' })));
 
-  // Busiest games
-  const busiest = data.places.filter((place) => playersIn(place) > 0).sort((a, b) => playersIn(b) - playersIn(a)).slice(0, 6);
+  const busiest = data.places.filter((place) => playersIn(place) > 0).sort((a, b) => playersIn(b) - playersIn(a)).slice(0, 8);
   paint($('dash-busy'), JSON.stringify(busiest.map((place) => [place.placeId, place.name, playersIn(place), place.thumbnail])), () => (busiest.length
-    ? busiest.map((place) => h('a', { class: 'busy-row', href: `#games/${place.placeId}` }, thumb(place), h('span', { class: 'busy-name', text: place.name }), h('b', { text: playersIn(place) })))
+    ? busiest.map((place) => h('a', { class: 'busy-row', href: `#games/${place.placeId}` }, thumb(place), h('span', { class: 'busy-name', text: place.name }), h('span', { class: 'busy-count', text: playersIn(place) })))
     : h('p', { class: 'muted pad', text: 'Nobody is playing.' })));
 
-  // Recent errors
-  paint($('dash-errors'), JSON.stringify(overview.errors.slice(0, 12)), () => (overview.errors.length
-    ? overview.errors.slice(0, 12).map((line) => {
-      const game = line.placeId ? placeById(line.placeId) : null;
+  paint($('dash-errors'), JSON.stringify([overview.errors.slice(0, 10), data.places.length]), () => (overview.errors.length
+    ? overview.errors.slice(0, 10).map((line) => {
+      const found = line.placeId ? placeById(line.placeId) : null;
       return h('div', { class: 'err-row' },
         h('span', { class: 'at', text: ago(line.at), title: line.at }),
-        game ? link(game.name, `games/${game.placeId}/log`, 'err-game') : h('span', { class: 'err-game muted', text: line.scope.replace(/\s#[0-9a-f]+$/, '') || 'server' }),
+        found ? link(found.name, `games/${found.placeId}/log`, 'err-game') : h('span', { class: 'err-game muted', text: line.scope.replace(/\s#[0-9a-f]+$/, '') || 'server' }),
         h('span', { class: 'err-text', text: line.text, title: line.text }));
     })
     : h('p', { class: 'muted pad', text: 'No errors logged.' })));
 }
 
-// Players over the last day or week.
-function paintChart(overview) {
+// Players over the last day or week: one point per 10 minutes, or per hour (its busiest).
+function paintDashChart(overview) {
   for (const button of document.querySelectorAll('#dash-range button')) button.classList.toggle('active', button.dataset.range === dash.range);
-  const box = $('dash-chart');
-  const span = dash.range === 'week' ? 7 * 86400000 : 86400000;
+  const week = dash.range === 'week';
   const step = overview.bucketMinutes * 60000;
   const end = Math.floor(Date.now() / step) * step;
-  const start = end - span;
+  const start = end - (week ? 7 : 1) * 86400000;
   const byTime = new Map(overview.history.map((bucket) => [bucket.t, bucket]));
-  // A week is drawn per hour (the busiest 10 minutes of it).
-  const group = dash.range === 'week' ? 6 : 1;
+  const group = week ? 6 : 1;
   const points = [];
   for (let t = start + step; t <= end; t += step * group) {
     let players = null;      // null: the server was off
@@ -86,73 +86,34 @@ function paintChart(overview) {
       const bucket = byTime.get(t + i * step);
       if (bucket) players = Math.max(players || 0, bucket.players || 0);
     }
-    points.push({ t, players });
+    points.push({ t, v: players });
   }
-  const totals = points.map((point) => point.players || 0);
-  const peak = Math.max(4, ...totals);
-  const top = Math.ceil(peak / 5) * 5;
-  // Drawn at the box's own width, so text is never stretched.
-  const W = Math.max(280, Math.round(box.clientWidth || 1000));
-  const signature = JSON.stringify([dash.range, totals, points.length && points[points.length - 1].t, W]);
+  const signature = JSON.stringify([dash.range, points]);
+  const box = $('dash-chart');
   if (box.dataset.sig === signature) return;
   box.dataset.sig = signature;
-
-  const H = 220;
-  const left = 34;
-  const bottom = 22;
-  const plotH = H - bottom - 8;
-  const x = (i) => left + (i / Math.max(1, points.length - 1)) * (W - left - 6);
-  const y = (value) => 8 + plotH - (value / top) * plotH;
-  const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart-svg', role: 'img', 'aria-label': 'Players over time' });
-  for (const value of [0, top / 2, top]) {
-    chart.append(svg('line', { x1: left, x2: W - 6, y1: y(value), y2: y(value), class: 'grid' }));
-    chart.append(svg('text', { x: left - 6, y: y(value) + 4, class: 'axis', 'text-anchor': 'end' }, String(value)));
-  }
-  const line = totals.map((value, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(value).toFixed(1)}`).join('');
-  chart.append(svg('path', { d: `${line}L${x(points.length - 1).toFixed(1)},${y(0)}L${left},${y(0)}Z`, class: 'area' }));
-  // Hours or days along the bottom (fewer on a phone).
-  const labels = dash.range === 'week' ? 7 : W < 500 ? 3 : 6;
-  for (let i = 0; i <= labels; i++) {
-    const t = start + (span / labels) * i;
-    const date = new Date(t);
-    const text = dash.range === 'week' ? date.toLocaleDateString([], { weekday: 'short' }) : date.toLocaleTimeString([], { hour: 'numeric' });
-    chart.append(svg('text', { x: left + ((W - left - 6) / labels) * i, y: H - 5, class: 'axis', 'text-anchor': i === 0 ? 'start' : i === labels ? 'end' : 'middle' }, text));
-  }
-  const hover = svg('line', { class: 'hover-line', y1: 8, y2: 8 + plotH, x1: 0, x2: 0, visibility: 'hidden' });
-  chart.append(hover);
-  const tip = h('div', { class: 'chart-tip', hidden: true });
-  chart.addEventListener('mousemove', (event) => {
-    const rect = chart.getBoundingClientRect();
-    const fx = ((event.clientX - rect.left) / rect.width) * W;
-    const i = Math.max(0, Math.min(points.length - 1, Math.round(((fx - left) / (W - left - 6)) * (points.length - 1))));
-    const point = points[i];
-    hover.setAttribute('x1', x(i));
-    hover.setAttribute('x2', x(i));
-    hover.setAttribute('visibility', 'visible');
-    tip.hidden = false;
-    tip.replaceChildren(h('b', { text: dash.range === 'week' ? new Date(point.t).toLocaleString([], { weekday: 'short', hour: 'numeric' }) : new Date(point.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) }),
-      h('div', { class: point.players === null ? 'muted' : '', text: point.players === null ? 'Server off' : plural(point.players, 'player') }));
-    const tipX = (x(i) / W) * rect.width;
-    tip.style.left = `${Math.min(rect.width - 140, Math.max(0, tipX + 12))}px`;
+  $('dash-peak').textContent = `Peak ${Math.max(0, ...points.map((point) => point.v || 0))}`;
+  timeChart(box, {
+    points, name: 'Players', empty: 'Server off', height: 'fill',
+    unit: (value) => plural(value, 'player'),
+    time: (t) => new Date(t).toLocaleString([], week ? { weekday: 'short', hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' }),
+    // Week: each day at its first point. Day: every other hour, on the hour.
+    tick: (t, i) => {
+      const date = new Date(t);
+      if (week) return i > 0 && new Date(points[i - 1].t).getDate() !== date.getDate() ? `${date.toLocaleDateString([], { weekday: 'short' })} ${date.getDate()}` : null;
+      return date.getMinutes() === 0 && date.getHours() % 2 === 0 ? date.toLocaleTimeString([], { hour: 'numeric' }) : null;
+    },
   });
-  chart.addEventListener('mouseleave', () => { tip.hidden = true; hover.setAttribute('visibility', 'hidden'); });
-  const legend = h('div', { class: 'legend' }, h('span', { class: 'muted' }, `Peak ${Math.max(0, ...totals)}`));
-  box.replaceChildren(chart, tip, legend);
 }
 
 views.dashboard = {
+  title: 'Overview',
   show() { renderDash(); },
-  render(what) { if (['overview', 'places', 'missing', 'search', 'reports', 'serverInfo'].includes(what)) renderDash(); },
+  render(what) { if (['overview', 'places', 'missing', 'search', 'reports', 'serverInfo', 'accounts', 'moderation'].includes(what)) renderDash(); },
 };
-
-let chartResize = null;
-window.addEventListener('resize', () => {
-  clearTimeout(chartResize);
-  chartResize = setTimeout(() => { if (view === 'dashboard' && data.overview) paintChart(data.overview); }, 150);
-});
 
 document.addEventListener('DOMContentLoaded', () => {
   for (const button of document.querySelectorAll('#dash-range button')) {
-    button.addEventListener('click', () => { dash.range = button.dataset.range; if (data.overview) paintChart(data.overview); });
+    button.addEventListener('click', () => { dash.range = button.dataset.range; if (data.overview) paintDashChart(data.overview); });
   }
 });

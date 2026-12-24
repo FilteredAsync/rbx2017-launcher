@@ -1,5 +1,22 @@
 [
   {
+    "version": "1.27.0",
+    "date": "2026-12-24",
+    "title": "New look",
+    "items": [
+      "The launcher is redrawn to match the new website.",
+      "Your game settings are kept: sound, mouse and graphics no longer reset.",
+      "Every Play checks that the game is up to date first.",
+      "Play on the website opens the launcher too, and leaving the game brings you back to it.",
+      "2-step verification with an app like Authy, Discord or Roblox.",
+      "Change your username for R$ 500.",
+      "Show the games you made on your profile.",
+      "Advertise your game, item or group: make a banner on the website and bid Robux to have it shown.",
+      "Games are guarded against script injectors while you play.",
+      "Updates keep your Play a File places and saves."
+    ]
+  },
+  {
     "version": "1.26.1",
     "date": "2026-12-22",
     "title": "Avatar fix",

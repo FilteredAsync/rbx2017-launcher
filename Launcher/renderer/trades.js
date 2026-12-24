@@ -1,321 +1,141 @@
 'use strict';
 
-// Trades, the Chat tab's third mode (chat.js shows its side list and pane):
-// inbound, outbound, completed and inactive trades; a trade's two sides with
-// Accept / Decline / Cancel; a new trade with a player (both need Builders
-// Club); and your limited items, which you can put up for sale. Server:
-// /api/launcher/trades and limiteds (lib/economyapi.js, servers from
-// 2026-11-21 on).
-//
-//   const trades = TradesView.create({ api, el, message, openProfile, getMe, onRobux })
-//   trades.activate()   trades.compose(person)   trades.reset()
+// Trades of limited items, and your own copies of them for sale
+// (the server's lib/trades.js and lib/limiteds.js through /api/launcher).
 
-(function () {
-  const $ = (id) => document.getElementById(id);
-  const NET = 'launcher-net://server/';
-  const KINDS = [['inbound', 'Inbound'], ['outbound', 'Outbound'], ['completed', 'Completed'], ['inactive', 'Inactive']];
-  const MAX_ITEMS = 4;
+const TRADE_KINDS = [['inbound', 'Inbound'], ['outbound', 'Outbound'], ['completed', 'Completed'], ['inactive', 'Inactive'], ['mine', 'Your Limiteds']];
+const TRADE_WORDS = { open: 'Open', accepted: 'Completed', completed: 'Completed', declined: 'Declined', cancelled: 'Cancelled', canceled: 'Cancelled', expired: 'Expired', invalid: 'Expired' };
+const TRADE_MAX = 4; // items a side
 
-  function create({ api, el, message, openProfile, getMe, onRobux }) {
-    let kind = 'inbound';
-    let list = [];
-    let open = null;
+definePage('trade', {
+  tab: null,
+  needsAccount: 'Sign up to trade limited items.',
+  show(root, params) {
+    this.kind = params.kind || 'inbound';
+    const nav = el('nav', 'side-menu');
+    this.root = el('div', 'side-main');
+    root.replaceChildren(el('h1', 'page-title', 'Trade'), add(el('div', 'side-layout'), nav, this.root));
+    UI.sideMenu(nav, TRADE_KINDS.map(([key, label]) => [key, label, key === 'inbound' ? counts.trades : 0]), params.with ? null : this.kind, (key) => go('trade', { kind: key }));
+    if (params.with) this.compose(String(params.with), params.name);
+    else if (this.kind === 'mine') this.mine();
+    else this.list();
+  },
 
-    const status = (text, kind2) => {
-      const node = $('chat-status');
-      node.textContent = text || '';
-      node.className = `status chat-status${kind2 ? ` ${kind2}` : ''}`;
-    };
-    const call = (method, route, body) => api.economy(method, route, body);
-    const pane = () => $('trade-pane');
-    const rs = (n) => `R$ ${Number(n || 0).toLocaleString()}`;
+  tile(item, chosen, onClick) {
+    const node = el(onClick ? 'button' : 'div', 'trade-item');
+    if (onClick) { node.type = 'button'; node.setAttribute('aria-pressed', String(Boolean(chosen))); node.addEventListener('click', onClick); }
+    return add(node, itemPicture({ kind: 'asset', id: item.assetId }), el('span', 'trade-item-name', item.name), el('span', 'text-secondary', `#${item.serial}${item.stock ? ` of ${item.stock}` : ''}`), UI.priceNode(item.rap || 0));
+  },
+  worth: (items) => items.reduce((sum, item) => sum + (item.rap || 0), 0),
+  side(title, offer) {
+    return add(el('section', 'trade-side'), el('h3', null, title), add(el('div', 'trade-grid'), ...offer.items.map((item) => this.tile(item))),
+      offer.robux ? add(el('p', 'trade-line'), el('span', null, 'R$ added'), UI.priceNode(offer.robux)) : null,
+      add(el('p', 'trade-line total'), el('span', null, 'Value'), UI.priceNode(this.worth(offer.items) + (offer.robux || 0))));
+  },
 
-    function itemCard(item, { selected, onClick, extra } = {}) {
-      const card = el(onClick ? 'button' : 'div', `trade-item${selected ? ' chosen' : ''}`);
-      const img = el('img');
-      img.alt = '';
-      img.loading = 'lazy';
-      img.src = `${NET}asset-thumbnail/image?assetId=${encodeURIComponent(item.assetId)}&width=150&height=150`;
-      img.addEventListener('error', () => { img.style.visibility = 'hidden'; });
-      card.append(img, el('div', 'trade-item-name', item.name), el('div', 'trade-item-meta', `#${item.serial}${item.stock ? ` / ${item.stock}` : ''} · RAP ${rs(item.rap)}`));
-      if (extra) card.append(extra);
-      if (onClick) card.addEventListener('click', onClick);
-      return card;
-    }
-
-    // --- the side list ------------------------------------------------------------------------
-
-    function renderKinds() {
-      const box = $('trade-kinds');
-      box.textContent = '';
-      for (const [key, label] of KINDS) {
-        const button = el('button', key === kind ? 'active' : '', label);
-        button.addEventListener('click', () => {
-          kind = key;
-          load();
-        });
-        box.append(button);
-      }
-    }
-
-    function renderList() {
-      const box = $('trade-list');
-      box.textContent = '';
-      if (!list.length) {
-        box.append(el('div', 'chat-none', kind === 'inbound' ? 'No trades waiting for you.' : 'Nothing here.'));
-        return;
-      }
-      for (const trade of list) {
-        const other = trade.mine === 'sent' ? trade.to : trade.from;
-        const item = el('button', `chat-item nav-target${open && open.id === trade.id ? ' active' : ''}`);
-        const text = el('div', 'chat-item-text');
-        const top = el('div', 'chat-item-top');
-        top.append(el('b', 'chat-item-title', other.name), el('span', 'chat-item-time', new Date(trade.updated).toLocaleDateString()));
-        text.append(top, el('div', 'chat-item-last', `${trade.offer.items.length} for ${trade.request.items.length} · ${trade.status}`));
-        item.append(text);
-        item.addEventListener('click', () => show(trade));
-        box.append(item);
-      }
-    }
-
-    async function load() {
-      renderKinds();
-      if (!getMe()) return;
-      try {
-        const data = await call('GET', `trades?kind=${kind}`);
-        list = data.trades || [];
-        $('trade-badge').textContent = String(data.inbound || 0);
-        $('trade-badge').classList.toggle('hidden', !data.inbound);
-        $('trade-bc-note').classList.toggle('hidden', Boolean(data.membership));
-      } catch (error) {
-        list = [];
-        status(message(error), 'error');
-      }
-      renderList();
-    }
-
-    // --- one trade ---------------------------------------------------------------------------
-
-    function sideBox(title, side) {
-      const box = el('div', 'trade-side');
-      box.append(el('div', 'section-title', title));
-      const grid = el('div', 'trade-items');
-      for (const item of side.items) grid.append(itemCard(item));
-      if (side.robux) grid.append(el('div', 'trade-robux', `+ ${rs(side.robux)}`));
-      if (!side.items.length && !side.robux) grid.append(el('div', 'chat-none', 'Nothing'));
-      const value = side.items.reduce((sum, item) => sum + (item.rap || 0), 0);
-      box.append(grid, el('div', 'trade-value', `Value ${rs(value)}${side.robux ? ` + ${rs(side.robux)}` : ''}`));
-      return box;
-    }
-
-    function show(trade) {
-      open = trade;
-      renderList();
-      const box = pane();
-      box.textContent = '';
+  async list() {
+    const at = visit;
+    this.root.replaceChildren(UI.loadingState());
+    const got = await ask(api.economy('GET', `trades?kind=${this.kind}`));
+    if (at !== visit) return;
+    this.root.replaceChildren();
+    if (!got.ok) { this.root.append(UI.emptyState(got.error)); return; }
+    showCounts({ trades: got.data.inbound || 0 });
+    const trades = got.data.trades || [];
+    if (!got.data.membership) this.root.append(add(el('div', 'section-content need-club'), el('span', null, 'You need Builders Club to trade.'), button('Join', 'btn-primary btn-sm', () => go('robux', { tab: 'club' }))));
+    if (!trades.length) { this.root.append(UI.emptyState(this.kind === 'inbound' ? 'No trades waiting for you.' : 'Nothing here.')); return; }
+    const table = add(el('div', 'data-table trade-table'), add(el('div', 'data-row data-head'), ...['Date', 'Partner', 'Items', 'Status'].map((text) => el('span', null, text))));
+    for (const trade of trades) {
       const other = trade.mine === 'sent' ? trade.to : trade.from;
-      const head = el('header', 'chat-head');
-      const title = el('div', 'chat-head-text');
-      const who = el('button', 'link', other.name);
-      who.addEventListener('click', () => openProfile({ userId: other.userId, name: other.name }));
-      title.append(el('b', '', `Trade with ${other.name}`));
-      const sub = el('div', 'chat-sub');
-      sub.append(who, document.createTextNode(` · ${trade.status} · ${new Date(trade.created).toLocaleString()}`));
-      title.append(sub);
-      head.append(title);
-      box.append(head);
-      const give = trade.mine === 'sent' ? trade.offer : trade.request;
-      const get = trade.mine === 'sent' ? trade.request : trade.offer;
-      const sides = el('div', 'trade-sides');
-      sides.append(sideBox('YOU GIVE', give), sideBox('YOU GET', get));
-      box.append(sides);
-      box.append(el('div', 'trade-note', 'R$ in a trade arrive minus 30%.'));
-      if (trade.status === 'open') {
-        const actions = el('div', 'picker-actions');
-        if (trade.mine === 'received') {
-          const accept = el('button', 'primary', 'Accept');
-          accept.addEventListener('click', () => answer(trade, 'accept'));
-          const decline = el('button', 'ghost', 'Decline');
-          decline.addEventListener('click', () => answer(trade, 'decline'));
-          actions.append(accept, decline);
-        } else {
-          const cancel = el('button', 'ghost', 'Cancel trade');
-          cancel.addEventListener('click', () => answer(trade, 'decline'));
-          actions.append(cancel);
-        }
-        box.append(actions);
-      }
+      const row = el('button', 'data-row');
+      row.type = 'button';
+      row.addEventListener('click', () => this.view(trade));
+      table.append(add(row, el('span', null, UI.whenText(trade.updated)), add(el('span', 'person-cell'), UI.avatarPicture(other.userId, other.name), el('span', null, other.name)),
+        el('span', null, `${trade.offer.items.length} for ${trade.request.items.length}`), el('span', null, TRADE_WORDS[trade.status] || trade.status)));
     }
+    this.root.append(table);
+  },
 
-    async function answer(trade, verb) {
-      if (verb === 'accept' && !window.confirm('Accept this trade? Items and R$ move at once.')) return;
-      try {
-        const data = await call('POST', `trades/${trade.id}/${verb}`, {});
-        if (onRobux && Number.isFinite(data.balance)) onRobux(data.balance);
-        status(verb === 'accept' ? 'Trade done!' : 'Trade closed.', 'good');
-        await load();
-        show(data.trade);
-      } catch (error) {
-        status(message(error), 'error');
-        load();
-      }
+  view(trade) {
+    const other = trade.mine === 'sent' ? trade.to : trade.from;
+    const sent = trade.mine === 'sent';
+    const actions = add(el('div', 'form-buttons'), button('Back', 'btn-secondary', () => this.list()));
+    if (trade.status === 'open' && !sent) {
+      add(actions, button('Decline', 'btn-secondary', () => this.answer(trade, 'decline')), button('Accept', 'btn-green', async () => {
+        if (await UI.confirmBox({ title: 'Accept Trade', text: 'The items and R$ change hands right away.', yes: 'Accept' })) this.answer(trade, 'accept');
+      }));
+    } else if (trade.status === 'open') actions.append(button('Cancel Trade', 'btn-secondary', () => this.answer(trade, 'decline')));
+    this.root.replaceChildren(add(el('section', 'section-content'), add(el('h2'), 'Trade with ', a(['profile', { id: String(other.userId) }], null, other.name)),
+      el('p', 'text-secondary', `${TRADE_WORDS[trade.status] || trade.status}, ${UI.whenText(trade.created, true)}`),
+      add(el('div', 'trade-sides'), this.side('You give', sent ? trade.offer : trade.request), this.side('You get', sent ? trade.request : trade.offer)),
+      trade.offer.robux || trade.request.robux ? el('p', 'text-secondary', 'R$ in a trade arrive minus 30%.') : null, actions));
+    $('pages').scrollTop = 0;
+  },
+  async answer(trade, verb) {
+    const at = visit;
+    const result = await ask(api.economy('POST', `trades/${trade.id}/${verb}`, {}));
+    if (!result.ok) { feedback(result.error); return; }
+    setBalance(result.data.balance);
+    refreshCounts();
+    feedback(verb === 'accept' ? 'Trade completed.' : 'Trade closed.', true);
+    if (at === visit) this.view(result.data.trade);
+  },
+
+  async compose(userId, name) {
+    const at = visit;
+    this.root.replaceChildren(UI.loadingState());
+    const [mine, theirs, who] = await Promise.all([ask(api.economy('GET', `limiteds/of/${me.account.userId}`)), ask(api.economy('GET', `limiteds/of/${userId}`)), name ? { ok: true, data: { name } } : ask(api.profile(userId))]);
+    if (at !== visit) return;
+    const bad = [mine, theirs, who].find((got) => !got.ok);
+    if (bad) { this.root.replaceChildren(UI.emptyState(bad.error)); return; }
+    const person = who.data;
+    const sides = el('div', 'trade-sides');
+    const parts = [['You give', mine], ['You get', theirs]].map(([title, got]) => {
+      const part = { items: got.data.items || [], picked: new Set(), robux: UI.input({ type: 'number', placeholder: '0', className: 'text-input' }) };
+      const grid = el('div', 'trade-grid');
+      const total = el('span');
+      const draw = () => {
+        const focused = [...grid.children].indexOf(document.activeElement);
+        grid.replaceChildren(...(part.items.length ? part.items.map((item) => this.tile(item, part.picked.has(item.uaid), () => {
+          if (part.picked.has(item.uaid)) part.picked.delete(item.uaid);
+          else if (part.picked.size < TRADE_MAX) part.picked.add(item.uaid);
+          else feedback(`Up to ${TRADE_MAX} items a side.`);
+          draw();
+        })) : [el('p', 'text-secondary', 'No limited items.')]));
+        if (focused >= 0) grid.children[focused].focus({ preventScroll: true });
+        total.textContent = `R$ ${number(this.worth(part.items.filter((item) => part.picked.has(item.uaid))) + (Number(part.robux.value) || 0))}`;
+      };
+      part.robux.min = '0';
+      part.robux.addEventListener('input', draw);
+      draw();
+      sides.append(add(el('section', 'trade-side'), el('h3', null, title), grid, UI.field('Add R$', part.robux), add(el('p', 'trade-line total'), el('span', null, 'Value'), total)));
+      return part;
+    });
+    const half = (part) => ({ uaids: [...part.picked], robux: Number(part.robux.value) || 0 });
+    const send = button('Send Trade', 'btn-green', async () => {
+      send.disabled = true;
+      const result = await ask(api.economy('POST', 'trades', { userId: Number(userId), offer: half(parts[0]), request: half(parts[1]) }));
+      send.disabled = false;
+      feedback(result.ok ? `Trade sent to ${person.name}.` : result.error, result.ok);
+      if (result.ok && showing('trade')) go('trade', { kind: 'outbound' }, { replace: true });
+    });
+    this.root.replaceChildren(add(el('section', 'section-content'), add(el('h2'), 'Trade with ', a(['profile', { id: userId }], null, person.name)),
+      el('p', 'text-secondary', `Up to ${TRADE_MAX} items a side, and R$ up to half of their value.`), sides,
+      add(el('div', 'form-buttons'), button('Cancel', 'btn-secondary', () => { if (!back()) go('trade'); }), send)));
+  },
+
+  // Your copies: once an item's stock here has sold out you can sell them.
+  async mine() {
+    const at = visit;
+    this.root.replaceChildren(UI.loadingState());
+    const got = await ask(api.economy('GET', `limiteds/of/${me.account.userId}`));
+    if (at !== visit) return;
+    const items = got.data.items || [];
+    if (!items.length) {
+      this.root.replaceChildren(UI.emptyState(got.ok ? 'You have no limited items.' : got.error, got.ok ? add(el('div', 'button-row'), button('Collectibles', 'btn-secondary btn-sm', () => go('catalog', { category: 'collectibles' }))) : null));
+      return;
     }
-
-    // --- a new trade -------------------------------------------------------------------------
-
-    async function compose(person) {
-      const me = getMe();
-      if (!me) return;
-      open = null;
-      renderList();
-      const box = pane();
-      box.textContent = '';
-      box.append(el('div', 'chat-empty', 'Loading items…'));
-      let mine;
-      let theirs;
-      try {
-        [mine, theirs] = await Promise.all([call('GET', `limiteds/of/${me.account.userId}`), call('GET', `limiteds/of/${person.userId}`)]);
-      } catch (error) {
-        status(message(error), 'error');
-        return;
-      }
-      const give = new Set();
-      const get = new Set();
-      box.textContent = '';
-      const head = el('header', 'chat-head');
-      const title = el('div', 'chat-head-text');
-      title.append(el('b', '', `New trade with ${person.name}`), el('div', 'chat-sub', `Up to ${MAX_ITEMS} items a side. R$ can be up to half the value of the items with them.`));
-      head.append(title);
-      box.append(head);
-      const sides = el('div', 'trade-sides');
-      const giveRobux = el('input');
-      const getRobux = el('input');
-      for (const [label, items, chosen, robuxInput] of [['YOUR ITEMS', mine.items || [], give, giveRobux], [`${person.name.toUpperCase()}'S ITEMS`, theirs.items || [], get, getRobux]]) {
-        const side = el('div', 'trade-side');
-        side.append(el('div', 'section-title', label));
-        const grid = el('div', 'trade-items');
-        if (!items.length) grid.append(el('div', 'chat-none', 'No limited items.'));
-        const draw = () => {
-          grid.textContent = '';
-          if (!items.length) grid.append(el('div', 'chat-none', 'No limited items.'));
-          for (const item of items) {
-            grid.append(itemCard(item, {
-              selected: chosen.has(item.uaid),
-              onClick: () => {
-                if (chosen.has(item.uaid)) chosen.delete(item.uaid);
-                else if (chosen.size < MAX_ITEMS) chosen.add(item.uaid);
-                draw();
-              },
-            }));
-          }
-        };
-        draw();
-        robuxInput.type = 'number';
-        robuxInput.min = '0';
-        robuxInput.placeholder = 'R$ (optional)';
-        side.append(grid, robuxInput);
-        sides.append(side);
-      }
-      box.append(sides);
-      const actions = el('div', 'picker-actions');
-      const send = el('button', 'primary', 'Send trade');
-      send.addEventListener('click', async () => {
-        send.disabled = true;
-        try {
-          await call('POST', 'trades', {
-            userId: person.userId,
-            offer: { uaids: [...give], robux: Number(giveRobux.value) || 0 },
-            request: { uaids: [...get], robux: Number(getRobux.value) || 0 },
-          });
-          status(`Trade sent to ${person.name}.`, 'good');
-          kind = 'outbound';
-          await load();
-          box.textContent = '';
-          box.append(el('div', 'chat-empty', 'Sent. It shows under Outbound until they answer.'));
-        } catch (error) {
-          status(message(error), 'error');
-        } finally {
-          send.disabled = false;
-        }
-      });
-      const cancel = el('button', 'ghost', 'Cancel');
-      cancel.addEventListener('click', () => { box.textContent = ''; box.append(el('div', 'chat-empty', 'Pick a trade.')); });
-      actions.append(send, cancel);
-      box.append(actions);
-    }
-
-    // --- your limiteds -----------------------------------------------------------------------
-
-    async function showMine() {
-      const me = getMe();
-      if (!me) return;
-      open = null;
-      renderList();
-      const box = pane();
-      box.textContent = '';
-      const head = el('header', 'chat-head');
-      head.append(el('div', 'chat-head-text'));
-      head.firstChild.append(el('b', '', 'Your limiteds'), el('div', 'chat-sub', 'Once an item\'s stock here sells out, you can sell copies. You get 70%.'));
-      box.append(head);
-      const grid = el('div', 'trade-items wide');
-      box.append(grid);
-      try {
-        const data = await call('GET', `limiteds/of/${me.account.userId}`);
-        if (!data.items.length) grid.append(el('div', 'chat-none', 'No limited items yet. Find them in Avatar > Limiteds.'));
-        for (const item of data.items) {
-          const row = el('div', 'trade-sell');
-          const price = el('input');
-          price.type = 'number';
-          price.min = '1';
-          price.placeholder = 'Price';
-          if (item.listed) price.value = String(item.listed);
-          const sell = el('button', 'primary small', item.listed ? 'Change price' : 'Sell');
-          sell.addEventListener('click', async () => {
-            try {
-              await call('POST', `limiteds/${item.uaid}/sell`, { price: Number(price.value) });
-              status(`On sale for ${rs(price.value)}.`, 'good');
-              showMine();
-            } catch (error) {
-              status(message(error), 'error');
-            }
-          });
-          row.append(price, sell);
-          if (item.listed) {
-            const stop = el('button', 'ghost small', 'Take off sale');
-            stop.addEventListener('click', async () => {
-              try {
-                await call('POST', `limiteds/${item.uaid}/sell`, { price: null });
-                status('Taken off sale.', 'good');
-                showMine();
-              } catch (error) {
-                status(message(error), 'error');
-              }
-            });
-            row.append(stop);
-          }
-          grid.append(itemCard(item, { extra: row }));
-        }
-      } catch (error) {
-        grid.append(el('div', 'chat-none', message(error)));
-      }
-    }
-
-    $('trade-mine').addEventListener('click', showMine);
-
-    return {
-      activate() {
-        load();
-        if (!pane().childElementCount) pane().append(el('div', 'chat-empty', 'Pick a trade, or trade with someone from their profile.'));
-      },
-      compose,
-      reset() {
-        list = [];
-        open = null;
-        pane().textContent = '';
-      },
-      refreshBadge: load,
-    };
-  }
-
-  window.TradesView = { create };
-})();
+    this.root.replaceChildren(add(el('ul', 'stack-list'), ...items.map((item) => copyRow(item, () => { if (at === visit) this.mine(); },
+      add(el('span', 'copy-name'), itemPicture({ kind: 'asset', id: item.assetId }, 'copy-picture'), a(['item', { id: String(item.assetId) }], null, item.name))))));
+  },
+});

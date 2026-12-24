@@ -22,6 +22,8 @@
 //   server checks it (validatepurchase) and calls the game's ProcessReceipt,
 //   which grants the product. A receipt the game never grants is refunded
 //   after an hour.
+// - Passes and products players made for their games here (lib/creatorstore.js)
+//   have their own IDs, prices and "for sale", and their sales pay the game's owner.
 // The price charged is this server's own, never the one the client sends.
 // The buyer is the player who joined from the request's address (the client
 // reaches this server through its player's proxy), as for in-game friend
@@ -34,6 +36,8 @@ const core = require('./core');
 const assets = require('./assets');
 const ownership = require('./ownership');
 const robux = require('./robux');
+const analytics = require('./analytics');
+const creatorstore = require('./creatorstore');
 
 const FILE = core.rootPath('Webserver', 'node', 'data', 'product-info.json');
 const RECEIPTS_FILE = core.rootPath('Webserver', 'node', 'data', 'receipts.json');
@@ -194,6 +198,14 @@ function forSale(info) {
   });
 }
 
+// A pass or product made on this server; one its owner took off sale stays off.
+function ownInfo(id) {
+  const info = creatorstore.info(id);
+  if (!info) return null;
+  const { forSale: selling } = creatorstore.get(id);
+  return Object.assign(forSale(info), selling ? {} : { IsForSale: false, IsPublicDomain: false });
+}
+
 // The ProductId each answer below gave -> the asset or pass ID it was for
 // (the prompt buys by ProductId), and pass ID -> icon.
 const productTargets = new Map();
@@ -221,6 +233,8 @@ async function gamePassInfo(id, universeIds) {
 // 646230062 and 646477071 are places), and a game means its own pass.
 async function assetInfo(assetId, universeIds = []) {
   const id = Number(assetId);
+  const own = ownInfo(id);
+  if (own) return own;
   const found = id > 0 ? (await gamePassInfo(id, universeIds)) || (await lookUp('asset', id)) : null;
   const info = found ? Object.assign({}, found) : {
     TargetId: id, ProductType: 'User Product', AssetId: id, ProductId: 0,
@@ -245,6 +259,8 @@ function passIcon(assetId) {
 // www/marketplace/productDetails.
 async function productInfo(productId) {
   const id = Number(productId);
+  const own = ownInfo(id);
+  if (own) return own;
   const known = KNOWN_PRODUCTS[id];
   const found = known || !(id > 0) ? null : await lookUp('product', id);
   const info = found ? Object.assign({}, found) : {
@@ -331,6 +347,7 @@ async function submitPurchase(buyer, body) {
   };
   if (earlier()) return { success: true, status: 'Bought', receipt: earlier() };
   const info = await productInfo(productId);
+  if (!info.IsForSale) return { success: false, status: 'NotForSale' };
   const price = info.IsPublicDomain ? 0 : priceOf(info);
   if (shownBelow(fields, 'expectedunitprice', price)) return { success: false, status: 'PriceChanged' };
   if (earlier()) return { success: true, status: 'Bought', receipt: earlier() }; // a retry that came in meanwhile
@@ -360,6 +377,18 @@ function purchasedItem(productId) {
   return productId;
 }
 
+// Robux spent in a game: for its numbers, and its owner's share.
+function noteSale(itemId, userId, placeId, price) {
+  if (!(price > 0)) return;
+  try {
+    const item = creatorstore.get(itemId);
+    analytics.spent(item ? item.placeId : placeId, price);
+    if (item) creatorstore.sold(itemId, userId, price);
+  } catch (error) {
+    core.assetLog(`sale of ${itemId} for R$ ${price} was not written down: ${error.message}`);
+  }
+}
+
 // POST marketplace/purchase (an asset or game pass, from the client's
 // purchase prompt: productId=<its ProductId>&currencyTypeId=&purchasePrice=
 // &locationType=Game&locationId=<place>): takes its price, and the buyer owns
@@ -375,6 +404,7 @@ async function purchaseAsset(buyer, body, universeIds = []) {
   const owned = () => ownership.owns(buyer.userId, assetId);
   if (owned()) return { success: true, status: 'AlreadyOwned', productId, assetId };
   const info = await assetInfo(assetId, universeIds);
+  if (!info.IsForSale) return { success: false, status: 'NotForSale' };
   const price = info.IsPublicDomain ? 0 : priceOf(info);
   if (shownBelow(fields, 'purchaseprice', price)) return { success: false, status: 'PriceChanged' };
   if (owned()) return { success: true, status: 'AlreadyOwned', productId, assetId }; // a second click meanwhile
@@ -386,6 +416,7 @@ async function purchaseAsset(buyer, body, universeIds = []) {
     if (price > 0) robux.credit(buyer.userId, price, `Refund: ${info.Name}`);
     return { success: false, status: 'InternalError' };
   }
+  noteSale(assetId, buyer.userId, Number(fields.locationid) || 0, price);
   return { success: true, status: 'Bought', productId, assetId };
 }
 
@@ -427,6 +458,7 @@ function completePurchase(body) {
   if (entry && !entry.done) {
     entry.done = true;
     saveReceipts();
+    noteSale(entry.productId, entry.userId, entry.placeId, entry.price);
   }
   return { success: Boolean(entry) };
 }

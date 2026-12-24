@@ -57,7 +57,9 @@ function areFriends(a, b) {
 }
 
 function incoming(userId, data = load()) {
-  return data.requests.filter((request) => request.to === Number(userId));
+  // Those of a banned player are not shown while the ban lasts.
+  const { activeBan } = require('./moderation');
+  return data.requests.filter((request) => request.to === Number(userId) && !activeBan(request.from));
 }
 
 function outgoing(userId, data = load()) {

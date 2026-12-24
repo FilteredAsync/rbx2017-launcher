@@ -1,6 +1,6 @@
 'use strict';
 
-// Games > Converter (#games/converter[/<placeId>]): which steps of the place
+// Converter (#games/converter[/<placeId>]): which steps of the place
 // converter run (lib/convertsettings.js). The server's defaults, and one
 // game's own rule over them. Each click is saved; a game gets the settings
 // the next time it is converted (an upload, a new file or Convert again).
@@ -11,6 +11,7 @@ const conv = {
   error: null,
   loading: false,
   placeId: '',      // the game whose rule shows, or ''
+  asked: '',        // the game in the address, until the games are loaded
 };
 
 async function loadConverter() {
@@ -56,13 +57,15 @@ async function clearRule(place) {
 
 function pickRuleGame(id) {
   conv.placeId = id && placeById(id) ? id : '';
-  history.replaceState(null, '', conv.placeId ? `#games/converter/${conv.placeId}` : '#games/converter');
+  conv.asked = '';
+  shownHash = conv.placeId ? `#games/converter/${conv.placeId}` : '#games/converter';
+  history.replaceState(null, '', shownHash);
   renderConverter();
 }
 
 function renderConverter() {
   const pane = $('games-converter');
-  if (pane.hidden) return;
+  if (view !== 'converter') return;
   if (!conv.steps) {
     if (!conv.loading && !conv.error) loadConverter();
     paint(pane, JSON.stringify(['wait', conv.error]), () => h('p', { class: 'empty', text: conv.error || 'Loading' }));
@@ -103,7 +106,7 @@ function renderConverter() {
           type: 'button', class: value === to ? 'active' : '', text: label,
           onclick: () => { if (value !== to) setRule(place, step.key, to); },
         });
-        cells.push(h('td', { class: 'right' }, h('div', { class: 'seg small', role: 'group', 'aria-label': `${step.label} for ${place.name}` },
+        cells.push(h('td', { class: 'right' }, h('div', { class: 'seg', role: 'group', 'aria-label': `${step.label} for ${place.name}` },
           choice('Default', null), choice('On', true), choice('Off', false))));
       }
       rows.push(h('tr', { class: place && typeof rule[step.key] === 'boolean' ? 'set' : '' }, cells));
@@ -111,13 +114,28 @@ function renderConverter() {
     return [
       h('div', { class: 'toolbar' },
         select,
-        place && Object.keys(rule).length ? btn('Use defaults', 'small quiet', () => clearRule(place)) : null,
+        place && Object.keys(rule).length ? btn('Use defaults', 'quiet', () => clearRule(place)) : null,
         h('span', { class: 'grow' }),
-        place ? btn('Convert again', 'small', () => reconvert(place)) : null),
-      h('p', { class: 'muted conv-note', text: 'Used by uploads and Convert again. A game\'s own rule wins.' }),
+        place ? btn('Convert again', '', () => reconvert(place), { title: `Converts ${place.name} with these settings` }) : null),
       h('div', { class: 'table-wrap' }, h('table', { class: 'table conv' },
         h('thead', {}, h('tr', {}, h('th', { text: 'Step' }), h('th', { class: 'center', text: 'Default' }), place ? h('th', { class: 'right', text: place.name }) : null)),
         h('tbody', {}, rows))),
     ];
   });
 }
+
+views.converter = {
+  title: 'Converter',
+  show(args) {
+    conv.placeId = args[0] && placeById(args[0]) ? args[0] : '';
+    // The games may still be loading: the address keeps which one was asked for.
+    conv.asked = args[0] || '';
+    renderConverter();
+    loadConverter();
+  },
+  render(what) {
+    if (what !== 'places') return;
+    if (conv.asked && !conv.placeId && placeById(conv.asked)) conv.placeId = conv.asked;
+    renderConverter();
+  },
+};

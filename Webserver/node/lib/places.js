@@ -28,6 +28,7 @@
 const fs = require('fs');
 const path = require('path');
 const core = require('./core');
+const anticheat = require('./anticheat');
 const convertsettings = require('./convertsettings');
 
 const DATA = core.rootPath('Webserver', 'node', 'data');
@@ -220,6 +221,7 @@ function describe(placeId, place) {
     name: place.name,
     description: place.description || '',
     enabled: Boolean(place.enabled),
+    offByAdmin: place.offByAdmin === true,
     keepRunning: place.keepRunning === true,
     // Players' gear loads into this game's backpacks (lib/avatar.js).
     allowGear: place.allowGear === true,
@@ -237,7 +239,7 @@ function describe(placeId, place) {
     notes: Array.isArray(place.notes) ? place.notes : [],
     // Studio: who made it (may publish over it and choose editors) and who
     // else may edit it. Places uploaded on /manage have no owner: only admins.
-    owner: place.owner && place.owner.userId ? { userId: Number(place.owner.userId), name: String(place.owner.name || '') } : null,
+    owner: place.owner && place.owner.userId ? { userId: Number(place.owner.userId), name: creatorOf(place).name } : null,
     editors: Array.isArray(place.editors) ? place.editors.map((e) => ({ userId: Number(e.userId), name: String(e.name || '') })) : [],
     // Who made it, as the game client and the launcher show it (creatorOf).
     creator: creatorOf(place),
@@ -248,6 +250,7 @@ function describe(placeId, place) {
     versionSource: place.versionSource || 'upload',
     // Converter steps this game turns on or off ({ key: bool }), or null.
     converter: convertsettings.clean(place.converter),
+    anticheat: anticheat.settingsFor(place),
   };
 }
 
@@ -424,6 +427,9 @@ function update(placeId, fields) {
     place.enabled = Boolean(fields.enabled);
     for (const sub of subplacesIn(library, id)) library.places[sub].enabled = place.enabled;
   }
+  // Turned off on /manage: its owner can't turn it on again (Create page, Studio).
+  if (fields.offByAdmin === true) place.offByAdmin = true;
+  else if (fields.offByAdmin === false) delete place.offByAdmin;
   if (fields.keepRunning !== undefined && fields.keepRunning !== null) place.keepRunning = Boolean(fields.keepRunning);
   if (fields.allowGear !== undefined && fields.allowGear !== null) place.allowGear = Boolean(fields.allowGear);
   if (fields.avatarType === 'R6' || fields.avatarType === 'R15') place.avatarType = fields.avatarType;
@@ -433,6 +439,12 @@ function update(placeId, fields) {
   }
   if (fields.universeId !== undefined) setUniverse(place, placeKey(fields.universeId) || '');
   if (fields.teamCreate !== undefined) place.teamCreate = Boolean(fields.teamCreate);
+  // Its anti-cheat settings; only what differs from the defaults is kept.
+  if (fields.anticheat !== undefined) {
+    const own = Object.entries(anticheat.clean(fields.anticheat) || {}).filter(([key, value]) => value !== anticheat.DEFAULTS[key]);
+    if (own.length) place.anticheat = Object.fromEntries(own);
+    else delete place.anticheat;
+  }
   // The game's converter rule; null or {} goes back to the defaults.
   if (fields.converter !== undefined) {
     const rule = convertsettings.clean(fields.converter);
@@ -640,7 +652,7 @@ function writeRunnerStatus(status) {
 module.exports = {
   load, exists, ensure, list, get, create, replaceFile, oldVersions, oldVersionBytes, removeOldVersion, update, setAccess, remove, filePath, placeKey,
   setParent, universeOf, rootIn, subplacesIn,
-  creatorOf, setLookedUpCreator, maxPlayersOf, avatarTypeOf, needs2017, set2017, storeOriginal, originalFile, keepOriginal,
+  creatorOf, setLookedUpCreator, maxPlayersOf, MAX_MAX_PLAYERS, avatarTypeOf, needs2017, set2017, storeOriginal, originalFile, keepOriginal,
   requestRestart, requestStart, requestStopServer, requestCloudEdit, requestServer, readRequests, runnerStatus, writeRunnerStatus,
   LIBRARY, CONTROL, STATUS,
 };

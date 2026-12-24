@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Download - rbx2017</title>
-<meta name="description" content="Get the rbx2017 launcher for Windows.">
+<meta name="description" content="Get the rbx2017 launcher for Windows or Linux.">
 <link rel="canonical" href="https://www.rbx2017.com/download">
-<meta name="theme-color" content="#00a2ff">
+<meta name="theme-color" content="#0074bd">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -15,62 +15,57 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@300;400;600;700&amp;display=swap">
 <script src="/js/theme.js?v=cc85d94e38"></script>
-<link rel="stylesheet" href="/css/site.css?v=9fcaeb4a3c">
-<script src="/js/site.js?v=ab55ba3ca1" defer></script>
+<link rel="stylesheet" href="/css/site.css?v=0165434196">
+<script src="/js/site.js?v=544c2bc46e" defer></script>
+<script src="/js/auth.js?v=3cb48312e3" defer></script>
 </head>
-<body data-page="download">
+<body data-page="download" data-js="auth">
 <header class="rbx-header" id="header">
   <div class="header-row">
-    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg></button>
+    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/></svg></button>
     <a class="brand" href="/" aria-label="rbx2017 home"><span class="brand-name">rbx</span><span class="brand-year">2017</span></a>
     <nav class="header-nav" aria-label="Main">
       <a href="/games">Games</a>
       <a href="/catalog">Catalog</a>
-      <a href="/forum">Forum</a>
-      <a href="/download" aria-current="page">Download</a>
+      <a href="/create">Create</a>
+      <a href="/robux">R$</a>
     </nav>
     <form class="header-search" id="header-search" action="/games" method="get" role="search">
-      <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" aria-controls="search-menu" aria-autocomplete="list">
-      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2a8 8 0 0 1 6.32 12.9l5.39 5.4-1.42 1.4-5.39-5.38A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"/></svg></button>
+      <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" role="combobox" aria-expanded="false" aria-controls="search-menu" aria-autocomplete="list">
+      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button>
       <ul class="search-menu hidden" id="search-menu" role="listbox" aria-label="Search in"></ul>
     </form>
-    <div class="header-right"><span class="online-count hidden" id="online-count" role="status"></span><div class="header-account" id="header-account"></div></div>
+    <div class="header-right"><button class="header-icon search-open" id="search-open" type="button" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button><div class="header-account" id="header-account"></div></div>
   </div>
 </header>
 <nav class="left-col" id="left-col" aria-label="Your pages"></nav>
 
 <main class="container-main">
-  <section class="download-hero">
-    <div>
+  <section class="section-content download-hero">
+    <div class="download-words">
       <h1>Get the launcher</h1>
-      <p>Sign in, pick a game and play. The launcher downloads the game and keeps itself up to date.</p>
-      <a class="btn btn-green btn-lg" href="/download/latest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg> Download for Windows</a>
-      <p class="release-info text-secondary" id="release-info">Windows 10 and 11</p>
-      <p class="release-other">On Windows 7, 8 or 8.1? <a href="/download/win7">Get the Windows 7 version</a></p>
-      <p class="release-other">On Linux? <a href="/download/linux">Get the Linux version</a> (needs Wine)</p>
+      <p>Sign in, pick a game and play. It downloads the game and keeps itself up to date.</p>
+      <a class="btn btn-green btn-lg" href="/download/latest">Download for Windows</a>
+      <dl class="release-info" id="release-info"></dl>
     </div>
-    <div class="download-art" aria-hidden="true"><span class="art-name">rbx</span><span class="art-year">2017</span></div>
+    <div class="download-art" aria-hidden="true"><span class="brand-name">rbx</span><span class="brand-year">2017</span></div>
   </section>
 
   <section class="section">
-    <div class="container-header"><h2>After it downloads</h2></div>
-    <div class="steps">
-      <div class="step">
-        <div class="step-number">1</div>
-        <h3>Run the installer</h3>
-        <p>If Windows says it protected your PC, click More info, then Run anyway.</p>
-      </div>
-      <div class="step">
-        <div class="step-number">2</div>
-        <h3>Sign in</h3>
-        <p>Pick a name and password, or play as a guest. Don't reuse your Roblox password.</p>
-      </div>
-      <div class="step">
-        <div class="step-number">3</div>
-        <h3>Play</h3>
-        <p>Choose a game and press Play. The first time, the launcher downloads the game files.</p>
-      </div>
-    </div>
+    <h2>Other versions</h2>
+    <ul class="stack-list">
+      <li class="version-row"><b>Windows 7, 8 and 8.1</b><a class="btn btn-secondary btn-sm" href="/download/win7">Download</a></li>
+      <li class="version-row"><b>Linux</b><span class="text-secondary">Needs Wine</span><a class="btn btn-secondary btn-sm" href="/download/linux">Download</a></li>
+    </ul>
+  </section>
+
+  <section class="section">
+    <h2>After it downloads</h2>
+    <ol class="section-content steps">
+      <li><h3>Run the installer</h3><p>If Windows says it protected your PC, click More info, then Run anyway.</p></li>
+      <li><h3>Sign in</h3><p>Use your rbx2017 account, or play as a guest.</p></li>
+      <li><h3>Press Play</h3><p>The first time, the launcher downloads the game files.</p></li>
+    </ol>
   </section>
 </main>
 

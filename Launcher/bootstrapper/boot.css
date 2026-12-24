@@ -1,0 +1,37 @@
+/* The 2017 bootstrapper's dialog, measured from its source: 500 x 320, white,
+   a thin grey line around it, the mark in the middle, one line of text, a
+   452 x 20 progress bar and the button at the bottom. The mark is our own. */
+html, body { height: 100%; margin: 0; }
+body {
+  position: relative; box-sizing: border-box; overflow: hidden;
+  border: 1px solid #b8b8b8; background: #fff; color: #191919;
+  font: 15px Tahoma, "Segoe UI", "DejaVu Sans", sans-serif; text-align: center;
+  cursor: default; user-select: none; -webkit-app-region: drag;
+}
+.mark {
+  position: absolute; top: 84px; left: 0; right: 0;
+  font: 300 62px/1 "Segoe UI Light", "Segoe UI", "DejaVu Sans", sans-serif; letter-spacing: -2px;
+}
+.mark b { font-weight: 700; }
+p { position: absolute; left: 24px; right: 24px; margin: 0; }
+#text { top: 198px; line-height: 20px; }
+#detail { top: 221px; max-height: 34px; overflow: hidden; font-size: 12px; line-height: 17px; color: #757575; }
+#bar {
+  position: absolute; left: 23px; right: 23px; top: 241px; height: 18px;
+  border: 1px solid #bcbcbc; background: #e6e6e6; overflow: hidden;
+}
+#bar i { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: #06b025; transition: width .2s linear; }
+#bar.waiting i { width: 112px; transition: none; animation: pass 1.8s linear infinite; }
+@keyframes pass { from { transform: translateX(-112px); } to { transform: translateX(452px); } }
+#buttons { position: absolute; left: 0; right: 0; bottom: 10px; display: flex; justify-content: center; gap: 12px; }
+button {
+  min-width: 120px; height: 38px; padding: 0 16px; border: 1px solid #b8b8b8; border-radius: 3px;
+  background: #fff; color: #191919; font: 16px "Segoe UI", "DejaVu Sans", sans-serif;
+  cursor: pointer; -webkit-app-region: no-drag;
+}
+button:hover { box-shadow: 0 1px 3px rgba(150, 150, 150, .74); }
+button:focus-visible { outline: 2px solid #00a2ff; outline-offset: 1px; }
+button.main { border-color: #00a2ff; background: #00a2ff; color: #fff; }
+button.main:hover { border-color: #32b5ff; background: #32b5ff; }
+.gone { display: none; }
+@media (prefers-reduced-motion: reduce) { #bar.waiting i { width: 100%; opacity: .45; animation: none; } }

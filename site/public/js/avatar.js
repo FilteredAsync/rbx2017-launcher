@@ -1,0 +1,274 @@
+// The avatar page: your picture, what you wear, body colors and outfits.
+(function () {
+  'use strict';
+  var R = window.Rbx;
+  var $ = R.$, el = R.el, add = R.add, a = R.a, button = R.button;
+
+  // What goes together, the launcher's own rules (Launcher/renderer/avatareditor.js):
+  // one of these, three hats, three gear, ten accessories in all.
+  var SINGLE = [2, 11, 12, 17, 18, 27, 28, 29, 30, 31];
+  var ACCESSORIES = [8, 41, 42, 43, 44, 45, 46, 47];
+  var BODY = [17, 27, 28, 29, 30, 31];
+  var GEAR = 19;
+  function has(list, value) { return list.indexOf(value) !== -1; }
+
+  var TABS = [
+    ['recent', 'Recent', [['all', 'All Items'], ['wearing', 'Wearing']]],
+    ['clothing', 'Clothing', [['hats', 'Hats'], ['hair', 'Hair'], ['face', 'Face'], ['neck', 'Neck'], ['shoulder', 'Shoulder'], ['front', 'Front'], ['back', 'Back'], ['waist', 'Waist'], ['shirts', 'Shirts'], ['pants', 'Pants'], ['tshirts', 'T-Shirts'], ['gear', 'Gear']]],
+    ['body', 'Body', [['colors', 'Skin Tone'], ['faces', 'Faces'], ['heads', 'Heads'], ['packages', 'Packages'], ['torsos', 'Torsos'], ['leftarms', 'Left Arms'], ['rightarms', 'Right Arms'], ['leftlegs', 'Left Legs'], ['rightlegs', 'Right Legs']]],
+    ['outfits', 'Outfits', []],
+  ];
+  // The 2017 client's palette: BrickColor number, color, name.
+  var COLORS = [
+    [361, '#564236', 'Dirt brown'], [192, '#694028', 'Reddish brown'], [217, '#7C5C46', 'Brown'], [153, '#957977', 'Sand red'], [359, '#AF9483', 'Linen'], [352, '#C7AC78', 'Burlap'],
+    [5, '#D7C59A', 'Brick yellow'], [101, '#DA867A', 'Medium red'], [1007, '#A34B4B', 'Dusty Rose'], [1014, '#AA5500', 'CGA brown'], [38, '#A05F35', 'Dark orange'], [18, '#CC8E69', 'Nougat'],
+    [125, '#EAB892', 'Light orange'], [1030, '#FFCC99', 'Pastel brown'], [133, '#D5733D', 'Neon orange'], [106, '#DA8541', 'Bright orange'], [105, '#E29B40', 'Br. yellowish orange'], [1017, '#FFAF00', 'Deep orange'],
+    [24, '#F5CD30', 'Bright yellow'], [334, '#F8D96D', 'Daisy orange'], [226, '#FDEA8D', 'Cool yellow'], [141, '#27462D', 'Earth green'], [1021, '#3A7D15', 'Camo'], [28, '#287F47', 'Dark green'],
+    [37, '#4B974B', 'Bright green'], [310, '#5B9A4C', 'Shamrock'], [317, '#7C9C6B', 'Moss'], [119, '#A4BD47', 'Br. yellowish green'], [1011, '#002060', 'Navy blue'], [1012, '#2154B9', 'Deep blue'],
+    [1010, '#0000FF', 'Really blue'], [23, '#0D69AC', 'Bright blue'], [305, '#527CAE', 'Steel blue'], [102, '#6E99CA', 'Medium blue'], [45, '#B4D2E4', 'Light blue'], [107, '#008F9C', 'Bright bluish green'],
+    [1018, '#12EED4', 'Teal'], [1027, '#9FF3E9', 'Pastel blue-green'], [1019, '#00FFFF', 'Toothpaste'], [1013, '#04AFEC', 'Cyan'], [11, '#80BBDC', 'Pastel Blue'], [1024, '#AFDDFF', 'Pastel light blue'],
+    [104, '#6B327C', 'Bright violet'], [1023, '#8C5B9F', 'Lavender'], [321, '#A75E9B', 'Lilac'], [1015, '#AA00AA', 'Magenta'], [1031, '#6225D1', 'Royal purple'], [1006, '#B480FF', 'Alder'],
+    [1026, '#B1A7FF', 'Pastel violet'], [21, '#C4281C', 'Bright red'], [1004, '#FF0000', 'Really red'], [1032, '#FF00BF', 'Hot pink'], [1016, '#FF66CC', 'Pink'], [330, '#FF98DC', 'Carnation pink'],
+    [9, '#E8BAC8', 'Light reddish violet'], [1025, '#FFC9C9', 'Pastel orange'], [364, '#5A4C42', 'Dark taupe'], [351, '#BC9B5D', 'Cork'], [1008, '#C1BE42', 'Olive'], [29, '#A1C48C', 'Medium green'],
+    [1022, '#7F8E64', 'Grime'], [151, '#789082', 'Sand green'], [135, '#74869D', 'Sand blue'], [1020, '#00FF00', 'Lime green'], [1028, '#CCFFCC', 'Pastel green'], [1009, '#FFFF00', 'New Yeller'],
+    [1029, '#FFFFCC', 'Pastel yellow'], [1003, '#111111', 'Really black'], [26, '#1B2A35', 'Black'], [199, '#635F62', 'Dark stone grey'], [194, '#A3A2A5', 'Medium stone grey'], [1002, '#CDCDCD', 'Mid gray'],
+    [208, '#E5E4DF', 'Light stone grey'], [1, '#F2F3F3', 'White'], [1001, '#F8F8F8', 'Institutional white'],
+  ];
+  var PARTS = [['HeadColor', 'Head', 'p-head'], ['TorsoColor', 'Torso', 'p-torso'], ['RightArmColor', 'Right Arm', 'p-rarm'], ['LeftArmColor', 'Left Arm', 'p-larm'], ['RightLegColor', 'Right Leg', 'p-rleg'], ['LeftLegColor', 'Left Leg', 'p-lleg']];
+  function hexOf(id) {
+    var found = COLORS.filter(function (c) { return c[0] === Number(id); })[0];
+    return found ? found[1] : '#A3A2A5';
+  }
+
+  function page() {
+    var root = $('avatar-root');
+    root.appendChild(R.loadingState());
+    R.signedInOnly(root).then(function (me) {
+      if (!me) return;
+      Promise.all([R.call('GET', 'my/avatar'), R.call('GET', 'my/outfits')]).then(function (both) {
+        root.textContent = '';
+        if (!both[0].ok) { root.appendChild(R.emptyState(both[0].data.error || 'Could not load your avatar.')); return; }
+        draw(both[0].data, both[1].ok ? both[1].data : { outfits: [], max: 0 }, me);
+      });
+    });
+
+    function draw(avatar, saved, me) {
+      var userId = me.account.userId;
+      var tab = 'recent';
+      var part = { recent: 'all', clothing: 'hats', body: 'colors', outfits: '' };
+      var chosenPart = 'all';
+      var saveTimer = null;
+
+      // Left: the picture and the body in its colors.
+      var picture = el('div', 'avatar-picture section-content');
+      var img = el('img');
+      img.alt = 'Your avatar';
+      img.src = '/api/avatar/' + userId;
+      img.addEventListener('error', function () { img.classList.add('hidden'); note.classList.remove('hidden'); });
+      var note = el('p', 'avatar-note hidden', 'Your picture updates when you open the launcher.');
+      var figure = el('div', 'body-figure');
+      figure.setAttribute('aria-hidden', 'true');
+      PARTS.forEach(function (p) { figure.appendChild(el('i', p[2])); });
+      add(picture, img, note);
+      var left = add(el('div', 'avatar-left'), picture);
+      var bar = el('nav', 'rbx-tabs');
+      bar.setAttribute('aria-label', 'Avatar');
+      var subs = el('nav', 'avatar-subs');
+      var panel = el('div', 'avatar-panel');
+      root.appendChild(add(el('div', 'avatar-layout'), left, add(el('div', 'avatar-right'), bar, subs, panel)));
+
+      function paintFigure() {
+        PARTS.forEach(function (p, index) { figure.children[index].style.background = hexOf(avatar.bodyColors[p[0]]); });
+      }
+
+      function worn(id) { return avatar.assets.some(function (asset) { return asset.id === String(id); }); }
+
+      function save() {
+        paintFigure();
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(function () {
+          saveTimer = null;
+          R.post('my/avatar', { bodyColors: avatar.bodyColors, assets: avatar.assets }).then(function (result) {
+            if (!result.ok) { R.feedback(result.data.error || 'Could not save your avatar.'); return; }
+            note.classList.remove('hidden');
+          });
+        }, 500);
+      }
+
+      function wear(item) {
+        var id = String(item.id);
+        if (worn(id)) { avatar.assets = avatar.assets.filter(function (asset) { return asset.id !== id; }); save(); return; }
+        var list = avatar.assets.slice();
+        function ofType(type) { return list.filter(function (asset) { return asset.typeId === type; }); }
+        function without(gone) { list = list.filter(function (asset) { return gone.indexOf(asset) === -1; }); }
+        if (item.typeId === 8 || item.typeId === GEAR) { if (ofType(item.typeId).length >= 3) without([ofType(item.typeId)[0]]); }
+        else if (has(SINGLE, item.typeId) || has(ACCESSORIES, item.typeId)) without(ofType(item.typeId));
+        if (has(ACCESSORIES, item.typeId)) {
+          var all = list.filter(function (asset) { return has(ACCESSORIES, asset.typeId); });
+          if (all.length >= 10) without([all[0]]);
+        }
+        list.push({ id: id, typeId: item.typeId, name: item.name || '' });
+        avatar.assets = list;
+        save();
+      }
+
+      function wearPackage(item) {
+        return R.call('GET', 'bundle/' + item.id).then(function (result) {
+          var parts = (result.ok ? result.data.items : []).filter(function (p) { return has(BODY, p.typeId); });
+          if (!parts.length) { R.feedback(result.data.error || 'This package has nothing to wear.'); return; }
+          var on = parts.every(function (p) { return worn(p.id); });
+          avatar.assets = avatar.assets.filter(function (asset) {
+            return on ? !parts.some(function (p) { return p.id === asset.id; }) : !parts.some(function (p) { return p.typeId === asset.typeId; });
+          }).concat(on ? [] : parts);
+          save();
+        });
+      }
+
+      function tile(item) {
+        var node = el('button', 'item-card wear-card');
+        node.type = 'button';
+        node.title = item.name || '';
+        function mark() { node.setAttribute('aria-pressed', item.kind !== 'bundle' && worn(item.id) ? 'true' : 'false'); }
+        add(node, R.items.picture(item), el('span', 'item-card-name', item.name || 'Item ' + item.id));
+        mark();
+        node.addEventListener('click', function () {
+          if (item.kind === 'bundle') { wearPackage(item); return; }
+          wear(item);
+          panel.querySelectorAll('.wear-card').forEach(function (other) { if (other.mark) other.mark(); });
+          if (tab === 'recent' && part.recent === 'wearing') show();
+        });
+        node.mark = mark;
+        return node;
+      }
+
+      function items(category) {
+        var grid = el('div', 'item-cards');
+        panel.appendChild(grid);
+        function fill(list, empty) {
+          grid.textContent = '';
+          if (!list.length) { grid.appendChild(add(el('div', 'empty-state wide'), empty, category === 'wearing' ? null : add(el('p'), a('/catalog', 'btn btn-secondary btn-sm', 'Shop')))); return; }
+          list.forEach(function (item) { grid.appendChild(tile(item)); });
+        }
+        if (category === 'wearing') { fill(avatar.assets.map(function (asset) { return { id: asset.id, kind: 'asset', name: asset.name, typeId: asset.typeId }; }), 'You are wearing nothing.'); return; }
+        grid.appendChild(R.loadingState());
+        R.getJson('inventory/' + userId + '?category=' + category).then(function (result) {
+          if (!grid.isConnected) return;
+          if (!result.ok || !result.data) { fill([], 'Could not load your items.'); return; }
+          fill(result.data.items.filter(function (item) { return item.kind === 'bundle' || has(SINGLE, item.typeId) || has(ACCESSORIES, item.typeId) || item.typeId === GEAR; }).slice(0, 200), 'You own none of these.');
+        });
+      }
+
+      function colors() {
+        var picks = el('div', 'part-picks');
+        var swatches = el('div', 'swatches');
+        [['all', 'All']].concat(PARTS).forEach(function (p) {
+          var pick = button(p[1], 'btn-secondary btn-sm', function () { chosenPart = p[0]; show(); });
+          pick.setAttribute('aria-pressed', chosenPart === p[0] ? 'true' : 'false');
+          picks.appendChild(pick);
+        });
+        COLORS.forEach(function (c) {
+          var on = chosenPart === 'all' ? PARTS.every(function (p) { return Number(avatar.bodyColors[p[0]]) === c[0]; }) : Number(avatar.bodyColors[chosenPart]) === c[0];
+          var dot = el('button', 'swatch');
+          dot.type = 'button';
+          dot.title = c[2];
+          dot.setAttribute('aria-label', c[2]);
+          dot.setAttribute('aria-pressed', on ? 'true' : 'false');
+          dot.style.background = c[1];
+          dot.addEventListener('click', function () {
+            (chosenPart === 'all' ? PARTS.map(function (p) { return p[0]; }) : [chosenPart]).forEach(function (key) { avatar.bodyColors[key] = c[0]; });
+            save();
+            swatches.querySelectorAll('.swatch').forEach(function (other) { other.setAttribute('aria-pressed', other === dot ? 'true' : 'false'); });
+          });
+          swatches.appendChild(dot);
+        });
+        add(panel, add(el('div', 'section-content skin-box'), figure, add(el('div'), picks, swatches)));
+      }
+
+      function outfits() {
+        var head = add(el('div', 'container-header'), el('p', 'text-secondary', saved.outfits.length + ' of ' + saved.max), button('Create New Outfit', 'btn-secondary btn-sm', function () {
+          R.promptBox({ title: 'Create New Outfit', label: 'Name', max: 40, yes: 'Create' }).then(function (name) {
+            if (name === null || !name.trim()) return;
+            done(R.post('my/outfits', { name: name.trim() }), 'Outfit saved.');
+          });
+        }));
+        panel.appendChild(head);
+        if (!saved.outfits.length) { panel.appendChild(R.emptyState('No outfits yet. Create one from what you wear now.')); return; }
+        var grid = panel.appendChild(el('div', 'item-cards'));
+        saved.outfits.forEach(function (outfit) {
+          var card = el('div', 'item-card outfit-card');
+          var use = el('button', 'outfit-use');
+          use.type = 'button';
+          var frame = el('span', 'item-card-thumb');
+          var face = el('img');
+          face.alt = '';
+          face.src = '/api/outfit-image/' + userId + '/' + outfit.id;
+          face.addEventListener('error', function () { face.remove(); });
+          frame.appendChild(face);
+          add(use, frame, el('span', 'item-card-name', outfit.name));
+          use.addEventListener('click', function () {
+            R.confirmBox({ title: 'Wear Outfit', text: 'Change into “' + outfit.name + '”?', yes: 'Wear' }).then(function (yes) {
+              if (!yes) return;
+              R.post('my/outfits/' + outfit.id + '/wear').then(function (result) {
+                if (!result.ok) { R.feedback(result.data.error || 'That did not work.'); return; }
+                R.call('GET', 'my/avatar').then(function (fresh) { if (fresh.ok) { avatar = fresh.data; paintFigure(); show(); } });
+                note.classList.remove('hidden');
+                R.feedback('You are wearing “' + outfit.name + '”.', true);
+              });
+            });
+          });
+          add(card, use, R.moreMenu([
+            ['Rename', function () {
+              R.promptBox({ title: 'Rename Outfit', label: 'Name', value: outfit.name, max: 40, yes: 'Save' }).then(function (name) {
+                if (name !== null && name.trim()) done(R.post('my/outfits/' + outfit.id + '/rename', { name: name.trim() }));
+              });
+            }],
+            ['Delete', function () {
+              R.confirmBox({ title: 'Delete Outfit', text: 'Delete “' + outfit.name + '”?', yes: 'Delete', className: 'btn-primary' }).then(function (yes) { if (yes) done(R.post('my/outfits/' + outfit.id + '/delete')); });
+            }],
+          ], 'Outfit options'));
+          grid.appendChild(card);
+        });
+        function done(request, text) {
+          request.then(function (result) {
+            if (!result.ok) { R.feedback(result.data.error || 'That did not work.'); return; }
+            if (text) R.feedback(text, true);
+            R.call('GET', 'my/outfits').then(function (fresh) { if (fresh.ok) saved = fresh.data; show(); });
+          });
+        }
+      }
+
+      function show() {
+        bar.textContent = '';
+        TABS.forEach(function (entry) {
+          var link = button(entry[1], '', function () { tab = entry[0]; show(); });
+          link.className = 'rbx-tab';
+          if (entry[0] === tab) link.setAttribute('aria-current', 'page');
+          bar.appendChild(link);
+        });
+        subs.textContent = '';
+        TABS.filter(function (entry) { return entry[0] === tab; })[0][2].forEach(function (sub) {
+          var link = button(sub[1], 'link-button', function () { part[tab] = sub[0]; show(); });
+          link.classList.remove('btn');
+          if (part[tab] === sub[0]) link.setAttribute('aria-current', 'true');
+          subs.appendChild(link);
+        });
+        panel.textContent = '';
+        if (tab === 'outfits') outfits();
+        else if (part[tab] === 'colors') colors();
+        else items(part[tab]);
+      }
+
+      paintFigure();
+      show();
+      // Leaving within half a second of a change still saves it.
+      window.addEventListener('pagehide', function () {
+        if (!saveTimer) return;
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        fetch('/api/my/avatar', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bodyColors: avatar.bodyColors, assets: avatar.assets }) }).catch(function () {});
+      });
+    }
+  }
+
+  R.pages({ avatar: page });
+})();

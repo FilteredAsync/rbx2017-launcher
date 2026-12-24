@@ -217,22 +217,38 @@ function sameKey(a, b) {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
+// The listed game whose server has that key, or null.
+function byJoinKey(joinKey) {
+  if (!/^[0-9a-f]{32}$/.test(String(joinKey || ''))) return null;
+  prune();
+  return [...games.values()].find((entry) => entry.joinKey && sameKey(entry.joinKey, joinKey)) || null;
+}
+
 // For the game server with that key: { answer: 'ok' | 'no', game }, or
 // { answer: 'unknown' } when no listed server has it.
 function checkJoin(joinKey, userId) {
-  if (!/^[0-9a-f]{32}$/.test(String(joinKey || ''))) return { answer: 'unknown', game: null };
-  prune();
-  const game = [...games.values()].find((entry) => entry.joinKey && sameKey(entry.joinKey, joinKey)) || null;
+  const game = byJoinKey(joinKey);
   if (!game) return { answer: 'unknown', game: null };
   prunePasses();
   const pass = passes.get(`${game.id} ${userId}`);
   if (!pass) return { answer: 'no', game };
   if (pass.usedAt === null) pass.usedAt = Date.now();
+  for (const [key, entry] of joined) if (Date.now() - entry.at > JOINED_MS) joined.delete(key);
+  joined.set(String(userId), { placeId: game.placeId, at: Date.now() });
   return { answer: 'ok', game };
+}
+
+// The place a player's own game server last said they joined (in the last
+// day), or null.
+const JOINED_MS = 24 * 60 * 60 * 1000;
+const joined = new Map(); // userId -> { placeId, at }
+function joinedPlace(userId) {
+  const entry = joined.get(String(userId));
+  return entry && Date.now() - entry.at < JOINED_MS ? entry.placeId : null;
 }
 
 module.exports = {
   HEARTBEAT_SECONDS, ensureHostKey, checkHostKey, parseAddress,
   register, heartbeat, close, get, list, listAll, resolve, addressText, hostedFrom,
-  allowJoin, checkJoin,
+  allowJoin, checkJoin, byJoinKey, joinedPlace,
 };

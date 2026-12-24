@@ -78,7 +78,10 @@ def collect(move=False):
         # this PC; the server makes its own (people log in there again).
         'Webserver/node/data/accounts.json', 'Webserver/node/data/studio-secret.txt',
         # Players' avatars and pictures go with their accounts.
-        'Webserver/node/data/avatars.json', 'Webserver/node/data/avatar-images', 'Webserver/node/data/friends.json']
+        'Webserver/node/data/avatars.json', 'Webserver/node/data/avatar-images', 'Webserver/node/data/friends.json',
+        # What players did here: warnings and bans, numbers, their passes and sales, ads.
+        'Webserver/node/data/moderation.json', 'Webserver/node/data/analytics', 'Webserver/node/data/creator-items.json',
+        'Webserver/node/data/creator-sales.json', 'Webserver/node/data/creator-icons', 'Webserver/node/data/ads.json', 'Webserver/node/data/ads']
     add_tree('Webserver/node/data', exclude=[
         'Webserver/node/data/control.json', 'Webserver/node/data/runner-status.json', *personal_data])
     add_tree('Webserver/www', exclude=['Webserver/www/v1/dump', 'Webserver/www/Error/captures'])
@@ -94,7 +97,7 @@ def collect(move=False):
     if move:
         # This PC's settings and keys; never moved.json (that would send the
         # new server's players on to another address).
-        for name in ('dedicated.json', 'host-key.txt', 'roblox-api-key.txt', 'menu-music.mp3'):
+        for name in ('dedicated.json', 'host-key.txt', 'roblox-api-key.txt', 'oauth.json', 'menu-music.mp3'):
             if os.path.isfile(os.path.join(ROOT, 'config', name)):
                 add_file(os.path.join(ROOT, 'config', name), 'config/' + name)
         for name in ('asset-details.json', 'local-users.json'):

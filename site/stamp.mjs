@@ -11,7 +11,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
-const ASSETS = ['css/site.css', 'js/site.js', 'js/theme.js', 'js/themepack.js'];
+// Every script and stylesheet, so a new one can't be forgotten here.
+const ASSETS = ['css', 'js'].flatMap((folder) => fs.readdirSync(path.join(PUBLIC, folder)).filter((file) => /\.(?:css|js)$/.test(file)).sort().map((file) => `${folder}/${file}`));
 
 const versions = Object.fromEntries(ASSETS.map((asset) => [
   asset, crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, asset))).digest('hex').slice(0, 10),

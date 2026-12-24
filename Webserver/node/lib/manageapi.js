@@ -20,6 +20,15 @@
 //   GET  /api/manage/converter                  the converter's steps and the server's defaults
 //   POST /api/manage/converter                  { defaults: { step: bool } } (lib/convertsettings.js;
 //                                               a game's own rule: POST /api/places/<id> { converter })
+//   GET  /api/manage/analytics?range=1d|7d|30d|90d, or from=&to=   players, new accounts,
+//                                               countries, games (lib/analytics.js)
+//   GET  /api/manage/moderation                 flags, appeals, warnings and bans, settings (lib/moderation.js)
+//   POST /api/manage/moderation/settings | test {text}
+//   POST /api/manage/moderation/flags/<id> {action: "uphold"|"dismiss"}
+//   POST /api/manage/moderation/appeals/<id> {action: "accept"|"deny", answer}
+//   GET|POST /api/manage/moderation/users/<userId>   {action: "warn"|"ban"|"unban"|"clear-strikes", days, reason, note}
+//   GET|POST /api/manage/ads, POST|DELETE /api/manage/ads/<id>   ad banners (lib/ads.js)
+//   GET|POST /api/manage/signin                 Discord and Roblox application IDs (lib/links.js)
 //
 //   const manage = require('./manageapi')({ send, sendJson, sendFile, jsonBody });
 //   manage.routes: [pattern, handler] pairs for the route table
@@ -32,6 +41,10 @@ const places = require('./places');
 const assetsearch = require('./assetsearch');
 const hoststats = require('./hoststats');
 const convertsettings = require('./convertsettings');
+const ads = require('./ads');
+const analytics = require('./analytics');
+const links = require('./links');
+const moderation = require('./moderation');
 
 const PAGE_DIR = path.join(__dirname, '..', 'manage');
 const PAGE_TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
@@ -252,6 +265,35 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
     return sendFile(ctx, file, { 'Content-Type': PAGE_TYPES[ext], 'Cache-Control': 'no-cache' });
   }
 
+  const answer = (ctx, result) => (result.error ? sendJson(ctx, result.status || 400, { error: result.error }) : sendJson(ctx, 200, result));
+
+  async function moderationApi(ctx, id, item) {
+    const by = admin.who(ctx).name || 'Host';
+    const reading = ctx.method === 'GET';
+    if (!reading && ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use GET or POST' });
+    if (!id) return reading ? sendJson(ctx, 200, moderation.overview()) : sendJson(ctx, 405, { error: 'use GET' });
+    if (id === 'users' && /^\d{1,15}$/.test(item || '')) {
+      return answer(ctx, reading ? moderation.user(item) : moderation.act(item, await jsonBody(ctx), by));
+    }
+    if (reading) return sendJson(ctx, 405, { error: 'use POST' });
+    const body = await jsonBody(ctx);
+    if (id === 'settings') return sendJson(ctx, 200, { settings: moderation.setSettings(body) });
+    if (id === 'test') return sendJson(ctx, 200, moderation.test(body.text));
+    if (id === 'flags' && item) return answer(ctx, moderation.decideFlag(item, body.action, by));
+    if (id === 'appeals' && item) return answer(ctx, moderation.decideAppeal(item, body.action, body.answer, by));
+    return sendJson(ctx, 404, { error: 'unknown moderation call' });
+  }
+
+  // User Ads (lib/ads.js): list them, approve or reject one, or remove one.
+  async function adsApi(ctx, id) {
+    if (ctx.method === 'GET' && !id) return sendJson(ctx, 200, { ads: ads.list(), sizes: ads.SIZES });
+    if (ctx.method === 'DELETE' && id) return ads.remove(id) ? sendJson(ctx, 200, { ok: true }) : sendJson(ctx, 404, { error: 'That ad is gone.' });
+    if (ctx.method !== 'POST' || !id) return sendJson(ctx, 405, { error: 'use GET, POST or DELETE' });
+    const body = await jsonBody(ctx);
+    const who = admin.who(ctx);
+    return answer(ctx, ads.review(id, body.approve === true, body.reason, who && who.userId));
+  }
+
   async function api(ctx, match) {
     if (!admin.allowed(ctx)) return sendJson(ctx, 403, admin.DENIED);
     const parts = match[1].split('/').filter(Boolean).map((part) => part.toLowerCase());
@@ -269,6 +311,12 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
         assetSearch: assetsearch.summary(),
       });
     }
+
+    if (area === 'moderation') return moderationApi(ctx, id, action);
+    // Ad blockers stop addresses with "ads" or "analytics" in them, so the page uses the other names.
+    if (area === 'ads' || area === 'posters') return adsApi(ctx, id);
+    if (area === 'analytics' || area === 'trends') return ctx.method === 'GET' ? sendJson(ctx, 200, analytics.overview(ctx.queryLower)) : sendJson(ctx, 405, { error: 'use GET' });
+    if (area === 'signin') return ctx.method === 'POST' ? answer(ctx, links.setSettings(await jsonBody(ctx))) : sendJson(ctx, 200, { settings: links.settings() });
 
     if (area === 'stats' && parts.length === 1) {
       if (ctx.method !== 'GET') return sendJson(ctx, 405, { error: 'use GET' });
@@ -333,7 +381,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
   return {
     routes: [
       [/^manage(?:\/([a-z0-9-]+\.(?:js|css|html)))?\/?$/i, page],
-      [/^api\/manage\/((?:overview|games|asset-search|stats|converter)(?:\/[a-z0-9-]+){0,3})\/?$/i, api],
+      [/^api\/manage\/((?:overview|games|asset-search|stats|converter|analytics|trends|moderation|ads|posters|signin)(?:\/[a-z0-9-]+){0,3})\/?$/i, api],
     ],
   };
 };

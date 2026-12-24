@@ -35,13 +35,13 @@ function searchCell(asset) {
     queued: 'Waiting', new: 'Waiting', searching: 'Searching', failed: "Couldn't search",
     skipped: entry.skipped || 'Skipped', done: 'Nothing found',
   }[entry.state] || entry.state;
-  return h('td', { class: `sub hide-sm${entry.state === 'searching' ? ' searching' : ''}`, text, title: entry.error || (entry.searchedAt ? `Searched ${when(entry.searchedAt)}` : null) });
+  return h('td', { class: `sub hide-sm${entry.state === 'searching' ? ' searching' : ''}`, text, title: entry.error || (entry.searchedAt ? `Searched ${whenIn(entry.searchedAt)}` : null) });
 }
 
 function usedByCell(asset) {
   const uses = (asset.usedBy || []).slice().sort((a, b) => (a.placeId === 'unknown') - (b.placeId === 'unknown'));
   const names = [...new Set(uses.map(gameNameOf))];
-  if (!names.length) return h('td', { class: 'sub hide-sm', text: '–' });
+  if (!names.length) return h('td', { class: 'sub hide-sm', text: '' });
   const text = names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '');
   return h('td', { class: 'sub hide-sm', text, title: names.length > 2 ? names.join(', ') : null });
 }
@@ -67,13 +67,10 @@ function renderAssets() {
   const open = data.missing.filter((asset) => !asset.replaced);
   const replaced = data.missing.filter((asset) => asset.replaced);
   const review = open.filter((asset) => pendingOf(searchOf(asset.id)).length);
-  const reviewCount = review.reduce((sum, asset) => sum + pendingOf(searchOf(asset.id)).length, 0);
-  const counts = { missing: open.length, review: reviewCount, replaced: replaced.length };
-  for (const button of document.querySelectorAll('#assets-tabs button')) {
-    button.classList.toggle('active', button.dataset.tab === assetView.tab);
-    let badge = button.querySelector('.n');
-    if (!badge) { badge = h('span', { class: 'n' }); button.append(badge); }
-    badge.textContent = counts[button.dataset.tab] || '';
+  const counts = { missing: open.length, review: reviewCount(), replaced: replaced.length };
+  for (const tab of document.querySelectorAll('#assets-tabs a')) {
+    tab.classList.toggle('active', tab.dataset.tab === assetView.tab);
+    badge(tab, counts[tab.dataset.tab] || '');
   }
   // Type filter counts follow the tab.
   const pool = assetView.tab === 'replaced' ? replaced : assetView.tab === 'review' ? review : open;
@@ -83,9 +80,7 @@ function renderAssets() {
     assetView.type = button.dataset.filter;
     const n = pool.filter(assetMatches).length;
     assetView.type = saved;
-    let badge = button.querySelector('.n');
-    if (!badge) { badge = h('span', { class: 'n' }); button.append(badge); }
-    badge.textContent = button.dataset.filter ? n || '' : '';
+    badge(button, button.dataset.filter ? n || '' : '');
   }
   // Games that asked for something missing.
   const gameIds = [...new Set(data.missing.flatMap((asset) => (asset.usedBy || []).map((use) => use.placeId)))];
@@ -113,7 +108,7 @@ function renderSearchState() {
     : running ? `Searching ${(runningAsset && runningAsset.name) || search.running}${search.queued ? `, ${search.queued} waiting` : ''}`
       : search.queued ? `${search.queued} waiting` : 'Search idle';
   paint(box, JSON.stringify([text, search.paused]), () => [
-    h('span', { class: `search-dot ${search.paused ? '' : running ? 'on' : ''}` }),
+    h('span', { class: `dot ${search.paused ? 'warn' : running ? 'good busy' : 'idle'}` }),
     h('span', { text }),
     btn(search.paused ? 'Resume' : 'Pause', 'small quiet', () => act(async () => {
       await change('POST', '/api/manage/asset-search', JSON.stringify({ paused: !search.paused }));
@@ -170,7 +165,7 @@ function renderReview(list) {
         h('div', { class: 'review-head' },
           h('div', {}, h('b', { text: asset.name || asset.id }),
             h('div', { class: 'sub' }, [asset.type, asset.creator, asset.id].filter(Boolean).join(', '))),
-          h('div', { class: 'sub right' }, h('div', { text: asset.reason }), uses.length ? h('div', { text: uses.slice(0, 3).join(', ') }) : null)),
+          h('div', { class: 'sub' }, h('div', { text: asset.reason }), uses.length ? h('div', { text: uses.slice(0, 3).join(', ') }) : null)),
         h('div', { class: 'found-row' }, found.map((item) => foundCard(asset, item))));
     })];
   });
@@ -260,6 +255,7 @@ function replaceAsset(asset, file) {
 }
 
 views.assets = {
+  title: 'Missing assets',
   // #assets[/missing|review|replaced[/<game>]]
   show(args) {
     assetView.tab = ['missing', 'review', 'replaced'].includes(args[0]) ? args[0] : 'missing';
@@ -270,9 +266,6 @@ views.assets = {
 };
 
 document.addEventListener('DOMContentLoaded', () => {
-  for (const button of document.querySelectorAll('#assets-tabs button')) {
-    button.addEventListener('click', () => { location.hash = `assets/${button.dataset.tab}`; });
-  }
   for (const button of document.querySelectorAll('#assets-type button')) {
     button.addEventListener('click', () => { assetView.type = button.dataset.filter; renderAssets(); });
   }

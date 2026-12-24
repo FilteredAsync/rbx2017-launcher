@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rbx2017 - Play on the 2017 client</title>
-<meta name="description" content="Play on the 2017 client, with the games you know. Free, for Windows.">
+<meta name="description" content="Play on the 2017 client, with the games you know. Free, for Windows and Linux.">
 <link rel="canonical" href="https://www.rbx2017.com/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://www.rbx2017.com/">
@@ -12,7 +12,7 @@
 <meta property="og:title" content="rbx2017">
 <meta property="og:description" content="Play on the 2017 client, with the games you know.">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"rbx2017","url":"https://www.rbx2017.com/"}</script>
-<meta name="theme-color" content="#00a2ff">
+<meta name="theme-color" content="#0074bd">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -21,69 +21,70 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@300;400;600;700&amp;display=swap">
 <script src="/js/theme.js?v=cc85d94e38"></script>
-<link rel="stylesheet" href="/css/site.css?v=9fcaeb4a3c">
-<script src="/js/site.js?v=ab55ba3ca1" defer></script>
+<link rel="stylesheet" href="/css/site.css?v=0165434196">
+<script src="/js/site.js?v=544c2bc46e" defer></script>
+<script src="/js/auth.js?v=3cb48312e3" defer></script>
 </head>
-<body data-page="home">
+<body data-page="home" data-js="auth">
 <header class="rbx-header" id="header">
   <div class="header-row">
-    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg></button>
+    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/></svg></button>
     <a class="brand" href="/" aria-label="rbx2017 home"><span class="brand-name">rbx</span><span class="brand-year">2017</span></a>
     <nav class="header-nav" aria-label="Main">
       <a href="/games">Games</a>
       <a href="/catalog">Catalog</a>
-      <a href="/forum">Forum</a>
-      <a href="/download">Download</a>
+      <a href="/create">Create</a>
+      <a href="/robux">R$</a>
     </nav>
     <form class="header-search" id="header-search" action="/games" method="get" role="search">
-      <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" aria-controls="search-menu" aria-autocomplete="list">
-      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2a8 8 0 0 1 6.32 12.9l5.39 5.4-1.42 1.4-5.39-5.38A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"/></svg></button>
+      <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" role="combobox" aria-expanded="false" aria-controls="search-menu" aria-autocomplete="list">
+      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button>
       <ul class="search-menu hidden" id="search-menu" role="listbox" aria-label="Search in"></ul>
     </form>
-    <div class="header-right"><span class="online-count hidden" id="online-count" role="status"></span><div class="header-account" id="header-account"></div></div>
+    <div class="header-right"><button class="header-icon search-open" id="search-open" type="button" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button><div class="header-account" id="header-account"></div></div>
   </div>
 </header>
 <nav class="left-col" id="left-col" aria-label="Your pages"></nav>
 
-<main class="container-main">
-  <section class="home-hero">
+<main class="landing">
+  <section class="hero">
     <div class="hero-mosaic" id="hero-mosaic" aria-hidden="true"></div>
-    <div class="hero-content">
-      <h1>Play like it's <b>2017</b>.</h1>
-      <p>The classic client, with the games you know. Free to play.</p>
-      <div class="hero-buttons">
-        <a class="btn btn-green btn-lg" href="/download">Get the launcher</a>
-        <a class="btn btn-ghost btn-lg" href="/games">Browse games</a>
+    <div class="hero-inner">
+      <div class="hero-words">
+        <h1><span class="brand-name">rbx</span><span class="brand-year">2017</span></h1>
+        <p>The classic client, with the games you know.</p>
+        <p class="hero-online" id="online-count"></p>
       </div>
-      <p class="hero-note">For Windows 7 and later</p>
-    </div>
-    <div class="hero-signup hidden" id="hero-signup">
-      <h2>Sign up and start playing</h2>
-      <div id="auth-form"></div>
+      <section class="hero-signup" aria-labelledby="hero-signup-title">
+        <h2 id="hero-signup-title">Sign up and start playing</h2>
+        <div id="auth-form"></div>
+      </section>
     </div>
   </section>
 
-  <div id="home-rows"></div>
-
-  <section class="section">
-    <div class="container-header"><h2>How to play</h2></div>
-    <div class="steps">
-      <div class="step">
-        <div class="step-number">1</div>
-        <h3>Get the launcher</h3>
-        <p>Install it once. It keeps itself up to date.</p>
-      </div>
-      <div class="step">
-        <div class="step-number">2</div>
-        <h3>Sign in</h3>
-        <p>Pick a name and password, or play as a guest.</p>
-      </div>
-      <div class="step">
-        <div class="step-number">3</div>
-        <h3>Press Play</h3>
-        <p>Choose a game and jump in.</p>
-      </div>
+  <section class="band band-dark">
+    <div class="band-inner">
+      <h2>What is rbx2017?</h2>
+      <p>A fan-run place to play block games the way they looked in 2017. Build your own in the old Studio, dress up your avatar and bring your friends.</p>
+      <a class="btn btn-green btn-lg" href="/download">Get the launcher</a>
     </div>
+  </section>
+
+  <section class="landing-games" id="home-rows" aria-label="Games"></section>
+
+  <section class="band platforms" aria-label="Where it runs">
+    <a href="/download">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v11.5h-17zM9 20h6M12 16.5V20"/></svg>
+      <b>Windows 10 and 11</b>
+    </a>
+    <a href="/download">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10H4zM2.5 18.5h19"/></svg>
+      <b>Windows 7 and 8</b>
+    </a>
+    <a href="/download">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v14h-17zM7 9.5l3 2.5-3 2.5M12.5 15H17"/></svg>
+      <b>Linux</b>
+    </a>
   </section>
 </main>
 

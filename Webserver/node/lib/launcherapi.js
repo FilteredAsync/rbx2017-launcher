@@ -55,6 +55,9 @@
 //   GET|POST groups...   groups (lib/groupapi.js)
 //   GET|POST membership..., limiteds..., trades...   Builders Club, limiteds, trades (lib/economyapi.js)
 //   GET|POST forum...    the forums (lib/forumapi.js)
+//   GET|POST login/..., account/..., moderation/...   2-step verification, linked accounts,
+//                        a new username, warnings and bans (lib/accountapi.js)
+//   GET|POST creator..., profile/games, ads...   the Create page, games on profiles, banners (lib/creatorapi.js)
 //
 // The session is the token from login, sent as "Authorization: Bearer ...",
 // the same accounts and sessions Studio uses (lib/accounts.js).
@@ -93,6 +96,10 @@ const ownership = require('./ownership');
 const votes = require('./votes');
 const robux = require('./robux');
 const catalog = require('./catalog');
+const analytics = require('./analytics');
+const creatorstore = require('./creatorstore');
+const moderation = require('./moderation');
+const playguard = require('./playguard');
 
 const TICKET_MS = 5 * 60 * 1000;
 const tickets = new Map();
@@ -166,13 +173,33 @@ const FORM_LIMIT = 64 * 1024;
 const AVATAR_IMAGE_LIMIT = 2 * 1024 * 1024;
 const OUTFIT_JSON_LIMIT = 3 * 1024 * 1024;
 
-module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) {
+// What an item costs here: its price, or nothing for those faces and heads.
+function priceHere(info) {
+  if (!info) return null;
+  return !info.limited && CLASSIC_IDS.has(String(info.id)) && (info.robloxPrice === null || info.price === null) ? 0 : info.price;
+}
+
+module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, assetBytes }) {
   const talk = require('./talkapi')({ sendJson, jsonBody, presenceOf, presenceContext });
   const groupApi = require('./groupapi')({ send, sendJson, jsonBody, presenceOf, presenceContext });
   const economyApi = require('./economyapi')({ sendJson, jsonBody });
   const forumApi = require('./forumapi')({ sendJson, jsonBody });
+  const accountApi = require('./accountapi')({ send, sendJson, jsonBody });
+  const creatorApi = require('./creatorapi')({ sendJson, sendFile, jsonBody, playersNow });
   function account(ctx) {
-    return accounts.fromRequest(ctx.req);
+    const who = accounts.fromRequest(ctx.req);
+    if (who) try { analytics.seen(who.userId, ctx); } catch (error) { /* only numbers */ }
+    return who;
+  }
+
+  // Players in each game now, its subplaces' included: Map(start place -> count).
+  function playersNow() {
+    const counts = new Map();
+    for (const player of onlinePlayers()) {
+      const root = String(places.universeOf(player.placeId) || player.placeId);
+      counts.set(root, (counts.get(root) || 0) + 1);
+    }
+    return counts;
   }
 
   function needAccount(ctx) {
@@ -299,6 +326,9 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     noteJoin(chosen.game.id, identity.name);
     // The game server lets this player in for the next few minutes (games.checkJoin).
     games.allowJoin(chosen.game.id, identity.userId);
+    // Phones and the Xbox app have no launcher to protect them; a teleport stays what it was.
+    const device = teleport ? null : /xbox|android|iphone|ipad/i.exec(String(ctx.req.headers['user-agent'] || ''));
+    if (device) playguard.exempt(identity.userId, device[0].toLowerCase());
     if (ctx.remote) players.set(addressKey(ctx.remote), Object.assign({ at: Date.now(), placeId: String(chosen.game.placeId) }, identity));
     if (teleport) core.appendLog(core.rootPath('local-api-requests.log'), `${core.isoDate()} teleport: ${identity.name} (${identity.userId}) to place ${chosen.game.placeId}, server ${chosen.game.id}${kept ? ` (player from the ${kept.via})` : who ? ' (signed in)' : ' (new guest)'}`);
     return { game: target, identity, cookie: playCookie(ctx, identity) };
@@ -378,12 +408,17 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     return result.sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  creatorstore.playersFrom(onlinePlayers);
+
   // The play clock: every minute, each account in a game server (by the
   // servers' own player lists) gets a minute towards its Robux for playing
   // (lib/robux.js), and developer products a game never granted are refunded.
   const playClock = setInterval(() => {
+    const online = onlinePlayers();
+    try { analytics.minute(online); } catch (error) { /* only numbers */ }
+    try { creatorstore.payOut(); } catch (error) { /* next minute */ }
     try {
-      robux.playMinute(onlinePlayers().filter((player) => !player.guest && player.userId > 0).map((player) => player.userId));
+      robux.playMinute(online.filter((player) => !player.guest && player.userId > 0).map((player) => player.userId));
     } catch (error) { /* tried again next minute */ }
     try { marketplace.expireReceipts(); } catch (error) { /* next minute */ }
   }, 60 * 1000);
@@ -506,6 +541,8 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
 
   // -> { game } (a server to join), { starting: true } or { status, error }.
   function chooseServer(body, who) {
+    const ban = who && moderation.activeBan(who.userId);
+    if (ban) return { status: 403, error: moderation.banText(ban), banned: true };
     const library = libraryPlaces();
     const privateCheck = (privateId) => {
       const server = privateservers.get(privateId);
@@ -562,20 +599,19 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
   function gameList() {
     const library = libraryPlaces();
     creators.fillMissing();
-    require('./groupimport').fillMissing();
     const status = runner();
     const servers = runnerServers(status);
     const result = new Map();
     const rootOf = (placeId) => places.rootIn({ places: library }, placeId) || String(placeId);
     const entryFor = (placeId, fields) => Object.assign({
-      placeId: String(placeId), name: `Place ${placeId}`, description: '', creator: '', thumbnail: gamethumbs.version(placeId),
+      placeId: String(placeId), name: `Place ${placeId}`, description: '', creator: '', creatorId: null, thumbnail: gamethumbs.version(placeId),
       maxPlayers: null, canStart: false, starting: false, playing: 0, servers: [],
     }, fields);
     for (const [placeId, place] of Object.entries(library)) {
       if (!place.enabled || rootOf(placeId) !== placeId) continue;
       const creator = places.creatorOf(place);
       result.set(placeId, entryFor(placeId, {
-        name: place.name, description: place.description || '', creator: creator ? creator.name : '',
+        name: place.name, description: place.description || '', creator: creator ? creator.name : '', creatorId: creator && creator.source === 'owner' ? creator.id : null,
         maxPlayers: places.maxPlayersOf(place), canStart: Boolean(status),
       }));
     }
@@ -810,10 +846,8 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     return Promise.all(items.map(async (item) => {
       const out = Object.assign({}, item);
       if (item.kind === 'asset' && item.price === undefined) {
-        const info = await catalog.itemInfo(item.id);
-        out.price = info ? info.price : null;
+        out.price = priceHere(await catalog.itemInfo(item.id));
       }
-      if (out.price === null && CLASSIC_IDS.has(String(item.id))) out.price = 0;
       if (who) {
         out.owned = item.kind === 'bundle' ? ownership.ownsBundle(who.userId, item.id) : catalog.owns(who.userId, item.id);
       }
@@ -826,13 +860,13 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
   // in data/ownership.json are left out.
   async function inventory(userId, categoryKey) {
     catalog.grantStarter(userId);
-    if (categoryKey === 'packages') {
-      const out = [];
+    const out = [];
+    if (categoryKey === 'packages' || categoryKey === 'all') {
       for (const id of ownership.bundleIds(userId).slice(0, 200)) {
         const bundle = await bundleItems(id);
         if (!bundle.error) out.push({ id, kind: 'bundle', name: bundle.name, typeId: 32, typeName: 'Package' });
       }
-      return out;
+      if (categoryKey === 'packages') return out;
     }
     const types = categoryKey === 'gear' ? [19] : CATEGORIES[categoryKey] ? CATEGORIES[categoryKey].types : null;
     const seen = new Set();
@@ -840,7 +874,6 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     for (const copy of limiteds.inventory(userId)) ids.push(String(copy.assetId));
     const worn = avatarStore.get(userId);
     if (worn) for (const asset of worn.assets) ids.push(String(asset.id));
-    const out = [];
     for (const id of ids) {
       if (seen.has(id) || out.length >= 300) continue;
       seen.add(id);
@@ -919,7 +952,7 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     } else if (!offSale) {
       item.price = raw.price;
     } else if (classic && !bundle) {
-      item.price = catalog.offSalePrice(item.typeId);
+      item.price = CLASSIC_IDS.has(String(item.id)) ? 0 : catalog.offSalePrice(item.typeId);
     }
     if (!bundle && item.typeId) rememberDetails(item.id, item.typeId, item.name);
     return item;
@@ -1274,7 +1307,8 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     if (action === 'login' && method === 'POST') {
       const body = await jsonBody(ctx);
       const mode = body.mode === 'signup' ? 'signup' : 'signin';
-      const result = accounts.login(body.name, body.password, ctx.remote, mode);
+      const result = accounts.login(body.name, body.password, ctx.remote, mode, body.code);
+      if (result.twoStep) return sendJson(ctx, 401, { error: result.error, twoStep: true, challenge: result.challenge, methods: result.methods });
       if (result.error) return sendJson(ctx, result.status || 400, { error: result.error });
       return sendJson(ctx, 200, { token: result.token, account: result.account, created: result.created });
     }
@@ -1284,7 +1318,7 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     }
     if (action === 'me' && method === 'GET') {
       const who = needAccount(ctx);
-      if (who) sendJson(ctx, 200, { account: who });
+      if (who) sendJson(ctx, 200, { account: who, moderation: moderation.state(who.userId) });
       return;
     }
     if (action === 'join' && method === 'POST') {
@@ -1292,11 +1326,25 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       const who = account(ctx);
       if (!who && !body.guest) return sendJson(ctx, 401, { error: 'Your sign-in ran out. Sign in again, or play as a guest.' });
       const chosen = chooseServer(body, who);
+      if (chosen.banned) return sendJson(ctx, 403, { error: chosen.error, banned: true, moderation: moderation.state(who.userId) });
       if (chosen.error) return sendJson(ctx, chosen.status || 400, { error: chosen.error });
       if (chosen.starting) return sendJson(ctx, 202, { starting: true, message: chosen.message || 'Starting a server…', retryMs: 1000 });
       const identity = who ? { name: who.name, userId: who.userId, guest: false } : guestIdentity();
       noteJoin(chosen.game.id, identity.name);
       return sendJson(ctx, 200, Object.assign({ ticket: newTicket(identity, chosen.game.id), game: gameFor(chosen.game) }, identity));
+    }
+    // The launcher's protection against executors (lib/playguard.js), guests' too.
+    if (action === 'guard' && method === 'POST') {
+      const body = await jsonBody(ctx);
+      if (body.state !== 'start') {
+        const answer = playguard.beat(body);
+        return sendJson(ctx, answer ? 200 : 403, answer || { error: 'Unknown game.' });
+      }
+      pruneTickets();
+      const entry = /^[0-9a-f]{32}$/.test(String(body.ticket || '')) ? tickets.get(body.ticket) : null;
+      if (!entry) return sendJson(ctx, 403, { error: 'That took too long. Press Play again.' });
+      const answer = await playguard.start(entry, body);
+      return sendJson(ctx, answer.error ? 409 : 200, answer);
     }
     if (action === 'games' && method === 'GET') {
       return sendJson(ctx, 200, { games: gameList() });
@@ -1319,6 +1367,8 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       if (who) await privateRoute(ctx, who, action, method);
       return;
     }
+    if (accountApi.handles(action)) return accountApi.route(ctx, account(ctx), action, method);
+    if (creatorApi.handles(action)) return creatorApi.route(ctx, account(ctx), action, method);
     if (groupApi.handles(action)) return groupApi.route(ctx, account(ctx), action, method);
     if (economyApi.handles(action)) return economyApi.route(ctx, account(ctx), action, method);
     if (forumApi.handles(action)) return forumApi.route(ctx, account(ctx), action, method);
@@ -1339,7 +1389,7 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       const body = await jsonBody(ctx);
       presence.report(who.userId, String(body.state || ''), body.placeId);
       try { robux.checkIn(who.userId); } catch (error) { /* the next beat */ }
-      return sendJson(ctx, 200, { ok: true, everySeconds: 30 });
+      return sendJson(ctx, 200, { ok: true, everySeconds: 30, moderation: moderation.state(who.userId) });
     }
     // An account's saved avatar picture, for the website (only saved ones:
     // a made-up ID costs a file lookup, never a Roblox one).
@@ -1463,7 +1513,7 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       const who = account(ctx);
       const mine = info.limited && who ? catalog.priced(info, who.userId) : null;
       return sendJson(ctx, 200, Object.assign({}, info, mine || {}, {
-        price: (mine ? mine.price : info.price) === null && CLASSIC_IDS.has(info.id) ? 0 : (mine ? mine.price : info.price),
+        price: mine ? mine.price : priceHere(info),
         owned: who ? catalog.owns(who.userId, info.id) : null,
         balance: who ? robux.balance(who.userId) : null,
       }));
@@ -1483,7 +1533,7 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       const owner = userId ? accounts.byUserId(userId) : null;
       if (!owner) return sendJson(ctx, 404, { error: 'No such player.' });
       const categoryKey = String(ctx.queryLower.category || 'hats');
-      if (categoryKey !== 'packages' && categoryKey !== 'gear' && !CATEGORIES[categoryKey]) return sendJson(ctx, 400, { error: 'Unknown category.' });
+      if (!['all', 'packages', 'gear'].includes(categoryKey) && !CATEGORIES[categoryKey]) return sendJson(ctx, 400, { error: 'Unknown category.' });
       return sendJson(ctx, 200, { userId: Number(owner.userId), name: owner.name, category: categoryKey, items: await inventory(owner.userId, categoryKey) });
     }
     if (action === 'account/password' && method === 'POST') {
@@ -1528,14 +1578,18 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     const userId = viewer ? viewer.userId : 0;
     // The game's Roblox universe (from its upload) has its badges and passes.
     const [passList, badgeList] = await Promise.all([marketplace.universePasses(place.universeId), marketplace.universeBadges(place.universeId)]);
+    const ownPasses = creatorstore.itemsOf(place.placeId, 'pass').filter((pass) => pass.forSale)
+      .map((pass) => Object.assign(pass, { icon: pass.icon ? pass.id : 0 }));
     return sendJson(ctx, 200, {
       placeId: place.placeId,
+      visits: analytics.visits(place.placeId),
       votes: votes.of(place.placeId, userId),
       canVote: Boolean(viewer),
       badges: badgeList && badgeList.filter((badge) => badge.enabled).map((badge) => ({
         id: badge.id, name: badge.name, description: badge.description, icon: badge.icon, owned: Boolean(userId && badges.has(userId, badge.id)),
       })),
-      passes: passList && passList.map((pass) => ({
+      // Those made on this server for the game first (lib/creatorstore.js), then its Roblox ones.
+      passes: (ownPasses.length || passList) && ownPasses.concat(passList || []).map((pass) => ({
         id: pass.id, name: pass.name, description: pass.description, price: pass.price, icon: pass.icon, owned: Boolean(userId && ownership.owns(userId, pass.id)),
       })),
     });
@@ -1570,6 +1624,8 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
       followsYou: Boolean(viewer && viewer.userId !== found.userId && follows.isFollowing(found.userId, viewer.userId, data)),
       blocked: Boolean(viewer && viewer.userId !== found.userId && blocks.hasBlocked(viewer.userId, found.userId)),
       membership: require('./membership').tierOf(found.userId),
+      previousNames: found.previousNames,
+      games: creatorApi.profileGames(found.userId, found.games),
     });
   }
 
@@ -1652,6 +1708,7 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
     routes: [
       [/^api\/launcher\/([a-z0-9/-]+?)\/?$/i, route],
       ...groupApi.routes,
+      ...accountApi.routes,
       [/^user\/request-friendship\/?$/i, gameFriendRoute('request')],
       [/^user\/accept-friend-request\/?$/i, gameFriendRoute('accept')],
       [/^user\/decline-friend-request\/?$/i, gameFriendRoute('decline')],
@@ -1706,7 +1763,7 @@ module.exports = function launcherApi({ send, sendJson, jsonBody, assetBytes }) 
         : catalog.buyAsset(who, body.id, body.price, CLASSIC_IDS.has(String(body.id)) ? 0 : undefined)),
       itemInfo: async (id) => {
         const info = await catalog.itemInfo(id);
-        return info ? Object.assign({}, info, { price: info.price === null && CLASSIC_IDS.has(info.id) ? 0 : info.price }) : null;
+        return info ? Object.assign({}, info, { price: priceHere(info) }) : null;
       },
     },
   };

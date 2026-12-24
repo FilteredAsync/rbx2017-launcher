@@ -148,6 +148,9 @@ function startOne(from, to) {
   return { conversation };
 }
 
+// Censored, and written down when it is bad (lib/moderation.js).
+const say = (userId, text) => (text ? require('./moderation').say(userId, text, { source: 'chat' }) : text);
+
 function cleanTitle(title) {
   return String(title || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE);
 }
@@ -174,7 +177,7 @@ function startGroup(owner, ids, title) {
   if (ok.length + 1 > MAX_MEMBERS) return { error: `A group chat can have up to ${MAX_MEMBERS} people.` };
   const data = load();
   const now = core.isoDate();
-  const conversation = { id: data.nextId++, type: 'group', title: cleanTitle(title), owner: Number(owner), members: [Number(owner), ...ok], created: now, updated: now, read: {}, messages: [] };
+  const conversation = { id: data.nextId++, type: 'group', title: say(owner, cleanTitle(title)), owner: Number(owner), members: [Number(owner), ...ok], created: now, updated: now, read: {}, messages: [] };
   data.conversations.push(conversation);
   save();
   emit({ type: 'start', conversation, by: Number(owner) });
@@ -222,7 +225,7 @@ function rename(id, by, title) {
   const conversation = get(id, by);
   if (!conversation) return { error: 'No such chat.' };
   if (conversation.type !== 'group') return { error: 'Only group chats have names.' };
-  conversation.title = cleanTitle(title);
+  conversation.title = say(by, cleanTitle(title));
   save();
   emit({ type: 'rename', conversation, by: Number(by) });
   return { conversation };
@@ -251,7 +254,7 @@ function send(id, by, text) {
   times.push(now);
   sent.set(Number(by), times);
   const data = load();
-  const message = { seq: ++data.seq, from: Number(by), text: body, at: core.isoDate() };
+  const message = { seq: ++data.seq, from: Number(by), text: say(by, body), at: core.isoDate() };
   conversation.messages.push(message);
   if (conversation.messages.length > MAX_KEPT) conversation.messages.splice(0, conversation.messages.length - MAX_KEPT);
   conversation.updated = message.at;

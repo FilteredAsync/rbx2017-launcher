@@ -22,6 +22,7 @@ const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { chatWatchCall } = require('./chatwatch');
 const core = require('./core');
 const platform = require('./platform');
 const proxy = require('./proxy');
@@ -272,6 +273,16 @@ function adminConsoleCall(placeId) {
   }
 }
 
+// The anti-cheat (lib/anticheat.js), last: a problem in it must not stop
+// anything else. Without a key the server cannot report or be told who to kick.
+function antiCheatCall(placeId, domain, joinKey) {
+  try {
+    return require('./anticheat').script(placeId, domain, joinKey);
+  } catch (error) {
+    return 'print("[host] anticheat: not running, its script could not be made")';
+  }
+}
+
 // R15 games (/manage, "Avatars"). The 2017 RCC makes R15 characters only
 // through its own avatar loading, which never runs here (see appearanceHook),
 // so everyone came out R6. A game set to R15 gets the engine's own R15 rig
@@ -370,7 +381,9 @@ function joinCheckCall(domain, joinKey) {
     '    end',
     '    if answer == "ok" then return end',
     '    print("[host] join check: " .. p.Name .. " (" .. tostring(p.userId) .. ") got " .. tostring(answer or "no answer") .. ", kicked")',
-    '    pcall(function() p:Kick("Join this game from the launcher or rbx2017.com.") end)',
+    '    local why = answer == "banned" and "Your account is banned. Open the launcher or rbx2017.com to read why."',
+    '      or answer and answer:match("^why (.+)") or "Join this game from the launcher or rbx2017.com."',
+    '    pcall(function() p:Kick(why) end)',
     '  end',
     '  players.PlayerAdded:connect(check)',
     '  for _, p in pairs(players:GetPlayers()) do coroutine.wrap(check)(p) end',
@@ -413,7 +426,10 @@ function appearanceHook() {
   for (const line of ['print("[host] no appearance list', 'print("[host] dressed ']) {
     if (source.includes(line) && !source.includes(`${DRESSED_MARK}${line}`)) source = source.split(line).join(`${DRESSED_MARK}${line}`);
   }
-  return source;
+  // The hook renames a player to "Name_" and back, so their client gets the
+  // real name. With a wait in between, the chat could take the player in as
+  // "Name_" and lose everything they typed; back at once sends the same.
+  return source.replace(/(player\.Name = name \.\. "_" end\) then\r?\n)[ \t]*wait\(\)\r?\n/, '$1');
 }
 
 // Same job as start-server.ps1: open "GameServer", then run gameserver.lua,
@@ -434,12 +450,14 @@ async function startGameJob(placeId, port, domain, scriptTimeout, log, soapPort 
     if (!source.includes(stock)) throw new Error('Server/gameserver.lua has no cloud edit save line');
     source = source.split(stock).join(`game:SetServerSaveUrl(${JSON.stringify(cloudEdit.saveUrl)})`);
   }
+  // Nobody is moderated in a file someone plays on their own PC.
+  const watched = !core.OFFLINE;
   // No characters on a Team Create server, so no avatar code.
   // Players.MaxPlayers is read-only to this script; MaxPlayersInternal (set
   // before and after the place loads, in case the place file has its own) is not.
   const limit = !cloudEdit && Number(maxPlayers) >= 1
     ? `pcall(function() game:GetService("Players").MaxPlayersInternal = ${Math.round(Number(maxPlayers))} end)\r\n` : '';
-  const script = `${source}\r\n${NETWORK_SETTINGS}${creatorCall(placeId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain)}${limit}${startCall(placeId, port, domain, scriptTimeout, Boolean(cloudEdit))}\r\n${limit}${cloudEdit ? '' : `${badgeCall(domain)}${avatarTypeCall(placeId)}${appearanceHook()}\r\n${PLAYERGUI_HOOK}\r\n${joinCheckCall(domain, joinKey)}\r\n${adminConsoleCall(placeId)}`}\r\n`;
+  const script = `${source}\r\n${NETWORK_SETTINGS}${creatorCall(placeId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain)}${limit}${startCall(placeId, port, domain, scriptTimeout, Boolean(cloudEdit))}\r\n${limit}${cloudEdit ? '' : `${badgeCall(domain)}${avatarTypeCall(placeId)}${appearanceHook()}\r\n${PLAYERGUI_HOOK}\r\n${joinCheckCall(domain, joinKey)}\r\n${watched ? chatWatchCall(domain, joinKey) : ''}\r\n${adminConsoleCall(placeId)}\r\n${watched ? antiCheatCall(placeId, domain, joinKey) : ''}`}\r\n`;
   soap('Execute', executeEnvelope('GameServer', script), 0, soapPort).then((result) => {
     if (result.status < 200 || result.status >= 300) log(`RCC answered the game job with HTTP ${result.status}`);
   }, (error) => log(`game job connection ended: ${error.code || error.message}`));

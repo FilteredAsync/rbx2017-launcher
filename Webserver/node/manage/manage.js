@@ -5,10 +5,14 @@
 // the host key or a manage token: the launcher's Manage games button opens
 // /manage#token=...
 //
-// This file holds what every view shares: requests, dialogs, the router, the
-// data the views read and polling. The views are in dash.js, games.js,
-// assets.js, people.js (players and reports), system.js (announcements and
-// the server) and perf.js (performance graphs); each registers itself in `views`.
+// This file holds what every page shares: requests, dialogs, menus, the
+// router, the data the pages read and polling. Each page registers itself in
+// `views`: dash.js (Overview), trends.js, games.js (the library), game.js
+// (one game), converter.js, assets.js, players.js (accounts and one player),
+// moderation.js, reports.js, posters.js, system.js (announcements, status and
+// updates, logs), signin.js and perf.js. charts.js draws the charts,
+// worldmap.js holds the country map, find.js is the top bar's search, icons.js
+// the icons and theme.js light and dark.
 
 const $ = (id) => document.getElementById(id);
 
@@ -21,12 +25,14 @@ const data = {
   search: null,               // /api/manage/asset-search
   reports: [],                // /api/reports
   accounts: [],               // /api/studio/accounts
+  moderation: null,           // /api/manage/moderation
   serverInfo: null,           // /api/server/status
 };
 
-const views = {};             // name -> { show(args), render(), leave() -> Promise<bool> }
+const views = {};             // name -> { title, show(args), render(what), tick(view), dirty(), leave() -> Promise<bool> }
 let view = null;
 let viewArgs = [];
+let shownHash = '';           // the address of the page on screen (a refused leave goes back to it)
 let busy = false;             // a change is being sent; polling waits
 
 // --- small helpers ---------------------------------------------------------------------
@@ -57,6 +63,11 @@ function svg(tag, attrs, ...children) {
 const btn = (text, className, onclick, extra) => h('button', Object.assign({ type: 'button', class: `btn ${className || ''}`.trim(), text, onclick }, extra || {}));
 const plural = (n, word, many) => `${n} ${n === 1 ? word : (many || `${word}s`)}`;
 const link = (text, hash, className) => h('a', { href: `#${hash}`, class: className || null, text });
+const iconBtn = (name, label, onclick, extra) => h('button', Object.assign({ type: 'button', class: 'icon-btn', 'aria-label': label, title: label, onclick }, extra || {}), icon(name));
+const number = (value) => Math.round(Number(value) || 0).toLocaleString('en-US');
+const share = (part) => (part > 0 && part < 0.01 ? 'Under 1%' : `${Math.round(part * 100)}%`);
+const facePic = (name) => h('span', { class: 'face', 'aria-hidden': 'true', text: String(name || '?').charAt(0).toUpperCase() });
+const playerHash = (name, tab) => `players/${encodeURIComponent(name)}${tab ? `/${tab}` : ''}`;
 
 function size(bytes) {
   if (!Number.isFinite(bytes)) return '?';
@@ -76,6 +87,17 @@ function when(iso) {
   return sameDay
     ? `Today ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
     : date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+// In the middle of a sentence.
+const whenIn = (iso) => when(iso).replace(/^Today/, 'today');
+// Who gave a warning or a ban: "Automatic" is the filter's own work.
+const byWho = (name) => (name === 'Automatic' ? 'automatic' : `by ${name}`);
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+// Without the time: "24 Dec" this year, "24 Dec 2025" before.
+function day(iso) {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return '';
+  return date.toLocaleDateString([], date.getFullYear() === new Date().getFullYear() ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short', day: 'numeric' });
 }
 function ago(iso) {
   const time = Date.parse(String(iso || '').replace(' ', 'T'));
@@ -97,6 +119,24 @@ function paint(container, signature, build) {
   container.dataset.sig = signature;
   container.replaceChildren(...[].concat(build()).filter(Boolean));
   return true;
+}
+
+// The number behind a tab's or filter's label ('' hides it).
+function badge(element, value, className) {
+  let count = element.querySelector('.n');
+  if (!count) { count = h('span', { class: 'n' }); element.append(count); }
+  count.textContent = value || value === 0 ? String(value) : '';
+  if (className) count.classList.toggle(className, Boolean(value));
+}
+
+// Copies text, or says how to do it by hand.
+async function copyText(text, done) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done, 'good');
+  } catch (error) {
+    toast("Couldn't copy. Select the text and copy it.", 'error');
+  }
 }
 
 // --- key / token -------------------------------------------------------------------------
@@ -167,13 +207,14 @@ function uploadFile(url, file, progress) {
 // --- toasts and confirmations --------------------------------------------------------------
 
 function toast(text, kind, sticky) {
-  const item = h('div', { class: `toast ${kind || ''}`, text, role: kind === 'error' ? 'alert' : 'status' });
+  const words = h('span', { text });
+  const item = h('div', { class: `toast ${kind || ''}`, role: kind === 'error' ? 'alert' : 'status' }, kind === 'good' && icon('check'), kind === 'error' && icon('alert'), words);
   $('toasts').append(item);
   const close = () => { item.classList.add('out'); setTimeout(() => item.remove(), 260); };
   if (kind === 'error') item.addEventListener('click', close);
   if (!sticky) setTimeout(close, kind === 'error' ? 9000 : 3200);
   item.close = close;
-  item.say = (next) => { item.textContent = next; };
+  item.say = (next) => { words.textContent = next; };
   return item;
 }
 
@@ -192,9 +233,89 @@ function ask(title, body, ok, danger) {
   });
 }
 
+// A form in a dialog. save() sends it: what it throws is shown and the form
+// stays open. -> what save() returned, or null when it was closed.
+function openForm({ title, body, ok, danger, size: width, save }) {
+  return new Promise((resolve) => {
+    const dialog = $('form-dialog');
+    const error = h('span', { class: 'form-error', role: 'alert' });
+    const submit = h('button', { type: 'submit', class: `btn ${danger ? 'danger-solid' : 'primary'}`, text: ok || 'Save' });
+    let result = null;
+    let sending = false;
+    const form = h('form', { autocomplete: 'off' },
+      h('header', { class: 'modal-head' }, h('h2', { text: title }), iconBtn('close', 'Close', () => dialog.close())),
+      h('div', { class: 'modal-body' }, body),
+      h('footer', { class: 'modal-foot' }, error, h('span', { class: 'grow' }), btn('Cancel', '', () => dialog.close()), submit));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (sending) return;
+      sending = true;
+      submit.disabled = true;
+      error.textContent = '';
+      try {
+        result = await save();
+        dialog.close();
+      } catch (problem) {
+        error.textContent = problem.message;
+      }
+      sending = false;
+      submit.disabled = false;
+    });
+    // What was wrong is being put right.
+    for (const type of ['input', 'change']) form.addEventListener(type, () => { error.textContent = ''; });
+    dialog.className = `modal ${width || ''}`.trim();
+    dialog.replaceChildren(form);
+    dialog.onclose = () => { dialog.replaceChildren(); resolve(result); };
+    dialog.showModal();
+    const start = form.querySelector('.modal-body input:not([type=file]):not([type=checkbox]), .modal-body select, .modal-body textarea');
+    if (start) start.focus();
+  });
+}
+
+// A menu under a button. items: { label, icon, run, href, ticked, danger } or null.
+let menuOpen = null;
+function closeMenu(focus) {
+  if (!menuOpen) return;
+  const { menu, anchor } = menuOpen;
+  menuOpen = null;
+  menu.remove();
+  anchor.setAttribute('aria-expanded', 'false');
+  if (focus) anchor.focus();
+}
+function openMenu(anchor, items, head) {
+  const again = menuOpen && menuOpen.anchor === anchor;
+  closeMenu();
+  if (again) return;
+  const menu = h('div', { class: 'menu', role: 'menu' }, head && h('div', { class: 'menu-head', text: head }),
+    items.filter(Boolean).map((item) => h(item.href ? 'a' : 'button', {
+      type: item.href ? null : 'button', href: item.href || null, role: 'menuitem', class: item.danger ? 'danger' : null,
+      onclick: () => { closeMenu(); if (item.run) item.run(); },
+    }, item.icon && icon(item.icon), h('span', { text: item.label }), item.ticked && icon('check', 'tick'))));
+  document.body.append(menu);
+  const spot = anchor.getBoundingClientRect();
+  const below = spot.bottom + 4 + menu.offsetHeight <= window.innerHeight;
+  menu.style.top = `${below ? spot.bottom + 4 : Math.max(4, spot.top - 4 - menu.offsetHeight)}px`;
+  menu.style.left = `${Math.max(4, Math.min(window.innerWidth - menu.offsetWidth - 8, spot.right - menu.offsetWidth))}px`;
+  anchor.setAttribute('aria-expanded', 'true');
+  menuOpen = { menu, anchor };
+  const choices = [...menu.querySelectorAll('[role=menuitem]')];
+  if (choices[0]) choices[0].focus();
+  menu.addEventListener('keydown', (event) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step) {
+      event.preventDefault();
+      choices[(choices.indexOf(document.activeElement) + step + choices.length) % choices.length].focus();
+    } else if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu(true);
+    }
+  });
+}
+
 // Runs a change with a toast, then refreshes.
 async function act(work, message, done) {
-  if (busy) return null;
+  if (busy) { toast('Wait for the last change to finish.'); return null; }
   busy = true;
   const note = toast(message, 'busy', true);
   try {
@@ -214,7 +335,8 @@ async function act(work, message, done) {
 
 // Runs one change per item, one after another -> how many worked.
 async function actEach(items, work, message, done) {
-  if (busy || !items.length) return 0;
+  if (busy) { toast('Wait for the last change to finish.'); return 0; }
+  if (!items.length) return 0;
   busy = true;
   const note = toast(message(0, items.length), 'busy', true);
   let worked = 0;
@@ -265,6 +387,7 @@ const loadMissing = () => load('missing', '/api/assets/missing', (result) => res
 const loadSearch = () => load('search', '/api/manage/asset-search', (result) => result);
 const loadReports = () => load('reports', '/api/reports', (result) => result.reports || []);
 const loadAccounts = () => load('accounts', '/api/studio/accounts', (result) => result.accounts || []);
+const loadModeration = () => load('moderation', '/api/manage/moderation', (result) => result);
 async function loadServer() {
   try {
     const response = await fetch('/api/server/status', { cache: 'no-store' });
@@ -284,52 +407,103 @@ function redraw(what) {
   if (current && current.render) current.render(what);
 }
 
-// --- sidebar --------------------------------------------------------------------------------
+// --- top bar and sidebar --------------------------------------------------------------------
+
+// Found copies of missing assets that wait for a decision.
+const reviewCount = () => (data.search ? Object.values(data.search.assets).reduce((sum, entry) => sum + entry.found.filter((item) => item.status === 'pending').length, 0) : 0);
+const openReports = () => data.reports.filter((report) => report.status === 'open');
+const openFlags = () => (data.moderation ? data.moderation.counts.flags : 0);
+const openAppeals = () => (data.moderation ? data.moderation.counts.appeals : 0);
+
+function serverState() {
+  const info = data.serverInfo;
+  if (!data.runner.running) return ['bad', 'Not running'];
+  if (info && info.staged.some((item) => item.failed)) return ['bad', 'Update failed'];
+  if (info && info.staged.some((item) => !item.failed)) return ['warn', 'Update ready'];
+  return ['good', 'Running'];
+}
 
 function renderNav() {
-  const open = (list) => list.filter((item) => !item.replaced).length;
-  $('nav-games').textContent = data.places.length || '';
-  $('nav-reports').textContent = data.reports.filter((report) => report.status === 'open').length || '';
-  const review = data.search ? Object.values(data.search.assets).reduce((sum, entry) => sum + entry.found.filter((item) => item.status === 'pending').length, 0) : 0;
-  const missing = open(data.missing);
-  $('nav-assets').textContent = review ? `${review} new` : missing || '';
-  $('nav-assets').classList.toggle('hot', review > 0);
-  const dot = $('nav-server');
-  const info = data.serverInfo;
-  const waiting = info && info.staged.some((item) => !item.failed);
-  const failed = info && info.staged.some((item) => item.failed);
-  dot.className = `dot ${!data.runner.running || failed ? 'bad' : waiting ? 'warn' : 'good'}`;
-  dot.title = !data.runner.running ? 'Not running' : failed ? 'An update failed' : waiting ? 'Update ready' : 'Running';
-  const problems = data.overview ? data.overview.problems.length : 0;
-  $('nav-dash').className = `dot ${problems ? 'bad' : ''}`;
-  $('nav-dash').title = problems ? plural(problems, 'problem') : '';
+  const count = (id, value, hot, title) => {
+    $(id).textContent = value || '';
+    $(id).classList.toggle('hot', Boolean(hot && value));
+    $(id).title = title || '';
+  };
+  const review = reviewCount();
+  count('nav-games', data.places.length);
+  count('nav-assets', review || data.missing.filter((asset) => !asset.replaced).length, review, review ? `${plural(review, 'copy', 'copies')} to review` : '');
+  count('nav-moderation', openFlags() + openAppeals(), true, `${plural(openFlags(), 'flag')}, ${plural(openAppeals(), 'appeal')}`);
+  count('nav-reports', openReports().length, true, plural(openReports().length, 'open report'));
+  const [kind, text] = serverState();
+  $('nav-server').className = `dot ${kind}`;
+  $('nav-server').title = text;
+  paint($('top-state'), `${kind} ${text}`, () => [h('span', { class: `dot ${kind}` }), h('span', { text })]);
+  $('top-state').setAttribute('aria-label', `Server: ${text}`);
+}
+
+const narrow = window.matchMedia('(max-width: 1099px)');
+function closeSide() {
+  document.body.classList.remove('side-open');
+  $('side-scrim').hidden = true;
+}
+function toggleSide() {
+  if (narrow.matches) {
+    $('side-scrim').hidden = !document.body.classList.toggle('side-open');
+  } else {
+    store('manageSide', document.body.classList.toggle('side-off') ? 'off' : '');
+    window.dispatchEvent(new Event('resize'));
+  }
+}
+
+function paintThemeButton() {
+  $('theme-button').replaceChildren(icon(document.documentElement.dataset.theme === 'dark' ? 'moon' : 'sun'));
+}
+function themeMenu() {
+  const pick = (choice, label, name) => ({ label, icon: name, ticked: themeChoice() === choice, run: () => { setTheme(choice); paintThemeButton(); } });
+  openMenu($('theme-button'), [pick('system', 'Same as the system', 'screen'), pick('light', 'Light', 'sun'), pick('dark', 'Dark', 'moon')]);
 }
 
 // --- router -----------------------------------------------------------------------------------
 
-// #dashboard, #games, #games/converter[/<id>], #games/<id>[/<tab>], #assets[/<tab>], #reports, #players[/<name>], #news, #performance, #server
-const ALIASES = { announcements: 'news', accounts: 'players' };   // older links
-async function route() {
-  const [asked, ...args] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent);
+// #dashboard, #analytics[/<range>], #games, #games/converter[/<id>], #games/<id>[/<tab>], #assets[/<tab>[/<game>]],
+// #players[/<name>[/<tab>]], #moderation[/<tab>], #reports[/game/<id>], #news, #ads, #server, #performance,
+// #logs[/<log>], #signin
+const ALIASES = { announcements: 'news', accounts: 'players', overview: 'dashboard' };   // older links
+const PARENT = { game: 'games', player: 'players' };   // which sidebar link is lit
+function pageOf(hash) {
+  const [asked, ...args] = hash.replace(/^#/, '').split('/').map((part) => { try { return decodeURIComponent(part); } catch (error) { return part; } });
   const name = ALIASES[asked] || asked;
-  let next = views[name] ? name : 'dashboard';
-  if (next === 'games' && args[0] && args[0] !== 'converter') next = 'game';
+  if (name === 'games' && args[0] === 'converter') return ['converter', args.slice(1)];
+  if (name === 'games' && args[0]) return ['game', args];
+  if (name === 'players' && args[0]) return ['player', args];
+  return [views[name] ? name : 'dashboard', args];
+}
+
+async function route() {
+  const [next, args] = pageOf(location.hash);
   const leaving = views[view];
-  if (leaving && leaving.leave && !await leaving.leave(next, args)) return;
+  if (leaving && leaving.leave && !await leaving.leave(next, args)) {
+    history.replaceState(null, '', shownHash);
+    return;
+  }
   const changed = next !== view;
   view = next;
   viewArgs = args;
+  shownHash = location.hash || '#dashboard';
+  closeSide();
+  closeMenu();
   for (const section of document.querySelectorAll('main > section')) section.hidden = section.dataset.view !== view;
-  const navName = view === 'game' ? 'games' : view;
-  for (const item of document.querySelectorAll('.nav a')) {
-    item.classList.toggle('active', item.dataset.nav === navName);
-    // Phones: the nav is a row that scrolls sideways.
-    const side = item.closest('.side');
-    if (item.dataset.nav === navName && side && side.scrollWidth > side.clientWidth) item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  for (const item of document.querySelectorAll('.side a')) {
+    const on = item.dataset.nav === (PARENT[view] || view);
+    item.classList.toggle('active', on);
+    if (on) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
   }
+  titleTab(views[view].title);
   if (changed) window.scrollTo(0, 0);
   views[view].show(args, changed);
 }
+function titleTab(text) { document.title = text ? `${text} - rbx2017 Manage` : 'rbx2017 Manage'; }
 
 // --- lock ---------------------------------------------------------------------------------------
 
@@ -360,7 +534,9 @@ async function unlock() {
   const who = await response.json().catch(() => ({}));
   unlocked = true;
   document.body.classList.remove('locked');
-  $('who').textContent = who.via === 'account' ? who.name : 'Host key';
+  const name = who.via === 'account' ? who.name : 'Host key';
+  $('who').dataset.head = who.via === 'account' ? 'Signed in from the launcher' : 'Signed in with the host key';
+  $('who').replaceChildren(facePic(name), h('span', { class: 'who-name', text: name }), icon('down', 's'));
   if (started) return loadPlaces();
   started = true;
   await loadPlaces();
@@ -371,25 +547,30 @@ async function unlock() {
   loadSearch();
   loadReports();
   loadAccounts();
+  loadModeration();
   setInterval(() => {
     if (busy || !unlocked || document.hidden) return;
     loadPlaces();
     for (const item of Object.values(views)) if (item.tick) item.tick(view);
   }, 5000);
+  let turn = 0;
   setInterval(() => {
     if (busy || !unlocked || document.hidden) return;
+    turn++;
     loadOverview();
     loadServer();
     loadReports();
     loadMissing();
     loadSearch();
-    if (view === 'players') loadAccounts();
+    if (view === 'players' || view === 'player') loadAccounts();
+    // A long list, so once a minute is enough for the sidebar's number.
+    if (['moderation', 'players', 'player'].includes(view) || turn % 4 === 0) loadModeration();
   }, 15000);
   return undefined;
 }
 
 function boot() {
-  $('brand-host').textContent = location.host;
+  $('side-host').textContent = location.host;
   $('lock-host').textContent = location.host;
   $('host-key').value = storedKey();
   $('key-form').addEventListener('submit', (event) => {
@@ -397,27 +578,44 @@ function boot() {
     store('hostKey', $('host-key').value.trim());
     unlock();
   });
-  $('key-forget').addEventListener('click', () => {
+  const signOut = () => {
     store('hostKey', '');
     store('manageToken', '');
     $('host-key').value = '';
     lock('');
+  };
+  $('who').addEventListener('click', () => openMenu($('who'), [{ label: 'Sign out', run: signOut }], $('who').dataset.head));
+  paintThemeButton();
+  systemDark.addEventListener('change', paintThemeButton);
+  $('theme-button').addEventListener('click', themeMenu);
+  document.body.classList.toggle('side-off', stored('manageSide') === 'off');
+  $('side-toggle').addEventListener('click', toggleSide);
+  $('side-scrim').addEventListener('click', closeSide);
+  document.addEventListener('pointerdown', (event) => {
+    if (menuOpen && !menuOpen.menu.contains(event.target) && !menuOpen.anchor.contains(event.target)) closeMenu();
+  });
+  window.addEventListener('scroll', () => closeMenu(), { passive: true });
+  // Mouse clicks and Enter open a table row the same way.
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && document.body.classList.contains('side-open')) closeSide();
+    const row = event.target instanceof Element && event.target.matches('tr.clickable') ? event.target : null;
+    if (row && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); row.click(); }
   });
   window.addEventListener('hashchange', () => {
     if (takeTokenFromAddress()) unlock();
     else if (unlocked) route();
   });
   window.addEventListener('beforeunload', (event) => {
-    if (!views.game || !views.game.dirty || !views.game.dirty()) return;
+    if (!Object.values(views).some((item) => item.dirty && item.dirty())) return;
     event.preventDefault();
     event.returnValue = '';
   });
-  // "/" jumps to the open view's search box.
+  // "/" jumps to the open page's search box, or the top bar's.
   document.addEventListener('keydown', (event) => {
     if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || document.querySelector('dialog[open]')) return;
     if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return;
-    const box = document.querySelector(`main > section[data-view="${view}"] input[type=search]`);
-    if (!box) return;
+    const own = document.querySelector(`main > section[data-view="${view}"] input[type=search]`);
+    const box = own && own.offsetParent ? own : $('find-box');
     event.preventDefault();
     box.focus();
     box.select();

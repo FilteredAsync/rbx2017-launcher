@@ -29,7 +29,11 @@ const marketplace = require('./marketplace');
 const ownership = require('./ownership');
 const robux = require('./robux');
 const missingassets = require('./missingassets');
+const creatorstore = require('./creatorstore');
+const moderation = require('./moderation');
 const places = require('./places');
+const anticheat = require('./anticheat');
+const playguard = require('./playguard');
 const privateservers = require('./privateservers');
 const rbxm = require('./rbxm');
 const reports = require('./reports');
@@ -336,6 +340,12 @@ async function assetEndpoint(ctx) {
   if (assetId === undefined) assetId = null;
   if (assetVersionId === undefined) assetVersionId = null;
   const assetName = query.assetname !== undefined ? String(query.assetname) : null;
+
+  // rbxassetid:// of a pass or product made here is its picture.
+  if (assetId !== null && creatorstore.isItem(assetId)) {
+    const icon = creatorstore.icon(assetId);
+    return icon ? sendFile(ctx, icon.file, { 'Content-Type': icon.type, 'Cache-Control': 'public, max-age=300' }) : fail(ctx, 404, 'No picture');
+  }
 
   // rbxgameasset://Images/Foo arrives as ?universeId=0&assetName=Images/Foo.
   // These names belong to the game's universe on Roblox: an override file or
@@ -801,22 +811,72 @@ function join(ctx) {
 
 // GET /game/join-check?key=<game server's key>&userId=<id>: asked by a game
 // server when a player joins (hosting.js); "ok" when this web server handed
-// that player a join script for it (lib/games.js checkJoin). The server
-// kicks the player on anything else. "allowNamedJoins" (join under any
+// that player a join script for it (lib/games.js checkJoin) and their game is
+// protected (lib/playguard.js). The server kicks the player on anything else. "allowNamedJoins" (join under any
 // typed name) lets everyone in.
 function joinCheck(ctx) {
   const given = String(ctx.queryLower.userid || '');
   const userId = /^-?\d{1,15}$/.test(given) ? given : null;
   const reply = (answer) => send(ctx, 200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }, answer);
   if (userId === null) return reply('no');
-  if (core.assetConfig().allowNamedJoins === true) return reply('ok');
+  if (moderation.activeBan(userId)) return reply('banned');
   const result = games.checkJoin(ctx.queryLower.key, userId);
+  if (core.assetConfig().allowNamedJoins === true) return reply('ok');
   if (result.answer !== 'ok') {
     const where = result.game ? `server ${result.game.id} (place ${result.game.placeId})` : 'a game server this web server does not know';
     core.appendLog(path.join(__dirname, '..', 'logs', 'server.log'),
       `${core.gmdate()}  join check: user ${userId} joined ${where} without a join script from here; the server kicks them`, 5 * 1024 * 1024);
+    return reply(result.answer);
   }
-  reply(result.answer);
+  // Anything but "ok" is also what the player reads (hosting.js).
+  const problem = playguard.problem(userId);
+  reply(problem ? `why ${problem}` : 'ok');
+}
+
+// POST /game/chat?key=<game server's key> {userId, text}: what a player just
+// said in a game (lib/chatwatch.js). Bad words become flags and strikes
+// (lib/moderation.js); nothing else is kept. The answer names the players to
+// take out: a strike can end in a ban on the spot.
+async function gameChat(ctx) {
+  if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
+  const game = games.byJoinKey(ctx.queryLower.key);
+  if (!game) return sendJson(ctx, 403, { error: 'Only game servers can do that.' });
+  const body = await jsonBody(ctx);
+  const userId = /^-?\d{1,15}$/.test(String(body.userId || '')) ? Number(body.userId) : 0;
+  if (userId && typeof body.text === 'string') moderation.say(userId, body.text.slice(0, 1000), { source: 'game', placeId: game.placeId });
+  return sendJson(ctx, 200, { kick: userId > 0 ? moderation.kicks([userId]) : [] });
+}
+
+// What a game server's anti-cheat found (lib/anticheat.js), and who of its
+// players has to go: it asks every 15 seconds, so a ban reaches running games.
+async function gameAntiCheat(ctx) {
+  if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
+  const game = games.byJoinKey(ctx.queryLower.key);
+  if (!game) return sendJson(ctx, 403, { error: 'Only game servers can do that.' });
+  const body = await ctx.body(anticheat.BODY_LIMIT);
+  for (const event of anticheat.receive(game, body)) if (anticheat.flagged(event)) moderation.cheating(event, game.placeId);
+  const here = anticheat.players(body);
+  const kicks = moderation.kicks(here);
+  const banned = new Set(kicks.map((entry) => entry.userId));
+  kicks.push(...playguard.kicks(here.filter((userId) => !banned.has(userId))));
+  return send(ctx, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, anticheat.reply(kicks));
+}
+
+// A banned account may read and appeal, nothing else: stops anything it
+// sends (POST, DELETE...) wherever it goes. True when it answered.
+const BANNED_MAY = /^api\/launcher\/(?:log(?:in|out)(?:\/|$)|moderation\/|presence\/?$)/i;
+// Old Roblox addresses that change something with a GET (lib/xbox.js).
+const WRITING_GETS = /^(?:voting\/vote|favorite\/toggle|xbox\/robux-purchase|appearance\/set-clothing|xboxlive\/(?!connect|get-|has-|disconnect)|api\/item\.ashx)/i;
+function stopBanned(ctx) {
+  if (((ctx.method === 'GET' || ctx.method === 'HEAD') && !WRITING_GETS.test(ctx.path)) || BANNED_MAY.test(ctx.path)) return false;
+  if (!ctx.req.headers.authorization && !ctx.req.headers.cookie) return false;
+  const who = accounts.fromRequest(ctx.req);
+  const ban = who && moderation.activeBan(who.userId);
+  if (!ban) return false;
+  const error = moderation.banText(ban);
+  if (/^api\//i.test(ctx.path)) sendJson(ctx, 403, { error, banned: true, moderation: moderation.state(who.userId) });
+  else send(ctx, 403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, error);
+  return true;
 }
 
 // www/game/join.lua/index.php (Lua text read from the PHP file itself)
@@ -885,6 +945,8 @@ const MB = 1024 * KB;
 const FORM_LIMIT = 64 * KB; // purchases, device/initialize: a few form fields
 const JSON_LIMIT = 256 * KB; // jsonBody's default
 const FILTER_TEXT_LIMIT = 256 * KB;
+const FILTER_TEXT_GAME = 20000; // characters filtered for a game server, and for anyone else (Studio)
+const FILTER_TEXT_OTHER = 1000;
 const DATASTORE_LIMIT = 32 * MB; // a 4 MB value, form-encoded, with room
 const ABUSE_REPORT_LIMIT = 16 * reports.MAX_BODY; // as much as a gzipped one may unpack to
 const PLACE_UPLOAD_LIMIT = 1024 * MB;
@@ -1060,9 +1122,12 @@ async function persistence(ctx, match) {
   send(ctx, 200, jsonNoStore, JSON.stringify(result));
 }
 
-// www/moderation/v2/filtertext/index.php: echo the text back unfiltered.
+// The game server's text filter (chat, and Chat/TextService:FilterStringAsync
+// in scripts): the text comes back censored (lib/textfilter.js). The user ID
+// sent along can be the reader's, so nobody gets a strike here; what players
+// say in games is judged by gameChat below.
 async function filterText(ctx) {
-  const raw = (await ctx.body(FILTER_TEXT_LIMIT)).toString('utf8');
+  const raw = unpacked(await ctx.body(FILTER_TEXT_LIMIT), FILTER_TEXT_LIMIT).toString('utf8');
   let text = '';
   try {
     const request = JSON.parse(raw);
@@ -1081,6 +1146,7 @@ async function filterText(ctx) {
     const form = core.parseQuery(raw);
     if (typeof form.text === 'string') text = form.text;
   }
+  text = moderation.clean(text.slice(0, fromGameServer(ctx.remote) ? FILTER_TEXT_GAME : FILTER_TEXT_OTHER));
   sendUtf8(ctx, 200, jsonNoStore, JSON.stringify({
     success: true,
     data: { AgeUnder13: text, Age13OrOver: text },
@@ -1263,6 +1329,11 @@ function thumbnailRoute(kind) {
     }
     let id = core.decimal(raw);
     if (id === null || id === '0' || id.length > 15) return fail(ctx, 400, 'Invalid id');
+    // The picture of a pass or product made here (lib/creatorstore.js).
+    if (kind === 'asset' && creatorstore.isItem(id)) {
+      const icon = creatorstore.icon(id);
+      return icon ? sendFile(ctx, icon.file, { 'Content-Type': icon.type, 'Cache-Control': 'public, max-age=300' }) : fail(ctx, 404, 'No picture');
+    }
     // A game pass ID (the purchase prompt shows the ID's asset thumbnail): its icon.
     if (kind === 'asset') id = marketplace.passIcon(id) || id;
     const width = parseInt(pick('wd', 'width', 'x', 'w') || '', 10) || 0;
@@ -1413,8 +1484,14 @@ function sendJson(ctx, status, value) {
   sendUtf8(ctx, status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, JSON.stringify(value));
 }
 
+// Game servers (RCC) pack what they send with gzip from some 100 bytes on.
+function unpacked(bytes, limit) {
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  try { return zlib.gunzipSync(bytes, { maxOutputLength: limit }); } catch (error) { return Buffer.alloc(0); }
+}
+
 async function jsonBody(ctx, limit = JSON_LIMIT) {
-  const text = (await ctx.body(limit)).toString('utf8');
+  const text = unpacked(await ctx.body(limit), limit).toString('utf8');
   try {
     const value = JSON.parse(text || '{}');
     return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -1719,7 +1796,8 @@ async function placesApi(ctx, match) {
     const place = places.update(placeId, {
       name: body.name, description: body.description, enabled: body.enabled, universeId: body.universeId,
       teamCreate: body.teamCreate, creator: body.creator, keepRunning: body.keepRunning, maxPlayers: body.maxPlayers,
-      avatarType: body.avatarType, allowGear: body.allowGear, converter: body.converter,
+      avatarType: body.avatarType, allowGear: body.allowGear, converter: body.converter, anticheat: body.anticheat,
+      offByAdmin: body.enabled === undefined ? undefined : !body.enabled,
     });
     return sendJson(ctx, 200, { place });
   }
@@ -2131,7 +2209,11 @@ async function thumbnailsApi(ctx, match) {
   const placeId = match[1];
   if (ctx.method === 'GET' || ctx.method === 'HEAD') {
     const found = gamethumbs.get(placeId);
-    if (!found) return sendJson(ctx, 404, { error: 'this place has no thumbnail' });
+    // An offline game's picture is only for those who were told its version:
+    // its owner and /manage. Place IDs can be counted up.
+    const place = places.get(placeId);
+    const hidden = Boolean(place) && !place.enabled && String(ctx.queryLower.v || '') !== String(gamethumbs.version(placeId));
+    if (!found || hidden) return sendJson(ctx, 404, { error: 'this place has no thumbnail' });
     return sendFile(ctx, found.file, { 'Content-Type': found.type, 'Cache-Control': 'no-cache' });
   }
   if (ctx.method !== 'POST' && ctx.method !== 'DELETE') return sendJson(ctx, 405, { error: 'use GET, POST or DELETE' });
@@ -2168,7 +2250,7 @@ function badgeRoute(ctx, match) {
 
 // Roblox Studio 2017: login, start page, editing and publishing (lib/studio.js).
 const studio = require('./studio')({ send, sendUtf8, sendFile, sendJson, jsonBody, sign });
-const launcher = require('./launcherapi')({ send, sendJson, jsonBody, assetBytes });
+const launcher = require('./launcherapi')({ send, sendJson, sendFile, jsonBody, assetBytes });
 // The Android app (lib/mobile.js).
 const mobile = require('./mobile')({ send, sendUtf8, sendJson, launcher, sessionCookie: studio.sessionCookie });
 // The Xbox One app, rebuilt for Windows (lib/xbox.js).
@@ -2212,6 +2294,8 @@ const ROUTES = [
   [new RegExp(`^game/placelauncher\\.ashx${opt}$`, 'i'), placeLauncher],
   [/^game\/join\.php$/i, join],
   [/^game\/join-check\/?$/i, joinCheck],
+  [/^game\/chat\/?$/i, gameChat],
+  [/^game\/anticheat\/?$/i, gameAntiCheat],
   [new RegExp(`^game/join\\.lua${opt}$`, 'i'), joinLua],
   [/^game\/(join[123]\.php|joinbuildersclub\.php|joinnone\.php|joinoutrageousbuildersclub\.php|jointurbobuildersclub\.php|placelauncherr\.php)$/i, templateJoin],
   [new RegExp(`^game/(studio|global|oldstudio)\\.ashx${opt}$`, 'i'), unsignedStartScript],
@@ -2280,4 +2364,4 @@ const ROUTES = [
 // page for anything else it opens there.
 const MOBILE_ROUTES = mobile.pageRoutes;
 
-module.exports = { ROUTES, MOBILE_ROUTES, NEXT: mobile.NEXT, upgrade: mobile.upgrade, isMobile: mobile.isMobile, mobileNotHere: mobile.notHerePage, send, sendFile, sign };
+module.exports = { ROUTES, MOBILE_ROUTES, stopBanned, NEXT: mobile.NEXT, upgrade: mobile.upgrade, isMobile: mobile.isMobile, mobileNotHere: mobile.notHerePage, send, sendFile, sign };

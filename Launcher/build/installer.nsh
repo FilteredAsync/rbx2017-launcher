@@ -3,12 +3,21 @@
 ; Installing a new version first removes the old one. Normally that deletes
 ; the whole install folder, which would lose each player's settings
 ; (config\client.json: server address and username), the download cache and
-; the game files and Roblox Studio the launcher downloaded (Client\, Studio\).
-; On an update this keeps config\, cache\, Client\ and Studio\ (the full
+; the game files and Roblox Studio the launcher downloaded (Client\, Studio\),
+; the game's own settings (profile\: sound, mouse, graphics, and Studio's), and
+; offline play's server, places and saves (Offline\, offline-data\).
+; On an update this keeps all of those (the full
 ; installer then lays its own client files over it); a real uninstall still
 ; removes everything. The install
 ; folder is always the launcher's own subfolder (the installer adds it to
 ; whatever folder is picked).
+;
+; It is the OLD version's uninstaller that runs during an update, with the list
+; it was built with, and up to 1.26.1 that list had no profile\, Offline\ and
+; offline-data\. So the installer also puts those three in config\update-keep
+; just before that uninstaller runs (every version keeps config\) and back
+; once the new files are there. An update that was cut off in between is put
+; right when the launcher starts (cleanup.js restoreKept).
 ;
 ; A real uninstall also removes what the launcher kept outside its folder:
 ; its app data (%APPDATA%\RobloxClient Launcher, with launcher.log; done by
@@ -18,6 +27,71 @@
 ; folder is shared with the real Roblox, so only the 2017 names go
 ; (log_<hex>_<n>.txt and "log_<hex> 0, 299, 0, <build>.*"; today's Roblox
 ; names its logs <version>_<time>_..._last.log). Keep in step with cleanup.js.
+
+; electron-builder's hook for closing a running launcher is the last one before
+; the old uninstaller. Defining it replaces its own steps, so those come first,
+; with the two things it leaves out then (allowOnlyOneInstallerInstance.nsh).
+!include "getProcessInfo.nsh"
+Var pid
+
+!ifndef BUILD_UNINSTALLER
+  Var keptIn
+
+  !macro keepOverUpdate NAME
+    ${If} ${FileExists} "$R2\${NAME}\*.*"
+      RMDir /r "$keptIn\${NAME}"
+      CreateDirectory "$keptIn"
+      ClearErrors
+      Rename "$R2\${NAME}" "$keptIn\${NAME}"
+    ${EndIf}
+  !macroend
+
+  !macro putBackAfterUpdate NAME
+    ${If} ${FileExists} "$keptIn\${NAME}\*.*"
+      ClearErrors
+      ${IfNot} ${FileExists} "$INSTDIR\${NAME}\*.*"
+        Rename "$keptIn\${NAME}" "$INSTDIR\${NAME}"
+      ${EndIf}
+      ; Something of it was in use and is still there, or it goes to another drive.
+      ${If} ${FileExists} "$keptIn\${NAME}\*.*"
+        CreateDirectory "$INSTDIR\${NAME}"
+        CopyFiles /SILENT "$keptIn\${NAME}\*.*" "$INSTDIR\${NAME}"
+      ${EndIf}
+    ${EndIf}
+  !macroend
+
+  !macro customInstall
+    !insertmacro putBackAfterUpdate "profile"
+    !insertmacro putBackAfterUpdate "Offline"
+    !insertmacro putBackAfterUpdate "offline-data"
+    RMDir /r "$keptIn"
+    ClearErrors
+  !macroend
+!endif
+
+!macro customCheckAppRunning
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  !insertmacro _CHECK_APP_RUNNING
+  !ifndef BUILD_UNINSTALLER
+    ReadRegStr $R2 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ${If} $R2 == ""
+      StrCpy $R2 "$INSTDIR"
+    ${EndIf}
+    StrCpy $keptIn "$R2\config\update-keep"
+    !insertmacro keepOverUpdate "profile"
+    ${If} ${FileExists} "$R2\profile\*.*"
+      ; Studio is open and holds files in it: at least the settings themselves.
+      CreateDirectory "$keptIn\profile\AppData\Local\Roblox"
+      CopyFiles /SILENT "$R2\profile\AppData\Local\Roblox\*.xml" "$keptIn\profile\AppData\Local\Roblox"
+      ${If} ${FileExists} "$R2\profile\Documents\*.*"
+        CopyFiles /SILENT "$R2\profile\Documents" "$keptIn\profile"
+      ${EndIf}
+    ${EndIf}
+    !insertmacro keepOverUpdate "Offline"
+    !insertmacro keepOverUpdate "offline-data"
+    ClearErrors
+  !endif
+!macroend
 
 !macro removeOld2017Logs DIR
   Delete "${DIR}\log_*_*.txt"
@@ -36,6 +110,9 @@
       ${AndIf} $R1 != "cache"
       ${AndIf} $R1 != "Client"
       ${AndIf} $R1 != "Studio"
+      ${AndIf} $R1 != "profile"
+      ${AndIf} $R1 != "Offline"
+      ${AndIf} $R1 != "offline-data"
         ${If} ${FileExists} "$INSTDIR\$R1\*.*"
           RMDir /r "$INSTDIR\$R1"
         ${Else}

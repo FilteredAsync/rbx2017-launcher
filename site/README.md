@@ -1,12 +1,17 @@
 # rbx2017 website
 
-The public website, in a 2017 style: home, games, game pages, download and
-help. It runs on Cloudflare Pages at `www.rbx2017.com`. The bare
+The public website, laid out like the 2017 site: games, catalog, profiles,
+friends, messages, groups, forum, avatar, trades, settings, Create, download
+and help. It runs on Cloudflare Pages at `www.rbx2017.com`. The bare
 `rbx2017.com` stays on the VPS for the game server, and the VPS sends
 browsers that open `https://rbx2017.com/` to `www`.
 
-- `public/`: the pages, `css/site.css` and `js/site.js`. Our own code and
-  art, no Roblox files or logo.
+- `public/`: the pages, `css/site.css`, and the scripts. `js/site.js` is
+  loaded everywhere (header, left column, dialogs, helpers as `window.Rbx`);
+  each page adds its own (`games.js`, `catalog.js`, `people.js`...). Our own
+  code and art, no Roblox files or logo.
+- `shell.mjs`: writes the shared head, header, left column and footer into
+  every page. Change them there, then run it and `stamp.mjs`.
 - `functions/`: Pages Functions. `/api/*` serves the game list, game pages,
   thumbnails, badge and pass icons, and the newest launcher release.
   `/games/<id>` serves the game page. `/download/latest` sends you to the
@@ -25,6 +30,12 @@ browsers that open `https://rbx2017.com/` to `www`.
   sorts and numbered pages over an index of Roblox's catalog that the game
   server fills by itself. Signed-out answers are kept at the edge for 5
   minutes.
+- Create (`create.html`, `js/create*.js`, `lib/creator.js`): the creator
+  dashboard. It uses the shared shell and `css/site.css` too.
+- Ads: `/api/ads` hands out the banners made on the /manage page. A page
+  without one keeps no empty space. `ADS_CLIENT` is a switched-off hook for
+  an outside ad network (`js/site.js`): nothing from outside loads unless it
+  is set, a loader is written and the CSP in `public/_headers` allows it.
 - Themes: `js/theme.js` (in every page's `<head>`) puts the chosen look on
   `<html>` before anything draws; `css/site.css` is drawn from the same
   custom properties as the launcher's themes, so a theme pack works in
@@ -70,6 +81,7 @@ control: production branch `site-live`, preview deployments None), so
 pushes to `main` don't change it. It goes out with a release:
 
 ```
+node site/shell.mjs
 node site/stamp.mjs
 git push origin main:site-live
 ```

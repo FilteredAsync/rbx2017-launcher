@@ -16,6 +16,9 @@
 //   await embedder.focus()          the game becomes the active window (after the launcher's is activated)
 //   await embedder.inFront()        the launcher's window or the game is the foreground window
 //   embedder.attached()             the child HWND while embedded, else null
+//   await embedder.visible(pid, ms)  waits for the program's window; true when it is there
+//   await embedder.close(pid)       asks the game's window to close (like its X); false when
+//                                   it has none
 //   embedder.stop()
 
 const { spawn } = require('child_process');
@@ -45,6 +48,7 @@ public static class GameWindow {
   [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GUITHREADINFO g);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
@@ -145,6 +149,23 @@ public static class GameWindow {
     return fg != IntPtr.Zero && (fg == child || fg == GetAncestor(child, 1));
   }
 
+  // Asks the program to close (WM_CLOSE, what its X sends): the window inside
+  // the launcher (EnumWindows leaves child windows out), and its own windows
+  // with a title bar, shown or not. How many were asked.
+  public static int Close(IntPtr child, uint pid) {
+    int asked = 0;
+    uint owner;
+    if (child != IntPtr.Zero && GetWindowThreadProcessId(child, out owner) != 0 && owner == pid && PostMessage(child, 0x10, IntPtr.Zero, IntPtr.Zero)) asked++;
+    EnumWindows((h, l) => {
+      uint of; GetWindowThreadProcessId(h, out of);
+      if (of != pid || h == child || GetWindow(h, 4) != IntPtr.Zero) return true;
+      if (!IsWindowVisible(h) && (GetLong(h, GWL_STYLE).ToInt64() & WS_CAPTION) != WS_CAPTION) return true;
+      if (PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero)) asked++;
+      return true;
+    }, IntPtr.Zero);
+    return asked;
+  }
+
   public static bool Alive(uint pid) {
     try { System.Diagnostics.Process.GetProcessById((int)pid); return true; } catch { return false; }
   }
@@ -175,13 +196,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $c = $line | ConvertFrom-Json
     switch ($c.op) {
       'find' {
-        $until = [DateTime]::UtcNow.AddMilliseconds([int]$c.timeoutMs)
-        $found = [IntPtr]::Zero
-        while ($found -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until -and [GameWindow]::Alive([uint32]$c.pid)) {
-          $found = [GameWindow]::Find([uint32]$c.pid)
-          if ($found -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 200 }
-        }
-        $reply.hwnd = [string]$found.ToInt64()
+        $reply.hwnd = [string][GameWindow]::Find([uint32]$c.pid).ToInt64()
+        $reply.alive = [GameWindow]::Alive([uint32]$c.pid)
       }
       'embed' {
         $err = [GameWindow]::Embed([IntPtr][long]$c.child, [IntPtr][long]$c.parent, [int]$c.x, [int]$c.y, [int]$c.w, [int]$c.h)
@@ -192,6 +208,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'unwatch' { [GameWindow]::Unwatch() }
       'front' { $reply.front = [GameWindow]::Front([IntPtr][long]$c.child) }
       'release' { [GameWindow]::Release([IntPtr][long]$c.child, [int]$c.x, [int]$c.y, [int]$c.w, [int]$c.h) }
+      'close' { $reply.asked = [GameWindow]::Close([IntPtr][long]$c.child, [uint32]$c.pid) }
       'exists' { $reply.exists = [GameWindow]::IsWindow([IntPtr][long]$c.child) }
       default { $reply.ok = $false; $reply.error = "unknown op $($c.op)" }
     }
@@ -209,7 +226,8 @@ module.exports = function embedder({ log = () => {} } = {}) {
 
   function start() {
     if (helper && helper.process.exitCode === null) return helper;
-    const encoded = Buffer.from(HELPER, 'utf16le').toString('base64');
+    // Without indents and comment lines: a command line ends at 32767 characters.
+    const encoded = Buffer.from(HELPER.replace(/^\s+(?:\/\/.*)?/gm, ''), 'utf16le').toString('base64');
     // The 32-bit Windows 7 build on 64-bit Windows: the 64-bit PowerShell
     // (the helper's window calls are the 64-bit ones). Windows 7's own
     // PowerShell 2.0 has no JSON commands, so there the game keeps a window
@@ -272,14 +290,30 @@ module.exports = function embedder({ log = () => {} } = {}) {
 
   const box = (rect) => ({ x: Math.round(rect.x), y: Math.round(rect.y), w: Math.max(1, Math.round(rect.w)), h: Math.max(1, Math.round(rect.h)) });
 
+  // The program's main window, once it shows (up to timeoutMs), else null.
+  // One look per call: the game can be asked to close in between.
+  async function find(pid, timeoutMs) {
+    const until = Date.now() + timeoutMs;
+    for (;;) {
+      const found = await call({ op: 'find', pid }, 15000);
+      if (!found.ok) throw new Error(found.error || 'could not look for the game window');
+      if (found.hwnd && found.hwnd !== '0') return found.hwnd;
+      if (!found.alive || Date.now() > until) return null;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+
+  async function visible(pid, timeoutMs = 45000) {
+    return Boolean(await find(pid, timeoutMs));
+  }
+
   // Waits for the program's window (up to timeoutMs) and puts it inside parent.
   async function attach(pid, parentHwnd, rect, timeoutMs = 45000) {
-    const found = await call({ op: 'find', pid, timeoutMs }, timeoutMs + 15000);
-    if (!found.ok) throw new Error(found.error || 'could not look for the game window');
-    if (!found.hwnd || found.hwnd === '0') return null;
-    const done = await call(Object.assign({ op: 'embed', child: found.hwnd, parent: String(parentHwnd) }, box(rect)));
+    const hwnd = await find(pid, timeoutMs);
+    if (!hwnd) return null;
+    const done = await call(Object.assign({ op: 'embed', child: hwnd, parent: String(parentHwnd) }, box(rect)));
     if (!done.ok) throw new Error(done.error || 'could not move the game window');
-    child = found.hwnd;
+    child = hwnd;
     log('The game window is inside the launcher.');
     await focus().catch(() => {});
     return child;
@@ -327,6 +361,13 @@ module.exports = function embedder({ log = () => {} } = {}) {
     }
   }
 
+  // Asks the game to close, inside the launcher or in a window of its own.
+  // Starting the helper for it takes about a second (warmUp does it earlier).
+  async function close(pid) {
+    const done = await call({ op: 'close', child: child || '0', pid }, 4000);
+    return Number(done.asked) > 0;
+  }
+
   // The game closed: its window is gone with it.
   function forget() {
     child = null;
@@ -341,5 +382,5 @@ module.exports = function embedder({ log = () => {} } = {}) {
     }
   }
 
-  return { attach, move, focus, inFront, release, forget, stop, attached: () => child, warmUp: () => start().ready.catch(() => {}) };
+  return { attach, move, focus, inFront, release, close, visible, forget, stop, attached: () => child, warmUp: () => start().ready.catch(() => {}) };
 };

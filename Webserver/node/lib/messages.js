@@ -69,7 +69,8 @@ function send(from, to, subject, body, replyTo = null) {
   times.push(now);
   sent.set(a, times);
   const original = Number(replyTo) > 0 ? data.messages.find((m) => m.id === Number(replyTo) && (m.to === a || m.from === a)) : null;
-  const message = { id: data.nextId++, from: a, to: b, subject: title, body: text, at: core.isoDate(), read: false, archived: false, replyTo: original ? original.id : null };
+  const say = (words) => require('./moderation').say(a, words, { source: 'message' });
+  const message = { id: data.nextId++, from: a, to: b, subject: say(title), body: say(text), at: core.isoDate(), read: false, archived: false, replyTo: original ? original.id : null };
   data.messages.push(message);
   const theirs = data.messages.filter((m) => m.to === b);
   if (theirs.length > MAX_PER_PLAYER) {

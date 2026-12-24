@@ -59,7 +59,7 @@ function log(message) {
 function loggedUrl(url) {
   // password: the Xbox app signs in with ?username=&password= (lib/xbox.js).
   // key: a game server's own key for /game/join-check (lib/hosting.js).
-  return String(url).replace(/([?&](?:t|suggest|ticket|password|key)=)[^&#]*/gi, '$1…');
+  return String(url).replace(/([?&](?:t|suggest|ticket|password|key|code|state)=)[^&#]*/gi, '$1…');
 }
 
 function accessLog(ctx, status, bytes, started) {
@@ -181,6 +181,7 @@ async function handle(req, res) {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
 
   try {
+    if (routes.stopBanned(ctx)) return;
     // The Android app (m.<domain>) gets its own pages first (lib/mobile.js).
     const mobile = routes.isMobile(ctx);
     for (const [pattern, handler] of mobile ? routes.MOBILE_ROUTES.concat(routes.ROUTES) : routes.ROUTES) {

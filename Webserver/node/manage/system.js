@@ -1,7 +1,7 @@
 'use strict';
 
-// Announcements to every launcher, and the always-on server itself: updates,
-// restarting, the website key and its logs.
+// Announcements to every launcher (#news), the always-on server's state,
+// updates and website key (#server) and its logs (#logs/<log>).
 
 // --- announcements --------------------------------------------------------------------------
 
@@ -18,16 +18,16 @@ async function loadNews() {
 
 function renderNews(list) {
   if (!list.length) {
-    $('news-list').replaceChildren(h('p', { class: 'empty', text: 'Nothing posted right now.' }));
+    $('news-list').replaceChildren(h('p', { class: 'muted pad', text: 'Nothing posted right now.' }));
     return;
   }
-  $('news-list').replaceChildren(...list.map((item) => h('div', { class: `card news-item${item.level === 'important' ? ' important' : ''}` },
+  $('news-list').replaceChildren(...list.map((item) => h('div', { class: 'news-item' },
     h('div', { class: 'body' },
       item.title && h('div', { class: 'head', text: item.title }),
       h('div', { class: 'text', text: item.text }),
-      h('div', { class: 'meta' }, h('span', { text: `Posted ${when(item.postedAt)}` }),
-        h('span', { text: item.expiresAt ? `Until ${when(item.expiresAt)}` : 'Until removed' }),
-        item.level === 'important' && h('span', { class: 'pop', text: 'Pops up' }))),
+      h('div', { class: 'meta' }, h('span', { text: `Posted ${whenIn(item.postedAt)}` }),
+        h('span', { text: item.expiresAt ? `Until ${whenIn(item.expiresAt)}` : 'Until removed' }),
+        item.level === 'important' && h('span', { class: 'tag', text: 'Pops up' }))),
     btn('Remove', 'small', async () => {
       if (!await ask('Remove this announcement?', 'It disappears from every launcher.', 'Remove', true)) return;
       try {
@@ -41,6 +41,7 @@ function renderNews(list) {
 }
 
 views.news = {
+  title: 'Announcements',
   show() { loadNews(); },
   tick(current) { if (current === 'news') loadNews(); },
 };
@@ -58,8 +59,8 @@ function renderServer() {
   const live = data.places.reduce((sum, place) => sum + (place.servers || []).filter((server) => server.state === 'running').length, 0);
   $('srv-sub').textContent = data.serverInfoError || (status.running ? '' : "The always-on server isn't running. Updates and restarts wait for it.");
 
-  const stat = (label, value, note, kind) => h('div', { class: 'card stat' },
-    h('div', { class: 'label', text: label }), h('div', { class: `value ${kind || ''}`, text: value }), note && h('div', { class: 'note', text: note }));
+  const stat = (label, value, note, kind) => h('div', {},
+    h('div', { class: 'strip-label', text: label }), h('div', { class: `strip-value word ${kind || ''}`, text: value }), h('div', { class: 'strip-note', text: note || '' }));
   const last = info.lastResult;
   paint($('srv-stats'), JSON.stringify([status.running, live, installed, last, data.runner.maxGames, data.runner.idleStopMinutes]), () => [
     stat('Status', status.running ? 'Running' : 'Stopped', data.runner.idleStopMinutes ? `Empty servers stop after ${data.runner.idleStopMinutes} min` : null, status.running ? 'good' : 'bad'),
@@ -82,7 +83,7 @@ function renderServer() {
     } else if (checks && checks.lastError) {
       out.push(h('b', { class: 'bad', text: "Couldn't check for updates" }), h('small', { text: checks.lastError }));
     } else {
-      out.push(h('b', { text: 'Up to date' }), h('small', { text: checks && checks.lastCheck ? `Checked ${when(checks.lastCheck)}` : 'Not checked yet' }));
+      out.push(h('b', { text: 'Up to date' }), h('small', { text: checks && checks.lastCheck ? `Checked ${whenIn(checks.lastCheck)}` : 'Not checked yet' }));
     }
     for (const item of failed) {
       out.push(h('div', { class: 'bad', text: `${label(item)} didn't work: ${item.failed}` }),
@@ -112,10 +113,10 @@ async function serverAction(url, message, done) {
   }
 }
 
-// Refreshed every few seconds while the Server view is open. It follows new
+// Refreshed every few seconds while the Logs page is open. It follows new
 // lines only when scrolled to the end, and waits while text in it is selected.
 async function loadLog() {
-  for (const button of document.querySelectorAll('#log-tabs button')) button.classList.toggle('active', button.dataset.log === logName);
+  for (const tab of document.querySelectorAll('#log-tabs a')) tab.classList.toggle('active', tab.dataset.log === logName);
   const out = $('srv-log');
   const name = logName;
   let text;
@@ -143,9 +144,16 @@ async function loadLog() {
 }
 
 views.server = {
-  show() { renderServer(); loadLog(); },
+  title: 'Status and updates',
+  show() { renderServer(); loadServer(); },
   render(what) { if (['serverInfo', 'places'].includes(what)) renderServer(); },
-  tick(current) { if (current === 'server') loadLog(); },
+};
+
+const LOGS = ['server', 'web', 'update', 'access', 'studio'];
+views.logs = {
+  title: 'Logs',
+  show(args) { logName = LOGS.includes(args[0]) ? args[0] : 'server'; loadLog(); },
+  tick(current) { if (current === 'logs') loadLog(); },
 };
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -187,14 +195,7 @@ document.addEventListener('DOMContentLoaded', () => {
       toast(error.message, 'error');
     }
   });
-  $('site-key-copy').addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText($('site-key').textContent);
-      toast('Website key copied', 'good');
-    } catch (error) {
-      toast("Couldn't copy. Select the key and copy it.", 'error');
-    }
-  });
+  $('site-key-copy').addEventListener('click', () => copyText($('site-key').textContent, 'Website key copied'));
 
   $('srv-check').addEventListener('click', () => serverAction('/api/server/update/check', 'Asking the server to check', 'Checking. The result shows here in a few seconds.'));
   $('srv-install').addEventListener('click', async () => {
@@ -225,15 +226,5 @@ document.addEventListener('DOMContentLoaded', () => {
       progress.hidden = true;
     }
   });
-  for (const button of document.querySelectorAll('#log-tabs button')) {
-    button.addEventListener('click', () => { logName = button.dataset.log; loadLog(); });
-  }
-  $('log-copy').addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText($('srv-log').textContent);
-      toast('Log copied', 'good');
-    } catch (error) {
-      toast("Couldn't copy. Select the text and copy it.", 'error');
-    }
-  });
+  $('log-copy').addEventListener('click', () => copyText($('srv-log').textContent, 'Log copied'));
 });

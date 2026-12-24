@@ -5,7 +5,8 @@
 //   data-theme   "web2017-dark" (Dark, the default) or "web2017" (Light),
 //                the two built-in looks (theme-web.css)
 //   data-family  always "web" (theme-web.css scopes its rules by it)
-//   data-nav     "side": the tabs are a column on the left
+//   data-nav     "side": the pages are in a column on the left
+//   data-dark    on dark looks
 // A theme pack (imported, or made in Settings > Theme) runs on top of it: its
 // colors go on <html> as custom properties and its CSS in an adopted sheet.
 // The active pack is cached in localStorage so it, too, is there before paint.
@@ -35,6 +36,13 @@
     return BUILTIN.find((theme) => theme.id === id) || null;
   }
 
+  // The built-in look under a pack: its base, but a dark pack made from Light
+  // (or the other way round) takes what it doesn't set from the look that is
+  // as dark as it is.
+  function under(pack) {
+    return (typeof pack.dark === 'boolean' && BUILTIN.find((theme) => Boolean(theme.dark) === pack.dark)) || find(pack.base) || find(DEFAULT);
+  }
+
   let customVars = [];
   function clearCustom(root) {
     for (const name of customVars) root.style.removeProperty(name);
@@ -51,11 +59,12 @@
     const root = document.documentElement;
     let pack = choice && typeof choice === 'object' ? choice : null;
     if (pack && !find(pack.base)) pack = null;
-    const theme = find(pack ? pack.base : choice) || find(DEFAULT);
+    const theme = pack ? under(pack) : find(choice) || find(DEFAULT);
     clearCustom(root);
     root.dataset.theme = theme.id;
     root.dataset.family = 'web';
     root.dataset.nav = theme.nav;
+    root.toggleAttribute('data-dark', pack && typeof pack.dark === 'boolean' ? pack.dark : Boolean(theme.dark));
     if (!pack) return theme;
     root.dataset.custom = pack.id;
     for (const name of Object.keys(pack.vars || {})) {
@@ -87,6 +96,6 @@
     return theme ? theme.id : DEFAULT;
   }
 
-  window.LauncherThemes = { BUILTIN, DEFAULT, CUSTOM, find, apply, saved };
+  window.LauncherThemes = { BUILTIN, DEFAULT, CUSTOM, find, under, apply, saved };
   apply(saved());
 }());

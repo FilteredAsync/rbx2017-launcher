@@ -156,6 +156,8 @@ function checkRate(userId) {
   return null;
 }
 
+const say = (userId, text) => require('./moderation').say(userId, text, { source: 'forum' });
+
 function checkText(text) {
   const body = cleanText(text);
   if (body.length < 2) return { error: 'Write something first.' };
@@ -185,8 +187,8 @@ function startThread(userId, forumId, title, text) {
   lastPost.set(by, now);
   const data = load();
   const at = core.isoDate();
-  const t = { id: data.nextThread++, forumId: f.id, title: heading, author: by, created: at, lastPostAt: at, lastPoster: by, pinned: false, locked: false, views: 0,
-    posts: [{ id: data.nextPost++, author: by, text: checked.body, at, edited: null, deleted: false }] };
+  const t = { id: data.nextThread++, forumId: f.id, title: say(by, heading), author: by, created: at, lastPostAt: at, lastPoster: by, pinned: false, locked: false, views: 0,
+    posts: [{ id: data.nextPost++, author: by, text: say(by, checked.body), at, edited: null, deleted: false }] };
   data.threads.push(t);
   save();
   return { thread: t };
@@ -206,7 +208,7 @@ function reply(userId, threadId, text) {
   if (slow) return { error: slow };
   lastPost.set(by, Date.now());
   const data = load();
-  const post = { id: data.nextPost++, author: by, text: checked.body, at: core.isoDate(), edited: null, deleted: false };
+  const post = { id: data.nextPost++, author: by, text: say(by, checked.body), at: core.isoDate(), edited: null, deleted: false };
   t.posts.push(post);
   t.lastPostAt = post.at;
   t.lastPoster = by;
@@ -225,7 +227,7 @@ function edit(userId, postId, text) {
   if (found.thread.locked && !isAdmin(userId)) return { error: 'This thread is locked.' };
   const checked = checkText(text);
   if (checked.error) return checked;
-  found.post.text = checked.body;
+  found.post.text = say(userId, checked.body);
   found.post.edited = core.isoDate();
   save();
   return found;

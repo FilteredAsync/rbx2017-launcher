@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Friends - rbx2017</title>
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#00a2ff">
+<meta name="theme-color" content="#0074bd">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -14,45 +14,40 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@300;400;600;700&amp;display=swap">
 <script src="/js/theme.js?v=cc85d94e38"></script>
-<link rel="stylesheet" href="/css/site.css?v=9fcaeb4a3c">
-<script src="/js/site.js?v=ab55ba3ca1" defer></script>
+<link rel="stylesheet" href="/css/site.css?v=0165434196">
+<script src="/js/site.js?v=544c2bc46e" defer></script>
+<script src="/js/people.js?v=c3c60a2130" defer></script>
 </head>
-<body data-page="friends">
+<body data-page="friends" data-js="people">
 <header class="rbx-header" id="header">
   <div class="header-row">
-    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg></button>
+    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/></svg></button>
     <a class="brand" href="/" aria-label="rbx2017 home"><span class="brand-name">rbx</span><span class="brand-year">2017</span></a>
     <nav class="header-nav" aria-label="Main">
       <a href="/games">Games</a>
       <a href="/catalog">Catalog</a>
-      <a href="/forum">Forum</a>
-      <a href="/download">Download</a>
+      <a href="/create">Create</a>
+      <a href="/robux">R$</a>
     </nav>
     <form class="header-search" id="header-search" action="/games" method="get" role="search">
-      <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" aria-controls="search-menu" aria-autocomplete="list">
-      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2a8 8 0 0 1 6.32 12.9l5.39 5.4-1.42 1.4-5.39-5.38A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"/></svg></button>
+      <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" role="combobox" aria-expanded="false" aria-controls="search-menu" aria-autocomplete="list">
+      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button>
       <ul class="search-menu hidden" id="search-menu" role="listbox" aria-label="Search in"></ul>
     </form>
-    <div class="header-right"><span class="online-count hidden" id="online-count" role="status"></span><div class="header-account" id="header-account"></div></div>
+    <div class="header-right"><button class="header-icon search-open" id="search-open" type="button" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button><div class="header-account" id="header-account"></div></div>
   </div>
 </header>
 <nav class="left-col" id="left-col" aria-label="Your pages"></nav>
 
 <main class="container-main">
-  <div class="catalog-head">
-    <h1>Friends</h1>
-    <form class="people-search" id="people-form" role="search">
-      <input id="people-q" placeholder="Find players" aria-label="Find players" maxlength="20" autocomplete="off">
-      <button class="btn btn-primary btn-sm" type="submit">Search</button>
+  <div class="page-head">
+    <h1 id="friends-heading">My Friends</h1>
+    <form class="input-group" id="people-form" role="search">
+      <input type="search" id="people-q" placeholder="Find players" aria-label="Find players" maxlength="20" autocomplete="off">
+      <button class="btn btn-secondary btn-sm" type="submit">Search</button>
     </form>
   </div>
-  <p class="social-status" id="friends-status" role="status"></p>
-  <div id="friends-root">
-    <section class="section hidden" id="people-results"><div class="container-header"><h2>Players</h2></div><div class="person-grid" id="people-grid"></div></section>
-    <section class="section"><div class="container-header"><h2 class="hidden" id="requests-head">Friend Requests</h2></div><div class="person-grid" id="requests-grid"></div></section>
-    <section class="section"><div class="container-header"><h2 id="friends-head">Friends</h2></div><div class="person-grid" id="friends-grid"></div></section>
-    <section class="section"><div class="container-header"><h2 class="hidden" id="sent-head">Sent Requests</h2></div><div class="person-grid" id="sent-grid"></div></section>
-  </div>
+  <div id="friends-root"></div>
 </main>
 
 <footer class="site-footer">

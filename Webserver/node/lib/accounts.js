@@ -10,6 +10,11 @@
 // a usable session). Studio carries the session in a .ROBLOSECURITY cookie,
 // the name the 2017 engine expects.
 //
+// Accounts can be renamed (rename below, for Robux): the old names stay in
+// previousNames, so nobody else can take them and be mistaken for the player.
+// 2-step verification and linked Discord and Roblox accounts are on the
+// account too (lib/twostep.js, lib/links.js).
+//
 // Edit tokens are separate and need no storage: an HMAC over (user, place,
 // expiry) with a secret in data/studio-secret.txt. The edit script puts one in
 // the place's download and upload addresses, so saving keeps working when
@@ -19,6 +24,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const core = require('./core');
+const twostep = require('./twostep');
 
 const DATA = core.rootPath('Webserver', 'node', 'data');
 const FILE = path.join(DATA, 'accounts.json');
@@ -39,6 +45,7 @@ function load() {
   if (!data || typeof data !== 'object') return empty();
   if (!data.accounts || typeof data.accounts !== 'object') data.accounts = {};
   if (!data.sessions || typeof data.sessions !== 'object') data.sessions = {};
+  Object.setPrototypeOf(data.accounts, null); // names are keys: "constructor" is only a name
   return data;
 }
 
@@ -74,6 +81,34 @@ function hashPassword(password, salt) {
   return crypto.scryptSync(String(password), Buffer.from(salt, 'hex'), 64).toString('hex');
 }
 
+const badName = (name) => {
+  try { return require('./moderation').badName(name); } catch (error) { return false; }
+};
+
+const previousOf = (account) => (Array.isArray(account.previousNames) ? account.previousNames : []);
+
+// The account that has the name, or had it before; null when it is free.
+function holderOf(data, name) {
+  const key = String(name || '').toLowerCase();
+  return data.accounts[key] || Object.values(data.accounts).find((account) => previousOf(account).some((old) => String(old).toLowerCase() === key)) || null;
+}
+
+// Deleted accounts that had been renamed: { userId, name, previousNames }. The
+// user ID comes from the first name, so without this whoever signed up with an
+// old name would get the ID, its games and its Robux. Only the last name brings
+// the ID back (deleting an account is how a forgotten password is reset).
+const retiredOf = (data) => (Array.isArray(data.retired) ? data.retired : []);
+const isRetired = (data, name) => retiredOf(data).some((entry) => String(entry.userId) === String(core.localUserId(name))
+  || [entry.name, ...entry.previousNames].some((old) => String(old).toLowerCase() === String(name).toLowerCase()));
+
+const byId = (data, userId) => Object.values(data.accounts).find((account) => String(account.userId) === String(userId)) || null;
+
+function rightPassword(account, password) {
+  const expected = Buffer.from(account.hash, 'hex');
+  const actual = Buffer.from(hashPassword(password, account.salt), 'hex');
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+}
+
 function publicAccount(account) {
   return account ? { name: account.name, userId: Number(account.userId), admin: Boolean(account.admin) } : null;
 }
@@ -92,6 +127,22 @@ function tooManyFailures(address) {
     return false;
   }
   return entry.count >= MAX_FAILURES;
+}
+
+// New accounts per address and day: enough for a family, too few for a farm.
+const signups = new Map();
+const MAX_SIGNUPS = 5;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function tooManySignups(address) {
+  for (const [key, entry] of signups) if (Date.now() - entry.first > DAY_MS) signups.delete(key);
+  return !isLoopback(address) && (signups.get(address) || { count: 0 }).count >= MAX_SIGNUPS;
+}
+
+function noteSignup(address) {
+  const entry = signups.get(address);
+  if (entry) entry.count++;
+  else signups.set(address, { first: Date.now(), count: 1 });
 }
 
 function noteFailure(address) {
@@ -124,7 +175,9 @@ function isLoopback(address) {
 // admin: admins may edit every game. /manage changes who is one.
 // mode: 'claim' (Studio's page: the first login with a name creates it),
 // 'signin' (the account must exist) or 'signup' (the name must be free).
-function login(name, password, address, mode = 'claim') {
+// An account with 2-step verification and no right code answers { status: 401,
+// twoStep: true, challenge, methods, error }: verifyLogin or finishLogin below.
+function login(name, password, address, mode = 'claim', code = '') {
   name = String(name || '').trim();
   password = String(password || '');
   if (tooManyFailures(address)) return { status: 429, error: 'Too many wrong passwords. Wait a few minutes and try again.' };
@@ -135,13 +188,19 @@ function login(name, password, address, mode = 'claim') {
   const key = name.toLowerCase();
   let account = data.accounts[key];
   let created = false;
-  if (account && mode === 'signup') return { status: 409, error: 'That name is taken. Pick another, or sign in if it is yours.' };
+  const before = account ? null : holderOf(data, key);
+  if (before && mode !== 'signup') return { status: 404, error: `That account is called ${before.name} now.` };
+  if ((account || before) && mode === 'signup') return { status: 409, error: 'That name is taken. Pick another, or sign in if it is yours.' };
   if (!account && mode === 'signin') return { status: 404, error: 'No account has that name. Check the spelling, or create one.' };
   if (!account) {
     if (password.length < MIN_PASSWORD) {
       return { status: 400, error: `New account: pick a password of at least ${MIN_PASSWORD} characters.` };
     }
-    const userId = core.localUserId(name);
+    if (badName(name)) return { status: 400, error: 'Pick another username.' };
+    if (tooManySignups(address)) return { status: 429, error: 'Too many new accounts from here today. Try again tomorrow.' };
+    const kept = retiredOf(data).find((entry) => entry.name.toLowerCase() === key) || null;
+    if (!kept && isRetired(data, name)) return { status: 409, error: 'That name is taken. Pick another, or sign in if it is yours.' };
+    const userId = kept ? String(kept.userId) : core.localUserId(name);
     if (Object.values(data.accounts).some((other) => String(other.userId) === userId)) {
       return { status: 409, error: 'That name clashes with an existing account. Pick another name.' };
     }
@@ -151,14 +210,38 @@ function login(name, password, address, mode = 'claim') {
       admin: isLoopback(address) && !Object.values(data.accounts).some((other) => other.admin),
       createdAt: now(), lastLoginAt: now(),
     };
+    if (kept) {
+      if (kept.previousNames.length) account.previousNames = kept.previousNames;
+      data.retired = retiredOf(data).filter((entry) => entry !== kept);
+    }
     data.accounts[key] = account;
+    noteSignup(address);
     created = true;
   } else {
-    const expected = Buffer.from(account.hash, 'hex');
-    const actual = Buffer.from(hashPassword(password, account.salt), 'hex');
-    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+    const methods = twostep.methodsOf(account);
+    let right = rightPassword(account, password);
+    if (!right && methods.length) {
+      // The code typed behind the password (Studio, phones, older launchers).
+      const split = twostep.splitPassword(password).find(([first]) => rightPassword(account, first));
+      if (split) [right, code] = [true, split[1]];
+    }
+    if (!right) {
       noteFailure(address);
       return { status: 403, error: 'Wrong password for that account.' };
+    }
+    if (methods.length) {
+      const guesses = `code:${account.userId}`; // however many addresses the guesses come from
+      if (tooManyFailures(guesses)) return { status: 429, error: 'Too many wrong codes. Wait a few minutes and try again.' };
+      if (!twostep.useCode(account, code, null, secret())) {
+        if (code) {
+          noteFailure(address);
+          noteFailure(guesses);
+        }
+        return {
+          status: 401, twoStep: true, methods, challenge: twostep.startChallenge(account.userId),
+          error: code ? 'That code is wrong or was used already.' : 'This account has 2-step verification. Type your password with the 6-digit code (or a backup code) right behind it.',
+        };
+      }
     }
     account.lastLoginAt = now();
   }
@@ -166,6 +249,38 @@ function login(name, password, address, mode = 'claim') {
   const token = newSession(data, account);
   save(data);
   return { account: publicAccount(account), token, created };
+}
+
+// The second step of a sign-in: a code for the challenge -> { account, token } or { status, error }.
+function verifyLogin(challenge, method, code, address) {
+  const entry = twostep.challenge(challenge);
+  if (!entry) return { status: 410, error: 'That took too long. Sign in again.' };
+  const guesses = `code:${entry.userId}`;
+  if (tooManyFailures(address) || tooManyFailures(guesses)) return { status: 429, error: 'Too many wrong codes. Wait a few minutes and try again.' };
+  const data = load();
+  const account = byId(data, entry.userId);
+  if (!account || !twostep.useCode(account, code, method === 'backup' ? 'backup' : 'totp', secret())) {
+    noteFailure(address);
+    noteFailure(guesses);
+    const left = twostep.wrong(challenge);
+    return left ? { status: 403, error: 'That code is wrong or was used already.' } : { status: 410, error: 'Too many wrong codes. Sign in again.' };
+  }
+  save(data);
+  return finishLogin(challenge);
+}
+
+// Signs in the account of a challenge whose second step is done.
+function finishLogin(challenge) {
+  const entry = twostep.challenge(challenge);
+  const data = load();
+  const account = entry ? byId(data, entry.userId) : null;
+  if (!account) return { status: 410, error: 'That took too long. Sign in again.' };
+  twostep.finish(challenge);
+  account.lastLoginAt = now();
+  pruneSessions(data);
+  const token = newSession(data, account);
+  save(data);
+  return { account: publicAccount(account), token };
 }
 
 // The account behind a session token, or null. Marks the session as used
@@ -217,7 +332,7 @@ function byUserId(userId) {
 
 function byName(name) {
   const data = load();
-  return publicAccount(data.accounts[String(name || '').toLowerCase()] || null);
+  return publicAccount(holderOf(data, name));
 }
 
 // For /manage.
@@ -227,6 +342,7 @@ function list() {
     .map((account) => ({
       name: account.name, userId: Number(account.userId), admin: Boolean(account.admin),
       createdAt: account.createdAt, lastLoginAt: account.lastLoginAt || null,
+      twoStep: twostep.methodsOf(account).length > 0, previousNames: previousOf(account),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -249,14 +365,26 @@ function profile(userId) {
   const data = load();
   const account = Object.values(data.accounts).find((entry) => String(entry.userId) === String(userId));
   if (!account) return null;
-  return Object.assign(publicAccount(account), { bio: account.bio || '', joinedAt: account.createdAt || null });
+  return Object.assign(publicAccount(account), { bio: account.bio || '', joinedAt: account.createdAt || null, previousNames: previousOf(account), games: Array.isArray(account.games) ? account.games.map(String) : [] });
 }
 
 function setBio(userId, text) {
   const data = load();
   const account = Object.values(data.accounts).find((entry) => String(entry.userId) === String(userId));
   if (!account) return null;
-  account.bio = cleanBio(text);
+  const bio = cleanBio(text);
+  account.bio = bio === (account.bio || '') ? bio : require('./moderation').say(userId, bio, { source: 'profile' });
+  save(data);
+  return profile(userId);
+}
+
+// The games someone shows on their profile (place IDs, checked by lib/creatorapi.js).
+const MAX_PROFILE_GAMES = 10;
+function setGames(userId, placeIds) {
+  const data = load();
+  const account = byId(data, userId);
+  if (!account) return null;
+  account.games = [...new Set(placeIds.map(String))].slice(0, MAX_PROFILE_GAMES);
   save(data);
   return profile(userId);
 }
@@ -303,6 +431,9 @@ function remove(name) {
   try { require('./limiteds').forget(data.accounts[key].userId); } catch (error) { /* no limiteds file */ }
   try { require('./membership').forget(data.accounts[key].userId); } catch (error) { /* no membership file */ }
   try { require('./forums').forget(data.accounts[key].userId); } catch (error) { /* no forums file */ }
+  try { require('./moderation').forget(data.accounts[key].userId); } catch (error) { /* no moderation file */ }
+  const gone = data.accounts[key];
+  if (previousOf(gone).length) data.retired = [...retiredOf(data), { userId: Number(gone.userId), name: gone.name, previousNames: previousOf(gone) }];
   delete data.accounts[key];
   for (const [hash, session] of Object.entries(data.sessions)) {
     if (session.name === key) delete data.sessions[hash];
@@ -358,9 +489,7 @@ function changePassword(token, current, next, address) {
   const session = data.sessions[hashToken(token)];
   const account = session ? data.accounts[session.name] : null;
   if (!account) return { status: 401, error: 'Sign in first.' };
-  const expected = Buffer.from(account.hash, 'hex');
-  const actual = Buffer.from(hashPassword(current, account.salt), 'hex');
-  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+  if (!rightPassword(account, current)) {
     noteFailure(address);
     return { status: 403, error: 'Your current password is wrong.' };
   }
@@ -378,7 +507,213 @@ function changePassword(token, current, next, address) {
   return { ok: true };
 }
 
+// --- names, 2-step verification and linked accounts -------------------------------------------
+
+// Checks the password of someone signed in before a change that needs it -> null or { status, error }.
+function passwordProblem(userId, password, address) {
+  if (tooManyFailures(address)) return { status: 429, error: 'Too many wrong passwords. Wait a few minutes and try again.' };
+  const account = byId(load(), userId);
+  if (!account) return { status: 401, error: 'Sign in first.' };
+  if (rightPassword(account, String(password || ''))) return null;
+  noteFailure(address);
+  return { status: 403, error: password ? 'Wrong password.' : 'Type your password.' };
+}
+
+// With 2-step verification on, changing it needs a code too: the password alone
+// must not be enough to swap the authenticator. -> null or { status, error, needCode }.
+function codeProblem(userId, code) {
+  const data = load();
+  const account = byId(data, userId);
+  if (!account || !twostep.methodsOf(account).length) return null;
+  const guesses = `code:${account.userId}`;
+  if (tooManyFailures(guesses)) return { status: 429, error: 'Too many wrong codes. Wait a few minutes and try again.' };
+  if (!twostep.useCode(account, code, null, secret())) {
+    if (code) noteFailure(guesses);
+    return { status: 403, needCode: true, error: code ? 'That code is wrong or was used already.' : `Type a ${account.twoStep.totp ? 'code from your authenticator app or a ' : ''}backup code too.` };
+  }
+  save(data);
+  return null;
+}
+
+// Whether a linked account counts as a second step.
+function stepOn(userId, provider) {
+  const account = byId(load(), userId);
+  return Boolean(account) && twostep.methodsOf(account).includes(provider);
+}
+
+// Why the account can't take that name, or null.
+function nameProblem(userId, name) {
+  name = String(name || '').trim();
+  if (!NAME_RE.test(name)) return { status: 400, error: 'Usernames are 3 to 20 letters, digits or underscores.' };
+  const data = load();
+  const account = byId(data, userId);
+  if (!account) return { status: 401, error: 'Sign in first.' };
+  if (account.name === name) return { status: 400, error: 'That is your username already.' };
+  const holder = holderOf(data, name);
+  if ((holder && holder !== account) || isRetired(data, name)) return { status: 409, error: 'That name is taken.' };
+  // User IDs come from the name an account was made with: that name stays its own.
+  const userIdOf = core.localUserId(name);
+  if (Object.values(data.accounts).some((other) => other !== account && String(other.userId) === String(userIdOf))) return { status: 409, error: 'That name is taken.' };
+  if (badName(name)) return { status: 400, error: 'Pick another username.' };
+  return null;
+}
+
+// -> { account } or { status, error }. The user ID, password and sessions stay.
+function rename(userId, name) {
+  name = String(name || '').trim();
+  const problem = nameProblem(userId, name);
+  if (problem) return problem;
+  const data = load();
+  const account = byId(data, userId);
+  const from = account.name.toLowerCase();
+  const to = name.toLowerCase();
+  if (from !== to) {
+    const names = previousOf(account).filter((old) => String(old).toLowerCase() !== to && String(old).toLowerCase() !== from);
+    account.previousNames = [account.name, ...names];
+    delete data.accounts[from];
+    data.accounts[to] = account;
+    for (const session of Object.values(data.sessions)) if (session.name === from) session.name = to;
+  }
+  account.name = name;
+  save(data);
+  return { account: publicAccount(account) };
+}
+
+// What the account's security settings show.
+function security(userId) {
+  const account = byId(load(), userId);
+  if (!account) return null;
+  const two = account.twoStep || {};
+  const links = account.links || {};
+  return {
+    twoStep: {
+      enabled: twostep.methodsOf(account).length > 0, totp: Boolean(two.totp), discord: Boolean(two.discord && links.discord),
+      roblox: Boolean(two.roblox && links.roblox), backupLeft: Array.isArray(two.backup) ? two.backup.length : 0,
+    },
+    links: {
+      discord: links.discord ? { username: links.discord.username } : null,
+      roblox: links.roblox ? { username: links.roblox.username, userId: Number(links.roblox.id) } : null,
+    },
+    previousNames: previousOf(account),
+  };
+}
+
+// Secrets shown on the settings page and not confirmed with a code yet.
+const pendingTotp = new Map(); // userId -> { secret, expires }
+
+function startTotp(userId) {
+  const account = byId(load(), userId);
+  if (!account) return null;
+  const made = twostep.newSecret();
+  pendingTotp.set(Number(userId), { secret: made, expires: Date.now() + 15 * 60 * 1000 });
+  return { secret: made, uri: twostep.uri(account.name, made) };
+}
+
+// Backup codes for an account that turned on its first second step, else undefined.
+function firstBackupCodes(two) {
+  if (Array.isArray(two.backup) && two.backup.length) return undefined;
+  const { codes, hashes } = twostep.newBackupCodes();
+  two.backup = hashes;
+  return codes;
+}
+
+function enableTotp(userId, code) {
+  const pending = pendingTotp.get(Number(userId));
+  if (!pending || pending.expires < Date.now()) return { status: 410, error: 'That took too long. Start again.' };
+  const step = twostep.stepOf(pending.secret, code);
+  if (step === null) return { status: 400, error: 'That code is wrong. Check that your phone\'s clock is right.' };
+  const data = load();
+  const account = byId(data, userId);
+  if (!account) return { status: 401, error: 'Sign in first.' };
+  account.twoStep = Object.assign({ discord: false, roblox: false, backup: [] }, account.twoStep);
+  account.twoStep.totp = { secret: twostep.seal(pending.secret, secret()), step, at: now() };
+  const backupCodes = firstBackupCodes(account.twoStep);
+  save(data);
+  pendingTotp.delete(Number(userId));
+  return { ok: true, backupCodes: backupCodes || [] };
+}
+
+// Turns off the authenticator app; needs a code from it (or a backup code).
+function disableTotp(userId, code) {
+  const guesses = `code:${userId}`;
+  if (tooManyFailures(guesses)) return { status: 429, error: 'Too many wrong codes. Wait a few minutes and try again.' };
+  const data = load();
+  const account = byId(data, userId);
+  if (!account || !account.twoStep || !account.twoStep.totp) return { status: 400, error: 'It is off already.' };
+  if (!twostep.useCode(account, code, null, secret())) {
+    noteFailure(guesses);
+    return { status: 403, error: 'That code is wrong or was used already.' };
+  }
+  account.twoStep.totp = null;
+  if (!twostep.methodsOf(account).length) delete account.twoStep;
+  save(data);
+  return { ok: true };
+}
+
+function newBackupCodes(userId) {
+  const data = load();
+  const account = byId(data, userId);
+  if (!account || !twostep.methodsOf(account).length) return { status: 400, error: 'Turn on 2-step verification first.' };
+  const { codes, hashes } = twostep.newBackupCodes();
+  account.twoStep.backup = hashes;
+  save(data);
+  return { backupCodes: codes };
+}
+
+// A linked Discord or Roblox account as a second step, on or off.
+function setProviderStep(userId, provider, on) {
+  const data = load();
+  const account = byId(data, userId);
+  if (!account) return { status: 401, error: 'Sign in first.' };
+  if (on && !(account.links && account.links[provider])) return { status: 400, error: 'Link the account first.' };
+  account.twoStep = Object.assign({ totp: null, discord: false, roblox: false, backup: [] }, account.twoStep);
+  account.twoStep[provider] = Boolean(on);
+  const backupCodes = on ? firstBackupCodes(account.twoStep) : undefined;
+  if (!twostep.methodsOf(account).length) delete account.twoStep;
+  save(data);
+  return { backupCodes };
+}
+
+// link: { id, username } from Discord or Roblox, or null to unlink. One of
+// theirs goes with one account here.
+function setLink(userId, provider, link) {
+  const data = load();
+  const account = byId(data, userId);
+  if (!account) return { status: 401, error: 'Sign in first.' };
+  if (link) {
+    const other = Object.values(data.accounts).find((entry) => entry !== account && entry.links && entry.links[provider] && String(entry.links[provider].id) === String(link.id));
+    if (other) return { status: 409, error: 'That account is linked to another player here.' };
+  }
+  account.links = Object.assign({}, account.links);
+  if (link) account.links[provider] = { id: String(link.id), username: String(link.username || '').slice(0, 60), at: now() };
+  else delete account.links[provider];
+  if (account.twoStep && !link) {
+    account.twoStep[provider] = false;
+    if (!twostep.methodsOf(account).length) delete account.twoStep;
+  }
+  save(data);
+  return { ok: true };
+}
+
+// The linked account's ID there, or null.
+function linkOf(userId, provider) {
+  const account = byId(load(), userId);
+  return account && account.links && account.links[provider] ? String(account.links[provider].id) : null;
+}
+
+// For someone locked out (/manage): 2-step verification off, links kept.
+function resetTwoStep(name) {
+  const data = load();
+  const account = data.accounts[String(name || '').toLowerCase()];
+  if (!account) return false;
+  delete account.twoStep;
+  save(data);
+  return true;
+}
+
 module.exports = {
+  codeProblem, stepOn, verifyLogin, finishLogin, passwordProblem, nameProblem, rename, security, startTotp, enableTotp, disableTotp, newBackupCodes,
+  setProviderStep, setLink, linkOf, resetTwoStep, setGames, MAX_PROFILE_GAMES,
   changePassword,
   login, logout, fromToken, fromRequest, cookieToken, bearerToken, byUserId, byName, list, setAdmin, remove,
   profile, setBio, search, MAX_BIO,

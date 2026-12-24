@@ -27,7 +27,7 @@ function bits(bytesPerSecond) {
 }
 const percent = (value) => `${Math.round(value)}%`;
 const degrees = (value) => `${Math.round(value)} °C`;
-const count = (value) => String(value);
+const plain = (value) => String(value);
 // A round axis top: 1, 2, 5, 10, 20, 50 ...
 function niceTop(peak, floor) {
   const value = Math.max(peak, floor);
@@ -51,11 +51,11 @@ const PERF_CHARTS = [
     sub: (sample, info, list) => peakText(list, 'gpuTemp', degrees), missing: 'Needs nvidia-smi or LibreHardwareMonitor', linuxMissing: 'Needs nvidia-smi', from: 'gpuTemp' },
   { id: 'net', label: 'Network', series: ['netIn', 'netOut'], names: ['In', 'Out'], marks: ['↓', '↑'], format: bits,
     top: (peak) => niceTop(peak * 8, 1e5) / 8, missing: "Can't read it" },
-  { id: 'players', label: 'Players', series: ['players'], format: count, top: (peak) => niceTop(peak, 5),
-    sub: (sample, info, list) => peakText(list, 'players', count), missing: 'Server off' },
-  { id: 'games', label: 'Games', series: ['games'], format: count, top: (peak) => niceTop(peak, 5),
+  { id: 'players', label: 'Players', series: ['players'], format: plain, top: (peak) => niceTop(peak, 5),
+    sub: (sample, info, list) => peakText(list, 'players', plain), missing: 'Server off' },
+  { id: 'games', label: 'Games', series: ['games'], format: plain, top: (peak) => niceTop(peak, 5),
     sub: (sample) => (sample && Number.isFinite(sample.servers) ? plural(sample.servers, 'server') : ''), missing: 'Server off' },
-  { id: 'rcc', label: 'RCC', series: ['rcc'], format: count, top: (peak) => niceTop(peak, 5),
+  { id: 'rcc', label: 'RCC', series: ['rcc'], format: plain, top: (peak) => niceTop(peak, 5),
     sub: (sample) => (sample && Number.isFinite(sample.rccRam) && sample.rcc ? `${gb(sample.rccRam)} RAM` : ''), missing: "Can't read it" },
 ];
 
@@ -113,7 +113,7 @@ function renderPerf() {
   const { start, end, list } = perfWindow();
   const hovered = perf.hoverX !== null && list.length ? sampleAt(list, start, end, perf.hoverX) : null;
   $('perf-sub').textContent = perf.error
-    || (hovered ? `At ${timeText(hovered.t)}` : info ? [info.cpuName, info.gpuName].filter(Boolean).join(' · ') : '');
+    || (hovered ? `At ${timeText(hovered.t)}` : info ? [info.cpuName, info.gpuName].filter(Boolean).join(' and ') : '');
   if (!info) return;
   if (!grid.children.length) {
     grid.replaceChildren(...PERF_CHARTS.map((chart) => {
@@ -218,13 +218,16 @@ function drawPerfChart(box, chart, list, start, end, hovered) {
           chart.series.length > 1 ? ` ${chart.names[index]}` : null)),
         h('div', { class: 'muted', text: timeText(hovered.t) }));
       const left = (hx / W) * box.clientWidth;
-      tip.style.left = `${Math.max(0, Math.min(box.clientWidth - 130, left + 12))}px`;
+      // On the side of the line with more room.
+      if (left > box.clientWidth / 2) tip.style.right = `${box.clientWidth - left + 12}px`;
+      else tip.style.left = `${left + 12}px`;
     }
   }
   box.replaceChildren(...[chartSvg, tip].filter(Boolean));
 }
 
 views.performance = {
+  title: 'Performance',
   show() { renderPerf(); loadPerf(!perf.samples.length); },
   tick(current) { if (current === 'performance') loadPerf(false); },
 };

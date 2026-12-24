@@ -337,7 +337,7 @@ function tailscaleIPv4() {
 }
 
 module.exports = {
-  ROOT, WEBSERVER, WWW, localUserId, tailscaleIPv4,
+  ROOT, OFFLINE: Boolean(FILES), WEBSERVER, WWW, localUserId, tailscaleIPv4,
   rootPath, cacheDir, stripBom, readText, readJsonFile, writeFileAtomic, mtimeMs, isFile, isDirectory,
   decimal, decimalCompare, versionIdForAsset, assetForVersionId,
   settingsFile, assetConfig,

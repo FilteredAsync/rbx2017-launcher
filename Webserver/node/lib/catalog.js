@@ -172,6 +172,8 @@ async function buyAsset(who, assetId, expected, offSalePrice) {
   const id = decimalId(assetId);
   if (!who || !(who.userId > 0)) return { error: 'Sign in to buy items.', status: 401 };
   if (!id) return { error: 'No such item.', status: 400 };
+  // A pass made here can have the number of something on Roblox: it is bought in its game.
+  if (require('./creatorstore').isItem(id)) return { error: 'This pass is sold in its game.', status: 400 };
   const info = await itemInfo(id);
   if (!info) return { error: 'Could not look this item up on Roblox. Try again in a minute.', status: 502 };
   if (!TYPE_NAMES[info.typeId] || info.typeId === 32) return { error: 'This item is not sold here.', status: 400 };
@@ -181,7 +183,7 @@ async function buyAsset(who, assetId, expected, offSalePrice) {
     return limitedsOf().buy(who.userId, id, expected);
   }
   if (owns(who.userId, id)) return { ok: true, already: true, balance: robux.balance(who.userId) };
-  const price = Number.isInteger(offSalePrice) && info.robloxPrice === null ? offSalePrice : info.price;
+  const price = Number.isInteger(offSalePrice) && (info.robloxPrice === null || info.price === null) ? offSalePrice : info.price;
   if (price === null) return { error: 'This item is off sale.', status: 400 };
   if (expected !== undefined && expected !== null && Number(expected) !== price) {
     return { error: `The price is now R$ ${price}.`, status: 409, price };

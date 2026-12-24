@@ -16,6 +16,8 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const bootstrapper = require('./bootstrapper');
+const { LINK_SCHEME, linkIn, linkPlay } = require('./playlink');
 
 // Menu music is the server's (config/menu-music.mp3, served to the window as
 // launcher-media://menu-music) or the player's own files (app data\music,
@@ -71,6 +73,12 @@ let quitWithStudioConfirmed = false;
 let hostSession = null;
 let playSession = null;
 let webChild = null;
+// The bootstrapper's window while a game is starting (bootstrapper.js), else null.
+let boot = null;
+// The player chose to quit: a game that ends now brings no window back.
+let quitting = false;
+// The window was opened minimised for a website Play and not looked at yet.
+let windowBehind = false;
 
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
@@ -215,7 +223,11 @@ function gameFiles() {
       root: ROOT,
       normalizeUrl: (url) => lib('proxy').normalizeCentralUrl(url),
       canPlay: () => capabilities().canPlay,
-      onProgress: (info) => send('files-progress', info),
+      onProgress: (info) => {
+        send('files-progress', info);
+        const view = boot && bootstrapper.progressView(info);
+        if (view) boot.show(view);
+      },
       log: logger('play'),
     });
   }
@@ -258,23 +270,14 @@ async function hostKeyManageToken(url) {
 }
 
 // Before each game, a player install takes the server's newer game files
-// (client fixes and flags reach everyone without a visit to Setup). Progress
-// goes out as 'files-progress'. A host install plays from its own Client/.
-async function updateFilesBeforePlay(centralUrl, log) {
+// (client fixes and flags reach everyone without a visit to Setup); the
+// bootstrapper's window shows it and asks when it does not work. Progress goes
+// to the launcher's window too ('files-progress'). A host install plays from
+// its own Client/.
+async function updateFilesBeforePlay(centralUrl, ui, log) {
   const { canPlay, canHost } = capabilities();
   if (canHost || !canPlay) return;
-  const files = gameFiles();
-  if (files.isBusy()) throw new Error('The game files are downloading. Try again when that is done.');
-  const update = await files.update(centralUrl);
-  if (!update) return;
-  log(`Updating the game files to version ${update.available} (${Math.round(update.size / 1e6)} MB)...`);
-  try {
-    await files.download(centralUrl);
-  } catch (error) {
-    throw new Error(`Could not update the game files: ${error.message}`);
-  }
-  log(`Game files updated to version ${update.available}.`);
-  send('status-changed');
+  if (await bootstrapper.bringUpToDate({ files: gameFiles(), url: centralUrl, ui, log }) === 'updated') send('status-changed');
 }
 
 // --- menu music ----------------------------------------------------------------------
@@ -610,7 +613,7 @@ async function checkTalkNews() {
     notify(who, c.last.text.slice(0, 120), 'chat');
   }
   const letters = (inbox.messages || []).filter((m) => m.id > before.newest && !m.read && !m.mine);
-  for (const m of letters.slice(0, 2)) notify(`Message from ${m.from.name}`, m.subject, 'chat');
+  for (const m of letters.slice(0, 2)) notify(`Message from ${m.from.name}`, m.subject, 'messages');
 }
 
 function notify(title, body, viewName = 'players') {
@@ -828,6 +831,13 @@ function embedder() {
   return embedModule;
 }
 
+// Keeps executors out of the game (guard.js), Windows only.
+let guardModule = null;
+function guardian() {
+  if (!guardModule) guardModule = require('./guard')({ log: logger('play') });
+  return guardModule;
+}
+
 // F11 while a game is inside the launcher. The game window has the keyboard,
 // so the launcher only hears it as a global shortcut, held just while playing.
 // The game's window is then the active one, which Electron does not count.
@@ -858,6 +868,13 @@ async function embedClient(session) {
   if (!win || win.isDestroyed() || !session.pid) return;
   setEmbedState('waiting');
   try {
+    if (!await embedder().visible(session.pid)) {
+      setEmbedState('off');
+      return;
+    }
+    // Before the game goes in: the launcher's window has to be the active one
+    // for the game to get the keyboard.
+    closeBoot();
     const handle = win.getNativeWindowHandle(); // 4 bytes in the 32-bit Windows 7 build
     const parent = (handle.length >= 8 ? handle.readBigUInt64LE(0) : handle.readUInt32LE(0)).toString();
     const child = await embedder().attach(session.pid, parent, gameRect());
@@ -893,6 +910,30 @@ async function relayoutGame() {
   } finally {
     relayingOut = false;
   }
+}
+
+// The bootstrapper's window stays until the game's own is there. Where the
+// window helper does not run (Linux, a Windows 7 without PowerShell 3), a few
+// seconds have to do.
+function closeBoot() {
+  const ui = boot;
+  boot = null;
+  if (ui) ui.close();
+}
+
+const BOOT_MAX_MS = 25000;
+async function closeBootWithGame(session) {
+  const ui = boot;
+  if (!ui) return;
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const shown = process.platform === 'win32'
+    ? embedder().visible(session.pid, BOOT_MAX_MS).catch(() => pause(5000))
+    : pause(6000);
+  await Promise.race([shown, session.exited.catch(() => {}), pause(BOOT_MAX_MS)]);
+  // Closing it while it is still the active window would hand the focus to
+  // the launcher's: let the game's window take it first.
+  await pause(300);
+  if (boot === ui) closeBoot();
 }
 
 function gameClosed() {
@@ -1053,7 +1094,7 @@ async function gameThumbnail(centralUrl, placeId, version) {
   const key = `${url}|${placeId}|${version || ''}`;
   if (thumbnailCache.has(key)) return thumbnailCache.get(key);
   try {
-    const response = await fetch(`${url}/api/thumbnails/${placeId}`, { signal: AbortSignal.timeout(8000) });
+    const response = await fetch(`${url}/api/thumbnails/${placeId}${version ? `?v=${encodeURIComponent(version)}` : ''}`, { signal: AbortSignal.timeout(8000) });
     const type = (response.headers.get('content-type') || '').split(';')[0].trim();
     const dataUrl = response.ok && THUMBNAIL_TYPES[type]
       ? `data:${type};base64,${Buffer.from(await response.arrayBuffer()).toString('base64')}`
@@ -1241,6 +1282,8 @@ function registerIpc() {
 
   registerThemeIpc();
   registerMusicIpc();
+  // More window requests, kept in a file of their own (2-step codes, links, ads).
+  if (fs.existsSync(path.join(__dirname, 'ipc-extra.js'))) require('./ipc-extra').register({ ipcMain, account, shell, send });
 
   // Tailscale is no longer needed once the server answers on a public
   // address (the VPS relay): offer to remove it, once, on player installs.
@@ -1305,54 +1348,133 @@ function registerIpc() {
   // a join ticket that decides who the player is.
   // request: { placeId } | { gameId } | { privateId } (lib/joining.js).
   let joinCancelled = false;
+  cancelPlay = () => {
+    joinCancelled = true; // still waiting for a server: give up
+    if (boot) boot.cancel();
+    if (playSession) playSession.stop();
+  };
   joinGameFor = (options, log) => joinFromLauncher(options, log);
+  // Every Play on the server, from the window and from the website, goes
+  // through the bootstrapper's window.
   async function joinFromLauncher(options, log) {
     if (playSession) throw new Error('The client is already running. Close it first.');
+    if (boot) throw new Error('A game is already starting.');
     wearClientIcon(true);
+    boot = bootstrapper.open({
+      BrowserWindow, ipcMain, icon: windowIcon(),
+      parent: !options.link && win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() ? win : null,
+      onCancel: () => cancelPlay(),
+    });
+    // Ready by the time the game's window has to be found, or asked to close.
+    if (process.platform === 'win32') {
+      embedder().warmUp();
+      guardian().warmUp();
+    }
     try {
       return await startJoin(options, log);
     } catch (error) {
+      closeBoot();
+      if (!playSession && guardModule) guardModule.stop();
       if (!playSession) wearClientIcon(false);
       throw error;
     }
   }
   // preset: a join ticket made elsewhere (the website's Play), { ticket, name, game }.
   // local: { url, exe } for offline play (the server on this PC, its own client copy).
-  async function startJoin({ request, game, guest, embed, preset = null, local = null }, log) {
+  // link: from the website, so the launcher comes to the front afterwards.
+  async function startJoin(options, log) {
+    const { request, game, guest, embed, preset = null, local = null, link = false } = options;
     const joining = lib('joining');
     const url = local ? local.url : account.serverUrl();
+    const ui = local ? null : boot;
     joinCancelled = false;
-    if (!local) await updateFilesBeforePlay(url, log);
+    if (ui) {
+      await updateLauncherBeforePlay(options, ui, log);
+      await updateFilesBeforePlay(url, ui, log);
+      ui.show({ text: bootstrapper.TEXT.start, value: null });
+    }
     if (playSession) throw new Error('The client is already running. Close it first.');
     // The ticket comes after any update, so a long download cannot outlast it.
-    const waiting = { onWait: (text) => send('play-progress', { text }), cancelled: () => joinCancelled };
-    const ticket = preset || (local
-      ? await joining.joinTicket(url, request, null, waiting)
-      : await account.joinTicket(url, request || { gameId: game && game.id }, Boolean(guest), waiting));
+    const waiting = {
+      onWait: (text) => {
+        send('play-progress', { text });
+        if (ui) ui.show({ text, value: null });
+      },
+      cancelled: () => joinCancelled,
+    };
+    const asking = preset || (local
+      ? joining.joinTicket(url, request, null, waiting)
+      : account.joinTicket(url, request || { gameId: game && game.id }, Boolean(guest), waiting));
+    const ticket = await (ui ? ui.guard(asking) : asking);
     if (joinCancelled) throw new Error('Cancelled.');
+    if (ui) ui.show({ text: bootstrapper.TEXT.start, value: null });
     // Older servers name no server: then it is the one asked for.
     const target = ticket.game || { id: request && request.gameId, name: game && game.name, placeId: game && game.placeId, address: request && request.address };
     if (!target.address && target.connect !== 'direct') throw new Error('The server did not say where the game runs. Update its server files.');
-    playSession = await joining.joinGame({ centralUrl: url, ticket: ticket.ticket, name: ticket.name, game: target, log, exe: local ? local.exe : null });
+    // The server hears which game files are about to run, and gets them
+    // replaced when they are not its own.
+    const post = (body) => account.guard(url, body);
+    let guarded = null;
+    if (!local) {
+      const announcing = guardian().announce({
+        ticket: ticket.ticket, exe: joining.clientExe(), post,
+        repair: ui && !capabilities().canHost ? async () => {
+          const stopRepair = ui.onCancel(() => gameFiles().cancel());
+          try { await gameFiles().download(url); } finally { stopRepair(); }
+        } : null,
+      });
+      guarded = await (ui ? ui.guard(announcing) : announcing);
+      if (joinCancelled) throw new Error('Cancelled.');
+      if (ui) ui.show({ text: bootstrapper.TEXT.start, value: null });
+    }
+    const session = await joining.joinGame({
+      centralUrl: url, ticket: ticket.ticket, name: ticket.name, game: target, log, exe: local ? local.exe : null,
+      closeWindow: process.platform === 'win32' ? (pid) => embedder().close(pid) : null,
+    });
+    playSession = session;
+    let closedFor = null; // why the protection closed the game
+    if (guarded && process.platform === 'win32') {
+      guardian().protect({
+        session, pass: guarded.pass, required: guarded.required, post,
+        end: (text) => {
+          closedFor = text;
+          log(text);
+          session.stop({ graceMs: 1000 });
+        },
+      });
+    }
+    if (joinCancelled) session.stop();
     // Presence tells friends on the real server; an offline game is not there.
     playSession.placeId = target.placeId && !local ? String(target.placeId) : null;
     if (local && local.done) playSession.exited.finally(local.done);
     send('status-changed');
     sendPresence();
     // Putting the game inside the launcher's window is Windows-only (embed.js).
-    if (embed && process.platform === 'win32') embedClient(playSession);
+    const inside = embed && process.platform === 'win32';
+    if (inside) embedClient(session);
+    if (ui) {
+      if (!link) ui.lock(); // the launcher's loading screen has the button from here
+      closeBootWithGame(session);
+    }
     // joinGame logs how the client closed; a client that closed soon after
     // starting (or could not start) is shown on the loading screen.
-    playSession.exited.then(
-      (outcome) => { if (outcome && outcome.problem) send('play-failed', { text: outcome.problem, game }); },
-      (error) => send('play-failed', { text: error.message, game }),
-    ).finally(() => {
+    let problem = null;
+    session.exited.then(
+      (outcome) => { problem = (outcome && outcome.problem) || null; },
+      (error) => { problem = error.message; },
+    ).then(() => {
       playSession = null;
+      closeBoot();
       wearClientIcon(false);
       gameClosed();
+      if (link && !quitting) {
+        // Cancelled before the game's window was there: as if never started.
+        if (!joinCancelled) showWindow();
+        else if (windowBehind && win && !win.isDestroyed() && win.isMinimized()) app.quit();
+      }
+      if (closedFor || problem) sendWhenLoaded('play-failed', { text: closedFor || problem, game });
       send('status-changed');
       sendPresence();
-      setImmediate(quitIfIdle);
     });
     return { name: ticket.name, guest: Boolean(ticket.guest) };
   }
@@ -1369,7 +1491,7 @@ function registerIpc() {
   // Offline play (offline.js): a place file on a game server on this PC.
   ipcMain.handle('offline:play', async () => {
     const log = logger('play');
-    if (playSession) throw new Error('The game is already running. Leave it first.');
+    if (playSession || boot) throw new Error('The game is already running. Leave it first.');
     const picked = await dialog.showOpenDialog(win, {
       title: 'Play a place file',
       filters: [{ name: 'Roblox places', extensions: ['rbxl', 'rbxlx'] }],
@@ -1427,8 +1549,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('play:stop', async () => {
-    joinCancelled = true; // still waiting for a server: give up
-    if (playSession) playSession.stop();
+    cancelPlay();
     return true;
   });
 
@@ -1666,8 +1787,11 @@ function wearClientIcon(on) {
   }
 }
 
-function createWindow() {
+// behind: minimised and never the active window, for a game started from the
+// website; it signs in there and is ready when the player leaves the game.
+function createWindow({ behind = false } = {}) {
   win = new BrowserWindow({
+    show: !behind,
     width: 1280,
     height: 760,
     minWidth: 960,
@@ -1687,6 +1811,20 @@ function createWindow() {
     },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  windowBehind = behind;
+  if (behind && process.platform === 'win32') {
+    // Minimising a window that was never shown makes it the active one first,
+    // and the game would then open behind the browser.
+    win.setOpacity(0);
+    win.showInactive();
+    win.minimize();
+    win.setOpacity(1);
+  } else if (behind) {
+    win.minimize();
+  }
+  // Windows is shutting down or the player signs out: the game saves its
+  // settings only when it is asked to close.
+  win.on('session-end', () => { if (playSession) playSession.stop(); });
   for (const name of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore']) {
     win.on(name, () => relayoutGame());
   }
@@ -1701,12 +1839,14 @@ function createWindow() {
     });
   }
   let leaveGameConfirmed = false;
+  // A question on a minimised window would not show.
+  const ask = (options) => (win.isMinimized() ? dialog.showMessageBox(options) : dialog.showMessageBox(win, options));
   win.on('close', async (event) => {
     // Studio reaches the server through the launcher's proxy too; it stays
     // open, but cannot publish until the launcher is back (studiowatch.js).
     if (!playSession && !quitWithStudioConfirmed && studioWatchModule && studioWatchModule.held()) {
       event.preventDefault();
-      const answer = await dialog.showMessageBox(win, {
+      const answer = await ask({
         type: 'question',
         buttons: ['Quit anyway', 'Cancel'],
         defaultId: 1,
@@ -1724,7 +1864,7 @@ function createWindow() {
     // game properly (a game inside the window goes with it).
     if (playSession && !leaveGameConfirmed) {
       event.preventDefault();
-      const answer = await dialog.showMessageBox(win, {
+      const answer = await ask({
         type: 'question',
         buttons: ['Leave the game and quit', 'Cancel'],
         defaultId: 1,
@@ -1737,10 +1877,13 @@ function createWindow() {
       if (answer.response !== 0) return;
       leaveGameConfirmed = true;
       quitWithStudioConfirmed = true;
+      quitting = true;
+      // The game closes by itself first, which is when it saves its settings
+      // (joining.js closeClient); Windows would end it with the launcher.
       const session = playSession;
       if (session) {
         session.stop();
-        await Promise.race([session.exited.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 5000))]);
+        await Promise.race([session.exited.catch(() => {}), new Promise((resolve) => setTimeout(resolve, lib('joining').CLOSE_GRACE_MS + 2000))]);
       }
       if (!win.isDestroyed()) win.close();
       return;
@@ -1748,7 +1891,7 @@ function createWindow() {
     if (!hostSession && !(webChild && webChild.exitCode === null)) return;
     event.preventDefault();
     const what = [hostSession ? 'the game you are hosting' : null, webChild && webChild.exitCode === null ? 'the web server' : null].filter(Boolean).join(' and ');
-    const answer = await dialog.showMessageBox(win, {
+    const answer = await ask({
       type: 'question',
       buttons: ['Stop and quit', 'Cancel'],
       defaultId: 1,
@@ -1764,44 +1907,9 @@ function createWindow() {
 }
 
 // --- share links ------------------------------------------------------------------
-// rbx2017://play/<placeId>?host=<server>&server=<job ID>, from a game's share
-// page (the server's /play/<placeId>): the window joins that game, or that
-// server of it. A link arrives as an argument, at start or in a second start.
-// The website's Play adds &launch=client (&ticket=&game=&connect=): then the
-// game client starts at once and the window stays closed (playFromLink).
-const LINK_SCHEME = 'rbx2017';
+// rbx2017://play/... links (playlink.js), from a game's share page or the
+// website's Play. A link arrives as an argument, at start or in a second start.
 let pendingLink = null;
-
-function parseLink(text) {
-  try {
-    const url = new URL(String(text));
-    if (url.protocol !== `${LINK_SCHEME}:` || url.hostname !== 'play') return null;
-    const placeId = url.pathname.replace(/^\/+|\/+$/g, '');
-    if (!/^\d{1,15}$/.test(placeId)) return null;
-    const server = url.searchParams.get('server') || '';
-    const host = url.searchParams.get('host') || '';
-    const ticket = url.searchParams.get('ticket') || '';
-    const gameId = url.searchParams.get('game') || '';
-    return {
-      placeId,
-      server: /^[0-9a-f]{8,64}$/i.test(server) ? server.toLowerCase() : '',
-      host: /^[A-Za-z0-9.:[\]-]{1,255}$/.test(host) ? host.toLowerCase() : '',
-      // From the website's Play (1.25.0): start the game client without the
-      // window, with the site's join ticket for that server when it has one.
-      launch: url.searchParams.get('launch') === 'client' ? 'client' : '',
-      ticket: /^[0-9a-f]{32}$/.test(ticket) ? ticket : '',
-      gameId: /^[0-9a-f]{8,64}$/i.test(gameId) ? gameId.toLowerCase() : '',
-      connect: url.searchParams.get('connect') === 'direct' ? 'direct' : '',
-    };
-  } catch (error) {
-    return null;
-  }
-}
-
-function linkIn(argv) {
-  const arg = (argv || []).find((item) => String(item).toLowerCase().startsWith(`${LINK_SCHEME}://`));
-  return arg ? parseLink(arg) : null;
-}
 
 // Installed (packaged) launchers only: one run from source would otherwise
 // take the links from the installed one.
@@ -1820,32 +1928,42 @@ function registerLinkScheme() {
   if (!ok) logger('launcher')('Could not register rbx2017:// links (share links will not open the launcher).');
 }
 
-// The window, made on first need (a launcher started by a website Play link
-// has none), or brought forward.
+// The window, made on first need (a launcher started by a website Play link has
+// none at first), or brought to the front.
 function showWindow() {
   if (!win || win.isDestroyed()) {
     createWindow();
     startPresence();
     return;
   }
+  windowBehind = false;
   if (win.isMinimized()) win.restore();
   win.show();
+  // Windows lets only the program in use bring itself forward, and after a
+  // game that is whatever was behind it: on top for a moment always works.
+  if (process.platform === 'win32') {
+    win.setAlwaysOnTop(true);
+    win.setAlwaysOnTop(false);
+  }
   win.focus();
 }
 
-// A launcher started only for a website Play link closes with the game,
-// unless its window was opened meanwhile or it still has work.
-function quitIfIdle() {
-  if ((win && !win.isDestroyed()) || playSession || hostSession || linkPlaying) return;
-  app.quit();
+// To the window's page, also when it is still loading.
+function sendWhenLoaded(channel, payload) {
+  if (!win || win.isDestroyed()) return;
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => send(channel, payload));
+  else send(channel, payload);
 }
 
-// The website's Play (launch=client): the game client starts at once, with
-// the site's join ticket when it gave one (the site's account or a guest),
-// else as this launcher's account or a guest. The window opens only when the
-// player is needed: no game files yet, a link for another server, an error.
+// The website's Play (launch=client): the game starts at once, with the
+// site's join ticket when it gave one (the site's account or a guest), else as
+// this launcher's account or a guest. The launcher's window waits minimised
+// and comes to the front when the player leaves the game. It opens at once
+// only when the player is needed: no game files yet, a link for another
+// server, an error.
 let linkPlaying = false;
 let joinGameFor = null; // registerIpc's join (the same as the window's Play)
+let cancelPlay = null; // registerIpc's: stops the game, or the start of it
 async function playFromLink(link) {
   if (linkPlaying) return;
   linkPlaying = true;
@@ -1853,35 +1971,68 @@ async function playFromLink(link) {
   try {
     if (playSession) throw new Error('The game is already running. Leave it first, then press Play again.');
     const url = account.serverUrl();
-    let host = '';
-    try { host = new URL(url).host.toLowerCase(); } catch (error) { host = ''; }
+    const plan = linkPlay(link, { canPlay: capabilities().canPlay, serverUrl: url, signedIn: account.signedIn(url) });
     // The window explains these (and follows a server that moved).
-    if (!capabilities().canPlay || (link.host && link.host !== host)) {
+    if (plan.window) {
       log('A website Play link needs the launcher: opening it.');
       showWindow();
-      deliverLink(Object.assign({}, link, { launch: '' }));
+      deliverLink(plan.window);
       return;
     }
-    const preset = link.ticket && link.gameId && link.connect === 'direct'
-      ? { ticket: link.ticket, name: 'the website\'s player', game: { id: link.gameId, name: `place ${link.placeId}`, placeId: link.placeId, address: host, connect: 'direct' } }
-      : null;
-    log(`Website Play: place ${link.placeId}${preset ? ' with the website\'s join ticket' : ''}, without the launcher window.`);
-    await joinGameFor({
-      request: link.server ? { gameId: link.server } : { placeId: link.placeId },
-      game: { placeId: link.placeId, name: `place ${link.placeId}` },
-      guest: !preset && !account.signedIn(url),
-      embed: false,
-      preset,
-    }, log);
+    log(`Website Play: place ${link.placeId}${plan.options.preset ? ' with the website\'s join ticket' : ''}.`);
+    await playBehind(plan.options, log);
   } catch (error) {
+    if (error.cancelled || /^Cancelled\.?$/.test(error.message)) return;
     log(`Could not start the game from the website: ${error.message}`);
-    const owner = win && !win.isDestroyed() && win.isVisible() ? win : null;
+    const owner = win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() ? win : null;
     const options = { type: 'error', message: 'Could not start the game.', detail: error.message, buttons: ['Open the launcher', 'Close'], defaultId: 1, cancelId: 1, noLink: true };
     const answer = await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
     if (answer.response === 0) showWindow();
   } finally {
     linkPlaying = false;
-    quitIfIdle();
+    // Cancelled or closed, and nothing was open before.
+    if (!win || win.isDestroyed()) app.quit();
+  }
+}
+
+// Starts the game, then the launcher's window behind it (one that is open
+// already stays as it is).
+async function playBehind(options, log) {
+  await joinGameFor(Object.assign({}, options, { link: true }), log);
+  // Open already, or the game is over (Cancel, a client that did not start).
+  if ((win && !win.isDestroyed()) || !playSession) return;
+  createWindow({ behind: true });
+  startPresence();
+}
+
+// "Update and play" (updateLauncherBeforePlay): the launcher starts again
+// after the update and goes on with that game.
+function resumeFile() {
+  return path.join(ROOT, 'config', 'resume-play.json');
+}
+
+async function resumePlay({ options, version }) {
+  const log = logger('play');
+  updatePutOff = version; // asked already; if it did not install, just play
+  log(`Going on with the game after the launcher update (${app.getVersion()}).`);
+  linkPlaying = Boolean(options.link);
+  try {
+    if (options.link) {
+      // The website's ticket may have run out meanwhile.
+      if (!options.preset) options.guest = !account.signedIn(account.serverUrl());
+      await playBehind(options, log);
+    } else {
+      showWindow();
+      if (win.webContents.isLoading()) await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+      await joinGameFor(options, log);
+    }
+  } catch (error) {
+    showWindow();
+    if (error.cancelled || /^Cancelled\.?$/.test(error.message)) return;
+    log(`Could not start the game: ${error.message}`);
+    sendWhenLoaded('play-failed', { text: error.message, game: options.game });
+  } finally {
+    linkPlaying = false;
   }
 }
 
@@ -1943,30 +2094,43 @@ app.whenReady().then(() => {
     if (url.hostname !== 'menu-music') return new Response('not found', { status: 404 });
     return mediaResponse(request, musicFile(), 'audio/mpeg');
   });
+  try {
+    const restored = require('./cleanup').restoreKept(ROOT);
+    if (restored.length) logger('launcher')(`Put back after an interrupted update: ${restored.join(', ')}.`);
+  } catch (error) {
+    logger('launcher')(`Could not put back what an update kept: ${error.message}`);
+  }
   applyFixedServer();
   registerLinkScheme();
   registerIpc();
-  if (pendingLink && pendingLink.launch === 'client') {
-    const link = pendingLink;
-    pendingLink = null;
-    playFromLink(link);
-  } else {
-    showWindow();
-  }
+  const resumed = bootstrapper.takeResume(resumeFile());
+  const link = !resumed && pendingLink && pendingLink.launch === 'client' ? pendingLink : null;
+  if (link) pendingLink = null;
+  if (!resumed && !link) showWindow();
   startStudioWatch();
   const files = installedFiles();
   logger('launcher')(`Launcher ${app.getVersion()} started (${app.isPackaged ? 'installed' : 'from source'}, ${process.platform === 'win32' ? 'Windows' : process.platform === 'linux' ? 'Linux' : process.platform} ${os.release()}, folder ${ROOT}, `
     + `game files ${files ? files.version : capabilities().canPlay ? 'local' : 'none'}, server ${(lib('joining').loadConfig() || {}).centralUrl || 'not set'}).`);
-  // Before the first update check (8 s), which may download into the
-  // updater's folder.
-  tidyAtStart();
+  // Before the first update check, which may download into the updater's
+  // folder, and before a game's files are updated.
+  const tidied = Promise.race([tidyAtStart(), new Promise((resolve) => setTimeout(resolve, 2000))]);
   setupUpdates();
+  if (resumed) {
+    tidied.then(() => resumePlay(resumed));
+  } else if (link) {
+    tidied.then(() => {
+      // The launcher has only just started: see now whether it is current.
+      if (checkForUpdatesNow) checkForUpdatesNow();
+      playFromLink(link);
+    });
+  }
   setTimeout(() => syncMenuMusic(), 3000);
   setTimeout(checkMovedServer, 4000);
   setInterval(checkMovedServer, 10 * 60 * 1000);
 });
 
-app.on('window-all-closed', () => app.quit());
+// While a website link starts a game there may be no window for a moment.
+app.on('window-all-closed', () => { if (!linkPlaying) app.quit(); });
 
 // --- launcher updates -------------------------------------------------------------
 // Installed launchers update themselves from the newest GitHub release
@@ -1977,10 +2141,43 @@ app.on('window-all-closed', () => app.quit());
 let updateStatus = { state: 'off' };
 // Set by setupUpdates when this copy updates itself; Settings > About calls it.
 let checkForUpdatesNow = null;
+// Set by setupUpdates: installs the downloaded update and starts again.
+let restartForUpdate = null;
+// Settled once a check has its answer (or real downloading starts).
+let updateAnswered = Promise.resolve();
+let answerUpdate = () => {};
+// The version the player chose to put off this time.
+let updatePutOff = null;
 
 function setUpdateStatus(status) {
   updateStatus = status;
+  if (['current', 'ready', 'error'].includes(status.state)) answerUpdate();
   send('update-status', status);
+}
+
+// Before each game: a launcher update that is downloaded is offered ("Update
+// and play" or "Play now"). One that still has to download never holds the
+// game up; it installs when the launcher closes, or is offered next time.
+async function updateLauncherBeforePlay(options, ui, log) {
+  // The check a start by a website link begins with; an update downloaded
+  // earlier turns up within a second or so.
+  await ui.guard(Promise.race([updateAnswered, new Promise((resolve) => setTimeout(resolve, 2500))]));
+  if (!restartForUpdate || hostSession || (webChild && webChild.exitCode === null)) return;
+  const pick = await bootstrapper.offerLauncher({ update: updateStatus, skip: updatePutOff, ui });
+  if (pick === null) return;
+  updatePutOff = updateStatus.version;
+  if (pick !== 'update') return;
+  log(`Updating the launcher to ${updateStatus.version} first.`);
+  ui.lock();
+  ui.show({ text: bootstrapper.TEXT.launcher, value: null });
+  bootstrapper.saveResume(resumeFile(), { version: updateStatus.version, options });
+  updateAnswered = new Promise((resolve) => { answerUpdate = resolve; });
+  restartForUpdate();
+  // The launcher quits here. If the update cannot start, the game does.
+  await Promise.race([updateAnswered, new Promise((resolve) => setTimeout(resolve, 20000))]);
+  fs.rmSync(resumeFile(), { force: true });
+  ui.lock(false);
+  log('The launcher update did not start; going on without it.');
 }
 
 function setupUpdates() {
@@ -1999,23 +2196,30 @@ function setupUpdates() {
   });
   autoUpdater.on('update-available', (info) => { version = info.version; setUpdateStatus({ state: 'downloading', version, percent: 0 }); });
   autoUpdater.on('update-not-available', () => setUpdateStatus({ state: 'current', version: app.getVersion() }));
-  autoUpdater.on('download-progress', (progress) => setUpdateStatus({ state: 'downloading', version, percent: Math.round(progress.percent) }));
+  autoUpdater.on('download-progress', (progress) => {
+    answerUpdate();
+    setUpdateStatus({ state: 'downloading', version, percent: Math.round(progress.percent) });
+  });
   autoUpdater.on('update-downloaded', (info) => setUpdateStatus({ state: 'ready', version: info.version }));
   autoUpdater.on('error', (error) => setUpdateStatus({ state: 'error', message: String(error && error.message || error).slice(0, 200) }));
   ipcMain.handle('update:install', () => {
     if (playSession) throw new Error('Close the game first.');
     if (hostSession) throw new Error('Stop hosting first.');
     if (updateStatus.state !== 'ready') throw new Error('No update is ready yet.');
+    restartForUpdate();
+    return true;
+  });
+  restartForUpdate = () => {
     // Studio stays open; the restarted launcher picks it up again (studiowatch.js).
     quitWithStudioConfirmed = true;
     setImmediate(() => autoUpdater.quitAndInstall(true, true));
-    return true;
-  });
+  };
   // At start, every 30 minutes, and from Settings > About. Not while an
   // update is already downloading or waiting for a restart.
   checkForUpdatesNow = () => {
     if (['checking', 'downloading', 'ready'].includes(updateStatus.state)) return;
-    autoUpdater.checkForUpdates().catch(() => {});
+    updateAnswered = new Promise((resolve) => { answerUpdate = resolve; });
+    autoUpdater.checkForUpdates().catch(() => answerUpdate());
   };
   setTimeout(checkForUpdatesNow, 8000);
   setInterval(checkForUpdatesNow, 30 * 60 * 1000);

@@ -211,3 +211,23 @@ module.exports = function cleanup({ root, localAppData, privateLocalAppData = nu
 module.exports.compareVersions = compareVersions;
 module.exports.LOG_TEXT = LOG_TEXT;
 module.exports.LOG_CRASH = LOG_CRASH;
+
+// An update moves the player's own folders to config\update-keep while the old
+// version is removed (build/installer.nsh). Puts back what an update that was
+// cut off left there. Nothing that is in place already is touched.
+function restoreKept(root) {
+  const kept = path.join(root, 'config', 'update-keep');
+  const restored = [];
+  if (!fs.existsSync(kept)) return restored;
+  for (const name of ['profile', 'Offline', 'offline-data']) {
+    const from = path.join(kept, name);
+    const to = path.join(root, name);
+    if (!fs.existsSync(from) || fs.existsSync(to)) continue;
+    fs.renameSync(from, to);
+    restored.push(name);
+  }
+  fs.rmSync(kept, { recursive: true, force: true });
+  return restored;
+}
+
+module.exports.restoreKept = restoreKept;

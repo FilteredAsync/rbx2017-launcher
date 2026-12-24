@@ -4,6 +4,12 @@
 // launcher-net:// protocol that hands the window pictures, meshes and item
 // data from that server (and a few of the client's own files).
 //
+// Accounts with 2-step verification answer a password with a challenge
+// instead of a session: signIn() returns { twoStep, challenge, methods }, and
+// verifySignIn() or pollSignIn() finishes it. The server says in several
+// answers whether an admin (or the text filter) warned or banned the account;
+// onModeration() hears of it (ipc-extra.js passes it to the window).
+//
 // Sessions are kept per server in config/session.json:
 //   { "<server address>": { "token": "...", "name": "...", "userId": 123, "admin": false } }
 // They are the same accounts Studio uses; the token is sent as
@@ -15,11 +21,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const SERVER_PATHS = /^(?:asset\/?|asset-thumbnail\/image|bundle-thumbnail\/image|group-thumbnail\/image|avatar-thumbnail\/image|headshot-thumbnail\/image|api\/launcher\/item\/\d{1,19}|api\/launcher\/outfit-image\/\d{1,15}\/[0-9a-f]{12}|api\/thumbnails\/\d{1,15})$/i;
+const SERVER_PATHS = /^(?:asset\/?|asset-thumbnail\/image|bundle-thumbnail\/image|group-thumbnail\/image|avatar-thumbnail\/image|headshot-thumbnail\/image|api\/launcher\/item\/\d{1,19}|api\/launcher\/ads\/[0-9a-f]{1,32}\/image|api\/launcher\/creator\/product-icon\/\d{1,15}|api\/launcher\/picture\/\d{1,15}|api\/launcher\/outfit-image\/\d{1,15}\/[0-9a-f]{12}|api\/thumbnails\/\d{1,15})$/i;
 const CLIENT_TYPES = { '.mesh': 'application/octet-stream', '.png': 'image/png', '.jpg': 'image/jpeg', '.ttf': 'font/ttf', '.otf': 'font/otf', '.mp3': 'audio/mpeg' };
 const CACHE_LIMIT = 160 * 1024 * 1024;
 // Pictures of avatars change when players save; everything else is fixed by ID.
-const UNCACHED = /^(?:avatar-thumbnail|headshot-thumbnail|api\/thumbnails)/i;
+const UNCACHED = /^(?:avatar-thumbnail|headshot-thumbnail|api\/thumbnails|api\/launcher\/picture)/i;
 
 module.exports = function accountModule({ ROOT, lib }) {
   const FILE = path.join(ROOT, 'config', 'session.json');
@@ -27,7 +33,7 @@ module.exports = function accountModule({ ROOT, lib }) {
   function serverUrl(centralUrl) {
     const saved = (lib('joining').loadConfig() || {}).centralUrl || '';
     const url = lib('proxy').normalizeCentralUrl(centralUrl || saved);
-    if (url === null) throw new Error('Set your server address first (Settings → Network).');
+    if (url === null) throw new Error('Set your server address first (Settings, Account).');
     return url;
   }
 
@@ -50,6 +56,7 @@ module.exports = function accountModule({ ROOT, lib }) {
     return entry && /^[0-9a-f]{64}$/.test(String(entry.token || '')) ? entry : null;
   }
 
+  // route: under /api/launcher/, or a whole path after /api ("/catalog/search?...").
   async function request(url, method, route, { body = null, token = null, bytes = null, timeoutMs = 20000 } = {}) {
     const headers = {};
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -63,7 +70,7 @@ module.exports = function accountModule({ ROOT, lib }) {
     }
     let response;
     try {
-      response = await fetch(`${url}/api/launcher/${route}`, { method, headers, body: payload, signal: AbortSignal.timeout(timeoutMs) });
+      response = await fetch(`${url}/api${route.startsWith('/') ? route : `/launcher/${route}`}`, { method, headers, body: payload, signal: AbortSignal.timeout(timeoutMs) });
     } catch (error) {
       const reason = error.name === 'TimeoutError' ? 'it did not answer in time' : (error.cause && error.cause.code) || error.message;
       const failure = new Error(`Could not reach your server (${reason}).`);
@@ -77,9 +84,18 @@ module.exports = function accountModule({ ROOT, lib }) {
         ? 'Your server is too old for launcher accounts. The host needs to update its server files.'
         : `Your server answered HTTP ${response.status}.`));
       failure.status = response.status;
+      failure.data = data;
+      if (response.status === 403 && data.banned) tellModeration(data.moderation);
       throw failure;
     }
+    if (token && data.moderation !== undefined) tellModeration(data.moderation);
     return data;
+  }
+
+  // A warning or a ban (null: none), from any answer that mentions it.
+  let moderationListener = null;
+  function tellModeration(moderation) {
+    if (moderationListener) moderationListener(moderation || null);
   }
 
   // The server moved to another address: the same account works there.
@@ -98,13 +114,50 @@ module.exports = function accountModule({ ROOT, lib }) {
     return { url, token: entry.token };
   }
 
-  async function signIn({ centralUrl, name, password, mode }) {
-    const url = serverUrl(centralUrl);
-    const data = await request(url, 'POST', 'login', { body: { name, password, mode: mode === 'signup' ? 'signup' : 'signin' } });
+  function keepSession(url, data) {
     const sessions = loadSessions();
     sessions[url] = { token: data.token, name: data.account.name, userId: data.account.userId, admin: Boolean(data.account.admin) };
     saveSessions(sessions);
     return { account: data.account, created: Boolean(data.created) };
+  }
+
+  // -> { account, created }, or { twoStep, challenge, methods, error } when the
+  // account wants a second step. That one is returned, not thrown: an error
+  // on its way to the window keeps only its message.
+  async function signIn({ centralUrl, name, password, mode }) {
+    const url = serverUrl(centralUrl);
+    try {
+      return keepSession(url, await request(url, 'POST', 'login', { body: { name, password, mode: mode === 'signup' ? 'signup' : 'signin' } }));
+    } catch (error) {
+      const data = error.data || {};
+      if (error.status !== 401 || !data.twoStep) throw error;
+      return { twoStep: true, challenge: String(data.challenge || ''), methods: Array.isArray(data.methods) ? data.methods : ['totp', 'backup'], error: data.error || '' };
+    }
+  }
+
+  // The second step: a code from the app or a backup code.
+  async function verifySignIn({ centralUrl, challenge, method, code }) {
+    const url = serverUrl(centralUrl);
+    return keepSession(url, await request(url, 'POST', 'login/verify', {
+      body: { challenge: String(challenge || ''), method: method === 'backup' ? 'backup' : 'totp', code: String(code || '').trim().slice(0, 40) },
+    }));
+  }
+
+  // Or approving it with the linked Discord or Roblox account, in the browser.
+  function approveSignIn({ centralUrl, challenge, provider }) {
+    return open(centralUrl, 'POST', 'login/external', { body: { challenge: String(challenge || ''), provider: String(provider || '') } });
+  }
+
+  // Approved yet? -> { waiting: true }, { account } or { gone: true, error } (start over).
+  async function pollSignIn({ centralUrl, challenge }) {
+    const url = serverUrl(centralUrl);
+    try {
+      const data = await request(url, 'POST', 'login/poll', { body: { challenge: String(challenge || '') }, timeoutMs: 8000 });
+      return data.token ? keepSession(url, data) : { waiting: true };
+    } catch (error) {
+      if (error.offline || error.status === 429 || error.status >= 500) return { waiting: true };
+      return { gone: true, error: error.message };
+    }
   }
 
   async function signOut(centralUrl) {
@@ -126,7 +179,9 @@ module.exports = function accountModule({ ROOT, lib }) {
     if (!entry) return null;
     try {
       const data = await request(url, 'GET', 'me', { token: entry.token, timeoutMs: 8000 });
-      return { account: data.account, server: url, offline: false };
+      // Renamed on the website or on another PC.
+      if (data.account.name !== entry.name) keepSession(url, { token: entry.token, account: data.account });
+      return { account: data.account, server: url, offline: false, moderation: data.moderation || null };
     } catch (error) {
       if (error.status === 401) {
         const sessions = loadSessions();
@@ -155,6 +210,35 @@ module.exports = function accountModule({ ROOT, lib }) {
     return request(serverUrl(centralUrl), method, route, options);
   }
 
+  // --- account settings (lib/accountapi.js; servers from 2026-12-24 on) ---
+
+  const ACCOUNT_ROUTES = /^account\/(?:2fa\/(?:start|enable|disable|backup|provider)|link|link\/check|unlink)$/;
+
+  // 2-step verification, linked accounts and the price of a new name; null on
+  // a server from before them.
+  async function security(centralUrl) {
+    try {
+      return await authed(centralUrl, 'GET', 'account/security', { timeoutMs: 10000 });
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  function changeSecurity(centralUrl, route, body) {
+    if (!ACCOUNT_ROUTES.test(String(route || ''))) throw new Error('unknown account request');
+    // Looking at a Roblox profile takes the server a moment.
+    return authed(centralUrl, 'POST', route, { body: body || {}, timeoutMs: 30000 });
+  }
+
+  // -> { account, balance }; the session goes on under the new name.
+  async function rename(centralUrl, { name, password }) {
+    const { url, token } = withSession(centralUrl);
+    const data = await request(url, 'POST', 'account/username', { token, body: { name: String(name || '').trim(), password: String(password || '') } });
+    keepSession(url, { token, account: data.account });
+    return data;
+  }
+
   // A token that opens the server's /manage page for an admin account
   // (Webserver/node/lib/admin.js); throws with the server's reason otherwise.
   async function manageToken(centralUrl) {
@@ -181,6 +265,18 @@ module.exports = function accountModule({ ROOT, lib }) {
     const entry = guest ? null : session(url);
     if (!guest && !entry) throw new Error('Sign in first, or play as a guest.');
     return lib('joining').joinTicket(url, request, entry ? entry.token : null, options);
+  }
+
+  // What the game's protection says (guard.js), for accounts and guests; null
+  // from a server that is too old for it.
+  async function guard(centralUrl, body) {
+    try {
+      return await open(centralUrl, 'POST', 'guard', { body, timeoutMs: 10000 });
+    } catch (error) {
+      if (error.status === 404) return null;
+      if (error.data && error.data.repair) return error.data;
+      throw error;
+    }
   }
 
   // --- launcher-net:// -------------------------------------------------------------------
@@ -228,7 +324,8 @@ module.exports = function accountModule({ ROOT, lib }) {
     let base;
     try { base = serverUrl(); } catch (error) { return notFound('no server set'); }
     const target = `${base}/${relative}${url.search}`;
-    const cacheable = !UNCACHED.test(relative);
+    // A game's picture asked for by its version (?v=) never changes.
+    const cacheable = !UNCACHED.test(relative) || (/^api\/thumbnails/i.test(relative) && /[?&]v=\w/.test(url.search));
     if (cacheable && cache.has(target)) {
       const entry = cache.get(target);
       cache.delete(target); // most recently used last
@@ -255,9 +352,49 @@ module.exports = function accountModule({ ROOT, lib }) {
     signedIn: (centralUrl) => Boolean(session(serverUrl(centralUrl))),
     carrySession,
     signIn,
+    verifySignIn,
+    approveSignIn,
+    pollSignIn,
     signOut,
     current,
+    security,
+    changeSecurity,
+    rename,
+    // Warnings and bans (lib/moderation.js on the server).
+    onModeration: (listener) => { moderationListener = listener; },
+    acknowledge: (centralUrl) => authed(centralUrl, 'POST', 'moderation/acknowledge', { body: { read: true } }),
+    appeal: (centralUrl, { id, text }) => authed(centralUrl, 'POST', 'moderation/appeal', { body: { id: String(id || ''), text: String(text || '').slice(0, 1000) } }),
+    // Ad banners: { ad } or { ad: null } (lib/ads.js on the server).
+    ad: (centralUrl, size) => {
+      if (!['leaderboard', 'skyscraper', 'rectangle'].includes(size)) throw new Error('unknown ad size');
+      return open(centralUrl, 'GET', `ads?size=${size}&where=launcher`, { timeoutMs: 8000 });
+    },
+    adClicked: (centralUrl, id) => {
+      if (!/^[0-9a-f]{1,32}$/.test(String(id || ''))) throw new Error('unknown ad');
+      return open(centralUrl, 'POST', `ads/${id}/click`, { body: { from: 'launcher' }, timeoutMs: 8000 });
+    },
+    // The games you made, and which of them your profile shows.
+    myGames: (centralUrl) => authed(centralUrl, 'GET', 'creator/games', { timeoutMs: 12000 }),
+    showGames: (centralUrl, placeIds) => authed(centralUrl, 'POST', 'profile/games', {
+      body: { placeIds: (Array.isArray(placeIds) ? placeIds : []).map(String).filter((id) => /^\d{1,15}$/.test(id)) },
+    }),
+    // The catalog like the website's (lib/catalogsearch.js): a category tree,
+    // filters, sorts and numbered pages -> { items, total, page, pages, perPage }.
+    browse: (centralUrl, wanted) => {
+      const query = new URLSearchParams();
+      for (const key of ['category', 'sub', 'keyword', 'creator', 'min', 'max', 'free', 'sort', 'era', 'unavailable', 'page']) {
+        const value = wanted && wanted[key];
+        if (value !== undefined && value !== null && value !== '' && value !== false) query.set(key, String(value).slice(0, 50));
+      }
+      return maybeAuthed(centralUrl, 'GET', `/catalog/search?${query}`, { timeoutMs: 30000 });
+    },
+    // An item's page in the catalog: price, type, who made it, whether you own it.
+    itemInfo: (centralUrl, id) => {
+      if (!/^\d{1,15}$/.test(String(id || ''))) throw new Error('unknown item');
+      return maybeAuthed(centralUrl, 'GET', `item-info/${id}`, { timeoutMs: 20000 });
+    },
     joinTicket,
+    guard,
     manageToken,
     privateServers: (centralUrl, placeId) => authed(centralUrl, 'GET', `private-servers${placeId ? `?placeId=${encodeURIComponent(String(placeId))}` : ''}`),
     createPrivateServer: (centralUrl, { placeId, name }) => authed(centralUrl, 'POST', 'private-servers', { body: { placeId: String(placeId || ''), name: String(name || '').slice(0, 40) } }),

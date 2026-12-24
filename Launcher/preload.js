@@ -99,4 +99,25 @@ contextBridge.exposeInMainWorld('launcher', {
   openStudio: (centralUrl) => ipcRenderer.invoke('studio:open', centralUrl),
   playOffline: () => ipcRenderer.invoke('offline:play'),
   onStudioProgress: (callback) => ipcRenderer.on('studio-progress', (event, info) => callback(info)),
+
+  // ipc-extra.js: signing in with a second step, account security, warnings
+  // and bans, ad banners, games on your profile, item pages.
+  verifySignIn: (options) => ipcRenderer.invoke('auth:verify', options),
+  approveSignIn: (options) => ipcRenderer.invoke('auth:approve', options),
+  pollSignIn: (challenge) => ipcRenderer.invoke('auth:poll', challenge),
+  security: () => ipcRenderer.invoke('security:get'),
+  changeSecurity: (route, body) => ipcRenderer.invoke('security:change', route, body),
+  changeUsername: (options) => ipcRenderer.invoke('security:rename', options),
+  saveCodes: (codes) => ipcRenderer.invoke('security:save-codes', codes),
+  onModeration: (callback) => ipcRenderer.on('moderation', (event, info) => callback(info)),
+  acknowledge: () => ipcRenderer.invoke('moderation:acknowledge'),
+  appeal: (options) => ipcRenderer.invoke('moderation:appeal', options),
+  ad: (size) => ipcRenderer.invoke('ads:get', size),
+  adClicked: (id) => ipcRenderer.invoke('ads:click', id),
+  gameVotes: (placeIds) => ipcRenderer.invoke('games:votes', placeIds),
+  myGames: () => ipcRenderer.invoke('games:mine'),
+  showGames: (placeIds) => ipcRenderer.invoke('games:on-profile', placeIds),
+  browseCatalog: (options) => ipcRenderer.invoke('catalog:browse', options),
+  itemInfo: (id) => ipcRenderer.invoke('catalog:info', id),
+  openPage: (url) => ipcRenderer.invoke('open:page', url),
 });

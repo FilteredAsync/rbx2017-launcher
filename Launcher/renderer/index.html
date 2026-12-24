@@ -3,758 +3,115 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: launcher-net:; font-src 'self' data: launcher-net:; media-src 'self' launcher-media: launcher-net:; connect-src launcher-net:">
-  <title>RobloxClient Launcher</title>
-  <link rel="stylesheet" href="style.css">
+  <title>rbx2017</title>
   <link rel="stylesheet" href="theme-web.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="views.css">
   <script src="theme.js"></script>
 </head>
-<body class="on-start">
-  <!-- START: shown while the launcher signs in -->
-  <section class="screen" id="screen-start">
-    <div class="wordmark start-mark"><b>rbx</b>2017</div>
-    <div class="start-status" id="start-status" role="status"></div>
-    <div class="start-foot" id="start-foot"></div>
+<body>
+  <!-- While the launcher logs in -->
+  <section id="screen-start">
+    <div class="brand"><span class="brand-name">rbx</span><span class="brand-year">2017</span></div>
+    <div class="loading-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+    <p id="start-status" role="status"></p>
+    <p id="start-foot"></p>
   </section>
 
-  <!-- SIGN IN / SIGN UP -->
-  <section class="screen hidden" id="screen-account">
-    <div class="account-box">
-      <div class="wordmark account-mark"><b>rbx</b>2017</div>
-      <div class="account-switch" id="account-switch">
-        <button class="switch-tab active" data-mode="signin">Sign in</button>
-        <button class="switch-tab" data-mode="signup">Sign up</button>
-      </div>
-      <label class="field">Username
-        <input id="acct-name" maxlength="20" spellcheck="false" autocomplete="username">
-      </label>
-      <label class="field">Password
-        <input id="acct-pass" type="password" maxlength="200" autocomplete="current-password">
-      </label>
-      <label class="field hidden" id="acct-pass2-wrap">Password again
-        <input id="acct-pass2" type="password" maxlength="200" autocomplete="new-password">
-      </label>
-      <div class="account-note" id="acct-note"></div>
-      <button class="primary wide" id="acct-go">Sign in</button>
-      <div class="account-or"><span>or</span></div>
-      <button class="ghost wide" id="acct-guest">Play as a guest</button>
-      <div class="account-server" id="acct-server-row"><span id="acct-server"></span><button class="link" id="acct-server-change">Change server</button></div>
-    </div>
+  <!-- Log in, the second step, sign up (signin.js) -->
+  <section class="hidden" id="screen-account">
+    <div class="brand"><span class="brand-name">rbx</span><span class="brand-year">2017</span></div>
+    <div id="account-root"></div>
   </section>
 
-  <!-- MAIN -->
+  <!-- The pages (core.js) -->
   <div class="hidden" id="shell">
-    <header class="top">
-      <div class="wordmark top-mark"><b>rbx</b>2017</div>
-      <div class="top-right">
-        <button class="update-pill hidden" id="update-pill" title="A new launcher version"></button>
-        <div class="robux-wrap hidden" id="robux-wrap">
-          <button class="robux-chip" id="robux-chip" title="Your Robux" aria-expanded="false" aria-controls="robux-pop">
-            <span class="rbx-badge" aria-hidden="true">R$</span><span class="robux-count" id="robux-count"></span>
-          </button>
-          <div class="robux-pop hidden" id="robux-pop" role="dialog" aria-label="Your Robux">
-            <div class="robux-pop-balance"><span class="rbx-badge big" aria-hidden="true">R$</span><span id="robux-pop-count"></span></div>
-            <div class="robux-pop-head">Earn more</div>
-            <ul class="robux-list" id="robux-earn"></ul>
-            <div class="robux-pop-head" id="robux-history-head">Recent</div>
-            <ul class="robux-list" id="robux-history"></ul>
-          </div>
+    <header class="rbx-header" id="header">
+      <div class="header-row">
+        <button type="button" class="header-icon header-back" id="header-back" title="Back" aria-label="Back" data-icon="prev" disabled></button>
+        <a class="brand" id="brand" role="link" tabindex="0" aria-label="Home"><span class="brand-name">rbx</span><span class="brand-year">2017</span></a>
+        <nav class="header-nav" aria-label="Pages">
+          <a data-page="games" role="link" tabindex="0">Games</a>
+          <a data-page="catalog" role="link" tabindex="0">Catalog</a>
+          <a data-site="/create" role="link" tabindex="0">Create</a>
+          <a data-page="robux" role="link" tabindex="0">R$</a>
+        </nav>
+        <form class="header-search" id="header-search" role="search">
+          <input type="search" id="search-box" placeholder="Search" aria-label="Search" maxlength="50" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="search-menu">
+          <button type="submit" aria-label="Search" tabindex="-1" data-icon="search"></button>
+          <ul class="search-menu hidden" id="search-menu" role="listbox"></ul>
+        </form>
+        <div class="header-right">
+          <button type="button" class="update-pill hidden" id="update-pill"></button>
+          <div class="header-account" id="header-account"></div>
         </div>
-        <button class="user-chip" id="user-chip" title="Account">
-          <span class="chip-pic"><img id="chip-img" class="hidden" alt=""></span>
-          <span class="chip-text"><span class="chip-name" id="chip-name">Guest</span><span class="chip-sub" id="chip-sub"></span></span>
-        </button>
-        <span class="presence-dot" id="presence-dot" title="Tailscale"></span>
-        <span class="clock" id="top-clock"></span>
       </div>
     </header>
-
-    <nav class="tabs" id="tabs">
-      <button class="tab-link active" data-view="home"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg><span class="tab-label">Home</span></button>
-      <button class="tab-link" data-view="avatar"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2.5" width="8" height="7" rx="1"/><rect x="6.5" y="10.5" width="11" height="6.5" rx="1"/><path d="M4 11v6M20 11v6M9.5 17v4.5M14.5 17v4.5"/></svg><span class="tab-label">Avatar</span></button>
-      <button class="tab-link" data-view="games"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="7" width="19" height="11" rx="3"/><path d="M7 10.5v4M5 12.5h4"/><circle cx="15.5" cy="11.5" r=".6"/><circle cx="17.8" cy="13.8" r=".6"/></svg><span class="tab-label">Games</span></button>
-      <button class="tab-link" data-view="players"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-4 3-6 6.5-6s6.5 2 6.5 6"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14.5c2.2.7 3.5 2.6 3.5 5.5"/></svg><span class="tab-label">People</span><span class="tab-badge hidden" id="friends-badge"></span></button>
-      <button class="tab-link" data-view="groups"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg><span class="tab-label">Groups</span></button>
-      <button class="tab-link" data-view="chat"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="tab-label">Chat</span><span class="tab-badge hidden" id="chat-badge"></span></button>
-      <button class="tab-link" data-view="settings"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg><span class="tab-label">Settings</span></button>
-    </nav>
-
-    <!-- HOME -->
-    <section class="view active" id="view-home">
-      <div class="news hidden" id="news"></div>
-      <div class="home-friends hidden" id="home-friends">
-        <div class="col-title">Friends <span class="section-note" id="home-friends-note"></span></div>
-        <button class="more nav-target friends-more" data-goto="players" title="People"><span class="more-dots">· · ·</span><span class="more-text">See all</span></button>
-        <div class="friends-strip" id="friends-strip"></div>
-      </div>
-      <div class="home-grid">
-        <div class="col col-me">
-          <div class="home-hello" id="home-hello">Hello, <b id="home-hello-name">Guest</b>!</div>
-          <button class="avatar-panel nav-target" id="avatar-panel" data-goto="avatar">
-            <img id="avatar-img" class="hidden" alt="">
-            <svg id="avatar-silhouette" viewBox="0 0 100 120" aria-hidden="true"><rect x="34" y="8" width="32" height="30" rx="4"/><rect x="26" y="42" width="48" height="44" rx="3"/><rect x="12" y="44" width="12" height="38" rx="3"/><rect x="76" y="44" width="12" height="38" rx="3"/><rect x="28" y="88" width="20" height="30" rx="3"/><rect x="52" y="88" width="20" height="30" rx="3"/></svg>
-            <span class="panel-caption" id="avatar-caption">Edit avatar</span>
-          </button>
-          <div class="col-title second">Status</div>
-          <div class="status-list" id="home-status"></div>
-        </div>
-
-        <div class="col col-recent">
-          <div class="col-title">Recently played</div>
-          <div class="recent-grid" id="recent-grid"></div>
-          <button class="more nav-target" data-goto="games" title="All games"><span class="more-dots">· · ·</span><span class="more-text">See all</span></button>
-        </div>
-
-        <div class="col col-online">
-          <div class="col-title">Online games</div>
-          <div class="online-grid" id="online-grid"></div>
-          <button class="more nav-target" data-goto="games" title="All games"><span class="more-dots">· · ·</span><span class="more-text">See all</span></button>
-        </div>
-      </div>
-    </section>
-
-    <!-- AVATAR -->
-    <section class="view" id="view-avatar">
-      <div class="avatar-layout">
-        <div class="avatar-stage" id="avatar-stage">
-          <canvas id="avatar-canvas"></canvas>
-          <div class="stage-name" id="stage-name"></div>
-          <div class="stage-status" id="avatar-status"></div>
-          <div class="stage-tools">
-            <button class="round-button" id="avatar-rotate-left" title="Turn left">&#x27F2;</button>
-            <button class="round-button" id="avatar-rotate-right" title="Turn right">&#x27F3;</button>
-          </div>
-        </div>
-        <div class="avatar-side">
-          <div class="avatar-guest hidden" id="avatar-guest">
-            <div class="guest-title">You're playing as a guest</div>
-            <p class="lead">Guests wear the guest look and get a new name each time. Sign up to pick your own name, dress your avatar and use Roblox Studio.</p>
-            <button class="primary" id="avatar-signin">Sign in or sign up</button>
-          </div>
-          <div class="avatar-editor" id="avatar-editor">
-            <div class="cat-list" id="cat-list"></div>
-            <div class="cat-pane">
-              <div class="cat-head">
-                <div class="cat-title" id="cat-title">Wearing</div>
-                <form class="cat-search" id="cat-search-form">
-                  <input id="cat-search" placeholder="Search" spellcheck="false" maxlength="50">
-                </form>
-                <button class="ghost small hidden" id="cat-owned" aria-pressed="false" title="Only what you own">Owned</button>
-              </div>
-              <div class="item-grid" id="item-grid"></div>
-              <div class="color-pane hidden" id="color-pane">
-                <div class="part-pick" id="part-pick"></div>
-                <div class="palette" id="palette"></div>
-              </div>
-              <div class="cat-foot">
-                <button class="ghost small hidden" id="cat-more">More</button>
-                <span class="status" id="cat-status"></span>
-              </div>
-              <div class="avatar-actions">
-                <form class="by-id" id="by-id-form">
-                  <input id="by-id" placeholder="Item ID" inputmode="numeric" maxlength="19" spellcheck="false">
-                  <button class="ghost small" id="by-id-go">Wear by ID</button>
-                </form>
-                <button class="ghost small" id="avatar-copy">Copy my Roblox avatar</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- GAMES -->
-    <section class="view" id="view-games">
-      <div class="toolbar">
-        <button class="icon-btn accent" id="play-refresh" title="Refresh the game list" aria-label="Refresh the game list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.35-5.65"/><path d="M20 4v6h-6"/></svg></button>
-        <button class="ghost with-icon" id="play-studio" title="Open Roblox Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l8 4.6v9.2l-8 4.6-8-4.6V7.4z"/><path d="M4 7.4l8 4.6 8-4.6M12 12v9.2"/></svg>Studio</button>
-        <button class="ghost with-icon" id="play-file" title="Play a place file on this PC"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M10 11v6l5-3z"/></svg>Play a file</button>
-        <button class="ghost hidden" id="play-manage">Manage games</button>
-        <span class="status" id="play-status"></span>
-        <button class="ghost hidden" id="play-close">Close the client</button>
-      </div>
-      <div class="all-games" id="all-games"></div>
-    </section>
-
-    <!-- PEOPLE: find players, friends, requests -->
-    <section class="view" id="view-players">
-      <form class="toolbar people-search" id="people-search-form" autocomplete="off">
-        <input id="people-search" placeholder="Find a player" maxlength="20" spellcheck="false">
-        <button class="icon-btn accent" id="people-search-go" title="Search" aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></button>
-        <button type="button" class="ghost" id="people-everyone">Everyone</button>
-        <button type="button" class="ghost hidden" id="people-following">Following</button>
-        <span class="status" id="friends-status"></span>
-      </form>
-      <div class="hidden" id="people-results">
-        <div class="section-title" id="people-title">PLAYERS</div>
-        <div class="player-grid" id="people-grid"></div>
-      </div>
-      <div class="friends-guest hidden" id="friends-guest">
-        <div class="guest-title">Friends need an account</div>
-        <p class="lead">Guests can't add friends, like in 2016. Sign up to add friends, see where they're playing and join them.</p>
-        <button class="primary" id="friends-signin">Sign in or sign up</button>
-      </div>
-      <div id="friends-area">
-        <div class="section-title hidden" id="requests-title">FRIEND REQUESTS</div>
-        <div class="player-grid" id="request-grid"></div>
-        <div class="section-title" id="friends-title">FRIENDS</div>
-        <div class="player-grid" id="friend-grid"></div>
-      </div>
-      <span class="hidden" id="players-status"></span>
-    </section>
-
-    <!-- GROUPS (groups.js) -->
-    <section class="view" id="view-groups">
-      <div class="chat-layout">
-        <aside class="chat-side">
-          <form class="groups-search" id="groups-search-form" autocomplete="off">
-            <input id="groups-search" placeholder="Find groups" maxlength="50" spellcheck="false">
-            <button class="ghost small" type="submit">Search</button>
-          </form>
-          <div class="chat-side-actions"><button class="ghost small" id="groups-create">Create Group</button></div>
-          <div class="groups-list-title" id="groups-list-title">MY GROUPS</div>
-          <div class="chat-list" id="groups-list"></div>
-        </aside>
-        <div class="chat-main">
-          <div class="group-pane" id="group-pane"></div>
-          <span class="status groups-status" id="groups-status"></span>
-        </div>
-      </div>
-    </section>
-
-    <!-- CHAT (chat.js) -->
-    <section class="view" id="view-chat">
-      <div class="friends-guest hidden" id="chat-guest">
-        <div class="guest-title">Chat needs an account</div>
-        <p class="lead">Sign up to chat with friends and send messages.</p>
-        <button class="primary" id="chat-signin">Sign in or sign up</button>
-      </div>
-      <div class="chat-layout" id="chat-layout">
-        <aside class="chat-side">
-          <div class="chat-modes">
-            <button class="chat-mode active nav-target" id="chat-mode-chat">Chat<span class="tab-badge hidden" id="chat-badge-chat"></span></button>
-            <button class="chat-mode nav-target" id="chat-mode-mail">Messages<span class="tab-badge hidden" id="chat-badge-mail"></span></button>
-            <button class="chat-mode nav-target" id="chat-mode-trade">Trades<span class="tab-badge hidden" id="trade-badge"></span></button>
-          </div>
-          <div class="chat-side-body" id="chat-side-chat">
-            <div class="chat-side-actions">
-              <button class="ghost small" id="chat-new">New chat</button>
-              <button class="ghost small" id="chat-new-group">New group</button>
-            </div>
-            <div class="chat-list" id="chat-list"></div>
-          </div>
-          <div class="chat-side-body hidden" id="chat-side-mail">
-            <div class="chat-side-actions">
-              <button class="ghost small" id="mail-new">Write</button>
-              <span class="mail-folders" id="mail-folders">
-                <button class="active" data-folder="inbox">Inbox</button><button data-folder="sent">Sent</button><button data-folder="archive">Archive</button>
-              </span>
-            </div>
-            <div class="chat-list" id="mail-list"></div>
-            <div class="mail-pages" id="mail-pages"></div>
-          </div>
-          <div class="chat-side-body hidden" id="chat-side-trade">
-            <div class="chat-side-actions">
-              <button class="ghost small" id="trade-mine">Your limiteds</button>
-              <span class="mail-folders" id="trade-kinds"></span>
-            </div>
-            <div class="trade-bc-note hidden" id="trade-bc-note">Trading needs Builders Club (Settings &gt; Account).</div>
-            <div class="chat-list" id="trade-list"></div>
-          </div>
-        </aside>
-        <div class="chat-main">
-          <div class="chat-empty" id="chat-empty"><span id="chat-empty-text">Pick a chat, or start one with a friend.</span></div>
-          <div class="chat-convo hidden" id="chat-convo">
-            <header class="chat-head">
-              <div id="chat-head-pic"></div>
-              <div class="chat-head-text"><b id="chat-title"></b><div class="chat-sub" id="chat-sub"></div></div>
-              <div class="chat-head-actions" id="chat-head-actions"></div>
-            </header>
-            <div class="chat-messages" id="chat-messages"></div>
-            <div class="chat-typing" id="chat-typing"></div>
-            <form class="chat-form" id="chat-form" autocomplete="off">
-              <input id="chat-text" maxlength="200" placeholder="Say something" spellcheck="true">
-              <button class="primary" id="chat-send">Send</button>
-            </form>
-            <div class="chat-closed hidden" id="chat-closed"></div>
-          </div>
-          <div class="chat-picker hidden" id="chat-picker">
-            <header class="chat-head"><b id="picker-title">New group</b></header>
-            <input id="picker-name" placeholder="Group name (optional)" maxlength="50">
-            <div class="picker-grid" id="picker-grid"></div>
-            <div class="picker-actions">
-              <button class="primary" id="picker-go">Start</button>
-              <button class="ghost" id="picker-cancel">Cancel</button>
-            </div>
-          </div>
-          <div class="mail-read hidden" id="mail-read">
-            <header class="chat-head"><div class="chat-head-text"><b id="mail-subject"></b><div class="chat-sub" id="mail-who"></div></div><div class="chat-head-actions" id="mail-actions"></div></header>
-            <div class="mail-body" id="mail-body"></div>
-          </div>
-          <form class="mail-write hidden" id="mail-write" autocomplete="off">
-            <label>To<input id="mail-to" maxlength="20" spellcheck="false" placeholder="Player name"></label>
-            <label>Subject<input id="mail-to-subject" maxlength="64"></label>
-            <label class="grow">Message<textarea id="mail-to-body" maxlength="1000"></textarea></label>
-            <div class="picker-actions"><button class="primary">Send</button><button type="button" class="ghost" id="mail-cancel">Cancel</button></div>
-          </form>
-          <div class="trade-pane hidden" id="trade-pane"></div>
-          <span class="status chat-status" id="chat-status"></span>
-        </div>
-      </div>
-    </section>
-
-    <!-- SETTINGS -->
-    <section class="view" id="view-settings">
-      <div class="settings-layout">
-        <div class="settings-nav" id="settings-nav">
-          <button class="set-link active" data-panel="account">Account</button>
-          <button class="set-link" data-panel="storage">Storage</button>
-          <button class="set-link" data-panel="menu">Sound</button>
-          <button class="set-link" data-panel="theme">Theme</button>
-          <button class="set-link" data-panel="host">Host a game</button>
-          <button class="set-link" data-panel="server">Web server</button>
-          <button class="set-link" data-panel="setup">Setup</button>
-          <button class="set-link" data-panel="about">About</button>
-        </div>
-        <div class="settings-body">
-
-          <div class="set-panel" id="set-account">
-            <div class="panel">
-              <div class="label">Account</div>
-              <div class="account-line" id="account-line"></div>
-              <p class="lead" id="account-lead"></p>
-              <div class="row">
-                <button class="primary" id="account-signin">Sign in or sign up</button>
-                <button class="ghost" id="account-signout">Sign out</button>
-              </div>
-            </div>
-            <div class="panel hidden" id="bc-panel">
-              <div class="label">Builders Club</div>
-              <p class="lead" id="bc-status">Not a member.</p>
-              <div class="bc-tiers" id="bc-tiers"></div>
-              <label class="bc-renew hidden" id="bc-renew-row"><input type="checkbox" id="bc-renew"> Renew every 30 days with R$</label>
-              <span class="status" id="bc-message"></span>
-            </div>
-            <div class="panel hidden" id="password-panel">
-              <div class="label">Password</div>
-              <form id="password-form">
-                <div class="grid two">
-                  <label>Current password
-                    <input id="password-current" type="password" autocomplete="current-password" maxlength="200">
-                  </label>
-                  <label>New password
-                    <input id="password-new" type="password" autocomplete="new-password" maxlength="200">
-                  </label>
-                </div>
-                <div class="row">
-                  <button class="primary" id="password-save" type="submit">Change password</button>
-                  <span class="status" id="password-status"></span>
-                </div>
-              </form>
-            </div>
-            <div class="panel" id="server-panel">
-              <div class="label">Server</div>
-              <p class="lead">The web server you play on. Accounts belong to a server.</p>
-              <div class="grid two">
-                <label>Server address
-                  <input id="play-server" placeholder="https://play.example.com" spellcheck="false">
-                </label>
-              </div>
-              <div class="row">
-                <button class="primary" id="server-save">Save</button>
-                <span class="status" id="server-status"></span>
-              </div>
-            </div>
-          </div>
-
-          <div class="set-panel hidden" id="set-storage">
-            <div class="panel hidden" id="files-panel">
-              <div class="label">Game files</div>
-              <p class="lead" id="files-lead">The game files come from your server (about 75 MB).</p>
-              <div class="grid two">
-                <label id="files-server-field">Server address
-                  <input id="files-server" placeholder="https://play.example.com" spellcheck="false">
-                  <span class="hint">Your server's address. It is also used to find games.</span>
-                </label>
-              </div>
-              <div class="row">
-                <button class="primary" id="files-download">Download game files</button>
-                <span class="status" id="files-status"></span>
-              </div>
-              <progress class="files-progress hidden" id="files-progress" max="100" value="0"></progress>
-            </div>
-            <div class="panel" id="asset-cache-panel">
-              <div class="label">Game assets on this PC</div>
-              <p class="lead">Meshes, textures and sounds from games you play are kept here, so games load faster the next time. The launcher still checks with your server once a day that they are current.</p>
-              <div class="row">
-                <span class="status" id="asset-cache-size">…</span>
-                <button class="ghost" id="asset-cache-clear">Clear</button>
-              </div>
-            </div>
-            <div class="panel" id="storage-panel">
-              <div class="label">Free up space</div>
-              <p class="lead">Other files the launcher and the game leave on this PC. Game logs older than a week, launcher updates once installed, and unfinished downloads are removed by themselves when the launcher starts.</p>
-              <div class="storage-list">
-                <div class="storage-row" id="storage-logs">
-                  <div class="storage-text">
-                    <div class="storage-name">Game logs and crash reports</div>
-                    <div class="hint">From the 2017 game, Studio and game servers, in %LOCALAPPDATA%\Roblox\logs. The real Roblox's files there are not touched.</div>
-                  </div>
-                  <span class="status storage-size">…</span>
-                  <button class="ghost" data-clean="logs">Delete</button>
-                </div>
-                <div class="storage-row hidden" id="storage-updates">
-                  <div class="storage-text">
-                    <div class="storage-name">Launcher update files</div>
-                    <div class="hint">Installers kept after launcher updates. Without them, the next update downloads in full.</div>
-                  </div>
-                  <span class="status storage-size">…</span>
-                  <button class="ghost" data-clean="updates">Delete</button>
-                </div>
-                <div class="storage-row" id="storage-leftovers">
-                  <div class="storage-text">
-                    <div class="storage-name">Unfinished downloads</div>
-                    <div class="hint">Pieces of game file, Studio or Tailscale downloads that did not finish.</div>
-                  </div>
-                  <span class="status storage-size">…</span>
-                  <button class="ghost" data-clean="leftovers">Delete</button>
-                </div>
-                <div class="storage-row hidden" id="storage-studio">
-                  <div class="storage-text">
-                    <div class="storage-name">Roblox Studio</div>
-                    <div class="hint">Downloads again from your server the next time you open Studio.</div>
-                  </div>
-                  <span class="status storage-size">…</span>
-                  <button class="ghost" data-clean="studio">Remove</button>
-                </div>
-              </div>
-              <div class="row tight"><span class="status" id="storage-status"></span></div>
-            </div>
-          </div>
-
-          <div class="set-panel hidden" id="set-menu">
-            <div class="panel">
-              <div class="label">Sound</div>
-              <label class="volume-row">
-                <span class="volume-name">Music</span>
-                <input type="range" class="volume" id="volume-music" min="0" max="100" step="5">
-                <span class="volume-value" id="volume-music-value"></span>
-              </label>
-              <p class="hint" id="music-hint"></p>
-            </div>
-            <div class="panel" id="music-panel">
-              <div class="label">Menu music</div>
-              <div class="music-choice" id="music-choice" role="radiogroup" aria-label="Menu music">
-                <button class="music-pick" data-music="server" role="radio" aria-checked="true">Server's music</button>
-                <button class="music-pick" data-music="own" role="radio" aria-checked="false">My own</button>
-              </div>
-              <div class="music-now" id="music-now"></div>
-              <ul class="music-list hidden" id="music-list"></ul>
-              <div class="row tight">
-                <button class="ghost" id="music-add">Add music…</button>
-                <span class="status" id="music-status"></span>
-              </div>
-              <p class="hint">MP3, OGG, WAV or M4A, up to 50 MB each. Yours play on shuffle.</p>
-            </div>
-          </div>
-
-          <div class="set-panel hidden" id="set-theme">
-            <div class="panel theme-panel">
-              <div class="label">Theme</div>
-              <div class="theme-gallery" id="theme-gallery" role="radiogroup" aria-label="Theme"></div>
-              <div class="row theme-import-row">
-                <button class="primary" id="theme-make">Make your own</button>
-                <button class="ghost" id="theme-import">Import a theme…</button>
-                <span class="status" id="theme-status"></span>
-              </div>
-              <p class="hint">Ctrl+Shift+T puts the default look back.</p>
-            </div>
-            <div class="panel theme-editor-panel hidden" id="theme-editor"></div>
-          </div>
-
-          <div class="set-panel hidden" id="set-host">
-            <div class="panel">
-              <div class="grid two">
-                <label>Game name <input id="host-name" spellcheck="false"></label>
-                <label>Place ID <input id="host-place" inputmode="numeric"></label>
-                <label>Game port (UDP) <input id="host-port" inputmode="numeric"></label>
-                <label>Players reach this PC through
-                  <select id="host-reach">
-                    <option value="tailscale">Tailscale (found automatically)</option>
-                    <option value="custom">Another address (playit or LAN)</option>
-                  </select>
-                </label>
-                <label class="hidden" id="host-custom-wrap">Public game address
-                  <input id="host-custom" placeholder="abc.gl.at.ply.gg:23456" spellcheck="false">
-                </label>
-                <label>Web server address
-                  <input id="host-central" placeholder="http://127.0.0.1" spellcheck="false">
-                  <span class="hint">http://127.0.0.1 when the web server runs on this PC.</span>
-                </label>
-                <label class="hidden" id="host-key-wrap">Host key
-                  <input id="host-key" spellcheck="false" type="password">
-                  <span class="hint">From config\host-key.txt on the web server PC.</span>
-                </label>
-              </div>
-              <div class="thumb-row">
-                <div class="thumb-preview" id="thumb-preview">No thumbnail</div>
-                <div class="thumb-side">
-                  <div class="label">Game thumbnail</div>
-                  <span class="hint">Shown on this place's tile in every player's launcher. PNG, JPG, GIF or WebP, up to 4 MB; square pictures look best.</span>
-                  <div class="row">
-                    <button class="ghost" id="thumb-pick">Choose picture…</button>
-                    <button class="ghost hidden" id="thumb-remove">Remove</button>
-                    <span class="status" id="thumb-status"></span>
-                  </div>
-                </div>
-              </div>
-              <div class="row">
-                <button class="primary" id="host-start">Start hosting</button>
-                <button class="danger hidden" id="host-stop">Stop hosting</button>
-                <span class="status" id="host-status"></span>
-              </div>
-            </div>
-            <div class="panel hidden" id="host-live">
-              <div class="live-head">
-                <div><div class="label">Listed at</div><div class="value" id="host-address"></div></div>
-                <div><div class="label">Players</div><div class="value" id="host-players">—</div></div>
-              </div>
-            </div>
-            <details class="log-box" open><summary>Log</summary><pre class="log" id="log-host"></pre></details>
-          </div>
-
-          <div class="set-panel hidden" id="set-server">
-            <div class="panel">
-              <p class="lead">Serves assets, avatars, accounts, saves and the game list. One PC runs it for everyone.</p>
-              <div class="row">
-                <span class="pill" id="web-pill">Checking…</span>
-                <button class="primary" id="web-start">Start</button>
-                <button class="ghost" id="web-manage">Manage games</button>
-                <button class="ghost" id="web-stop">Stop</button>
-              </div>
-              <div class="addresses">
-                <div class="address-row"><span class="label">On this PC</span><code id="web-local">http://127.0.0.1</code></div>
-                <div class="address-row"><span class="label">For friends (Tailscale)</span><code id="web-tailscale">—</code><button class="ghost small" id="web-copy">Copy</button></div>
-              </div>
-            </div>
-            <details class="log-box" open><summary>Log</summary><pre class="log" id="log-web"></pre></details>
-          </div>
-
-          <div class="set-panel hidden" id="set-setup">
-            <div class="panel">
-              <p class="lead">One-time steps. Actions marked "admin" ask Windows for permission.</p>
-              <div class="checks" id="setup-checks"></div>
-              <div class="row">
-                <button class="ghost" id="setup-refresh">Check again</button>
-              </div>
-            </div>
-            <div class="panel" id="convert-panel">
-              <div class="label">Convert a place file</div>
-              <p class="lead">Makes a place saved by a newer Roblox Studio (.rbxlx) load in the 2017 client: fixes asset links, fonts and newer value types, and lists anything that needs a hand edit.</p>
-              <div class="grid two">
-                <label>Roblox place ID it came from (optional)
-                  <input id="convert-place-id" inputmode="numeric" placeholder="e.g. 13822889" spellcheck="false" maxlength="15">
-                  <span class="hint">Lets the converter find the game's own images (rbxgameasset://).</span>
-                </label>
-              </div>
-              <div class="row">
-                <button class="primary" id="convert-pick">Choose a place file…</button>
-                <button class="ghost hidden" id="convert-install">Host this place</button>
-                <span class="status" id="convert-status"></span>
-              </div>
-              <pre class="log hidden" id="convert-report"></pre>
-            </div>
-          </div>
-
-          <div class="set-panel hidden" id="set-about">
-            <div class="panel">
-              <div class="label">RobloxClient Launcher</div>
-              <div class="value" id="about-version"></div>
-              <p class="lead" id="about-update"></p>
-              <div class="row">
-                <button class="primary" id="about-check">Check for updates</button>
-                <button class="primary hidden" id="about-restart">Restart to update</button>
-                <button class="ghost" id="about-changelog">Update log</button>
-              </div>
-              <div class="row">
-                <button class="ghost" id="open-root">Open RobloxClient folder</button>
-                <button class="ghost" id="open-config">Open config</button>
-                <button class="ghost" id="open-logs">Open logs</button>
-                <button class="ghost" id="open-launcher-log">Open launcher log</button>
-              </div>
-              <p class="hint">Game won't start? Send your host the launcher log (launcher.log): it says what happened.</p>
-            </div>
-            <details class="log-box"><summary>Game log (joining, game files, Studio)</summary><pre class="log" id="log-play"></pre></details>
-          </div>
-
-        </div>
-      </div>
-    </section>
-  </div>
-
-  <!-- Loading screen: from Play until the game's own window takes over -->
-  <div class="loading-screen hidden" id="loading-screen" role="dialog" aria-live="polite" aria-label="Loading the game">
-    <div class="loading-backdrop" id="loading-backdrop"></div>
-    <div class="loading-center">
-      <div class="loading-cover" id="loading-cover"></div>
-      <div class="loading-name" id="loading-name"></div>
-      <div class="loading-by" id="loading-by"></div>
-      <div class="loading-spinner" aria-hidden="true"></div>
-      <div class="loading-status" id="loading-status"></div>
-      <div class="loading-bar hidden" id="loading-bar"><div id="loading-bar-fill"></div></div>
-    </div>
-    <div class="loading-actions">
-      <button class="ghost hidden" id="loading-log">Open launcher log</button>
-      <button class="ghost" id="loading-cancel">Cancel</button>
-    </div>
-  </div>
-
-  <!-- A player's profile -->
-  <div class="overlay hidden" id="profile-overlay">
-    <div class="profile">
-      <div class="profile-pic" id="profile-pic"></div>
-      <div class="profile-info">
-        <div class="profile-name"><span id="profile-name"></span><span class="profile-badge hidden" id="profile-admin">ADMIN</span><span class="profile-badge bc hidden" id="profile-bc"></span></div>
-        <div class="profile-line">
-          <span class="profile-where" id="profile-where"></span>
-          <span class="profile-tag hidden" id="profile-follows-you">Follows you</span>
-        </div>
-        <div class="profile-stats" id="profile-stats"></div>
-        <div class="profile-game hidden" id="profile-game"></div>
-        <div class="profile-bio" id="profile-bio"></div>
-        <form class="profile-bio-form hidden" id="profile-bio-form">
-          <textarea id="profile-bio-text" maxlength="200" rows="4" placeholder="Say something about yourself"></textarea>
-          <div class="row">
-            <button class="primary" id="profile-bio-save">Save</button>
-            <button type="button" class="ghost" id="profile-bio-cancel">Cancel</button>
-          </div>
-        </form>
-        <div class="profile-actions" id="profile-actions"></div>
-        <form class="profile-report hidden" id="profile-report">
-          <div class="detail-head"><span>Report <b id="profile-report-name"></b></span></div>
-          <select id="profile-report-reason">
-            <option value="">Pick a reason</option>
-            <option>Bullying or harassment</option>
-            <option>Swearing</option>
-            <option>Scamming</option>
-            <option>Cheating or exploiting</option>
-            <option>Inappropriate name or avatar</option>
-            <option>Something else</option>
-          </select>
-          <textarea id="profile-report-text" maxlength="1000" rows="3" placeholder="What happened? (optional)"></textarea>
-          <div class="row">
-            <button class="danger" type="submit">Send report</button>
-            <button type="button" class="ghost" id="profile-report-cancel">Cancel</button>
-          </div>
-        </form>
-        <div class="status" id="profile-status"></div>
-        <div class="profile-groups hidden" id="profile-groups"></div>
-        <div class="profile-joined" id="profile-joined"></div>
-      </div>
-      <button class="ghost profile-back" id="profile-back">Back</button>
-    </div>
-  </div>
-
-  <!-- What's new: once after an update, and from Settings > About -->
-  <div class="overlay hidden" id="news-overlay">
-    <div class="whats-new">
-      <div class="whats-new-head">
-        <span class="whats-new-title" id="whats-new-title">What's new</span>
-        <button class="ghost" id="whats-new-close">Close</button>
-      </div>
-      <div class="changelog" id="whats-new-list"></div>
-    </div>
-  </div>
-
-  <!-- The server no longer needs Tailscale: offer to remove it (once) -->
-  <div class="overlay hidden" id="tailscale-overlay">
-    <div class="whats-new tailscale-prompt">
-      <div class="whats-new-head">
-        <span class="whats-new-title">Tailscale isn't needed anymore</span>
-      </div>
-      <div class="tailscale-prompt-body">
-        <p class="lead">The server works without it now. Remove it from this PC?</p>
-        <div class="tailscale-prompt-actions">
-          <button class="primary" id="ts-remove">Uninstall Tailscale</button>
-          <button class="ghost" id="ts-keep">Keep it</button>
-        </div>
-        <span class="status" id="ts-status"></span>
+    <nav class="left-col" id="left-col" aria-label="My pages"></nav>
+    <div id="pages">
+      <div class="page-row">
+        <main class="container-main hidden" id="page-home"></main>
+        <main class="container-main hidden" id="page-games"></main>
+        <main class="container-main hidden" id="page-game"></main>
+        <main class="container-main hidden" id="page-catalog"></main>
+        <main class="container-main hidden" id="page-item"></main>
+        <main class="container-main hidden" id="page-inventory"></main>
+        <main class="container-main hidden" id="page-friends"></main>
+        <main class="container-main hidden" id="page-profile"></main>
+        <main class="container-main hidden" id="page-messages"></main>
+        <main class="container-main hidden" id="page-chat"></main>
+        <main class="container-main hidden" id="page-avatar"></main>
+        <main class="container-main hidden" id="page-trade"></main>
+        <main class="container-main hidden" id="page-groups"></main>
+        <main class="container-main hidden" id="page-group"></main>
+        <main class="container-main hidden" id="page-robux"></main>
+        <main class="container-main hidden" id="page-settings"></main>
+        <aside id="page-side"></aside>
       </div>
     </div>
+    <div id="tasks"></div>
   </div>
 
-  <!-- Game details -->
-  <div class="overlay hidden" id="overlay">
-    <div class="detail">
-      <div class="detail-side">
-        <div class="detail-cover" id="detail-cover"></div>
-        <div class="votes" id="detail-votes">
-          <button class="vote up" id="vote-up" title="Like" aria-label="Like"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v11H3V10z"/><path d="M7 10l4-8c1.7 0 3 1.3 3 3v3h5.2c1.3 0 2.2 1.2 1.9 2.4l-2 8.5c-.2.9-1 1.6-1.9 1.6H7"/></svg><span id="vote-up-count">0</span></button>
-          <div class="vote-bar" aria-hidden="true"><div class="vote-fill" id="vote-fill"></div></div>
-          <button class="vote down" id="vote-down" title="Dislike" aria-label="Dislike"><span id="vote-down-count">0</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 14V3h4v11z"/><path d="M17 14l-4 8c-1.7 0-3-1.3-3-3v-3H4.8c-1.3 0-2.2-1.2-1.9-2.4l2-8.5C5.1 4.2 5.9 3.5 6.8 3.5H17"/></svg></button>
-        </div>
-        <div class="vote-note" id="vote-note"></div>
-      </div>
-      <div class="detail-info">
-        <div class="detail-main">
-        <div class="detail-name" id="detail-name"></div>
-        <div class="detail-meta" id="detail-meta"></div>
-        <div class="detail-actions">
-          <button class="play-button" id="detail-play"><svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg><span>Play</span></button>
-          <button class="ghost with-icon" id="detail-share" title="Copy a link that opens this game in the launcher"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Share</button>
-          <button class="ghost" id="detail-back">Back</button>
-        </div>
-        <div class="detail-note" id="detail-note"></div>
-        <div class="detail-as" id="detail-as"></div>
-        </div>
-        <div class="detail-stats" id="detail-stats"></div>
-        <div class="detail-desc" id="detail-desc"></div>
-        <button class="detail-more hidden" id="detail-more">More</button>
-        <div class="detail-section hidden" id="detail-badges-box">
-          <div class="detail-head"><span>Badges</span><span class="detail-count" id="detail-badges-count"></span></div>
-          <div class="item-row" id="detail-badges"></div>
-          <div class="item-info" id="detail-badges-info"></div>
-        </div>
-        <div class="detail-section hidden" id="detail-passes-box">
-          <div class="detail-head"><span>Game passes</span><span class="detail-count" id="detail-passes-count"></span></div>
-          <div class="item-row" id="detail-passes"></div>
-          <div class="item-info" id="detail-passes-info"></div>
-        </div>
-        <div class="detail-section hidden" id="detail-servers-box">
-          <div class="detail-head"><span>Servers</span></div>
-          <div class="server-list" id="detail-servers"></div>
-        </div>
-        <div class="detail-section hidden" id="detail-private-box">
-          <div class="detail-head">
-            <span>Private servers</span>
-            <button class="ghost small" id="private-new">New</button>
-            <button class="ghost small" id="private-enter">Enter code</button>
-          </div>
-          <div class="server-list" id="detail-private"></div>
-          <form class="private-form hidden" id="private-create">
-            <input id="private-name" maxlength="40" placeholder="Server name" autocomplete="off">
-            <button class="primary" type="submit">Create</button>
-            <button class="ghost" type="button" data-cancel>Cancel</button>
-          </form>
-          <form class="private-form hidden" id="private-redeem">
-            <input id="private-code" maxlength="12" placeholder="Invite code" autocomplete="off" spellcheck="false">
-            <button class="primary" type="submit">Join</button>
-            <button class="ghost" type="button" data-cancel>Cancel</button>
-          </form>
-          <div class="status" id="private-status"></div>
-        </div>
-      </div>
+  <!-- A ban, over everything (moderation.js) -->
+  <section class="hidden" id="ban"></section>
+
+  <div class="feedback bad" id="feedback" role="status" aria-live="polite"></div>
+
+  <!-- From Play until the game's own window takes over (games.js) -->
+  <section class="hidden" id="loading-screen" role="dialog" aria-label="Loading the game">
+    <div id="loading-cover"></div>
+    <h1 id="loading-name"></h1>
+    <p id="loading-by"></p>
+    <div class="loading-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+    <p id="loading-status" role="status"></p>
+    <progress class="hidden" id="loading-bar" max="1"></progress>
+    <div class="button-row">
+      <button type="button" class="btn btn-secondary" id="loading-cancel">Cancel</button>
+      <button type="button" class="btn btn-secondary hidden" id="loading-log">Open Launcher Log</button>
     </div>
-  </div>
+  </section>
 
-  <div class="toast hidden" id="toast"></div>
   <audio id="music" preload="auto"></audio>
   <script src="vendor/three.min.js"></script>
   <script src="avatar3d.js"></script>
-  <script src="avatareditor.js"></script>
+  <script src="ui.js"></script>
+  <script src="core.js"></script>
+  <script src="games.js"></script>
+  <script src="people.js"></script>
+  <script src="catalog.js"></script>
   <script src="chat.js"></script>
+  <script src="messages.js"></script>
   <script src="groups.js"></script>
   <script src="trades.js"></script>
+  <script src="money.js"></script>
+  <script src="avatareditor.js"></script>
   <script src="themepack.js"></script>
+  <script src="settings.js"></script>
+  <script src="themes.js"></script>
+  <script src="music.js"></script>
+  <script src="system.js"></script>
+  <script src="moderation.js"></script>
+  <script src="signin.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

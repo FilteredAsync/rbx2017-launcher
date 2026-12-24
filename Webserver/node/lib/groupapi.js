@@ -117,6 +117,7 @@ module.exports = function groupApi({ send, sendJson, jsonBody, presenceOf, prese
       if (!viewer) sendJson(ctx, 401, { error: 'Sign in first.' });
       return viewer;
     };
+    if (method !== 'GET' && method !== 'POST') return sendJson(ctx, 405, { error: 'use GET or POST' });
     if (method === 'POST' && !/\/emblem$/.test(action) && !isJson(ctx)) return sendJson(ctx, 415, { error: 'Send JSON.' });
 
     if (action === 'groups') {
@@ -201,7 +202,7 @@ module.exports = function groupApi({ send, sendJson, jsonBody, presenceOf, prese
   const hostBase = (ctx) => `http://${String(ctx.req.headers['x-forwarded-host'] || ctx.publicHost || ctx.req.headers.host || 'localhost').replace(/[^A-Za-z0-9.:-]/g, '')}/`;
 
   function engineInfo(ctx, match) {
-    const g = groups.get(match[1]);
+    const g = groups.any(match[1]);
     if (!g) return sendJson(ctx, 404, { errors: [{ code: 1, message: 'Group is invalid or does not exist.' }] });
     sendJson(ctx, 200, {
       Name: g.name, Id: g.id, Owner: g.owner ? { Name: nameOf(g.owner), Id: g.owner } : null,

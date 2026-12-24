@@ -21,6 +21,11 @@
 //   files.installed()            -> { version, ... } or null
 //   await files.download(url)    -> { version, via }
 //   await files.update(url)      -> { installed, available, size } or null
+//   await files.check(url)       -> { state, installed, available, size, intact, error }
+//       state: 'current' | 'outdated' | 'damaged' | 'unknown' (the server could not be asked)
+//   files.cancel()               stops a running download (the part stays for next time)
+//   await files.finished()       a running download is over, however it went
+//   files.intact()               the installed files are whole, at a quick look
 
 const { spawn } = require('child_process');
 const crypto = require('crypto');
@@ -43,6 +48,10 @@ const HAS_ZSTD = typeof zlib.createZstdDecompress === 'function';
 const WINDOWS_TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : null;
 // Tries per download when the connection drops (each resumes).
 const RETRIES = 4;
+// The client's own programs and their settings, whose sizes are written down
+// when they are installed: an antivirus that took one, or a disk that filled
+// up, shows before the game starts.
+const KEY_FILES = /\.(?:exe|dll|xml|txt)$/i;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -82,12 +91,18 @@ function dropped(error) {
   return Object.assign(new Error(`The connection dropped during the download (${reason}).`), { retry: true });
 }
 
+function cancelledError() {
+  return Object.assign(new Error('Cancelled.'), { cancelled: true });
+}
+
 module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = () => {}, kind = 'client', log = () => {} }) {
   const k = KINDS[kind];
   const stateFile = path.join(root, 'config', `${k.file}.json`);
   const downloads = path.join(root, 'downloads');
   const target = path.join(root, k.folder);
   let busy = false;
+  let running = Promise.resolve(); // the download under way, or the last one
+  let abort = null; // its AbortController
 
   function installed() {
     try {
@@ -97,6 +112,49 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
     }
   }
 
+  function saveState(state) {
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  }
+
+  function keyFiles() {
+    const key = {};
+    for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
+      if (entry.isFile() && KEY_FILES.test(entry.name)) key[entry.name] = fs.statSync(path.join(target, entry.name)).size;
+    }
+    return key;
+  }
+
+  // The installed files are whole, as far as a quick look can tell.
+  function intact() {
+    if (!canPlay()) return false;
+    const state = installed();
+    if (state && state.incomplete) return false;
+    if (kind !== 'client') return true;
+    if (state && state.key && typeof state.key === 'object') {
+      return Object.entries(state.key).every(([name, size]) => {
+        try { return fs.statSync(path.join(target, path.basename(name))).size === size; } catch (error) { return false; }
+      });
+    }
+    // Installed by a launcher that kept no sizes.
+    return !fs.existsSync(path.join(target, 'ClientDirect.txt')) || fs.existsSync(path.join(target, 'RobloxPlayerBetaDirect.exe'));
+  }
+
+  function checkCancelled() {
+    if (abort && abort.signal.aborted) throw cancelledError();
+  }
+
+  // Waits, unless the download is cancelled first.
+  function pause(ms) {
+    return new Promise((resolve, reject) => {
+      const signal = abort.signal;
+      const stopped = () => { clearTimeout(timer); reject(cancelledError()); };
+      const timer = setTimeout(() => { signal.removeEventListener('abort', stopped); resolve(); }, ms);
+      signal.addEventListener('abort', stopped, { once: true });
+      if (signal.aborted) stopped();
+    });
+  }
+
   async function manifestFrom(url, timeoutMs = 8000) {
     let response;
     try {
@@ -104,7 +162,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
     } catch (error) {
       throw new Error(`Could not reach ${url}. Is the server running?`);
     }
-    if (response.status === 404) throw new Error(`That server has no ${kind === 'studio' ? 'Studio' : kind === 'offline' ? 'offline server files' : 'game files'} to hand out yet (its host runs ${k.build}).`);
+    if (response.status === 404) throw Object.assign(new Error(`That server has no ${kind === 'studio' ? 'Studio' : kind === 'offline' ? 'offline server files' : 'game files'} to hand out yet (its host runs ${k.build}).`), { status: 404 });
     if (!response.ok) throw new Error(`The server answered HTTP ${response.status}.`);
     const manifest = await response.json().catch(() => null);
     if (!manifest || !/^[0-9a-f]{64}$/.test(String(manifest.sha256)) || !Number.isFinite(manifest.size)) {
@@ -153,8 +211,9 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
         const headers = have > 0 && etag ? { Range: `bytes=${have}-`, 'If-Range': etag } : {};
         let response;
         try {
-          response = await fetch(`${url}/download/${entry.file}`, { headers });
+          response = await fetch(`${url}/download/${entry.file}`, { headers, signal: abort.signal });
         } catch (error) {
+          checkCancelled();
           throw dropped(error);
         }
         if (response.status === 416) {
@@ -176,6 +235,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
             try {
               chunk = await reader.read();
             } catch (error) {
+              checkCancelled();
               throw dropped(error);
             }
             if (chunk.done) break;
@@ -196,7 +256,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
         if (!error.retry || attempt >= RETRIES) throw error;
         log(`${error.message} Trying again (${attempt + 1} of ${RETRIES})…`);
         onProgress({ phase: 'retry', attempt: attempt + 1, received: have, total: entry.size });
-        await sleep(1500 * (attempt + 1));
+        await pause(1500 * (attempt + 1));
       }
     }
     onProgress({ phase: 'download', received: entry.size, total: entry.size });
@@ -268,6 +328,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
     fs.mkdirSync(stage, { recursive: true });
     try {
       await fill(stage);
+      checkCancelled(); // the last moment: from here on the old files go
       const fresh = path.join(stage, k.folder);
       if (!fs.existsSync(fresh)) throw new Error(`The download has no ${k.folder} folder; ask your host to rebuild it (${k.build}).`);
       let movedOld = false;
@@ -276,7 +337,15 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
           await renameRetry(target, old);
           movedOld = true;
         } catch (error) {
-          await over(root);
+          // A game that is still open keeps its own files locked, so this may
+          // stop half way: until it is done the files count as damaged.
+          if (kind === 'client') saveState(Object.assign({}, installed(), { incomplete: true }));
+          try {
+            await over(root);
+          } catch (overError) {
+            log(`Could not lay the new files over the old ones: ${overError.message}`);
+            throw new Error(`Some of ${k.what} are in use. Close any rbx2017 game that is still open, then try again.`);
+          }
           return;
         }
       }
@@ -361,22 +430,33 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
     forgetPart(file);
   }
 
-  async function download(centralUrl) {
+  function download(centralUrl) {
+    const already = busy;
+    const run = runDownload(centralUrl);
+    if (busy && !already) running = run.catch(() => {});
+    return run;
+  }
+
+  async function runDownload(centralUrl) {
     if (busy) throw new Error(`${kind === 'studio' ? 'Studio is' : 'The game files are'} already downloading.`);
     const url = normalizeUrl(centralUrl || '');
     if (url === null) throw new Error('Enter the server address first, for example http://100.101.102.103');
     busy = true;
+    abort = new AbortController();
     try {
       onProgress({ phase: 'checking' });
       const manifest = await manifestFrom(url);
+      checkCancelled();
       fs.mkdirSync(downloads, { recursive: true });
-      const current = installed();
+      // Only the changed files are no help when the installed ones are damaged.
+      const current = intact() ? installed() : null;
       let plan = planFor(manifest, current);
       if (plan.type === 'delta') {
         log(`Updating ${k.what} ${current.version} -> ${manifest.version}: ${plan.entry.changed !== undefined ? `${plan.entry.changed} changed files, ` : ''}${(plan.entry.size / 1048576).toFixed(1)} MB.`);
         try {
           await installDelta(url, manifest, current, plan.entry);
         } catch (error) {
+          if (error.cancelled) throw error;
           log(`The small update did not work (${error.message}); downloading all of ${k.what} instead.`);
           plan = planFor(manifest, null);
         }
@@ -394,13 +474,49 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
         }
       }
       if (!canPlay()) throw new Error(`${kind === 'studio' ? 'Studio was' : 'The game files were'} unpacked but ${k.missing}; ask your host to rebuild ${kind === 'studio' ? 'it' : 'them'}.`);
-      fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-      fs.writeFileSync(stateFile, JSON.stringify({ version: manifest.version, sha256: plan.entry.sha256, from: url, via: plan.type, installedAt: new Date().toISOString() }, null, 2));
+      saveState(Object.assign({ version: manifest.version, sha256: plan.entry.sha256, from: url, via: plan.type, installedAt: new Date().toISOString() },
+        kind === 'client' ? { key: keyFiles() } : {}));
       onProgress({ phase: 'done', version: manifest.version });
       return { version: manifest.version, via: plan.type };
+    } catch (error) {
+      if (error.code === 'ENOSPC') throw new Error('This drive is full. Free some space, then try again.');
+      throw error;
     } finally {
       busy = false;
+      abort = null;
     }
+  }
+
+  function cancel() {
+    if (abort) abort.abort();
+  }
+
+  // How the installed files compare with the server's. Unlike update() it says
+  // so when the server could not be asked, and it notices missing or damaged
+  // files and files nothing is known about.
+  async function check(centralUrl, { tries = 2, timeoutMs = 5000 } = {}) {
+    const state = installed();
+    const whole = intact();
+    const result = { state: 'unknown', installed: state ? state.version || null : null, available: null, size: 0, intact: whole, error: null };
+    const url = normalizeUrl(centralUrl || '');
+    if (url === null) return Object.assign(result, { error: 'No server address is set.' });
+    let manifest = null;
+    for (let attempt = 1; !manifest; attempt += 1) {
+      try {
+        manifest = await manifestFrom(url, timeoutMs);
+      } catch (error) {
+        // A server that hands out no files: what is installed is what there is.
+        if (error.status === 404 && whole) return Object.assign(result, { state: 'current' });
+        result.error = error.message;
+        if (error.status === 404 || attempt >= tries) return result;
+        await sleep(500);
+      }
+    }
+    result.error = null;
+    result.available = manifest.version;
+    result.size = planFor(manifest, whole ? state : null).entry.size;
+    result.state = !whole ? 'damaged' : result.installed !== manifest.version ? 'outdated' : 'current';
+    return result;
   }
 
   // A newer version on the server, or null. size is what the download will be.
@@ -417,7 +533,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
     }
   }
 
-  return { installed, download, update, isBusy: () => busy, planFor };
+  return { installed, download, update, check, intact, cancel, finished: () => running, isBusy: () => busy, planFor };
 };
 
 module.exports.HAS_ZSTD = HAS_ZSTD;

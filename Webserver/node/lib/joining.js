@@ -98,11 +98,75 @@ function startProblem(error) {
 const PROFILE = core.rootPath('profile');
 const PROFILE_LOCAL_APPDATA = path.join(PROFILE, 'AppData', 'Local');
 
+// Their temp folder too (TEMP and TMP, Windows only). The engine keeps its
+// asset cache in <temp>\Roblox\http, and today's Roblox and Studio delete
+// that folder about a minute and a half after they start. A 2017 client
+// running then saved nothing more, and the next join downloaded it all again.
+const PROFILE_TEMP = path.join(PROFILE_LOCAL_APPDATA, 'Temp');
+
 function isolatedEnv() {
   for (const parts of [['AppData', 'Local'], ['AppData', 'Roaming'], ['Documents']]) {
     try { fs.mkdirSync(path.join(PROFILE, ...parts), { recursive: true }); } catch (error) { /* spawn still works; it just isn't isolated */ }
   }
-  return Object.assign({}, process.env, { USERPROFILE: PROFILE });
+  const env = Object.assign({}, process.env, { USERPROFILE: PROFILE });
+  if (process.platform === 'win32') {
+    try {
+      fs.mkdirSync(PROFILE_TEMP, { recursive: true });
+      // Windows names are case-insensitive: drop "Temp", "tmp" and the like first.
+      for (const name of Object.keys(env)) if (/^(?:temp|tmp)$/i.test(name)) delete env[name];
+      env.TEMP = PROFILE_TEMP;
+      env.TMP = PROFILE_TEMP;
+    } catch (error) { /* the shared temp folder still works */ }
+  }
+  return env;
+}
+
+// The client writes the player's settings (GlobalBasicSettings_13.xml: mouse,
+// volume, graphics) only while it closes normally, so stop() first asks its
+// window to close and ends the process only when that did not work in time.
+const CLOSE_GRACE_MS = 6000;
+// The program a join starts, for the launcher to check it first (Launcher/guard.js).
+function clientExe() {
+  const direct = directClient(CLIENT_EXE);
+  return direct ? direct.exe : CLIENT_EXE;
+}
+
+// Asks the client's window to close, like its X does. closeWindow(pid) is the
+// launcher's own way (Launcher/embed.js): it also reaches a game inside the
+// launcher's window (a child window, which taskkill does not see) and asks
+// every window, while taskkill can stop at one Windows itself put in the
+// program (Windows 11's input indicators). Resolves false when no window
+// could be asked.
+async function askToClose({ pid, exe, closeWindow = null }) {
+  if (closeWindow) {
+    try { if (await closeWindow(pid)) return true; } catch (error) { /* taskkill then */ }
+  }
+  // Without /F taskkill only posts WM_CLOSE. Under Wine a Windows program has
+  // another process ID than the one Linux sees, so there it goes by name (the
+  // client has a Wine prefix of its own, so no other program can match).
+  const [command, args, options] = LINUX
+    ? [process.env.WINE || 'wine', ['taskkill', '/IM', path.basename(exe)], { env: require('./clientwine').env() }]
+    : ['taskkill', ['/PID', String(pid)], { windowsHide: true }];
+  return new Promise((resolve) => {
+    const asking = spawn(command, args, Object.assign({ stdio: 'ignore' }, options));
+    const timer = setTimeout(() => { asking.kill(); resolve(false); }, CLOSE_GRACE_MS);
+    asking.on('error', () => { clearTimeout(timer); resolve(false); });
+    asking.on('exit', (code) => { clearTimeout(timer); resolve(code === 0); });
+  });
+}
+
+// Closes a running client: asked first, ended after CLOSE_GRACE_MS (at once
+// when it has no window to ask, e.g. while it is still loading).
+function closeClient(child, { exe, closeWindow = null, graceMs = CLOSE_GRACE_MS } = {}) {
+  const running = () => child.exitCode === null && child.signalCode === null;
+  const end = () => {
+    if (!running()) return;
+    try { child.kill(); } catch (error) { /* already gone */ }
+  };
+  if (!running() || !child.pid) return;
+  const timer = setTimeout(end, graceMs);
+  child.once('exit', () => clearTimeout(timer));
+  askToClose({ pid: child.pid, exe, closeWindow }).then((asked) => { if (!asked) end(); });
 }
 
 // Studio's plugins folder is AppData\Local\ROBLOX2017 Revival\Plugins under
@@ -133,6 +197,8 @@ function clientLogTail(startedAt, lines = 15) {
   let newest = null;
   try {
     for (const dir of dirs) {
+      // The shared folder may hold another program's log of the same name.
+      if (newest) break;
       let names = [];
       try { names = fs.readdirSync(dir); } catch (error) { continue; }
       for (const name of names) {
@@ -215,7 +281,9 @@ async function joinTicket(centralUrl, request, token, { onWait = null, cancelled
 // username works only on servers with "allowNamedJoins" (otherwise the
 // player becomes a guest). exe: another client that talks to
 // http://localhost./ (the launcher's offline play, Launcher/offline.js).
-async function joinGame({ centralUrl, username, ticket = null, name = null, game, log = console.log, dryRun = false, exe: localExe = null }) {
+// closeWindow: see askToClose. stop() returns at once; "exited" resolves when
+// the client is gone, up to CLOSE_GRACE_MS later.
+async function joinGame({ centralUrl, username, ticket = null, name = null, game, log = console.log, dryRun = false, exe: localExe = null, closeWindow = null }) {
   if (process.platform !== 'win32' && !LINUX) throw new Error('the 2017 client runs on Windows, and on Linux with Wine');
   const exe = localExe || CLIENT_EXE;
   if (!core.isFile(exe)) throw new Error(`The game client is missing (${exe}). If your antivirus removed it, restore it, or download the game files again (Settings > Network).`);
@@ -317,12 +385,12 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
   return {
     userId,
     pid: child.pid,
+    exe: direct ? direct.exe : exe,
     exited,
-    stop() {
+    stop({ graceMs = CLOSE_GRACE_MS } = {}) {
+      if (stopped) return;
       stopped = true;
-      if (child.exitCode === null) {
-        try { child.kill(); } catch (error) { /* already gone */ }
-      }
+      closeClient(child, { exe: direct ? direct.exe : exe, closeWindow, graceMs });
     },
   };
 }
@@ -330,5 +398,5 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
 module.exports = {
   joinGame, joinTicket, fetchGames, validUsername, loadConfig, saveConfig, CONFIG, CLIENT_EXE,
   earlyExitProblem, startProblem, exitCodeText, clientLogTail, EARLY_EXIT_SECONDS, isolatedEnv, PROFILE, PROFILE_LOCAL_APPDATA,
-  moveStudioPluginsSetting,
+  moveStudioPluginsSetting, closeClient, CLOSE_GRACE_MS, clientExe,
 };

@@ -5,21 +5,34 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Manage</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231f6fd0'/%3E%3Cpath d='M8 23V9l8 8 8-8v14' fill='none' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/manage/manage.css">
+  <link rel="stylesheet" href="/manage/views.css">
+  <script src="/manage/theme.js"></script>
+  <script src="/manage/icons.js" defer></script>
   <script src="/manage/manage.js" defer></script>
-  <script src="/manage/games.js" defer></script>
-  <script src="/manage/converter.js" defer></script>
+  <script src="/manage/charts.js" defer></script>
+  <script src="/manage/worldmap.js" defer></script>
   <script src="/manage/dash.js" defer></script>
+  <script src="/manage/trends.js" defer></script>
+  <script src="/manage/games.js" defer></script>
+  <script src="/manage/game.js" defer></script>
+  <script src="/manage/converter.js" defer></script>
   <script src="/manage/assets.js" defer></script>
-  <script src="/manage/people.js" defer></script>
+  <script src="/manage/players.js" defer></script>
+  <script src="/manage/moderation.js" defer></script>
+  <script src="/manage/reports.js" defer></script>
+  <script src="/manage/posters.js" defer></script>
   <script src="/manage/system.js" defer></script>
+  <script src="/manage/signin.js" defer></script>
   <script src="/manage/perf.js" defer></script>
+  <script src="/manage/find.js" defer></script>
 </head>
 <body class="locked">
 
   <div class="lock">
     <form class="lock-card" id="key-form" autocomplete="off">
-      <h1>Manage</h1>
+      <h1>rbx2017 <span>Manage</span></h1>
       <p class="lock-host" id="lock-host"></p>
       <label class="field">
         <span>Host key</span>
@@ -31,116 +44,175 @@
     </form>
   </div>
 
+  <header class="top">
+    <button type="button" class="icon-btn" id="side-toggle" aria-label="Menu" aria-controls="side" data-icon="menu"></button>
+    <a class="product" href="#dashboard">rbx2017 <span>Manage</span></a>
+    <div class="find" id="find" role="search">
+      <span class="find-icon" data-icon="search"></span>
+      <input id="find-box" type="text" placeholder="Search games, players and pages" autocomplete="off" spellcheck="false"
+        role="combobox" aria-expanded="false" aria-controls="find-list" aria-autocomplete="list" aria-label="Search games, players and pages">
+      <kbd class="find-key">Ctrl K</kbd>
+      <div class="find-list" id="find-list" role="listbox" hidden></div>
+    </div>
+    <div class="top-right">
+      <a class="top-state" id="top-state" href="#server"></a>
+      <button type="button" class="icon-btn" id="theme-button" aria-label="Theme" aria-haspopup="menu"></button>
+      <button type="button" class="who" id="who" aria-haspopup="menu"></button>
+    </div>
+  </header>
+
   <div class="app">
-    <aside class="side">
-      <div class="brand">
-        <div class="brand-name">Manage</div>
-        <div class="brand-host" id="brand-host"></div>
+    <nav class="side" id="side" aria-label="Pages">
+      <div class="side-group">
+        <a href="#dashboard" data-nav="dashboard">Overview</a>
+        <a href="#analytics" data-nav="analytics">Analytics</a>
       </div>
-      <nav class="nav">
-        <a href="#dashboard" data-nav="dashboard">Dashboard <span class="dot" id="nav-dash"></span></a>
-        <a href="#games" data-nav="games">Games <span class="count" id="nav-games"></span></a>
-        <a href="#assets" data-nav="assets">Assets <span class="count" id="nav-assets"></span></a>
+      <div class="side-group">
+        <h2>Games</h2>
+        <a href="#games" data-nav="games">All games <span class="count" id="nav-games"></span></a>
+        <a href="#games/converter" data-nav="converter">Converter</a>
+        <a href="#assets" data-nav="assets">Missing assets <span class="count" id="nav-assets"></span></a>
+      </div>
+      <div class="side-group">
+        <h2>Players</h2>
+        <a href="#players" data-nav="players">Accounts</a>
+        <a href="#moderation" data-nav="moderation">Moderation <span class="count" id="nav-moderation"></span></a>
         <a href="#reports" data-nav="reports">Reports <span class="count" id="nav-reports"></span></a>
-        <a href="#players" data-nav="players">Players</a>
-        <a href="#news" data-nav="news">Announcements</a>
-        <a href="#performance" data-nav="performance">Performance</a>
-        <a href="#server" data-nav="server">Server <span class="dot" id="nav-server"></span></a>
-      </nav>
-      <div class="side-foot">
-        <span id="who"></span>
-        <button type="button" class="linkish" id="key-forget">Sign out</button>
       </div>
-    </aside>
+      <div class="side-group">
+        <h2>Publishing</h2>
+        <a href="#news" data-nav="news">Announcements</a>
+        <a href="#ads" data-nav="ads">Ads</a>
+      </div>
+      <div class="side-group">
+        <h2>Server</h2>
+        <a href="#server" data-nav="server">Status and updates <span class="dot" id="nav-server"></span></a>
+        <a href="#performance" data-nav="performance">Performance</a>
+        <a href="#logs" data-nav="logs">Logs</a>
+        <a href="#signin" data-nav="signin">Sign-in</a>
+      </div>
+      <div class="side-host" id="side-host"></div>
+    </nav>
+    <div class="side-scrim" id="side-scrim" hidden></div>
 
     <main>
-      <!-- Dashboard -->
+      <!-- Overview -->
       <section data-view="dashboard">
-        <header class="view-head">
+        <header class="page-head">
           <div>
-            <h1>Dashboard</h1>
+            <h1>Overview</h1>
             <p class="sub" id="dash-sub"></p>
           </div>
         </header>
-        <div class="tiles" id="dash-tiles"></div>
-        <div class="card chart-card">
-          <div class="card-head">
-            <h3>Players</h3>
-            <div class="seg small" id="dash-range">
-              <button type="button" data-range="day">24 hours</button>
-              <button type="button" data-range="week">7 days</button>
+        <div class="strip" id="dash-tiles"></div>
+        <div class="split wide-left">
+          <div class="card">
+            <div class="card-head">
+              <h2>Players</h2>
+              <span class="card-note" id="dash-peak"></span>
+              <div class="seg" id="dash-range">
+                <button type="button" data-range="day">24 hours</button>
+                <button type="button" data-range="week">7 days</button>
+              </div>
             </div>
+            <div class="chart fill" id="dash-chart"></div>
           </div>
-          <div class="chart" id="dash-chart"></div>
-        </div>
-        <div class="dash-grid">
-          <div class="card dash-list">
-            <h3>Needs a look</h3>
-            <div id="dash-todo"></div>
-          </div>
-          <div class="card dash-list">
-            <h3>Playing now</h3>
-            <div id="dash-busy"></div>
+          <div class="card rows">
+            <div class="card-head"><h2>Needs a look</h2></div>
+            <div class="ruled" id="dash-todo"></div>
           </div>
         </div>
-        <div class="card dash-list">
-          <div class="card-head"><h3>Recent errors</h3><a href="#server" class="more">Logs</a></div>
-          <div id="dash-errors"></div>
+        <div class="split wide-left">
+          <div class="card rows">
+            <div class="card-head"><h2>Recent errors</h2><a href="#logs" class="more">Logs</a></div>
+            <div class="ruled" id="dash-errors"></div>
+          </div>
+          <div class="card rows">
+            <div class="card-head"><h2>Playing now</h2><a href="#games" class="more">Games</a></div>
+            <div class="ruled" id="dash-busy"></div>
+          </div>
         </div>
+      </section>
+
+      <!-- Analytics -->
+      <section data-view="analytics" hidden>
+        <header class="page-head">
+          <div><h1>Analytics</h1></div>
+        </header>
+        <div class="toolbar">
+          <div class="seg" id="an-range">
+            <button type="button" data-range="1d">Past day</button>
+            <button type="button" data-range="7d">Past 7 days</button>
+            <button type="button" data-range="30d">Past 30 days</button>
+            <button type="button" data-range="90d">Past 90 days</button>
+            <button type="button" data-range="custom">Custom</button>
+          </div>
+          <span class="an-dates" id="an-custom" hidden>
+            <input type="date" id="an-from" aria-label="From">
+            <span>to</span>
+            <input type="date" id="an-to" aria-label="To">
+          </span>
+          <span class="an-span" id="an-span"></span>
+        </div>
+        <div id="an-body"></div>
       </section>
 
       <!-- Games -->
       <section data-view="games" hidden>
-        <header class="view-head">
+        <header class="page-head">
           <div>
             <h1>Games</h1>
             <p class="sub" id="games-sub"></p>
           </div>
           <div class="head-actions">
-            <button class="btn primary" type="button" id="upload-open">Upload game</button>
+            <button class="btn primary" type="button" id="upload-open" data-icon="upload">Upload game</button>
           </div>
         </header>
         <div class="banner bad" id="runner-banner" hidden></div>
-        <div class="seg big-seg" id="games-tabs">
-          <button type="button" data-tab="list">Games</button>
-          <button type="button" data-tab="converter">Converter</button>
-        </div>
-        <div id="games-list">
-          <div class="toolbar">
-            <div class="seg" id="games-state">
-              <button type="button" data-filter="all">All</button>
-              <button type="button" data-filter="online">Online</button>
-              <button type="button" data-filter="playing">Playing</button>
-              <button type="button" data-filter="problems">Problems</button>
-              <button type="button" data-filter="offline">Offline</button>
-            </div>
-            <select id="games-sort" aria-label="Sort">
-              <option value="busy">Busiest</option>
-              <option value="name">Name</option>
-              <option value="changed">Recently changed</option>
-              <option value="id">Place ID</option>
-            </select>
-            <span class="grow"></span>
-            <input class="search" id="games-filter" type="search" placeholder="Find a game" aria-label="Find a game">
+        <div class="toolbar">
+          <div class="seg" id="games-state">
+            <button type="button" data-filter="all">All</button>
+            <button type="button" data-filter="online">Online</button>
+            <button type="button" data-filter="playing">Playing</button>
+            <button type="button" data-filter="problems">Problems</button>
+            <button type="button" data-filter="offline">Offline</button>
           </div>
-          <div class="bulk" id="games-bulk" hidden></div>
-          <div class="table-wrap">
-            <table class="table games">
-              <thead>
-                <tr><th class="pick"><input type="checkbox" id="games-all" aria-label="Select all shown"></th><th>Game</th><th>Status</th><th class="num hide-sm">Players</th><th class="right">Online</th></tr>
-              </thead>
-              <tbody id="games-rows"></tbody>
-            </table>
-          </div>
+          <select id="games-sort" aria-label="Sort">
+            <option value="busy">Busiest</option>
+            <option value="name">Name</option>
+            <option value="changed">Recently changed</option>
+            <option value="id">Place ID</option>
+          </select>
+          <span class="grow"></span>
+          <input class="search" id="games-filter" type="search" placeholder="Find a game" aria-label="Find a game">
         </div>
-        <div id="games-converter" hidden></div>
+        <div class="bulk" id="games-bulk" hidden></div>
+        <div class="table-wrap">
+          <table class="table games">
+            <thead>
+              <tr><th class="pick"><input type="checkbox" id="games-all" aria-label="Select all shown"></th><th>Game</th><th>Status</th><th class="num">Players</th><th class="hide-sm">Creator</th><th class="hide-sm">Changed</th><th class="right">Online</th></tr>
+            </thead>
+            <tbody id="games-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Converter -->
+      <section data-view="converter" hidden>
+        <header class="page-head">
+          <div>
+            <h1>Converter</h1>
+            <p class="sub">Used by uploads and Convert again. A game's own rule wins.</p>
+          </div>
+        </header>
+        <div id="games-converter"></div>
       </section>
 
       <!-- One game -->
       <section data-view="game" hidden>
-        <a class="back" href="#games">Games</a>
+        <a class="back" href="#games" data-icon="left">Games</a>
         <header class="game-head" id="game-head"></header>
-        <nav class="tabs page-tabs" id="game-tabs">
+        <nav class="tabs" id="game-tabs" aria-label="Game">
           <a data-tab="overview">Overview</a>
           <a data-tab="servers">Servers</a>
           <a data-tab="report">Report</a>
@@ -158,20 +230,20 @@
 
       <!-- Assets -->
       <section data-view="assets" hidden>
-        <header class="view-head">
+        <header class="page-head">
           <div>
-            <h1>Assets</h1>
+            <h1>Missing assets</h1>
             <p class="sub">Roblox no longer serves these. Approve a found copy, or upload your own.</p>
           </div>
           <div class="head-actions search-state" id="search-state"></div>
         </header>
-        <div class="seg big-seg" id="assets-tabs">
-          <button type="button" data-tab="missing">Missing</button>
-          <button type="button" data-tab="review">Found</button>
-          <button type="button" data-tab="replaced">Replaced</button>
-        </div>
+        <nav class="tabs" id="assets-tabs" aria-label="Assets">
+          <a href="#assets/missing" data-tab="missing">Missing</a>
+          <a href="#assets/review" data-tab="review">Found</a>
+          <a href="#assets/replaced" data-tab="replaced">Replaced</a>
+        </nav>
         <div class="toolbar">
-          <div class="seg small" id="assets-type">
+          <div class="seg" id="assets-type">
             <button type="button" data-filter="">All</button>
             <button type="button" data-filter="Audio">Sounds</button>
             <button type="button" data-filter="Image">Images</button>
@@ -184,7 +256,7 @@
         </div>
         <div class="table-wrap" id="assets-missing">
           <table class="table" id="asset-table">
-            <thead><tr><th>Asset</th><th class="hide-sm col-type">Type</th><th class="hide-sm">Games</th><th class="num hide-sm">ID</th><th class="hide-sm">Why</th><th class="hide-sm">Search</th><th></th></tr></thead>
+            <thead><tr><th>Asset</th><th class="hide-sm col-type">Type</th><th class="hide-sm">Games</th><th class="hide-sm num">ID</th><th class="hide-sm">Why</th><th class="hide-sm">Search</th><th></th></tr></thead>
             <tbody id="asset-rows"></tbody>
           </table>
         </div>
@@ -197,37 +269,11 @@
         </div>
       </section>
 
-      <!-- Reports -->
-      <section data-view="reports" hidden>
-        <header class="view-head">
-          <div>
-            <h1>Reports</h1>
-          </div>
-        </header>
-        <div class="toolbar">
-          <div class="seg" id="reports-filter">
-            <button type="button" data-filter="open">Open</button>
-            <button type="button" data-filter="resolved">Resolved</button>
-            <button type="button" data-filter="">All</button>
-          </div>
-          <div class="seg small" id="reports-group">
-            <button type="button" data-group="none">List</button>
-            <button type="button" data-group="player">By player</button>
-            <button type="button" data-group="game">By game</button>
-          </div>
-          <select id="reports-game" aria-label="Game"></select>
-          <span class="grow"></span>
-          <input class="search" id="reports-search" type="search" placeholder="Find" aria-label="Find a report">
-        </div>
-        <div class="bulk" id="reports-bulk" hidden></div>
-        <div class="reports" id="report-list"></div>
-      </section>
-
-      <!-- Players (launcher, website, Studio and the phone app share the accounts) -->
+      <!-- Accounts (launcher, website, Studio and the phone app share them) -->
       <section data-view="players" hidden>
-        <header class="view-head">
+        <header class="page-head">
           <div>
-            <h1>Players</h1>
+            <h1>Accounts</h1>
             <p class="sub" id="players-sub"></p>
           </div>
         </header>
@@ -237,6 +283,7 @@
             <button type="button" data-filter="playing">Playing</button>
             <button type="button" data-filter="admins">Admins</button>
             <button type="button" data-filter="new">New</button>
+            <button type="button" data-filter="banned">Banned</button>
             <button type="button" data-filter="away">Away 30 days</button>
           </div>
           <select id="players-sort" aria-label="Sort">
@@ -246,53 +293,160 @@
             <option value="joined">Joined</option>
           </select>
           <span class="grow"></span>
-          <input class="search" id="accounts-filter" type="search" placeholder="Find a name" aria-label="Find a player">
+          <input class="search" id="accounts-filter" type="search" placeholder="Name, old name or ID" aria-label="Find a player">
         </div>
         <div class="table-wrap">
           <table class="table players">
-            <thead><tr><th>Name</th><th class="hide-sm">Last login</th><th class="hide-sm">Joined</th><th class="num">R$</th><th class="num hide-sm">Reports</th><th class="right">Admin</th></tr></thead>
+            <thead><tr><th>Name</th><th class="hide-sm">Last login</th><th class="hide-sm">Joined</th><th class="num">Robux</th><th class="num hide-sm">Reports</th><th class="hide-sm">2-step</th><th class="right">Admin</th></tr></thead>
             <tbody id="account-rows"></tbody>
           </table>
         </div>
       </section>
 
+      <!-- One player -->
+      <section data-view="player" hidden>
+        <a class="back" href="#players" data-icon="left">Accounts</a>
+        <header class="game-head" id="player-head"></header>
+        <nav class="tabs" id="player-tabs" aria-label="Player">
+          <a data-tab="overview">Overview</a>
+          <a data-tab="moderation">Moderation</a>
+          <a data-tab="reports">Reports</a>
+        </nav>
+        <div class="pane" id="player-body"></div>
+      </section>
+
+      <!-- Moderation -->
+      <section data-view="moderation" hidden>
+        <header class="page-head">
+          <div><h1>Moderation</h1></div>
+        </header>
+        <nav class="tabs" id="mod-tabs" aria-label="Moderation">
+          <a href="#moderation/flags" data-tab="flags">Flags</a>
+          <a href="#moderation/appeals" data-tab="appeals">Appeals</a>
+          <a href="#moderation/bans" data-tab="bans">Warnings and bans</a>
+          <a href="#moderation/settings" data-tab="settings">Settings</a>
+        </nav>
+        <div class="bulk" id="mod-bulk" hidden></div>
+        <div id="mod-body"></div>
+      </section>
+
+      <!-- Reports -->
+      <section data-view="reports" hidden>
+        <header class="page-head">
+          <div><h1>Reports</h1></div>
+        </header>
+        <div class="toolbar">
+          <div class="seg" id="reports-filter">
+            <button type="button" data-filter="open">Open</button>
+            <button type="button" data-filter="resolved">Resolved</button>
+            <button type="button" data-filter="">All</button>
+          </div>
+          <select id="reports-group" aria-label="Group">
+            <option value="none">Newest first</option>
+            <option value="player">By player</option>
+            <option value="game">By game</option>
+          </select>
+          <select id="reports-game" aria-label="Game"></select>
+          <span class="grow"></span>
+          <input class="search" id="reports-search" type="search" placeholder="Find" aria-label="Find a report">
+        </div>
+        <div class="bulk" id="reports-bulk" hidden></div>
+        <div class="reports" id="report-list"></div>
+      </section>
+
       <!-- Announcements -->
       <section data-view="news" hidden>
-        <header class="view-head">
+        <header class="page-head">
+          <div><h1>Announcements</h1></div>
+        </header>
+        <div class="split even">
+          <form class="card composer" id="news-form" autocomplete="off">
+            <div class="card-head"><h2>New announcement</h2></div>
+            <div class="form-body">
+              <label class="field"><span>Title <em>optional</em></span><input id="news-title" maxlength="80"></label>
+              <label class="field"><span>Text</span><textarea id="news-text" maxlength="1000" rows="5" placeholder="Every player's launcher shows this" required></textarea></label>
+              <div class="pair">
+                <label class="field"><span>Show for</span>
+                  <select id="news-expires">
+                    <option value="0">Until removed</option>
+                    <option value="6">6 hours</option>
+                    <option value="24">1 day</option>
+                    <option value="72" selected>3 days</option>
+                    <option value="168">1 week</option>
+                  </select>
+                </label>
+                <label class="inline check low"><input type="checkbox" id="news-important"> Pop up</label>
+              </div>
+            </div>
+            <div class="card-foot"><button class="btn primary" type="submit">Post</button></div>
+          </form>
+          <div class="card rows">
+            <div class="card-head"><h2>Showing now</h2></div>
+            <div class="ruled" id="news-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Ads -->
+      <section data-view="ads" hidden>
+        <header class="page-head">
           <div>
-            <h1>Announcements</h1>
+            <h1>Ads</h1>
+            <p class="sub" id="poster-sub"></p>
           </div>
         </header>
-        <form class="card composer" id="news-form" autocomplete="off">
-          <input id="news-title" class="bare title" maxlength="80" placeholder="Title (optional)">
-          <textarea id="news-text" class="bare" maxlength="1000" rows="3" placeholder="Every player's launcher shows this" required></textarea>
-          <div class="composer-foot">
-            <label class="inline">Show for
-              <select id="news-expires">
-                <option value="0">Until removed</option>
-                <option value="6">6 hours</option>
-                <option value="24">1 day</option>
-                <option value="72" selected>3 days</option>
-                <option value="168">1 week</option>
-              </select>
-            </label>
-            <label class="inline check"><input type="checkbox" id="news-important"> Pop up</label>
-            <span class="grow"></span>
-            <button class="btn primary" type="submit">Post</button>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Ad</th><th class="hide-sm">Advertises</th><th class="hide-sm">By</th><th>Status</th><th class="hide-md">Today</th><th class="num">Shown</th><th class="num">Clicks</th><th class="num hide-sm">Spent</th><th></th></tr></thead>
+            <tbody id="poster-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Server -->
+      <section data-view="server" hidden>
+        <header class="page-head">
+          <div>
+            <h1>Status and updates</h1>
+            <p class="sub" id="srv-sub"></p>
           </div>
-        </form>
-        <div class="news" id="news-list"></div>
+          <div class="head-actions">
+            <button class="btn" type="button" id="srv-restart" data-icon="restart">Restart server</button>
+          </div>
+        </header>
+        <div class="strip" id="srv-stats"></div>
+        <div class="card setting-card">
+          <h2>Updates</h2>
+          <div class="setting-text" id="srv-updates"></div>
+          <div class="setting-actions">
+            <progress id="srv-progress" max="100" value="0" hidden></progress>
+            <button class="btn" type="button" id="srv-check">Check now</button>
+            <button class="btn" type="button" id="srv-upload-button">Upload file</button>
+            <button class="btn primary" type="button" id="srv-install" hidden>Install now</button>
+          </div>
+        </div>
+        <div class="card setting-card">
+          <h2>Website key</h2>
+          <div class="setting-text">
+            <span>Lets the website sign players in. Paste it into the Cloudflare project as <code>SITE_KEY</code>.</span>
+            <code class="secret" id="site-key" hidden></code>
+          </div>
+          <div class="setting-actions">
+            <button class="btn" type="button" id="site-key-show">Show</button>
+            <button class="btn" type="button" id="site-key-copy" data-icon="copy" hidden>Copy</button>
+          </div>
+        </div>
       </section>
 
       <!-- Performance -->
       <section data-view="performance" hidden>
-        <header class="view-head">
+        <header class="page-head">
           <div>
             <h1>Performance</h1>
             <p class="sub" id="perf-sub"></p>
           </div>
           <div class="head-actions">
-            <div class="seg small" id="perf-range">
+            <div class="seg" id="perf-range">
               <button type="button" data-range="15">15 min</button>
               <button type="button" data-range="60">1 hour</button>
             </div>
@@ -301,68 +455,43 @@
         <div class="perf-grid" id="perf-grid"></div>
       </section>
 
-      <!-- Server -->
-      <section data-view="server" hidden>
-        <header class="view-head">
-          <div>
-            <h1>Server</h1>
-            <p class="sub" id="srv-sub"></p>
-          </div>
+      <!-- Logs -->
+      <section data-view="logs" hidden>
+        <header class="page-head">
+          <div><h1>Logs</h1></div>
           <div class="head-actions">
-            <button class="btn" type="button" id="srv-restart">Restart server</button>
+            <button class="btn" type="button" id="log-copy" data-icon="copy">Copy</button>
           </div>
         </header>
-        <div class="stats" id="srv-stats"></div>
-        <div class="card update-card">
-          <div class="update-text" id="srv-updates"></div>
-          <div class="update-actions">
-            <progress id="srv-progress" max="100" value="0" hidden></progress>
-            <button class="btn" type="button" id="srv-check">Check now</button>
-            <button class="btn" type="button" id="srv-upload-button">Upload file</button>
-            <button class="btn primary" type="button" id="srv-install" hidden>Install now</button>
+        <nav class="tabs" id="log-tabs" aria-label="Logs">
+          <a href="#logs/server" data-log="server">Server</a>
+          <a href="#logs/web" data-log="web">Web</a>
+          <a href="#logs/update" data-log="update">Updates</a>
+          <a href="#logs/access" data-log="access">Requests</a>
+          <a href="#logs/studio" data-log="studio">Studio</a>
+        </nav>
+        <pre class="log tall" id="srv-log" tabindex="0"></pre>
+      </section>
+
+      <!-- Sign-in -->
+      <section data-view="signin" hidden>
+        <header class="page-head">
+          <div>
+            <h1>Sign-in</h1>
+            <p class="sub">Players link their Discord or Roblox account, and can use it as a second step.</p>
           </div>
-        </div>
-        <div class="card update-card">
-          <div class="update-text">
-            <b>Website key</b>
-            <small>Lets the website sign players in. Paste it into the Cloudflare project as SITE_KEY.</small>
-            <code class="site-key" id="site-key" hidden></code>
-          </div>
-          <div class="update-actions">
-            <button class="btn" type="button" id="site-key-show">Show</button>
-            <button class="btn" type="button" id="site-key-copy" hidden>Copy</button>
-          </div>
-        </div>
-        <div class="card logs">
-          <div class="card-head">
-            <div class="seg small" id="log-tabs">
-              <button type="button" data-log="server">Server</button>
-              <button type="button" data-log="web">Web</button>
-              <button type="button" data-log="update">Updates</button>
-              <button type="button" data-log="access">Requests</button>
-              <button type="button" data-log="studio">Studio</button>
-            </div>
-            <button class="btn small" type="button" id="log-copy">Copy</button>
-          </div>
-          <pre class="log" id="srv-log"></pre>
-        </div>
+        </header>
+        <div id="signin-body"></div>
       </section>
     </main>
   </div>
-
-  <!-- One player, opened from the Players table -->
-  <div class="scrim" id="scrim" hidden></div>
-  <aside class="drawer" id="drawer" aria-label="Player" aria-hidden="true">
-    <header class="drawer-head" id="drawer-head"></header>
-    <div class="drawer-body pane" id="drawer-body"></div>
-  </aside>
 
   <!-- Upload -->
   <dialog class="modal" id="upload">
     <form id="upload-form" autocomplete="off">
       <header class="modal-head">
         <h2 id="upload-title">Upload a game</h2>
-        <button type="button" class="icon-btn" id="upload-close" aria-label="Close">&times;</button>
+        <button type="button" class="icon-btn" id="upload-close" aria-label="Close" data-icon="close"></button>
       </header>
       <div class="modal-body" id="upload-fields">
         <label class="drop" id="upload-drop">
@@ -424,7 +553,7 @@
     <form method="dialog" id="robux-form">
       <div class="modal-body">
         <h2 id="robux-title"></h2>
-        <p class="sub" id="robux-now"></p>
+        <p class="muted" id="robux-now"></p>
         <label class="field">
           <span>Amount <em>negative takes it away</em></span>
           <input id="robux-amount" inputmode="numeric" maxlength="11" placeholder="100 or -50" required>
@@ -437,6 +566,9 @@
       </footer>
     </form>
   </dialog>
+
+  <!-- Every other form (openForm in manage.js) -->
+  <dialog class="modal" id="form-dialog"></dialog>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
 

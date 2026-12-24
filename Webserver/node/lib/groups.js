@@ -6,11 +6,14 @@
 //     members: [{ userId, roleId, joined }], requests: [{ userId, at }],
 //     shout: { text, by, at } | null, wall: [{ id, from, text, at }], nextPostId }] }
 //
-// Players make groups for 100 R$ (owner = their user ID). The Roblox groups
-// that made the imported games (Badimo for Jailbreak...) are copied in with
-// their Roblox group ID, name, description, ranks and emblem, owned by
-// "Website" (owner 0): server admins run those (lib/groupimport.js). New
-// groups get IDs from 1500000000 on, above any Roblox group ID.
+// Players make groups for 100 R$ (owner = their user ID). New groups get IDs
+// from 1500000000 on, above any Roblox group ID.
+//
+// Until 2026-12 the Roblox groups behind re-uploaded games (Badimo for
+// Jailbreak...) were copied in ("imported"). Players took them for groups of
+// this server, so none are made any more and those left in the file are
+// hidden: nobody can open, find or join one. Their members are kept, so a
+// rank someone was given in one still counts in its game (membership).
 //
 // Ranks are 1..255 as in Roblox: 255 is the owner's, 254 and up may accept
 // requests, change ranks below their own, remove members, shout and delete
@@ -52,6 +55,8 @@ const posted = new Map(); // userId -> [times]
 
 const isoNow = () => core.isoDate();
 const oneLine = (text, max) => String(text || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+// Censored, and written down when it is bad (lib/moderation.js).
+const say = (userId, text) => (text ? require('./moderation').say(userId, text, { source: 'group' }) : text);
 const cleanText = (text) => String(text || '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').replace(/\n{4,}/g, '\n\n\n').trim();
 
 function cleanGroup(g) {
@@ -114,13 +119,20 @@ const isServerAdmin = (userId) => {
   }
 };
 
+const own = (g) => !g.imported;
+
 function get(id) {
+  return load().groups.find((g) => g.id === Number(id) && own(g)) || null;
+}
+
+// Also the hidden ones: a re-uploaded game may still ask about its own group.
+function any(id) {
   return load().groups.find((g) => g.id === Number(id)) || null;
 }
 
 function byName(name) {
   const lower = oneLine(name, 100).toLowerCase();
-  return load().groups.find((g) => g.name.toLowerCase() === lower) || null;
+  return load().groups.find((g) => own(g) && g.name.toLowerCase() === lower) || null;
 }
 
 function roleOf(group, roleId) {
@@ -146,7 +158,7 @@ function memberOf(group, userId) {
 
 // -> { rank, role, roleId } for a member, else null.
 function membership(groupId, userId) {
-  const group = get(groupId);
+  const group = load().groups.find((g) => g.id === Number(groupId)) || null;
   const member = group ? memberOf(group, userId) : null;
   if (!member) return null;
   const role = roleOf(group, member.roleId) || lowestRole(group);
@@ -177,12 +189,12 @@ function actingRank(group, userId) {
 }
 
 function groupsOf(userId) {
-  return load().groups.filter((g) => memberOf(g, userId)).map((g) => ({ group: g, membership: membership(g.id, userId) }));
+  return load().groups.filter((g) => own(g) && memberOf(g, userId)).map((g) => ({ group: g, membership: membership(g.id, userId) }));
 }
 
 function search(text, limit = 50) {
   const query = oneLine(text, 50).toLowerCase();
-  const list = load().groups.filter((g) => !query || g.name.toLowerCase().includes(query));
+  const list = load().groups.filter((g) => own(g)).filter((g) => !query || g.name.toLowerCase().includes(query));
   return list.sort((a, b) => {
     const exact = Number(b.name.toLowerCase() === query) - Number(a.name.toLowerCase() === query);
     return exact || b.members.length - a.members.length || a.name.localeCompare(b.name);
@@ -192,6 +204,7 @@ function search(text, limit = 50) {
 function nameProblem(name, except) {
   if (name.length < 2 || name.length > MAX_NAME) return `Group names are 2 to ${MAX_NAME} characters.`;
   if (!/^[A-Za-z0-9 _'.&!-]+$/.test(name)) return 'Use letters, numbers, spaces and . _ \' & ! - in group names.';
+  if (require('./moderation').badName(name)) return 'Pick another group name.';
   const other = byName(name);
   if (other && other.id !== except) return 'A group with that name already exists.';
   return null;
@@ -203,7 +216,7 @@ function create(ownerId, fields = {}) {
   const name = oneLine(fields.name, MAX_NAME + 1);
   const problem = nameProblem(name);
   if (problem) return { error: problem };
-  const description = cleanText(fields.description).slice(0, MAX_DESCRIPTION);
+  const description = say(ownerId, cleanText(fields.description).slice(0, MAX_DESCRIPTION));
   const data = load();
   if (data.groups.filter((g) => g.owner === Number(ownerId)).length >= MAX_OWNED) return { error: `You can own up to ${MAX_OWNED} groups.` };
   if (groupsOf(ownerId).length >= maxJoined(ownerId)) return { error: `You can be in up to ${maxJoined(ownerId)} groups. Builders Club raises that.` };
@@ -221,7 +234,7 @@ function update(id, by, fields = {}) {
   const group = get(id);
   if (!group) return { error: 'No such group.' };
   if (!canOwn(group, by)) return { error: 'Only the owner can change that.' };
-  if (fields.description !== undefined) group.description = cleanText(fields.description).slice(0, MAX_DESCRIPTION);
+  if (fields.description !== undefined) group.description = say(by, cleanText(fields.description).slice(0, MAX_DESCRIPTION));
   if (fields.public !== undefined) group.public = Boolean(fields.public);
   if (fields.name !== undefined && !group.imported) {
     const name = oneLine(fields.name, MAX_NAME + 1);
@@ -338,7 +351,7 @@ function setRoles(id, by, roles) {
   const group = get(id);
   if (!group) return { error: 'No such group.' };
   if (!canOwn(group, by)) return { error: 'Only the owner can change ranks.' };
-  const list = (Array.isArray(roles) ? roles : []).map((r) => ({ id: Number(r && r.id) || 0, name: oneLine(r && r.name, 50), rank: Math.trunc(Number(r && r.rank)) }));
+  const list = (Array.isArray(roles) ? roles : []).map((r) => ({ id: Number(r && r.id) || 0, name: say(by, oneLine(r && r.name, 50)), rank: Math.trunc(Number(r && r.rank)) }));
   if (!list.length) return { error: 'Keep at least one rank.' };
   if (list.length > MAX_ROLES) return { error: `Groups can have up to ${MAX_ROLES} ranks besides the owner's.` };
   const ranks = new Set();
@@ -364,7 +377,7 @@ function setShout(id, by, text) {
   if (!canManage(group, by)) return { error: 'Only the group\'s admins can shout.' };
   const shout = oneLine(text, MAX_SHOUT + 1);
   if (shout.length > MAX_SHOUT) return { error: `Shouts can be up to ${MAX_SHOUT} characters.` };
-  group.shout = shout ? { text: shout, by: Number(by), at: isoNow() } : null;
+  group.shout = shout ? { text: say(by, shout), by: Number(by), at: isoNow() } : null;
   save();
   return { group };
 }
@@ -381,7 +394,7 @@ function post(id, by, text) {
   if (times.length >= POST_RATE.count) return { error: 'Slow down a little.' };
   times.push(now);
   posted.set(Number(by), times);
-  const entry = { id: group.nextPostId++, from: Number(by), text: body, at: isoNow() };
+  const entry = { id: group.nextPostId++, from: Number(by), text: say(by, body), at: isoNow() };
   group.wall.push(entry);
   if (group.wall.length > MAX_WALL) group.wall.splice(0, group.wall.length - MAX_WALL);
   save();
@@ -403,11 +416,11 @@ function emblemPath(group) {
   return group && group.emblem ? path.join(EMBLEMS, group.emblem.file) : null;
 }
 
-// PNG or JPEG bytes -> { group } or { error }. byImport skips the checks on who.
-function setEmblem(id, by, bytes, byImport = false) {
+// PNG or JPEG bytes -> { group } or { error }
+function setEmblem(id, by, bytes) {
   const group = get(id);
   if (!group) return { error: 'No such group.' };
-  if (!byImport && !canOwn(group, by)) return { error: 'Only the owner can change the picture.' };
+  if (!canOwn(group, by)) return { error: 'Only the owner can change the picture.' };
   if (!Buffer.isBuffer(bytes) || !bytes.length) return { error: 'Pick a picture.' };
   if (bytes.length > MAX_EMBLEM) return { error: 'Pictures can be up to 1 MB.' };
   const png = bytes.length > 8 && bytes.readUInt32BE(0) === 0x89504e47;
@@ -449,40 +462,6 @@ function remove(id, by) {
   return { ok: true };
 }
 
-// A Roblox group copied in (lib/groupimport.js): name, description and ranks
-// follow Roblox; members, wall and shout are this server's.
-function upsertImported({ id, name, description, roles }) {
-  const data = load();
-  let group = get(id);
-  const now = isoNow();
-  // Roblox can list two roles with one rank number; the first one stays.
-  const seen = new Set();
-  const ranks = (Array.isArray(roles) ? roles : []).filter((r) => Number(r.rank) >= 1 && Number(r.rank) <= OWNER_RANK)
-    .filter((r) => !seen.has(Number(r.rank)) && seen.add(Number(r.rank)))
-    .sort((a, b) => Number(a.rank) - Number(b.rank))
-    .map((r, index) => ({ id: index + 1, name: oneLine(r.name, 50) || `Rank ${r.rank}`, rank: Number(r.rank) }));
-  if (!group) {
-    group = cleanGroup({ id, name, description, owner: 0, imported: true, public: true, created: now, roles: ranks.length ? ranks : defaultRoles() });
-    data.groups.push(group);
-  } else {
-    group.name = oneLine(name, MAX_NAME + 20) || group.name;
-    group.description = String(description || '');
-    if (ranks.length) {
-      // Keep members on the rank with the same number (or the lowest).
-      const byRank = new Map(group.members.map((m) => [m.userId, (roleOf(group, m.roleId) || {}).rank]));
-      group.roles = ranks;
-      const lowest = lowestRole(group);
-      for (const member of group.members) {
-        const role = group.roles.find((r) => r.rank === byRank.get(member.userId));
-        member.roleId = (role || lowest).id;
-      }
-    }
-  }
-  group.refreshed = now;
-  save();
-  return group;
-}
-
 // A deleted account leaves its groups; groups it owned go to Website.
 function forget(userId) {
   const id = Number(userId);
@@ -500,7 +479,7 @@ function forget(userId) {
 
 module.exports = {
   COST, WEBSITE, OWNER_RANK, MANAGER_RANK, MAX_NAME, MAX_DESCRIPTION, MAX_SHOUT, MAX_POST, FIRST_ID,
-  get, byName, search, groupsOf, membership, rankOf, canOwn, canManage, memberOf, roleOf, lowestRole,
+  get, any, byName, search, groupsOf, membership, rankOf, canOwn, canManage, memberOf, roleOf, lowestRole,
   create, update, join, leave, answerRequest, setRank, kick, transfer, setRoles, setShout, post, deletePost,
-  emblemPath, setEmblem, removeEmblem, remove, upsertImported, forget, isServerAdmin,
+  emblemPath, setEmblem, removeEmblem, remove, forget, isServerAdmin,
 };

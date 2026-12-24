@@ -6,7 +6,7 @@
 <title>Help - rbx2017</title>
 <meta name="description" content="Questions about rbx2017 and its launcher.">
 <link rel="canonical" href="https://www.rbx2017.com/help">
-<meta name="theme-color" content="#00a2ff">
+<meta name="theme-color" content="#0074bd">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -15,33 +15,35 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@300;400;600;700&amp;display=swap">
 <script src="/js/theme.js?v=cc85d94e38"></script>
-<link rel="stylesheet" href="/css/site.css?v=9fcaeb4a3c">
-<script src="/js/site.js?v=ab55ba3ca1" defer></script>
+<link rel="stylesheet" href="/css/site.css?v=0165434196">
+<script src="/js/site.js?v=544c2bc46e" defer></script>
 </head>
 <body data-page="help">
 <header class="rbx-header" id="header">
   <div class="header-row">
-    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg></button>
+    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/></svg></button>
     <a class="brand" href="/" aria-label="rbx2017 home"><span class="brand-name">rbx</span><span class="brand-year">2017</span></a>
     <nav class="header-nav" aria-label="Main">
       <a href="/games">Games</a>
       <a href="/catalog">Catalog</a>
-      <a href="/forum">Forum</a>
-      <a href="/download">Download</a>
+      <a href="/create">Create</a>
+      <a href="/robux">R$</a>
     </nav>
     <form class="header-search" id="header-search" action="/games" method="get" role="search">
-      <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" aria-controls="search-menu" aria-autocomplete="list">
-      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2a8 8 0 0 1 6.32 12.9l5.39 5.4-1.42 1.4-5.39-5.38A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"/></svg></button>
+      <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" role="combobox" aria-expanded="false" aria-controls="search-menu" aria-autocomplete="list">
+      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button>
       <ul class="search-menu hidden" id="search-menu" role="listbox" aria-label="Search in"></ul>
     </form>
-    <div class="header-right"><span class="online-count hidden" id="online-count" role="status"></span><div class="header-account" id="header-account"></div></div>
+    <div class="header-right"><button class="header-icon search-open" id="search-open" type="button" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button><div class="header-account" id="header-account"></div></div>
   </div>
 </header>
 <nav class="left-col" id="left-col" aria-label="Your pages"></nav>
 
 <main class="container-main">
-  <div class="container-header"><h1>Help</h1></div>
-  <div class="faq">
+  <h1 class="page-title">Help</h1>
+  <section class="section">
+    <h2>Playing</h2>
+    <div class="faq">
     <details open>
       <summary>What is rbx2017?</summary>
       <div class="answer"><p>A fan-run server where you play on the 2017 version of the Roblox client.</p></div>
@@ -52,15 +54,7 @@
     </details>
     <details>
       <summary>What do I need to play?</summary>
-      <div class="answer"><p>A Windows PC. On Windows 7, 8 or 8.1, get the Windows 7 version from the <a href="/download">Download</a> page. Mac, Linux and phones aren't supported.</p></div>
-    </details>
-    <details>
-      <summary>Does it cost anything?</summary>
-      <div class="answer"><p>No. Game passes and in-game items cost R$, which you earn by playing. R$ can't be bought.</p></div>
-    </details>
-    <details>
-      <summary>How do I get R$?</summary>
-      <div class="answer"><p>New accounts start with R$ 200. You also get R$ 25 a day for opening the launcher or this site, R$ 5 for every 10 minutes in a game (up to R$ 60 a day), and R$ 10 for each badge. Your balance is next to your name in the launcher and here once you log in.</p></div>
+      <div class="answer"><p>A PC with Windows 7 or later, or Linux with Wine. Each has its own version on the <a href="/download">Download</a> page. Macs and phones aren't supported.</p></div>
     </details>
     <details>
       <summary>Windows warns me about the installer</summary>
@@ -70,7 +64,42 @@
       <summary>How do I update?</summary>
       <div class="answer"><p>You don't need to. The launcher updates itself when it starts.</p></div>
     </details>
-  </div>
+    </div>
+  </section>
+  <section class="section">
+    <h2>R$</h2>
+    <div class="faq">
+    <details>
+      <summary>Does it cost anything?</summary>
+      <div class="answer"><p>No. Game passes and in-game items cost R$, which you earn by playing. R$ can't be bought.</p></div>
+    </details>
+    <details>
+      <summary>How do I get R$?</summary>
+      <div class="answer"><p>New accounts start with R$ 200. You also get R$ 25 a day for opening the launcher or this site, R$ 5 for every 10 minutes in a game (up to R$ 60 a day), and R$ 10 for each badge. Your <a href="/robux">R$ page</a> shows how far you are today.</p></div>
+    </details>
+    </div>
+  </section>
+  <section class="section">
+    <h2>Your account</h2>
+    <div class="faq">
+    <details>
+      <summary>Can I change my username?</summary>
+      <div class="answer"><p>Yes, for R$ 500, in <a href="/my/account">Settings</a>. Your old name stays yours, so nobody else can take it.</p></div>
+    </details>
+    <details>
+      <summary>How do I protect my account?</summary>
+      <div class="answer"><p>Turn on 2-Step Verification in <a href="/my/account#security">Settings</a>. It works with Authy, Google Authenticator and similar apps. Keep the backup codes somewhere safe: they let you in without your phone.</p></div>
+    </details>
+    <details>
+      <summary>I can't get my 2-step code</summary>
+      <div class="answer"><p>Use one of your backup codes. If they are gone too, ask an admin on <a href="https://discord.gg/wSc6drqbkJ">Discord</a>.</p></div>
+    </details>
+    <details>
+      <summary>My account was banned</summary>
+      <div class="answer"><p>Log in and you will see why, for how long, and where to appeal. You can also ask on <a href="https://discord.gg/wSc6drqbkJ">Discord</a>.</p></div>
+    </details>
+    </div>
+  </section>
 </main>
 
 <footer class="site-footer">

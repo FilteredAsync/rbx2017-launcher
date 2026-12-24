@@ -123,6 +123,7 @@ export async function gameList(server) {
     name: text(game.name, 120) || `Place ${game.placeId}`,
     description: text(game.description, 4000),
     creator: text(game.creator, 80),
+    creatorId: count(game.creatorId) || null, // an account here
     thumbnail: Number.isFinite(game.thumbnail) ? game.thumbnail : null,
     maxPlayers: count(game.maxPlayers) || null,
     playing: count(game.playing),
@@ -152,6 +153,7 @@ export async function gamePage(server, placeId) {
   const votes = page.votes || {};
   const body = {
     placeId,
+    visits: Number.isFinite(page.visits) ? count(page.visits) : null,
     votes: { up: count(votes.up), down: count(votes.down) },
     badges: trimItems(page.badges, false),
     passes: trimItems(page.passes, true),

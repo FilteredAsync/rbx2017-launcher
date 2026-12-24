@@ -9,10 +9,11 @@
 // Game, thumbnail and icon IDs are checked against the cached game list and
 // game page first, so made-up IDs never reach the game server.
 // Signing in and the signed-in pages' data: lib/account.js.
-// The catalog's search: lib/catalog.js.
+// The catalog's search: lib/catalog.js. The Create page's data: lib/creator.js.
 import { cached, gameServer, json, gameList, allVotes, gamePage, image, release } from '../../lib/edge.js';
 import { accountRoute } from '../../lib/account.js';
 import { catalogRoute } from '../../lib/catalog.js';
+import { creatorRoute } from '../../lib/creator.js';
 
 const WEEK = 7 * 24 * 3600;
 
@@ -39,6 +40,8 @@ export async function onRequest(context) {
   const route = [].concat(context.params.path || []).join('/');
   const catalog = await catalogRoute(context, route);
   if (catalog) return catalog;
+  const creator = await creatorRoute(context, route);
+  if (creator) return creator;
   const account = await accountRoute(context, route);
   if (account) return account;
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Use GET.' }, 405);
@@ -72,8 +75,13 @@ export async function onRequest(context) {
     if (!(await listed(context, server, placeId)).known) return json({ error: 'No such game.' }, 404, 60);
     const page = await cachedJson(await gamePageCached(context, server, placeId));
     const items = page ? [].concat(page.badges || [], page.passes || []) : [];
-    if (!items.some((item) => item && item.icon === iconId)) return json({ error: 'No such icon.' }, 404, 300);
-    return cached(context, `/icon/${placeId}/${iconId}`, () => image(`${server}/asset/?id=${iconId}`, WEEK));
+    const item = items.find((entry) => entry && entry.icon === iconId);
+    if (!item) return json({ error: 'No such icon.' }, 404, 300);
+    // A pass made here has its picture under its own ID, and its maker can
+    // change it; the others are Roblox assets.
+    const ours = item.id === iconId;
+    const source = ours ? `asset-thumbnail/image?assetId=${iconId}&width=150&height=150` : `asset/?id=${iconId}`;
+    return cached(context, `/icon/${placeId}/${iconId}`, () => image(`${server}/${source}`, ours ? 600 : WEEK));
   }
 
   return json({ error: 'Not found.' }, 404);

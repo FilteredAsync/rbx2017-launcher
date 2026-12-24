@@ -202,6 +202,8 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
       account = currentAccount(ctx);
     }
     if (!account) return { status: 403, error: 'Log in to Studio first.' };
+    const ban = require('./moderation').activeBan(account.userId); // an edit link outlives the ban
+    if (ban) return { status: 403, error: require('./moderation').banText(ban) };
     if (!canEdit(account, place)) return { status: 403, error: `${account.name} may not edit ${place.name}.` };
     return { account, place };
   }
@@ -358,12 +360,14 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
       // { placeId: 0 for a new game, name, description, online } -> { placeId, uploadUrl }
       if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
       const body = await jsonBody(ctx);
+      // Censored, and written down when it is bad (lib/moderation.js).
+      const said = (text) => require('./moderation').say(account.userId, String(text || ''), { source: 'game page', placeId: Number(body.placeId) || null });
       let place;
       if (!Number(body.placeId)) {
         const name = String(body.name || '').trim();
         if (!name) return sendJson(ctx, 400, { error: 'Give the game a name.' });
         place = places.create({
-          name, description: body.description, enabled: false, bytes: EMPTY_PLACE,
+          name: said(name), description: said(body.description), enabled: false, bytes: EMPTY_PLACE,
           notes: [], from: `Studio (${account.name})`, owner: { userId: account.userId, name: account.name },
         });
       } else {
@@ -371,7 +375,7 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
         if (!place) return sendJson(ctx, 404, { error: 'There is no game with that place ID.' });
         if (!canEdit(account, place)) return sendJson(ctx, 403, { error: `You may not publish over ${place.name}.` });
         if (body.name !== undefined || body.description !== undefined) {
-          places.update(place.placeId, { name: body.name !== undefined ? body.name : place.name, description: body.description !== undefined ? body.description : place.description });
+          places.update(place.placeId, { name: body.name !== undefined ? said(body.name) : place.name, description: body.description !== undefined ? said(body.description) : place.description });
         }
       }
       // Applied once the upload arrives, so a failed upload changes nothing.
@@ -551,7 +555,7 @@ pcall(function() history:SetEnabled(true) end)
     if (!place) return refuse(404, 'This game was removed from the server.');
     const key = String(allowed.place.placeId);
     if (pendingOnline.has(key)) {
-      places.update(key, { enabled: pendingOnline.get(key) });
+      if (!allowed.place.offByAdmin || allowed.account.admin) places.update(key, { enabled: pendingOnline.get(key) });
       pendingOnline.delete(key);
     }
     logStudio(`${allowed.account.name} published ${place.name} (place ${key}, version ${place.version}, ${bytes.length} bytes)`);
@@ -800,6 +804,7 @@ pcall(function() history:SetEnabled(true) end)
   //   POST   /api/studio/accounts/<name>      {admin: true|false}
   //   DELETE /api/studio/accounts/<name>      delete it (how a password is reset)
   //   POST   /api/studio/accounts/<name>/robux {amount: 100 | -50} gives or takes Robux
+  //   POST   /api/studio/accounts/<name>/two-step   turns 2-step verification off (someone locked out)
   //   POST   /api/places/<id>/access          {owner: "name" | "", editors: ["name", ...]}
 
   async function manageAccounts(ctx, match) {
@@ -816,6 +821,7 @@ pcall(function() history:SetEnabled(true) end)
       if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
       const account = accounts.byName(name);
       if (!account) return sendJson(ctx, 404, { error: 'no such account' });
+      if (match[2].toLowerCase() === 'two-step') return sendJson(ctx, 200, { ok: accounts.resetTwoStep(account.name) });
       const body = await jsonBody(ctx);
       const result = robux.adjust(account.userId, body.amount, Number(body.amount) > 0 ? 'From an admin' : 'Taken by an admin');
       return result.error ? sendJson(ctx, 400, { error: result.error }) : sendJson(ctx, 200, { robux: result.balance });
@@ -893,7 +899,7 @@ pcall(function() history:SetEnabled(true) end)
     [/^sign-out\/v1\/?$/i, signOut],
     [/^game\/logout\.aspx\/?$/i, gameLogout],
     [/^my\/settings\/json\/?$/i, mySettings],
-    [/^api\/studio\/accounts(?:\/([A-Za-z0-9_]{3,20})(?:\/(robux))?)?\/?$/i, manageAccounts],
+    [/^api\/studio\/accounts(?:\/([A-Za-z0-9_]{3,20})(?:\/(robux|two-step))?)?\/?$/i, manageAccounts],
     [/^api\/places\/(\d{1,15})\/access\/?$/i, manageAccess],
     // Team Create
     [/^universes\/get-universe-containing-place\/?$/i, universeContainingPlace],

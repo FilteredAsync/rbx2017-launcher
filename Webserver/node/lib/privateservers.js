@@ -80,6 +80,8 @@ function visibleTo(userId, placeId = null) {
     .sort((a, b) => (b.ownerId === id) - (a.ownerId === id) || a.name.localeCompare(b.name));
 }
 
+const said = (userId, name, placeId) => require('./moderation').say(userId, name, { source: 'private server', placeId });
+
 function create(owner, placeId, name) {
   const data = load();
   const mine = Object.values(data.servers).filter((server) => server.ownerId === Number(owner.userId));
@@ -87,7 +89,7 @@ function create(owner, placeId, name) {
   let id;
   do { id = crypto.randomBytes(6).toString('hex'); } while (data.servers[id]);
   const server = {
-    id, placeId: String(placeId), name: cleanName(name), ownerId: Number(owner.userId),
+    id, placeId: String(placeId), name: said(owner.userId, cleanName(name), placeId), ownerId: Number(owner.userId),
     code: newCode(), friends: true, members: [], createdAt: core.isoDate(),
   };
   data.servers[id] = server;
@@ -106,7 +108,7 @@ function change(id, work) {
   return { server: data.servers[id] || null };
 }
 
-const rename = (id, name) => change(id, (server) => { server.name = cleanName(name); });
+const rename = (id, name) => change(id, (server) => { server.name = said(server.ownerId, cleanName(name), server.placeId); });
 const setFriends = (id, on) => change(id, (server) => { server.friends = Boolean(on); });
 const resetCode = (id) => change(id, (server) => { server.code = newCode(); });
 const remove = (id) => change(id, (server, data) => { delete data.servers[server.id]; });

@@ -19,7 +19,14 @@ config\server.json:
               asset credentials (section 1) through /asset.
   port        HTTP port (80). On Linux, ports below 1024 need root.
   httpsPort   HTTPS port (443, 0 = off), using the httpsCert/httpsKey files.
+  creator     What a game's owner gets when a pass or product made on the
+              website's Create page sells: {"share": 0.7, "pendingDays": 3}
+              (70% of the price, 3 days after the sale; the rest is gone).
 Environment overrides: LEGACY_WEB_PORT, LEGACY_WEB_HTTPS_PORT, LEGACY_WEB_HOSTS.
+
+config\oauth.json (made by /manage, Sign-in settings): the client IDs and
+secrets of your Discord and Roblox applications, for linking accounts and
+2-step verification. Keep it private.
 
 Files in Webserver\www are served as before. Endpoints that ran PHP code were
 rewritten in Webserver\node\lib (asset proxy, character, join scripts and
