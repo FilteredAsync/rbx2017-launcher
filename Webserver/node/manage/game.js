@@ -381,7 +381,7 @@ function filePane(place) {
       fact('Changed', when(place.updatedAt))),
     h('div', { class: 'file-acts' },
       btn('Convert again', 'quiet', () => reconvert(place)),
-      link(place.converter ? 'Converter: own rule' : 'Converter settings', `games/converter/${place.placeId}`, 'btn quiet'),
+      link(place.converter ? 'Converter: own settings' : 'Converter settings', `games/converter/${place.placeId}`, 'btn quiet'),
       btn('Fix zeroed numbers', 'quiet', () => pick('restore-file', place), { title: 'Fill IntValues that are 0 from the original place file' }),
       btn('Change icon', 'quiet', () => pick('thumb-file', place)))))];
   if (restoreResult && restoreResult.placeId === place.placeId) parts.push(restoreCard(restoreResult));

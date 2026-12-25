@@ -2,13 +2,12 @@
 
 // Server management page (/manage). Its API is in lib/routes.js, lib/studio.js,
 // lib/admin.js and lib/manageapi.js. Nothing shows until the server accepts
-// the host key or a manage token: the launcher's Manage games button opens
-// /manage#token=...
+// the host key.
 //
 // This file holds what every page shares: requests, dialogs, menus, the
 // router, the data the pages read and polling. Each page registers itself in
 // `views`: dash.js (Overview), trends.js, games.js (the library), game.js
-// (one game), converter.js, assets.js, players.js (accounts and one player),
+// (one game), converter.js, assets.js, players.js (accounts and one player), money.js (Robux),
 // moderation.js, reports.js, posters.js, system.js (announcements, status and
 // updates, logs), signin.js and perf.js. charts.js draws the charts,
 // worldmap.js holds the country map, find.js is the top bar's search, icons.js
@@ -146,22 +145,12 @@ function store(name, value) {
   try { if (value) localStorage.setItem(name, value); else localStorage.removeItem(name); } catch (error) { /* private window */ }
 }
 const storedKey = () => stored('hostKey');
-const storedToken = () => stored('manageToken');
 
-// A token from the launcher (#token=...) is kept and taken out of the address.
-function takeTokenFromAddress() {
-  const match = /(?:^#|&)token=([0-9a-f]{64})/.exec(location.hash);
-  if (!match) return false;
-  store('manageToken', match[1]);
-  history.replaceState(null, '', location.pathname + location.search);
-  return true;
-}
-takeTokenFromAddress();
+store('manageToken', ''); // from the time the launcher opened this page
 
 function authHeaders(extra) {
   const headers = Object.assign({}, extra || {});
   if (storedKey()) headers['X-Host-Key'] = storedKey();
-  if (storedToken()) headers['X-Manage-Token'] = storedToken();
   return headers;
 }
 
@@ -466,7 +455,7 @@ function themeMenu() {
 // --- router -----------------------------------------------------------------------------------
 
 // #dashboard, #analytics[/<range>], #games, #games/converter[/<id>], #games/<id>[/<tab>], #assets[/<tab>[/<game>]],
-// #players[/<name>[/<tab>]], #moderation[/<tab>], #reports[/game/<id>], #news, #ads, #server, #performance,
+// #players[/<name>[/<tab>]], #robux[/<days>], #moderation[/<tab>], #reports[/game/<id>], #news, #ads, #server, #performance,
 // #logs[/<log>], #signin
 const ALIASES = { announcements: 'news', accounts: 'players', overview: 'dashboard' };   // older links
 const PARENT = { game: 'games', player: 'players' };   // which sidebar link is lit
@@ -518,7 +507,7 @@ function lock(message) {
 }
 
 async function unlock() {
-  if (!storedKey() && !storedToken()) return lock('');
+  if (!storedKey()) return lock('');
   let response;
   try {
     response = await fetch('/api/manage/whoami', { headers: authHeaders(), cache: 'no-store' });
@@ -526,17 +515,11 @@ async function unlock() {
     return lock("Can't reach the web server.");
   }
   if (!response.ok) {
-    const hadToken = Boolean(storedToken());
-    store('manageToken', '');
-    if (storedKey()) return lock("That key wasn't accepted.");
-    return lock(hadToken ? 'That link has expired. Open Manage games from the launcher again.' : '');
+    return lock("That key wasn't accepted.");
   }
-  const who = await response.json().catch(() => ({}));
   unlocked = true;
   document.body.classList.remove('locked');
-  const name = who.via === 'account' ? who.name : 'Host key';
-  $('who').dataset.head = who.via === 'account' ? 'Signed in from the launcher' : 'Signed in with the host key';
-  $('who').replaceChildren(facePic(name), h('span', { class: 'who-name', text: name }), icon('down', 's'));
+  $('who').replaceChildren(facePic('Host'), h('span', { class: 'who-name', text: 'Host' }), icon('down', 's'));
   if (started) return loadPlaces();
   started = true;
   await loadPlaces();
@@ -580,11 +563,10 @@ function boot() {
   });
   const signOut = () => {
     store('hostKey', '');
-    store('manageToken', '');
     $('host-key').value = '';
     lock('');
   };
-  $('who').addEventListener('click', () => openMenu($('who'), [{ label: 'Sign out', run: signOut }], $('who').dataset.head));
+  $('who').addEventListener('click', () => openMenu($('who'), [{ label: 'Sign out', run: signOut }], 'Signed in with the host key'));
   paintThemeButton();
   systemDark.addEventListener('change', paintThemeButton);
   $('theme-button').addEventListener('click', themeMenu);
@@ -601,10 +583,7 @@ function boot() {
     const row = event.target instanceof Element && event.target.matches('tr.clickable') ? event.target : null;
     if (row && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); row.click(); }
   });
-  window.addEventListener('hashchange', () => {
-    if (takeTokenFromAddress()) unlock();
-    else if (unlocked) route();
-  });
+  window.addEventListener('hashchange', () => { if (unlocked) route(); });
   window.addEventListener('beforeunload', (event) => {
     if (!Object.values(views).some((item) => item.dirty && item.dirty())) return;
     event.preventDefault();

@@ -1,5 +1,18 @@
 [
   {
+    "version": "2.1.0",
+    "date": "2026-12-25",
+    "title": "Chat tabs",
+    "items": [
+      "Chat sits at the bottom right of every page, with a tab for each conversation.",
+      "Studio's start page looks like it did in 2017, with the original templates and your recent files.",
+      "Studio no longer shows buttons that did nothing, and the Terrain buttons on Home work.",
+      "More ways to earn Robux: play with a friend, visit seven days in a row, or invite someone.",
+      "Badges count toward the daily limit for playing.",
+      "Builders Club costs R$ 600, 1,400 or 2,400 for 30 days. The daily R$ stay the same."
+    ]
+  },
+  {
     "version": "2.0.0",
     "date": "2026-12-24",
     "title": "rbx2017 2.0",
@@ -8,7 +21,7 @@
       "Your game settings are kept: sound, mouse and graphics no longer reset.",
       "Every Play checks that the game is up to date first.",
       "Play on the website opens the launcher too, and leaving the game brings you back to it.",
-      "2-step verification with an app like Authy, Discord or Roblox.",
+      "2-step verification with an app like Authy, or with Discord.",
       "Change your username for R$ 500.",
       "Show the games you made on your profile.",
       "Advertise your game, item or group: make a banner on the website and bid Robux to have it shown.",

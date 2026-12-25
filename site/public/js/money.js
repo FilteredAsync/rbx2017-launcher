@@ -13,13 +13,43 @@
     function row(what, amount, state, done) {
       list.appendChild(add(el('li', done ? 'done' : null), el('span', 'earn-what', what), R.priceNode(amount), add(el('span', 'earn-state'), done ? R.icon('check') : null, state)));
     }
+    var full = earn.playToday >= earn.playMax;
+    var ofDay = number(earn.playToday) + ' of ' + number(earn.playMax) + ' today';
     if (earn.daily) row('Visit every day', earn.daily, earn.dailyDone ? 'Done today' : 'Not yet', earn.dailyDone);
-    if (earn.playAmount) {
-      var full = earn.playToday >= earn.playMax;
-      row('Play for ' + earn.playEvery + ' minutes', earn.playAmount, number(earn.playToday) + ' of ' + number(earn.playMax) + ' today', full);
+    if (earn.streak) row('Visit ' + earn.streakDays + ' days in a row', earn.streak, 'Day ' + earn.streakDay + ' of ' + earn.streakDays, earn.streakDay === earn.streakDays);
+    if (earn.playAmount) row('Play for ' + earn.playEvery + ' minutes', earn.playAmount, ofDay, full);
+    // Older servers count badges on their own.
+    if (earn.badge) row('Win a badge', earn.badge, 'streak' in earn ? ofDay : 'Each', 'streak' in earn && full);
+    if (earn.friend) {
+      var together = earn.friendToday >= earn.friendMinutes;
+      row('Play ' + earn.friendMinutes + ' minutes with a friend', earn.friend, together ? 'Done today' : number(earn.friendToday) + ' of ' + number(earn.friendMinutes) + ' min', together);
     }
-    if (earn.badge) row('Win a badge', earn.badge, 'Each');
+    if (earn.visitAmount) row('Someone plays your game for ' + earn.visitEvery + ' minutes', earn.visitAmount, number(earn.visitToday) + ' of ' + number(earn.visitMax) + ' today', earn.visitToday >= earn.visitMax);
     return list;
+  }
+
+  // Invite people: the link to send, and how far each one is.
+  function inviteSection(data, name) {
+    var earn = data.earn || {};
+    if (!earn.invite) return null;
+    var box = R.input({ value: location.origin + '/signup?by=' + encodeURIComponent(name), label: 'Your invite link' });
+    box.readOnly = true;
+    box.className = 'text-input';
+    box.addEventListener('focus', function () { box.select(); });
+    var copy = button('Copy', 'btn-secondary', function () {
+      Promise.resolve(navigator.clipboard ? navigator.clipboard.writeText(box.value) : Promise.reject()).then(function () { copy.textContent = 'Copied'; }, function () { box.select(); copy.textContent = 'Press Ctrl+C'; });
+    });
+    var hours = earn.inviteMinutes % 60 === 0 ? R.plural(earn.inviteMinutes / 60, 'hour', 'hours') : earn.inviteMinutes + ' minutes';
+    var content = add(el('div', 'section-content'), el('p', null, 'You both get R$ ' + number(earn.invite) + ' once they have played ' + hours + ' on ' + R.plural(earn.inviteDays, 'day', 'days') + '.'), add(el('div', 'invite-link'), box, copy));
+    if (data.invites && data.invites.length) {
+      var list = el('ul', 'earn-list invite-list');
+      data.invites.forEach(function (one) {
+        list.appendChild(add(el('li', one.done ? 'done' : null), a('/users/' + one.userId + '/profile', null, one.name), add(el('span', 'earn-state'), one.done ? R.icon('check') : null,
+          one.done ? 'Done' : number(Math.min(one.minutes, earn.inviteMinutes)) + ' of ' + number(earn.inviteMinutes) + ' min, day ' + Math.min(one.days, earn.inviteDays) + ' of ' + earn.inviteDays)));
+      });
+      content.appendChild(list);
+    }
+    return add(el('section', 'section'), el('h2', null, 'Invite a friend'), content);
   }
 
   // ---- R$ ----
@@ -34,7 +64,7 @@
         root.appendChild(add(el('div', 'page-head'), el('h1', null, 'R$'), add(el('div', 'robux-now'), el('span', null, 'My balance'), R.robuxNode(data.balance, 'big'))));
         var halves = el('div', 'halves');
         add(halves, add(el('section', 'section'), el('h2', null, 'Earn R$'), add(el('div', 'section-content'), earnList(data))),
-          add(el('section', 'section club-ad'), el('h2', null, 'Get more every day'), add(el('div', 'section-content'), el('p', null, 'Builders Club members get R$ every day, trade limiteds and join more groups.'), a('/membership', 'btn btn-primary', 'See Builders Club'))));
+          add(el('div'), inviteSection(data, me.account.name), add(el('section', 'section club-ad'), el('h2', null, 'Get more every day'), add(el('div', 'section-content'), el('p', null, 'Builders Club members get R$ every day, trade limiteds and join more groups.'), a('/membership', 'btn btn-primary', 'See Builders Club')))));
         root.appendChild(halves);
         root.appendChild(R.sectionHead('Recent', '/my/transactions', 'See All'));
         root.appendChild(historyTable((data.history || []).slice(0, 8)));

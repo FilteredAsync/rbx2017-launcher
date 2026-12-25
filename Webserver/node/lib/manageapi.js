@@ -2,7 +2,7 @@
 
 // The /manage page's files and the API only it uses (the rest is in
 // lib/routes.js, lib/studio.js and lib/admin.js). Everything but the page
-// itself needs the host key or a manage token (lib/admin.js).
+// itself needs the host key (lib/admin.js).
 //
 //   GET  /manage, /manage/<file>.js|css        the page (Webserver/node/manage/)
 //   GET  /api/manage/overview                   the dashboard: players now and over the last
@@ -19,9 +19,15 @@
 //                                               players, games, RCC, network (lib/hoststats.js)
 //   GET  /api/manage/converter                  the converter's steps and the server's defaults
 //   POST /api/manage/converter                  { defaults: { step: bool } } (lib/convertsettings.js;
-//                                               a game's own rule: POST /api/places/<id> { converter })
+//                                               a game's own steps: POST /api/places/<id> { converter })
+//   POST /api/manage/converter/rules            { rule }: a new rule of the host's own, or a changed one
+//   POST /api/manage/converter/rules/<id>/move  { by: -1 | 1 }   DELETE /api/manage/converter/rules/<id>
+//   POST /api/manage/converter/try              { rule, placeId }: what it would change in that game
+//                                               (all in lib/converterrules.js)
 //   GET  /api/manage/analytics?range=1d|7d|30d|90d, or from=&to=   players, new accounts,
 //                                               countries, games (lib/analytics.js)
+//   GET  /api/manage/robux?days=30              Robux made, spent and held, and what each way to earn gives
+//   POST /api/manage/robux                      { rules: { key: number | null } } (lib/robux.js)
 //   GET  /api/manage/moderation                 flags, appeals, warnings and bans, settings (lib/moderation.js)
 //   POST /api/manage/moderation/settings | test {text}
 //   POST /api/manage/moderation/flags/<id> {action: "uphold"|"dismiss"}
@@ -30,7 +36,7 @@
 //   GET|POST /api/manage/ads, POST|DELETE /api/manage/ads/<id>   ad banners (lib/ads.js)
 //   GET|POST /api/manage/signin                 Discord and Roblox application IDs (lib/links.js)
 //
-//   const manage = require('./manageapi')({ send, sendJson, sendFile, jsonBody });
+//   const manage = require('./manageapi')({ send, sendJson, sendFile, jsonBody, placeconvert });
 //   manage.routes: [pattern, handler] pairs for the route table
 
 const fs = require('fs');
@@ -40,7 +46,9 @@ const admin = require('./admin');
 const places = require('./places');
 const assetsearch = require('./assetsearch');
 const hoststats = require('./hoststats');
+const robux = require('./robux');
 const convertsettings = require('./convertsettings');
+const converterrules = require('./converterrules');
 const ads = require('./ads');
 const analytics = require('./analytics');
 const links = require('./links');
@@ -252,7 +260,7 @@ function problems() {
 
 // --- HTTP ----------------------------------------------------------------------------------
 
-module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
+module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placeconvert }) {
   startSampling();
   hoststats.start(current);
   assetsearch.start();
@@ -294,6 +302,16 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
     return answer(ctx, ads.review(id, body.approve === true, body.reason, who && who.userId));
   }
 
+  // The host's own converter rules.
+  async function rulesApi(ctx, ruleId, action) {
+    let result;
+    if (ctx.method === 'POST' && !ruleId) result = converterrules.put((await jsonBody(ctx)).rule);
+    else if (ctx.method === 'POST' && action === 'move') result = converterrules.move(ruleId, (await jsonBody(ctx)).by);
+    else if (ctx.method === 'DELETE' && ruleId) result = converterrules.remove(ruleId);
+    else return sendJson(ctx, 405, { error: 'use POST or DELETE' });
+    return answer(ctx, result.error ? result : Object.assign(result, { rules: converterrules.list() }));
+  }
+
   async function api(ctx, match) {
     if (!admin.allowed(ctx)) return sendJson(ctx, 403, admin.DENIED);
     const parts = match[1].split('/').filter(Boolean).map((part) => part.toLowerCase());
@@ -316,6 +334,13 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
     // Ad blockers stop addresses with "ads" or "analytics" in them, so the page uses the other names.
     if (area === 'ads' || area === 'posters') return adsApi(ctx, id);
     if (area === 'analytics' || area === 'trends') return ctx.method === 'GET' ? sendJson(ctx, 200, analytics.overview(ctx.queryLower)) : sendJson(ctx, 405, { error: 'use GET' });
+    if (area === 'robux' && parts.length === 1) {
+      if (ctx.method === 'POST') {
+        try { return sendJson(ctx, 200, { rules: robux.setRules((await jsonBody(ctx)).rules) }); } catch (error) { return sendJson(ctx, 400, { error: error.message }); }
+      }
+      const days = Math.max(1, Math.min(90, Math.floor(Number(ctx.queryLower.days)) || 30));
+      return sendJson(ctx, 200, Object.assign(robux.books(days), { rules: robux.rules(), defaults: robux.DEFAULTS }));
+    }
     if (area === 'signin') return ctx.method === 'POST' ? answer(ctx, links.setSettings(await jsonBody(ctx))) : sendJson(ctx, 200, { settings: links.settings() });
 
     if (area === 'stats' && parts.length === 1) {
@@ -332,7 +357,24 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
       } else if (ctx.method !== 'GET') {
         return sendJson(ctx, 405, { error: 'use GET or POST' });
       }
-      return sendJson(ctx, 200, { steps: convertsettings.STEPS, defaults: convertsettings.defaults() });
+      return sendJson(ctx, 200, { steps: convertsettings.STEPS, defaults: convertsettings.defaults(), rules: converterrules.list(), parents: converterrules.PARENTS });
+    }
+    if (area === 'converter' && id === 'rules') return rulesApi(ctx, action, extra);
+    if (area === 'converter' && id === 'try' && parts.length === 2) {
+      if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
+      const body = await jsonBody(ctx);
+      const place = places.get(body.placeId);
+      if (!place) return sendJson(ctx, 404, { error: 'Pick a game to try it on.' });
+      const checked = converterrules.clean(body.rule);
+      if (checked.error) return sendJson(ctx, 400, { error: checked.error });
+      let result;
+      try {
+        result = placeconvert.tryRule(fs.readFileSync(places.originalFile(place, place.placeId) || places.filePath(place)), checked.rule,
+          { steps: convertsettings.stepsFor(place), placeId: place.placeId, universeId: place.universeId || null });
+      } catch (error) {
+        return sendJson(ctx, 400, { error: `Could not read ${place.name}: ${error.message}` });
+      }
+      return sendJson(ctx, 200, result);
     }
 
     if (area === 'games' && /^\d{1,15}$/.test(id || '') && parts.length === 3) {
@@ -381,7 +423,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody }) {
   return {
     routes: [
       [/^manage(?:\/([a-z0-9-]+\.(?:js|css|html)))?\/?$/i, page],
-      [/^api\/manage\/((?:overview|games|asset-search|stats|converter|analytics|trends|moderation|ads|posters|signin)(?:\/[a-z0-9-]+){0,3})\/?$/i, api],
+      [/^api\/manage\/((?:overview|games|asset-search|stats|converter|analytics|trends|moderation|ads|posters|robux|signin)(?:\/[a-z0-9-]+){0,3})\/?$/i, api],
     ],
   };
 };

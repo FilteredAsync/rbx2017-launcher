@@ -196,9 +196,14 @@ function earnList(data) {
   const earn = data.earn || {};
   const list = el('ul', 'earn-list');
   const row = (what, amount, how, done) => list.append(add(el('li', done ? 'done' : null), el('span', 'earn-what', what), UI.priceNode(amount), add(el('span', 'earn-state'), done ? icon('check') : null, how)));
+  const ofDay = `${number(earn.playToday)} of ${number(earn.playMax)} today`;
   if (earn.daily) row('Visit every day', earn.daily, earn.dailyDone ? 'Done today' : 'Not yet', earn.dailyDone);
-  if (earn.playAmount) row(`Play for ${earn.playEvery} minutes`, earn.playAmount, `${number(earn.playToday)} of ${number(earn.playMax)} today`, earn.playToday >= earn.playMax);
-  if (earn.badge) row('Win a badge', earn.badge, 'Each');
+  if (earn.streak) row(`Visit ${earn.streakDays} days in a row`, earn.streak, `Day ${earn.streakDay} of ${earn.streakDays}`, earn.streakDay === earn.streakDays);
+  if (earn.playAmount) row(`Play for ${earn.playEvery} minutes`, earn.playAmount, ofDay, earn.playToday >= earn.playMax);
+  // Older servers count badges on their own.
+  if (earn.badge) row('Win a badge', earn.badge, 'streak' in earn ? ofDay : 'Each', 'streak' in earn && earn.playToday >= earn.playMax);
+  if (earn.friend) row(`Play ${earn.friendMinutes} minutes with a friend`, earn.friend, earn.friendToday >= earn.friendMinutes ? 'Done today' : `${number(earn.friendToday)} of ${number(earn.friendMinutes)} min`, earn.friendToday >= earn.friendMinutes);
+  if (earn.visitAmount) row(`Someone plays your game for ${earn.visitEvery} minutes`, earn.visitAmount, `${number(earn.visitToday)} of ${number(earn.visitMax)} today`, earn.visitToday >= earn.visitMax);
   return list;
 }
 
@@ -213,7 +218,7 @@ definePage('games', {
     const reload = iconButton('refresh', 'Refresh', 'icon-button', async () => { reload.disabled = true; await findGames(); reload.disabled = false; });
     root.replaceChildren(
       add(el('div', 'page-head'), heading, add(el('div', 'button-row'), button('Studio', 'btn-secondary btn-sm', () => openStudio()), button('Play a File', 'btn-secondary btn-sm', () => playFile()),
-        me && me.account.admin ? button('Manage Games', 'btn-secondary btn-sm', () => openManage()) : null, order, reload)),
+        order, reload)),
       UI.adSlot('leaderboard'), el('div'));
     this.content = root.lastChild;
     this.update();
@@ -747,9 +752,3 @@ api.onStudioProgress((info) => {
   if (info.phase === 'retry') task(id, `The connection dropped. Continuing ${what} from ${UI.mbText(info.received)} MB (try ${info.attempt})…`);
   if (info.phase === 'unpack') task(id, `Unpacking ${what}…`);
 });
-
-// The server's management page (upload games, turn them on or off...).
-async function openManage(url) {
-  const opened = await ask(api.openManage(url || serverAddress()));
-  if (!opened.ok) feedback(opened.error);
-}

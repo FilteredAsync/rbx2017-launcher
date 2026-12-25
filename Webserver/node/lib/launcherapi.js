@@ -2,7 +2,7 @@
 
 // What the launcher asks the web server for (all under /api/launcher/):
 //
-//   POST login            {name, password, mode: "signin"|"signup"} -> {token, account}
+//   POST login            {name, password, mode: "signin"|"signup", invitedBy?} -> {token, account}
 //   POST logout           (session)
 //   GET  me               (session) -> {account}
 //   POST join             (session, or none for a guest) one of
@@ -418,7 +418,16 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     try { analytics.minute(online); } catch (error) { /* only numbers */ }
     try { creatorstore.payOut(); } catch (error) { /* next minute */ }
     try {
-      robux.playMinute(online.filter((player) => !player.guest && player.userId > 0).map((player) => player.userId));
+      const library = libraryPlaces();
+      robux.playMinute(online.filter((player) => !player.guest && player.userId > 0), {
+        areFriends: friends.areFriends,
+        // Their own games pay creators, re-uploaded Roblox games nobody.
+        creatorOf: (placeId) => {
+          const game = library[places.universeOf(placeId)];
+          const owner = game && !game.universeId ? creatorstore.ownerOf(placeId) : null;
+          return owner ? owner.userId : null;
+        },
+      });
     } catch (error) { /* tried again next minute */ }
     try { marketplace.expireReceipts(); } catch (error) { /* next minute */ }
   }, 60 * 1000);
@@ -1310,6 +1319,9 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       const result = accounts.login(body.name, body.password, ctx.remote, mode, body.code);
       if (result.twoStep) return sendJson(ctx, 401, { error: result.error, twoStep: true, challenge: result.challenge, methods: result.methods });
       if (result.error) return sendJson(ctx, result.status || 400, { error: result.error });
+      // Who invited them (robux.js pays both once they have really played).
+      const inviter = result.created && body.invitedBy ? accounts.byName(String(body.invitedBy).trim().replace(/^@/, '')) : null;
+      if (inviter) try { robux.invited(result.account.userId, inviter.userId); } catch (error) { /* the account is what matters */ }
       return sendJson(ctx, 200, { token: result.token, account: result.account, created: result.created });
     }
     if (action === 'logout' && method === 'POST') {

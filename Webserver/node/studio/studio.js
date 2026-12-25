@@ -62,12 +62,6 @@ var Studio = (function () {
     api('POST', '/studio/api/logout', {}, function () { done(); });
   }
 
-  function statusLine(game) {
-    if (!game.online) return 'Offline';
-    if (game.running) return 'Online · ' + game.players + (game.players === 1 ? ' player' : ' players');
-    return 'Online · starting';
-  }
-
   // "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago", "Mar 2".
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function timeAgo(iso) {
@@ -85,5 +79,5 @@ var Studio = (function () {
     return MONTHS[date.getMonth()] + ' ' + date.getDate();
   }
 
-  return { $: $, api: api, inStudio: inStudio, text: text, show: show, status: status, make: make, loginForm: loginForm, logout: logout, statusLine: statusLine, timeAgo: timeAgo };
+  return { $: $, api: api, inStudio: inStudio, text: text, show: show, status: status, make: make, loginForm: loginForm, logout: logout, timeAgo: timeAgo };
 }());

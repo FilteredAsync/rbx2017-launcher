@@ -21,9 +21,8 @@ const TAB_OF = {
   games: 'games', game: 'games',
   catalog: 'catalog', item: 'catalog',
   create: 'create',
-  robux: 'robux', membership: 'robux', transactions: 'robux',
 };
-const TABS = [['games', '/games', 'Games'], ['catalog', '/catalog', 'Catalog'], ['create', '/create', 'Create'], ['robux', '/robux', 'R$']];
+const TABS = [['games', '/games', 'Games'], ['catalog', '/catalog', 'Catalog'], ['create', '/create', 'Create']];
 
 const line = (d) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 const MENU = line('M3.5 6.5h17M3.5 12h17M3.5 17.5h17');
@@ -40,7 +39,7 @@ const HEAD = `<link rel="icon" href="/favicon.ico" sizes="48x48">
 function head(js, css) {
   return [HEAD, '<script src="/js/theme.js"></script>', '<link rel="stylesheet" href="/css/site.css">',
     ...css.map((name) => `<link rel="stylesheet" href="/css/${name}.css">`),
-    '<script src="/js/site.js" defer></script>',
+    '<script src="/js/site.js" defer></script>', '<script src="/js/dock.js" defer></script>',
     ...js.map((name) => `<script src="/js/${name}.js" defer></script>`)].join('\n');
 }
 

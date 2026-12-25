@@ -4,13 +4,14 @@
 // logging in, its start page, opening library places, and publishing.
 //
 // What 2017 Studio asks for, and what answers it here:
-//   /My/Places.aspx...            start page in Studio's web view  -> studio/start.html
+//   /ide/welcome, /My/Places.aspx start page in Studio's web view  -> studio/start.html
 //   /IDE/publishas, publishgameas "Publish to Roblox As..." dialog -> studio/publish.html
 //   /game/GetCurrentUser.ashx     who is logged in (a user ID)
 //   /login/RequestAuth.ashx       an address that logs Studio's web view in
 //   /Login/Negotiate.ashx?suggest= sets the session cookie
 //   /Game/edit.ashx?PlaceID=      signed Lua that loads a place for editing
 //   /studio/place/<id>?t=         the place file itself
+//   /studio/template/<id>.png     a game template's picture (lib/studiotemplates.js)
 //   /Data/Upload.ashx?assetid=    Studio uploads the place here when publishing
 //   /studio/api/...               what the two pages call (login, game list, publish)
 //
@@ -37,6 +38,7 @@ const PAGE_FILES = {
   'publish.html': 'text/html; charset=utf-8',
   'studio.css': 'text/css; charset=utf-8',
   'studio.js': 'application/javascript; charset=utf-8',
+  'baseplate.png': 'image/png',
 };
 // An empty place: what a newly published game holds until Studio's upload lands.
 const EMPTY_PLACE = Buffer.from('<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">\n</roblox>\n');
@@ -46,7 +48,9 @@ const MAX_PLACE_BYTES = 1024 * 1024 * 1024;
 const STUDIO_VERSION_NAME = 'version-963a1dfb081b4bff';
 const STUDIO_FILE_VERSION = '0, 299, 0, 136981';
 
-module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jsonBody, sign }) {
+module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jsonBody, sign, assetBytes }) {
+  const templates = require('./studiotemplates')({ assetBytes, httpGet: require('./assets').httpGet, log: logStudio });
+
   // --- helpers ------------------------------------------------------------------------
 
   // The address Studio used to reach us ("localhost." for local and proxied
@@ -220,6 +224,13 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
     return sendFile(ctx, path.join(PAGES, name), { 'Content-Type': PAGE_FILES[name], 'Cache-Control': 'no-cache' });
   }
 
+  async function templatePicture(ctx, match) {
+    const template = templates.find(match[1]);
+    const file = template && template.id ? await templates.picture(template.id) : null;
+    if (!file) return send(ctx, 404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, 'No picture');
+    return sendFile(ctx, file, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+  }
+
   // --- login (Studio's own requests) ---------------------------------------------------
 
   // A user ID when logged in. Studio reads anything else as "not logged in";
@@ -340,16 +351,29 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
       return sendJson(ctx, 200, { account, scope: all ? 'all' : 'mine', games });
     }
 
+    if (action === 'templates') return sendJson(ctx, 200, { templates: templates.list() });
+
     if (action === 'open') {
       // -> what the page hands to window.external.StartGame(ticket, url, script).
       const body = await jsonBody(ctx);
       const placeId = Number(body.placeId) || 0;
+      const template = Number(body.template) || 0;
       const base = baseUrl(ctx);
       const ticket = accounts.cookieToken(ctx.req.headers.cookie);
       const auth = { ticket, url: `${base}/Login/Negotiate.ashx` };
       // The place opens in a new Studio window, which asks who it is first.
       offerHandoff(ctx, ticket);
-      if (placeId === 0) return sendJson(ctx, 200, Object.assign(auth, { script: `${base}/Game/edit.ashx?PlaceID=0&upload=0` }));
+      if (template) {
+        if (!templates.find(template)) return sendJson(ctx, 404, { error: 'There is no such template.' });
+        try {
+          await templates.place(template);
+        } catch (error) {
+          logStudio(`template ${templates.find(template).name}: ${error.message}`);
+          return sendJson(ctx, 502, { error: `${templates.find(template).name} can't be opened right now: ${error.message}.` });
+        }
+        offerHandoff(ctx, ticket); // the first time takes longer than the offer lasts
+      }
+      if (placeId === 0) return sendJson(ctx, 200, Object.assign(auth, { script: `${base}/Game/edit.ashx?PlaceID=0&upload=0${template ? `&template=${template}` : ''}` }));
       const place = places.get(placeId);
       if (!place) return sendJson(ctx, 404, { error: 'There is no game with that place ID.' });
       if (!canEdit(account, place)) return sendJson(ctx, 403, { error: `You may not edit ${place.name}. Ask its owner to add you as an editor.` });
@@ -450,6 +474,11 @@ else
 \tspawn.Anchored = true
 \tspawn.Size = Vector3.new(12, 1, 12)
 \tspawn.CFrame = CFrame.new(0, 0.5, 0)
+\tspawn.TopSurface = Enum.SurfaceType.Smooth
+\tlocal decal = Instance.new("Decal")
+\tdecal.Face = Enum.NormalId.Top
+\tdecal.Texture = "rbxasset://textures/SpawnLocation.png"
+\tdecal.Parent = spawn
 \tspawn.Parent = workspace
 end
 
@@ -489,7 +518,11 @@ pcall(function() history:SetEnabled(true) end)
     if (placeId === 0) {
       const account = currentAccount(ctx);
       rememberOpen(ctx, account ? account.userId : 0, 0);
-      script = editScriptFor(ctx, { placeId: 0, universeId: 0, userId: account ? account.userId : 0 });
+      const template = templates.find(Number(ctx.queryLower.template) || 0);
+      script = editScriptFor(ctx, {
+        placeId: 0, universeId: 0, userId: account ? account.userId : 0,
+        placeUrl: template && template.id ? `${baseUrl(ctx)}/asset/?id=${template.id}&studiotemplate=1` : '',
+      });
     } else {
       const allowed = authorize(ctx, placeId);
       if (allowed.error) {
@@ -866,7 +899,14 @@ pcall(function() history:SetEnabled(true) end)
 
   // /asset/?id=<place>&studioplace=1&t=<edit token>: the place file for
   // game:Load. Called by the asset endpoint; true when it answered.
+  // studiotemplate=1: a game template, converted (lib/studiotemplates.js).
   function placeAsset(ctx) {
+    const template = ctx.queryLower.studiotemplate !== undefined && templates.find(ctx.queryLower.id);
+    if (template && template.id) {
+      templates.place(template.id).then((file) => sendFile(ctx, file, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' }),
+        (error) => send(ctx, 502, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, error.message));
+      return true;
+    }
     if (ctx.queryLower.studioplace === undefined) return false;
     placeDownload(ctx, [null, String(ctx.queryLower.id || '')]);
     return true;
@@ -885,10 +925,11 @@ pcall(function() history:SetEnabled(true) end)
   }
 
   const routes = [
-    [/^my\/places\.aspx/i, page('start.html')],
+    [/^(?:my\/places\.aspx|ide\/welcome)/i, page('start.html')],
+    [/^studio\/template\/(\d{1,15})\.png$/i, templatePicture],
     [/^ide\/(?:publishas|publishgameas|upload\.aspx)\/?$/i, page('publish.html')],
-    [/^studio\/(start\.html|publish\.html|studio\.css|studio\.js)$/i, pageAsset],
-    [/^studio\/api\/(me|login|logout|games|open|publish|editors)\/?$/i, api],
+    [/^studio\/(start\.html|publish\.html|studio\.css|studio\.js|baseplate\.png)$/i, pageAsset],
+    [/^studio\/api\/(me|login|logout|games|templates|open|publish|editors)\/?$/i, api],
     [/^studio\/place\/(\d{1,15})\/?$/i, placeDownload],
     [/^game\/edit\.ashx\/?$/i, editScript],
     [/^data\/upload\.ashx\/?$/i, upload],

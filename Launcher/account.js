@@ -124,10 +124,10 @@ module.exports = function accountModule({ ROOT, lib }) {
   // -> { account, created }, or { twoStep, challenge, methods, error } when the
   // account wants a second step. That one is returned, not thrown: an error
   // on its way to the window keeps only its message.
-  async function signIn({ centralUrl, name, password, mode }) {
+  async function signIn({ centralUrl, name, password, mode, invitedBy }) {
     const url = serverUrl(centralUrl);
     try {
-      return keepSession(url, await request(url, 'POST', 'login', { body: { name, password, mode: mode === 'signup' ? 'signup' : 'signin' } }));
+      return keepSession(url, await request(url, 'POST', 'login', { body: { name, password, mode: mode === 'signup' ? 'signup' : 'signin', invitedBy: mode === 'signup' && invitedBy ? String(invitedBy).slice(0, 21) : undefined } }));
     } catch (error) {
       const data = error.data || {};
       if (error.status !== 401 || !data.twoStep) throw error;
@@ -237,25 +237,6 @@ module.exports = function accountModule({ ROOT, lib }) {
     const data = await request(url, 'POST', 'account/username', { token, body: { name: String(name || '').trim(), password: String(password || '') } });
     keepSession(url, { token, account: data.account });
     return data;
-  }
-
-  // A token that opens the server's /manage page for an admin account
-  // (Webserver/node/lib/admin.js); throws with the server's reason otherwise.
-  async function manageToken(centralUrl) {
-    const { url, token } = withSession(centralUrl);
-    let response;
-    try {
-      response = await fetch(`${url}/api/manage/token`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
-    } catch (error) {
-      throw new Error('Could not reach your server.');
-    }
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(data.error || (response.status === 404
-        ? 'Your server is too old for this: its host needs the newest server files.'
-        : `Your server answered HTTP ${response.status}.`));
-    }
-    return String(data.token || '');
   }
 
   // Join ticket for the client: the account's, or a guest's.
@@ -395,7 +376,6 @@ module.exports = function accountModule({ ROOT, lib }) {
     },
     joinTicket,
     guard,
-    manageToken,
     privateServers: (centralUrl, placeId) => authed(centralUrl, 'GET', `private-servers${placeId ? `?placeId=${encodeURIComponent(String(placeId))}` : ''}`),
     createPrivateServer: (centralUrl, { placeId, name }) => authed(centralUrl, 'POST', 'private-servers', { body: { placeId: String(placeId || ''), name: String(name || '').slice(0, 40) } }),
     redeemPrivateCode: (centralUrl, code) => authed(centralUrl, 'POST', 'private-servers/redeem', { body: { code: String(code || '').slice(0, 20) } }),

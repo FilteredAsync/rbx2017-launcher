@@ -136,6 +136,7 @@ api.onServerMoved(async (info) => {
 // A notification or the tray asks for a page.
 api.onOpenView((name) => {
   if (screen !== 'shell') return;
+  if (name === 'chat') { chatDock.openList(); return; }
   const page = { players: 'friends', people: 'friends', trades: 'trade' }[name] || name;
   if (pages[page]) go(page);
 });

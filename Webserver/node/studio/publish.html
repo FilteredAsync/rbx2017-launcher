@@ -6,42 +6,35 @@
   <link rel="stylesheet" href="/studio/studio.css">
 </head>
 <body>
-  <main style="padding-top:4px">
-    <div class="panel narrow" id="login-panel" style="display:none">
-      <h2 style="margin-top:0">Log in to publish</h2>
-      <form id="login-form" autocomplete="off">
-        <label for="login-name">Username</label>
-        <input type="text" id="login-name" maxlength="20" spellcheck="false">
-        <label for="login-password">Password</label>
-        <input type="password" id="login-password" maxlength="200">
-        <div class="row">
-          <button type="submit" id="login-go">Log in</button>
-          <span class="status" id="login-status"></span>
+  <div class="publish">
+    <form class="login" id="login-form" autocomplete="off" style="display:none">
+      <h2>Log in to publish</h2>
+      <label for="login-name">Username</label>
+      <input type="text" id="login-name" maxlength="20" spellcheck="false">
+      <label for="login-password">Password</label>
+      <input type="password" id="login-password" maxlength="200">
+      <button type="submit" class="btn" id="login-go">Log In</button>
+      <span class="status" id="login-status"></span>
+    </form>
+
+    <div id="publish-panel" style="display:none">
+      <h2>Publish as</h2>
+      <div class="tiles clear" id="choices"></div>
+
+      <div class="fields">
+        <div id="new-fields">
+          <label for="new-name">Name</label>
+          <input type="text" id="new-name" maxlength="60">
+          <label for="new-description">Description</label>
+          <textarea id="new-description" maxlength="1000"></textarea>
         </div>
-      </form>
-    </div>
-
-    <div class="panel" id="publish-panel" style="display:none">
-      <h2 style="margin-top:0">Publish to this server</h2>
-      <p class="hint">Publishing puts the game in the server's game list as <b id="who-name"></b>'s. Other players can join it from their launcher.</p>
-
-      <div class="choice-list" id="choices"></div>
-
-      <div id="new-fields">
-        <label for="new-name">Name</label>
-        <input type="text" id="new-name" maxlength="60">
-        <label for="new-description">Description (optional)</label>
-        <textarea id="new-description" maxlength="1000"></textarea>
-      </div>
-
-      <label class="check"><input type="checkbox" id="online" checked> Online: players can join it right away</label>
-
-      <div class="row">
-        <button type="button" id="publish">Publish</button>
-        <span class="status" id="publish-status"></span>
+        <label class="check"><input type="checkbox" id="online" checked>Players can join it</label>
+        <div class="end">
+          <button type="button" class="btn blue" id="publish">Create Game</button><span class="status" id="publish-status"></span>
+        </div>
       </div>
     </div>
-  </main>
+  </div>
 
   <script src="/studio/studio.js"></script>
   <script>
@@ -50,15 +43,18 @@
     var selected = 0;   // place ID, 0 = new game
     var games = [];
 
-    function choice(placeId, title, meta) {
-      var el = Studio.make('div', 'choice');
-      var radio = document.createElement('input');
-      radio.type = 'radio';
-      radio.name = 'target';
-      el.appendChild(radio);
-      el.appendChild(document.createTextNode(title));
-      if (meta) el.appendChild(Studio.make('div', 'meta', meta));
-      el.onclick = function () { pick(placeId); };
+    // One picture to pick: a game of theirs, or a new one.
+    function choice(placeId, title, sub, picture) {
+      var el = Studio.make('a', 'tile');
+      var pic = Studio.make('span', 'pic' + (placeId ? '' : ' add'));
+      if (!placeId) { pic.appendChild(Studio.make('i')); pic.appendChild(Studio.make('i')); }
+      else if (picture) pic.style.backgroundImage = 'url(' + picture + ')';
+      else pic.appendChild(Studio.make('div', 'letter', title));
+      el.appendChild(pic);
+      el.appendChild(Studio.make('b', '', title));
+      if (sub) el.appendChild(Studio.make('span', 'sub', sub));
+      el.title = placeId ? 'Place ' + placeId : '';
+      el.onclick = function () { pick(placeId); if (!placeId) $('new-name').focus(); };
       el.setAttribute('data-place', String(placeId));
       return el;
     }
@@ -66,21 +62,17 @@
     function pick(placeId) {
       selected = placeId;
       var items = $('choices').childNodes;
-      for (var i = 0; i < items.length; i++) {
-        var on = items[i].getAttribute('data-place') === String(placeId);
-        items[i].className = 'choice' + (on ? ' selected' : '');
-        items[i].firstChild.checked = on;
-      }
+      for (var i = 0; i < items.length; i++) items[i].className = 'tile' + (items[i].getAttribute('data-place') === String(placeId) ? ' on' : '');
       Studio.show($('new-fields'), placeId === 0);
+      Studio.text($('publish'), placeId === 0 ? 'Create Game' : 'Overwrite');
       for (var j = 0; j < games.length; j++) {
         if (games[j].placeId === placeId) $('online').checked = games[j].online;
       }
       if (placeId === 0) $('online').checked = true;
     }
 
-    function loggedIn(account) {
-      Studio.text($('who-name'), account.name);
-      Studio.show($('login-panel'), false);
+    function loggedIn() {
+      Studio.show($('login-form'), false);
       Studio.show($('publish-panel'), true);
       loadChoices(0);
     }
@@ -95,10 +87,10 @@
         for (var i = 0; i < data.games.length; i++) if (data.games[i].canEdit) games.push(data.games[i]);
         var list = $('choices');
         list.innerHTML = '';
-        list.appendChild(choice(0, 'A new game', ''));
+        list.appendChild(choice(0, 'Create New…'));
         for (var k = 0; k < games.length; k++) {
           var game = games[k];
-          list.appendChild(choice(game.placeId, 'Update ' + game.name, 'Place ' + game.placeId + ' · ' + Studio.statusLine(game) + (game.owner && !game.isOwner ? ' · by ' + game.owner : '')));
+          list.appendChild(choice(game.placeId, game.name, game.isOwner ? '' : game.owner ? 'By ' + game.owner : 'No owner', game.thumbnail ? '/api/thumbnails/' + game.placeId + '?v=' + Number(game.thumbnail) : ''));
         }
         pick(selectId);
         if (selectId === 0) $('new-name').focus();
@@ -124,7 +116,7 @@
           Studio.status($('publish-status'), 'Studio could not upload the place. See the Output window.', 'bad');
           return;
         }
-        Studio.status($('publish-status'), 'Published ' + data.name + ' (place ' + data.placeId + '). ' + (body.online ? 'It is online now.' : 'It stays offline.') + ' You can close this window.', 'good');
+        Studio.status($('publish-status'), 'Published ' + data.name + (body.online ? '.' : '. It stays offline.'), 'good');
         // Publishing again from here updates this game instead of making another.
         if (selected === 0) {
           $('new-name').value = '';
@@ -137,7 +129,7 @@
     Studio.loginForm(loggedIn);
     Studio.api('GET', '/studio/api/me', null, function (error, data) {
       if (!error && data.account) loggedIn(data.account);
-      else { Studio.show($('login-panel'), true); $('login-name').focus(); }
+      else { Studio.show($('login-form'), true); $('login-name').focus(); }
     });
   }());
   </script>

@@ -174,12 +174,10 @@
         listBox.textContent = '';
         if (!convos.length) { listBox.appendChild(el('p', 'chat-none', 'No chats yet.')); return; }
         convos.forEach(function (c) {
-          var other = c.members.filter(function (m) { return !m.self; })[0] || c.members[0];
           var item = button('', '', function () { openChat(c.id); });
           item.className = 'chat-item' + (c.unread ? ' unread' : '');
           if (open && open.id === c.id) item.setAttribute('aria-current', 'true');
-          var last = c.last ? (c.last.mine ? 'You: ' : c.type === 'group' ? c.last.name + ': ' : '') + c.last.text : 'No messages yet';
-          add(item, R.personPicture(other), add(el('span', 'chat-item-words'), el('b', null, c.title), el('span', null, last)), c.unread ? el('span', 'menu-count', c.unread) : null);
+          add(item, R.personPicture(R.chat.partner(c)), add(el('span', 'chat-item-words'), el('b', null, c.title), el('span', null, R.chat.lastLine(c))), c.unread ? el('span', 'menu-count', c.unread) : null);
           listBox.appendChild(item);
         });
       }
@@ -193,26 +191,12 @@
         });
       }
 
-      function messageNode(m, previous) {
-        var run = previous && previous.from === m.from && new Date(m.at) - new Date(previous.at) < 300000;
-        var row = el('div', 'chat-msg ' + (m.mine ? 'mine' : 'theirs') + (run ? ' run' : ''));
-        if (!m.mine) row.appendChild(run ? el('span', 'chat-msg-gap') : R.avatarPicture(m.from, m.name));
-        var words = el('div', 'chat-msg-words');
-        if (!run && !m.mine && open.convo.type === 'group') words.appendChild(el('span', 'chat-msg-name', m.name));
-        var bubble = el('span', 'chat-msg-text', m.text);
-        bubble.title = R.whenText(m.at, true);
-        words.appendChild(bubble);
-        row.appendChild(words);
-        return row;
-      }
-
       function renderMessages(stick) {
         var box = $('chat-messages');
         if (!box) return;
         var near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
         box.textContent = '';
-        if (!shown.length) box.appendChild(el('p', 'chat-none', 'Say hi!'));
-        shown.forEach(function (m, index) { box.appendChild(messageNode(m, shown[index - 1])); });
+        R.chat.messageRows(shown, open.convo.type === 'group').forEach(function (row) { box.appendChild(row); });
         if (stick || near) box.scrollTop = box.scrollHeight;
       }
 
@@ -230,7 +214,7 @@
         var head = add(el('div', 'chat-head'), back, add(el('div', 'chat-title'), el('h2', null, c.title), members));
         if (c.type === 'group') {
           head.appendChild(R.moreMenu([
-            ['Add Friends', function () { pick('add'); }],
+            ['Add Friends', addFriends],
             ['Rename', function () {
               R.promptBox({ title: 'Rename Group', label: 'Name', value: c.customTitle || '', max: 50, yes: 'Save' }).then(function (name) {
                 if (name === null) return;
@@ -329,62 +313,35 @@
             renderMessages(false);
             R.call('POST', 'talk/chat/' + id + '/read', {}).then(loadList);
           }
-          var names = result.data.typing || [];
           var typing = $('chat-typing');
-          if (typing) typing.textContent = names.length ? names.join(', ') + (names.length === 1 ? ' is' : ' are') + ' typing…' : '';
+          if (typing) typing.textContent = R.chat.typingText(result.data.typing);
         });
       }
 
-      // Picking friends: a new chat (one), a new group, or adding to the open group.
-      function pick(kind) {
-        var box = el('div', 'chat-picker form');
-        var name = kind === 'group' ? R.input({ max: 50 }) : null;
-        if (name) box.appendChild(R.field('Group name', name));
-        var grid = box.appendChild(el('div', 'picker-grid'));
-        grid.appendChild(R.loadingState());
-        var chosen = {};
-        var buttons = [button('Cancel', 'btn-secondary', R.closeDialog)];
-        if (kind !== 'one') {
-          buttons.unshift(button(kind === 'group' ? 'Start' : 'Add', 'btn-primary', function () {
-            var ids = Object.keys(chosen).map(Number);
-            if (!ids.length) { R.feedback('Pick at least one friend.'); return; }
-            var request = kind === 'group' ? R.call('POST', 'talk/chat/group', { userIds: ids, title: name.value }) : R.call('POST', 'talk/chat/' + open.id + '/add', { userIds: ids });
-            request.then(function (r) {
-              if (!r.ok) { R.feedback(r.data.error || 'That did not work.'); return; }
-              R.closeDialog();
-              if (r.data.rejected && r.data.rejected.length) R.feedback('Couldn’t add ' + r.data.rejected.join(', ') + '.');
-              loadList().then(function () { openChat(kind === 'group' ? r.data.conversation.id : open.id); });
-            });
-          }));
-        }
-        R.openDialog({ title: kind === 'one' ? 'New Chat' : kind === 'group' ? 'New Group' : 'Add Friends', body: box, buttons: buttons });
-        R.call('GET', 'friends/all').then(function (result) {
-          grid.textContent = '';
-          var inIt = {};
-          if (kind === 'add' && open) open.convo.members.forEach(function (m) { inIt[m.userId] = true; });
-          var list = (result.data.friends || []).filter(function (f) { return !inIt[f.userId]; });
-          if (!list.length) { grid.appendChild(el('p', 'chat-none', kind === 'add' ? 'All your friends are in it already.' : 'No friends yet.')); return; }
-          list.forEach(function (friend) {
-            var chip = button('', '', function () {
-              if (kind === 'one') { R.closeDialog(); startWith(friend.userId); return; }
-              if (chosen[friend.userId]) delete chosen[friend.userId]; else chosen[friend.userId] = true;
-              chip.setAttribute('aria-pressed', chosen[friend.userId] ? 'true' : 'false');
-            });
-            chip.className = 'picker-friend';
-            grid.appendChild(add(chip, R.personPicture(friend), el('span', null, friend.name)));
+      function addFriends() {
+        var id = open.id;
+        R.chat.pickFriends(open.convo.members, function (ids) {
+          return R.call('POST', 'talk/chat/' + id + '/add', { userIds: ids }).then(function (r) {
+            if (!r.ok) return r.data.error || 'That did not work.';
+            if (r.data.rejected && r.data.rejected.length) R.feedback('Couldn’t add ' + r.data.rejected.join(', ') + '.');
+            loadList().then(function () { openChat(id); });
+            return '';
           });
         });
       }
 
+      function show(result) {
+        if (result.error) return result.error;
+        loadList().then(function () { openChat(result.id); });
+        return '';
+      }
       function startWith(userId) {
-        R.call('POST', 'talk/chat/start', { userId: Number(userId) }).then(function (r) {
-          if (!r.ok) { R.feedback(r.data.error || 'That did not work.'); showEmpty(); return; }
-          loadList().then(function () { openChat(r.data.conversation.id); });
-        });
+        R.chat.chatWith([Number(userId)]).then(show).then(function (error) { if (error) { R.feedback(error); showEmpty(); } });
       }
 
-      $('chat-new').addEventListener('click', function () { pick('one'); });
-      $('chat-new-group').addEventListener('click', function () { pick('group'); });
+      $('chat-new').addEventListener('click', function () {
+        R.chat.pickFriends(null, function (ids, title) { return R.chat.chatWith(ids, title).then(show); });
+      });
       var params = new URLSearchParams(location.search);
       loadList().then(function () {
         if (/^\d{1,15}$/.test(params.get('with') || '')) startWith(params.get('with'));

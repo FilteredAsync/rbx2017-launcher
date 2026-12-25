@@ -155,7 +155,7 @@ definePage('friends', {
         if (!list.length) panel.append(UI.emptyState(empty));
         else panel.append(add(el('div', `person-grid${className}`), ...list.map((person) => personCard(person, buttons(person)))));
       };
-      fill(tabs.panels.friends, friends, 'No friends yet. Find players with the search above.', (person) => [joinButton(person), button('Chat', 'btn-secondary btn-sm', () => go('chat', { with: String(person.userId) })),
+      fill(tabs.panels.friends, friends, 'No friends yet. Find players with the search above.', (person) => [joinButton(person), button('Chat', 'btn-secondary btn-sm', () => chatDock.startWith(person.userId)),
         UI.moreMenu([['Send Message', () => go('messages', { to: person.name })], ['Unfriend', () => friendAction('remove', person)]], `More for ${person.name}`)]);
       const unfollow = (person, on) => button(on ? 'Follow' : 'Unfollow', 'btn-secondary btn-sm', async () => { if (await follow(person, on)) this.loadFollows(); });
       const empty = (text) => (this.follows ? text : 'Loading…');
@@ -255,7 +255,7 @@ definePage('profile', {
     } else {
       const status = person.friendStatus;
       add(actions, button('Message', 'btn-secondary', () => go('messages', { to: person.name })));
-      if (status === 'Friend') add(actions, button('Chat', 'btn-secondary', () => go('chat', { with: String(person.userId) })));
+      if (status === 'Friend') add(actions, button('Chat', 'btn-secondary', () => chatDock.startWith(person.userId)));
       else if (status === 'FriendRequestSent') add(actions, button('Request Sent', 'btn-secondary', again('cancel')));
       else if (status === 'FriendRequestReceived') add(actions, button('Accept', 'btn-primary', again('accept')), button('Ignore', 'btn-secondary', again('decline')));
       else add(actions, button('Add Friend', 'btn-secondary', again('request')));

@@ -7,7 +7,8 @@
 // compile, the place loads and runs) and the report gets the results; one
 // check at a time, none when config/host.json has "convertCheck": false.
 // lib/routes.js uses it for uploads and "Convert again", with the steps
-// /manage turned on or off for the game (lib/convertsettings.js).
+// /manage turned on or off for the game (lib/convertsettings.js) and the
+// host's own rules before and after them (lib/converterrules.js).
 
 const dgram = require('dgram');
 const fs = require('fs');
@@ -20,6 +21,7 @@ const unionshapes = require('./unionshapes');
 const convertreport = require('./convertreport');
 const convertcheck = require('./convertcheck');
 const convertsettings = require('./convertsettings');
+const converterrules = require('./converterrules');
 
 const CHECK_SECONDS = 15;
 const ENGINE = '2017';
@@ -66,11 +68,20 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
   // A place file (XML, or binary read into XML: lib/rbxbinary.js) through the
   // converter -> { bytes, notes, engine, counts, scripts }; bytes are what the
   // server stores (binary when it can). steps: which steps run
-  // (convertsettings.stepsFor), else all.
-  async function convert(bytes, { universeId = null, steps = null } = {}) {
+  // (convertsettings.stepsFor), else all. placeId: whose own rules run too
+  // (null: a new game, which gets the rules for every game). ownRules: false
+  // for a file that belongs to no game (Studio's templates).
+  async function convert(bytes, { universeId = null, steps = null, placeId = null, ownRules = true } = {}) {
     const input = rbxbinary.placeXml(bytes);
-    const shapes = steps && steps.unionShapes === false ? new Map() : await unionShapes(input.xml);
-    const result = placefile.convertPlace(input.xml, { universeId, engine: ENGINE, unionShapes: shapes, steps });
+    const rules = ownRules ? converterrules.forPlace(placeId) : [];
+    const before = converterrules.apply(input.xml, rules.filter((rule) => rule.when === 'before'));
+    const shapes = steps && steps.unionShapes === false ? new Map() : await unionShapes(before.output);
+    const result = placefile.convertPlace(before.output, { universeId, engine: ENGINE, unionShapes: shapes, steps });
+    const after = converterrules.apply(result.output, rules.filter((rule) => rule.when === 'after'));
+    result.output = after.output;
+    result.counts.rules = [...before.results, ...after.results].map((entry) => Object.assign(entry, { own: rules.find((rule) => rule.id === entry.id).games.length > 0 }));
+    const used = result.counts.rules.filter((rule) => rule.hits > 0);
+    const ruleNote = used.length > 0 ? [`Own rules: ${used.map((rule) => `${rule.name} (${rule.hits})`).join(', ')}`] : [];
     const off = convertsettings.off(steps);
     const offNote = off.length > 0 ? [`Turned off: ${off.map(convertsettings.labelOf).join(', ')}`] : [];
     const stored = rbxbinary.placeToStore(result.output);
@@ -78,17 +89,32 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
     try {
       // Each with whether the converter changed it (the check tells errors
       // the original had apart).
-      const before = new Map();
+      const originals = new Map();
       const seen = new Map();
       const key = (x) => { const n = (seen.get(x.path) || 0) + 1; seen.set(x.path, n); return `${x.path}#${n}`; };
-      for (const x of placefile.scriptsOf(input.xml)) before.set(key(x), x.source);
+      for (const x of placefile.scriptsOf(input.xml)) originals.set(key(x), x.source);
       seen.clear();
       scripts = placefile.scriptsOf(result.output).map((x) => {
-        const original = before.get(key(x));
+        const original = originals.get(key(x));
         return Object.assign({ path: x.path, className: x.className, source: x.source }, original === undefined ? {} : original !== x.source ? { original } : { unchanged: true });
       });
     } catch (error) { /* no compile check then */ }
-    return { bytes: stored.bytes, notes: [...input.notes, ...result.summary, ...offNote, ...stored.notes], engine: ENGINE, counts: result.counts, scripts };
+    return { bytes: stored.bytes, notes: [...input.notes, ...result.summary, ...ruleNote, ...offNote, ...stored.notes], engine: ENGINE, counts: result.counts, scripts };
+  }
+
+  // What one rule would change in a game's file (/manage, "Try it"), after
+  // the rules that run before it -> { hits, error, samples }.
+  function tryRule(bytes, rule, { steps = null, placeId = null, universeId = null } = {}) {
+    let { xml } = rbxbinary.placeXml(bytes);
+    const rules = converterrules.forPlace(placeId);
+    const at = rules.findIndex((other) => other.id === rule.id);
+    const earlier = (at < 0 ? rules : rules.slice(0, at)).filter((other) => other.when === rule.when);
+    if (rule.when === 'after') {
+      xml = converterrules.apply(xml, rules.filter((other) => other.when === 'before' && other.id !== rule.id)).output;
+      xml = placefile.convertPlace(xml, { universeId, engine: ENGINE, steps }).output;
+    }
+    const [result] = converterrules.apply(converterrules.apply(xml, earlier).output, [rule], { samples: 25 }).results;
+    return { hits: result.hits, error: result.error, samples: result.samples };
   }
 
   // A model (Studio's Toolbox inserts it) through the same converter, for
@@ -148,5 +174,5 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
     return report;
   }
 
-  return { convert, convertModel, stored, unionShapes };
+  return { convert, tryRule, convertModel, stored, unionShapes };
 };

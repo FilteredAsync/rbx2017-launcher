@@ -59,7 +59,8 @@ function log(message) {
 function loggedUrl(url) {
   // password: the Xbox app signs in with ?username=&password= (lib/xbox.js).
   // key: a game server's own key for /game/join-check (lib/hosting.js).
-  return String(url).replace(/([?&](?:t|suggest|ticket|password|key|code|state)=)[^&#]*/gi, '$1…');
+  // filepath, filename: Studio's recent files, on its start page's address.
+  return String(url).replace(/([?&](?:t|suggest|ticket|password|key|code|state|filepath|filename)=)[^&#]*/gi, '$1…');
 }
 
 function accessLog(ctx, status, bytes, started) {

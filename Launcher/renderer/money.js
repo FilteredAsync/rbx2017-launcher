@@ -10,6 +10,28 @@ function historyTable(list) {
       el('span', `amount ${entry.amount < 0 ? 'out' : 'in'}`, `${entry.amount < 0 ? '-' : '+'}${number(Math.abs(entry.amount))}`))));
 }
 
+// Invite people: the link to send, and how far each one is.
+function inviteSection(data) {
+  const { earn = {}, invites = [] } = data;
+  if (!earn.invite) return null;
+  const link = `${SITE}/signup?by=${encodeURIComponent(me.account.name)}`;
+  const box = UI.input({ value: link, label: 'Your invite link' });
+  box.readOnly = true;
+  box.className = 'text-input';
+  const copy = button('Copy', 'btn-secondary', async () => { const copied = await ask(api.copy(link)); feedback(copied.ok ? 'Copied.' : copied.error, copied.ok); });
+  const hours = earn.inviteMinutes % 60 === 0 ? plural(earn.inviteMinutes / 60, 'hour', 'hours') : `${earn.inviteMinutes} minutes`;
+  const content = add(el('div', 'section-content'), el('p', null, `You both get R$ ${number(earn.invite)} once they have played ${hours} on ${plural(earn.inviteDays, 'day', 'days')}.`), add(el('div', 'invite-link'), box, copy));
+  if (invites.length) {
+    const list = el('ul', 'earn-list invite-list');
+    for (const one of invites) {
+      list.append(add(el('li', one.done ? 'done' : null), a(['profile', { id: String(one.userId) }], 'text-link', one.name),
+        add(el('span', 'earn-state'), one.done ? icon('check') : null, one.done ? 'Done' : `${number(Math.min(one.minutes, earn.inviteMinutes))} of ${number(earn.inviteMinutes)} min, day ${Math.min(one.days, earn.inviteDays)} of ${earn.inviteDays}`)));
+    }
+    content.append(list);
+  }
+  return add(el('section', 'section'), el('h2', null, 'Invite a friend'), content);
+}
+
 definePage('robux', {
   left: null,
   needsAccount: 'Sign up to earn R$.',
@@ -39,7 +61,7 @@ definePage('robux', {
     if (!got.ok || !got.data) { panel.replaceChildren(UI.emptyState(got.error || 'Your server doesn’t have R$ yet.')); return; }
     const all = () => go('robux', { tab: 'transactions' }, { replace: true });
     panel.replaceChildren(add(el('div', 'halves'), add(el('section', 'section'), el('h2', null, 'Earn R$'), add(el('div', 'section-content'), earnList(got.data))),
-      add(el('section', 'section club-ad'), el('h2', null, 'Get more every day'), add(el('div', 'section-content'), el('p', null, 'Builders Club members get R$ every day, trade limiteds and join more groups.'), button('See Builders Club', 'btn-primary', () => go('robux', { tab: 'club' }, { replace: true }))))),
+      add(el('div'), inviteSection(got.data), add(el('section', 'section club-ad'), el('h2', null, 'Get more every day'), add(el('div', 'section-content'), el('p', null, 'Builders Club members get R$ every day, trade limiteds and join more groups.'), button('See Builders Club', 'btn-primary', () => go('robux', { tab: 'club' }, { replace: true })))))),
     UI.sectionHead('Recent', all), historyTable((got.data.history || []).slice(0, 8)));
   },
 

@@ -296,7 +296,7 @@ const webWord = el('b');
 const webStart = button('Start', 'btn-green btn-sm', async () => { webStart.disabled = true; await ask(api.startWeb()); refreshState(); findGames(); });
 const webStop = button('Stop', 'btn-secondary btn-sm', async () => { webStop.disabled = true; await ask(api.stopWeb()); refreshState(); });
 settingLine(webPart, 'Status', webWord, add(el('span', 'button-row'), webStart, webStop));
-settingLine(webPart, 'On this PC', el('code', null, 'http://127.0.0.1'), button('Manage Games', 'btn-secondary btn-sm', () => openManage()));
+settingLine(webPart, 'On this PC', el('code', null, 'http://127.0.0.1'));
 const webTailscale = el('code');
 const webCopy = button('Copy', 'btn-secondary btn-sm', () => { if (state.web.tailscaleUrl) copyWith(webCopy, state.web.tailscaleUrl); });
 settingLine(webPart, 'For friends', webTailscale, webCopy);

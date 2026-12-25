@@ -233,7 +233,6 @@ body.locked .app, body.locked .top, body.locked .toasts { display: none !importa
 .lock-host { margin: -12px 0 0; color: var(--muted); font-family: var(--mono); font-size: 13px; }
 .lock-error { color: var(--bad); font-size: 14px; }
 .lock-error:empty { display: none; }
-.lock-alt { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 14px; }
 
 /* --- top bar ------------------------------------------------------------------------ */
 

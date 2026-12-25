@@ -164,9 +164,10 @@ function updateIdentity() {
   showRobux(robux);
   refreshRobux();
   renderAccountSettings(); // settings.js
+  chatDock.identity(); // chat.js
 }
 
-// Unread counts in the column, on the bell and on a page's own tabs.
+// Unread counts in the column, on the bell, on the chat tab and on a page's own tabs.
 function showCounts(next) {
   counts = Object.assign(counts, next);
   if (!me) counts = {};
@@ -190,7 +191,6 @@ const LEFT_PAGES = [
   ['profile', 'person', 'Profile'],
   ['messages', 'mail', 'Messages', 'nav-messages'],
   ['friends', 'people', 'Friends', 'nav-friends'],
-  ['chat', 'chat', 'Chat', 'nav-chat'],
   ['avatar', 'avatar', 'Avatar'],
   ['inventory', 'bag', 'Inventory'],
   ['trade', 'trade', 'Trade', 'nav-trade'],
@@ -253,7 +253,7 @@ function renderHeaderAccount() {
     money.id = 'header-robux';
     add(box, name, add(el('div', 'header-item'), bell, UI.popover(bell, fillNotifications, 'notifications')),
       add(el('div', 'header-item'), money, UI.popover(money, (list) => UI.menuRows(list, [
-        [`R$ ${number(robux ? robux.balance : 0)}`, ['robux', { tab: 'robux' }]],
+        ['Earn R$', ['robux', { tab: 'robux' }]],
         ['Transactions', ['robux', { tab: 'transactions' }]],
         ['Builders Club', ['robux', { tab: 'club' }]],
       ]), 'menu-list')));
@@ -265,7 +265,6 @@ function renderHeaderAccount() {
     ['Open Studio', () => openStudio()],
     ['Play a File', () => playFile()],
     [musicVolume() > 0 ? 'Mute Music' : 'Play Music', () => toggleMusic()],
-    me && me.account.admin ? ['Manage Games', () => openManage()] : null,
     me ? ['Log Out', () => signOut()] : null,
   ]), 'menu-list')));
 }
@@ -297,7 +296,7 @@ async function fillNotifications(list) {
     row(m.from, `sent you a message: ${m.subject}`, ['messages', { read: m.id }], m.at);
   }
   for (const c of (chats.data.conversations || []).filter((entry) => entry.unread && entry.last).slice(0, 5)) {
-    row({ userId: c.last.from, name: c.last.name }, `in chat: ${c.last.text}`, ['chat', { id: c.id }], c.last.at);
+    row({ userId: c.last.from, name: c.last.name }, `in chat: ${c.last.text}`, () => chatDock.open(c.id), c.last.at);
   }
   if (!body.firstChild) body.append(el('p', 'notifications-none', friends.ok ? 'Nothing new.' : friends.error));
 }
@@ -340,7 +339,7 @@ setInterval(() => { if (screen === 'shell') refreshRobux(); }, 30000);
 
 document.querySelectorAll('.header-nav a').forEach((link) => link.addEventListener('click', () => {
   if (link.dataset.site) openSite(link.dataset.site);
-  else go(link.dataset.page, link.dataset.page === 'robux' ? { tab: 'robux' } : {});
+  else go(link.dataset.page);
 }));
 $('brand').addEventListener('click', () => go('home'));
 $('header-back').addEventListener('click', back);
@@ -460,7 +459,7 @@ function navPool() {
   if (screen === 'account') return focusables($('screen-account'));
   const popover = UI.popoverOpen();
   if (popover) return focusables(popover.list);
-  return [...focusables($('header')), ...focusables($('left-col')), ...focusables($('pages')), ...focusables($('tasks'))];
+  return [...focusables($('header')), ...focusables($('left-col')), ...focusables($('pages')), ...focusables($('tasks')), ...focusables(chatDock.root)];
 }
 
 // Spatial navigation: the nearest control in the pressed direction.

@@ -21,14 +21,12 @@
 
 const zlib = require('zlib');
 const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
 const { isUtf8 } = require('buffer');
 
 const MAGIC = '<roblox!';
 const SIGNATURE = Buffer.from([0x89, 0xff, 0x0d, 0x0a, 0x1a, 0x0a]);
 const ZSTD_MAGIC = 0xfd2fb528;
-const API_DUMP = require('./core').rootPath('Client', 'apidump.txt');
+const apidump = require('./apidump');
 
 const T = {
   String: 0x01, Bool: 0x02, Int32: 0x03, Float32: 0x04, Float64: 0x05, UDim: 0x06, UDim2: 0x07, Ray: 0x08,
@@ -628,34 +626,11 @@ const CONTENT_NAMES = new Set([
 ]);
 const CLASS_STRING_KINDS = { BinaryStringValue: { Value: 'BinaryString' } };
 
-let api = null;
-function apiDump() {
-  if (api !== null) return api;
-  api = { classes: new Map(), enums: new Set() };
-  let text = '';
-  try { text = fs.readFileSync(API_DUMP, 'latin1'); } catch (error) { return api; }
-  for (const line of text.split('\n')) {
-    let m = /^Class (\w+)(?: : (\w+))?/.exec(line);
-    if (m) { api.classes.set(m[1], { parent: m[2] || null, props: new Map() }); continue; }
-    m = /^\s+Property (\S+) (\w+)\.(\w+)/.exec(line);
-    if (m) { const cls = api.classes.get(m[2]); if (cls) cls.props.set(m[3], m[1]); continue; }
-    m = /^Enum (\w+)/.exec(line);
-    if (m) api.enums.add(m[1]);
-  }
-  return api;
-}
-
 // The 2017 type of a property (with its class's ancestors), or null.
 function apiType(className, prop) {
-  const dump = apiDump();
-  for (let c = className, guard = 0; c && guard < 50; guard++) {
-    const cls = dump.classes.get(c);
-    if (!cls) return null;
-    const type = cls.props.get(prop);
-    if (type) return type;
-    c = cls.parent;
-  }
-  return null;
+  const api = apidump.get();
+  const member = api && api.member(className, prop);
+  return member && member.kind === 'Property' ? member.type : null;
 }
 
 const STRING_KINDS = new Set(['string', 'Content', 'ProtectedString', 'BinaryString']);
@@ -1055,7 +1030,7 @@ function binaryType(className, prop, xmlType) {
   if (fromXml === undefined) return null;
   const known = apiType(className, prop);
   if (!known) return fromXml;
-  const engine = API_TYPES[known] !== undefined ? API_TYPES[known] : apiDump().enums.has(known) ? T.Enum : null;
+  const engine = API_TYPES[known] !== undefined ? API_TYPES[known] : apidump.get().enums.has(known) ? T.Enum : null;
   if (engine === null || engine === fromXml) return fromXml;
   if (SCALARS.has(engine) && SCALARS.has(fromXml)) return engine;
   return null;

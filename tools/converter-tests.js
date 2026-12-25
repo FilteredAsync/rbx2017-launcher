@@ -25,6 +25,7 @@ const attributes = require(path.join(lib, 'attributes'));
 const rbxbinary = require(path.join(lib, 'rbxbinary'));
 const convertreport = require(path.join(lib, 'convertreport'));
 const unionshapes = require(path.join(lib, 'unionshapes'));
+const converterrules = require(path.join(lib, 'converterrules'));
 
 const has = { 2016: Boolean(apidump.get('2016') && !apidump.get('2016').fallback), 2017: Boolean(apidump.get('2017')), 2018: Boolean(apidump.get('2018') && !apidump.get('2018').fallback) };
 let passed = 0;
@@ -210,6 +211,110 @@ test('reports list check results and conversion notes', [], () => {
   assert.deepStrictEqual(report.checks, { loads: true, scripts: 3, scriptsFailed: 1, runErrors: 1 });
   assert.deepStrictEqual(report.issues.map((i) => i.kind), ['compile', 'runtime', 'luau', 'class']);
   assert.strictEqual(report.engine, '2016');
+});
+
+// --- the host's own rules (lib/converterrules.js) ---
+const RULED = Buffer.from('<roblox version="4"><Item class="Workspace" referent="W"><Properties><string name="Name">Workspace</string></Properties>'
+  + '<Item class="Part" referent="A"><Properties><string name="Name">Door1</string><float name="Transparency">0</float><Vector3 name="size"><X>1</X><Y>2</Y><Z>3</Z></Vector3></Properties></Item>'
+  + '<Item class="Model" referent="B"><Properties><string name="Name">Ads &amp; co</string></Properties><Item class="Part" referent="C"><Properties><string name="Name">Door2</string></Properties></Item></Item>'
+  + '<Item class="Script" referent="D"><Properties><string name="Name">Main</string><ProtectedString name="Source"><![CDATA[local a = 1\r\n-- </Properties> <Item class="Part">\r\nprint("caf\u00c3\u00a9", a, a)]]></ProtectedString></Properties></Item>'
+  + '<Item class="Script" referent="E"><Properties><string name="Name">Other</string><ProtectedString name="Source">if a &lt; 2 then print(a) end</ProtectedString></Properties></Item>'
+  + '</Item></roblox>', 'latin1');
+const ruled = (raw, input = RULED) => {
+  const checked = converterrules.clean(Object.assign({ id: 1 }, raw));
+  assert.ok(!checked.error, checked.error);
+  const { output, results: [result] } = converterrules.apply(input, [checked.rule], { samples: 5 });
+  return Object.assign({ text: output.toString('utf8') }, result);
+};
+
+test('own rules: no rules leave the file alone', [], () => {
+  assert.strictEqual(converterrules.apply(RULED, []).output, RULED);
+  const missed = converterrules.apply(RULED, [converterrules.clean({ kind: 'remove', className: 'Sound' }).rule]);
+  assert.ok(missed.output.equals(RULED));
+  assert.strictEqual(missed.results[0].hits, 0);
+});
+
+test('own rules: find and replace in scripts', [], () => {
+  const plain = ruled({ kind: 'script', script: 'Main', find: 'print(', replace: 'warn(' });
+  assert.strictEqual(plain.hits, 1);
+  assert.ok(plain.text.includes('warn("caf\u00e9", a, a)') && plain.text.includes('print(a) end'), plain.text);
+  assert.deepStrictEqual([plain.samples[0].path, plain.samples[0].line, plain.samples[0].after], ['Workspace.Main', 3, 'warn("caf\u00e9", a, a)']);
+  const over = ruled({ kind: 'script', find: 'local a = 1\n-- </Properties>', replace: 'local a = 5\n--' });
+  assert.ok(over.text.includes('local a = 5\r\n-- <Item'), over.text);
+  const escaped = ruled({ kind: 'script', script: 'O*', find: 'a < 2', replace: 'a < 3' });
+  assert.ok(escaped.text.includes('<![CDATA[if a < 3 then print(a) end]]>'), escaped.text);
+  assert.strictEqual(ruled({ kind: 'script', find: 'a]]>', replace: 'b' }).hits, 0);
+});
+
+test('own rules: patterns', [], () => {
+  const swapped = ruled({ kind: 'script', regex: true, find: 'print\\((.+?), (\\w), (\\w)\\)', replace: 'log($2, $1) -- $$$&' });
+  assert.ok(swapped.text.includes('log(a, "caf\u00e9") -- $print("caf\u00e9", a, a)'), swapped.text);
+  assert.ok(converterrules.clean({ kind: 'script', regex: true, find: '(' }).error);
+  assert.ok(converterrules.clean({ kind: 'script', regex: true, find: 'x*' }).error);
+  const slow = Buffer.from(RULED.toString('latin1').replace('local a = 1', `${'a'.repeat(40)}!`), 'latin1');
+  const started = Date.now();
+  assert.match(ruled({ kind: 'script', regex: true, find: '(a+)+$', replace: '' }, slow).error, /too long/);
+  assert.ok(Date.now() - started < 5000);
+});
+
+test('own rules: properties', ['2017'], () => {
+  const both = ruled({ kind: 'property', className: 'BasePart', objectName: 'Door*', property: 'Transparency', value: '0.5' });
+  assert.strictEqual(both.hits, 2);
+  assert.strictEqual(both.text.split('<float name="Transparency">0.5</float>').length, 3);
+  assert.ok(ruled({ kind: 'property', className: 'Part', property: 'Size', value: '4, 5, 6' }).text.includes('<Vector3 name="size"><X>4</X><Y>5</Y><Z>6</Z></Vector3>'));
+  assert.ok(ruled({ kind: 'property', className: 'Part', property: 'Material', value: 'Enum.Material.Neon' }).text.includes('<token name="Material">288</token>'));
+  assert.ok(ruled({ kind: 'property', className: 'Part', property: 'Color', value: '#ff0000' }).text.includes('<Color3uint8 name="Color3uint8">4294901760</Color3uint8>'));
+  assert.match(ruled({ kind: 'property', className: 'Part', property: 'Transparency', value: 'lots' }).error, /needs a number/);
+  assert.match(ruled({ kind: 'property', className: 'Part', property: 'Speed', value: '1' }).error, /has no Speed/);
+});
+
+test('own rules: removing objects and changing a class', ['2017'], () => {
+  const gone = ruled({ kind: 'remove', className: 'Model', objectName: 'Ads & co' });
+  assert.ok(!gone.text.includes('Door2') && gone.text.includes('Door1') && gone.text.includes('>Main<'), gone.text);
+  assert.strictEqual(gone.text.split('<Item ').length, gone.text.split('</Item>').length + 1); // one more is in Main's text
+  assert.strictEqual(ruled({ kind: 'remove', objectName: 'Workspace' }).hits, 0);
+  assert.ok(ruled({ kind: 'class', className: 'Script', objectName: 'Main', newClass: 'LocalScript' }).text.includes('<Item class="LocalScript" referent="D">'));
+  assert.ok(converterrules.clean({ kind: 'class', className: 'Part', newClass: 'Sofa' }).error);
+});
+
+test('own rules: adding a script', [], () => {
+  const add = { kind: 'add', parent: 'Workspace', scriptClass: 'Script', scriptName: 'Fix', source: 'print("<hi>")' };
+  const once = ruled(add);
+  assert.ok(once.text.includes('<string name="Name">Fix</string>'), once.text);
+  const twice = ruled(add, Buffer.from(once.text, 'utf8'));
+  assert.strictEqual(twice.hits, 0);
+  assert.strictEqual(twice.text, once.text);
+  const made = ruled(Object.assign({}, add, { parent: 'ServerScriptService' }));
+  assert.deepStrictEqual(placefile.scriptsOf(Buffer.from(made.text, 'utf8')).map((s) => s.path).filter((p) => /Fix/.test(p)), ['ServerScriptService.Fix']);
+  assert.match(ruled(Object.assign({}, add, { parent: 'StarterPlayerScripts' })).error, /has no StarterPlayerScripts/);
+});
+
+test('own rules: many objects and one script stay quick', ['2017'], () => {
+  const parts = '<Item class="Part" referent="P"><Properties><string name="Name">P</string></Properties></Item>'.repeat(60000);
+  const text = RULED.toString('latin1');
+  const at = text.indexOf('<Item class="Part" referent="C">');
+  const started = Date.now();
+  assert.strictEqual(ruled({ kind: 'property', className: 'Part', objectName: 'P', property: 'Transparency', value: '1' }, Buffer.from(text.slice(0, at) + parts + text.slice(at), 'latin1')).hits, 60000);
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+});
+
+test('a number the engine keeps as a BrickColor is stored as one', ['2017'], () => {
+  const place = '<roblox version="4"><Item class="Workspace" referent="A"><Properties><string name="Name">Workspace</string></Properties>'
+    + '<Item class="SpawnLocation" referent="B"><Properties><string name="Name">S</string><int name="TeamColor">194</int></Properties></Item></Item></roblox>';
+  const stored = rbxbinary.placeToStore(Buffer.from(place));
+  assert.ok(rbxbinary.placeXml(stored.bytes).xml.toString('latin1').includes('<BrickColor name="TeamColor">194</BrickColor>') || stored.bytes.includes(Buffer.from('TeamColor\x0b', 'latin1')));
+});
+
+test('own rules: a file read in pieces', [], () => {
+  const filler = `<Item class="Folder" referent="F"><Properties><string name="Name">F</string><string name="X">${'x'.repeat(40 * 1024 * 1024)}</string></Properties></Item>`;
+  const text = RULED.toString('latin1');
+  const at = text.indexOf('<Item class="Part" referent="C">');
+  const big = Buffer.from(text.slice(0, at) + filler + filler + text.slice(at), 'latin1');
+  assert.ok(placefile.pieces(big).length > 1);
+  const [removed] = [converterrules.apply(big, [converterrules.clean({ kind: 'remove', className: 'Model' }).rule])];
+  assert.strictEqual(removed.output.toString('utf8'), ruled({ kind: 'remove', className: 'Model' }).text);
+  const kept = converterrules.apply(big, [converterrules.clean({ kind: 'script', script: 'Main', find: 'print(', replace: 'print(' + ' ' }).rule]);
+  assert.strictEqual(kept.output.length, big.length + 1);
 });
 
 console.log(`${passed} passed, ${failures.length} failed, ${skipped} skipped${skipped ? ' (no API dumps: --api-dumps <dir>)' : ''}`);

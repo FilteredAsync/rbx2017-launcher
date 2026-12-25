@@ -35,6 +35,7 @@ function signInForm(mode, startError) {
   const name = text(signup ? 'Username (don’t use your real name)' : 'Username', 'text', 'username', 20);
   const password = text(signup ? `Password (at least ${MIN_PASSWORD} characters)` : 'Password', 'password', signup ? 'new-password' : 'current-password', 200);
   const again = signup ? text('Password again', 'password', 'new-password', 200) : null;
+  const by = signup ? text('Invited by (optional)', 'text', 'off', 21) : null;
   name.value = signup ? '' : storage('lastName') || '';
   const error = form.appendChild(UI.errorLine());
   const send = button(signup ? 'Sign Up' : 'Log In', `btn-block ${signup ? 'btn-green' : 'btn-primary'}`);
@@ -53,7 +54,7 @@ function signInForm(mode, startError) {
     if (!serverAddress()) { error.say('Set your server address first (Change server).'); return; }
     send.disabled = true;
     send.textContent = signup ? 'Signing up…' : 'Logging in…';
-    const got = await ask(api.signIn({ name: who, password: password.value, mode }));
+    const got = await ask(api.signIn({ name: who, password: password.value, mode, invitedBy: by ? by.value.trim() : '' }));
     send.disabled = false;
     send.textContent = signup ? 'Sign Up' : 'Log In';
     if (!got.ok) { error.say(got.error); return; }

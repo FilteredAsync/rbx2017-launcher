@@ -20,6 +20,7 @@
   <script src="/manage/converter.js" defer></script>
   <script src="/manage/assets.js" defer></script>
   <script src="/manage/players.js" defer></script>
+  <script src="/manage/money.js" defer></script>
   <script src="/manage/moderation.js" defer></script>
   <script src="/manage/reports.js" defer></script>
   <script src="/manage/posters.js" defer></script>
@@ -40,7 +41,6 @@
       </label>
       <button class="btn primary wide" type="submit">Unlock</button>
       <p class="lock-error" id="key-state" role="alert"></p>
-      <p class="lock-alt">Admins can also open it from the launcher: Manage games.</p>
     </form>
   </div>
 
@@ -76,6 +76,7 @@
       <div class="side-group">
         <h2>Players</h2>
         <a href="#players" data-nav="players">Accounts</a>
+        <a href="#robux" data-nav="robux">Robux</a>
         <a href="#moderation" data-nav="moderation">Moderation <span class="count" id="nav-moderation"></span></a>
         <a href="#reports" data-nav="reports">Reports <span class="count" id="nav-reports"></span></a>
       </div>
@@ -197,12 +198,25 @@
         </div>
       </section>
 
+      <!-- Robux -->
+      <section data-view="robux" hidden>
+        <header class="page-head">
+          <div><h1>Robux</h1></div>
+          <div class="seg" id="money-days">
+            <button type="button" data-days="7">7 days</button>
+            <button type="button" data-days="30">30 days</button>
+            <button type="button" data-days="90">90 days</button>
+          </div>
+        </header>
+        <div id="money-body"></div>
+      </section>
+
       <!-- Converter -->
       <section data-view="converter" hidden>
         <header class="page-head">
           <div>
             <h1>Converter</h1>
-            <p class="sub">Used by uploads and Convert again. A game's own rule wins.</p>
+            <p class="sub">Used by uploads and Convert again.</p>
           </div>
         </header>
         <div id="games-converter"></div>

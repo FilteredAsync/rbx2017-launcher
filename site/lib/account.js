@@ -8,7 +8,7 @@
 //        or 401 {twoStep: true, challenge, methods} for an account with 2-step verification, then
 //   POST /api/login/verify {challenge, method, code}, or POST /api/login/external {challenge, provider}
 //        -> {url} (Discord's or Roblox's page) and POST /api/login/poll {challenge} until it answers
-//   POST /api/signup  {name, password, turnstile?} -> {account}
+//   POST /api/signup  {name, password, turnstile?, invitedBy?} -> {account}
 //   POST /api/logout
 //   GET  /api/me        -> {account|null, robux|null, moderation|null, turnstile: site key|null}
 //   GET|POST /api/account/...   settings: 2-step verification, linked accounts, a new username
@@ -172,7 +172,9 @@ async function signIn(context, mode) {
   if (mode === 'signup' && !(await turnstileOk(context, body.turnstile))) {
     return reply({ error: "We couldn't check you're human. Try the check again." }, 400);
   }
-  const result = await ask(context, 'POST', 'login', { body: { name, password, mode: mode === 'signup' ? 'signup' : 'signin' } });
+  const result = await ask(context, 'POST', 'login', {
+    body: { name, password, mode: mode === 'signup' ? 'signup' : 'signin', invitedBy: mode === 'signup' && typeof body.invitedBy === 'string' ? body.invitedBy.slice(0, 21) : undefined },
+  });
   if (result.status === 401 && result.data.twoStep && CHALLENGE.test(String(result.data.challenge))) {
     const methods = Array.isArray(result.data.methods) ? result.data.methods : [];
     return reply({ twoStep: true, challenge: result.data.challenge, methods: STEP_METHODS.filter((method) => methods.includes(method)) }, 401);
@@ -228,14 +230,16 @@ async function signOut(context) {
 
 function robuxOf(data, entries = 10) {
   if (!data || !Number.isFinite(data.balance)) return null;
-  const earn = data.earn || {};
   const num = (value) => (Number.isFinite(value) ? value : 0);
+  // The ways to earn: numbers, and dailyDone.
+  const earn = {};
+  for (const [key, value] of Object.entries(data.earn || {})) if (/^[a-zA-Z]{1,30}$/.test(key)) earn[key] = typeof value === 'boolean' ? value : num(value);
   return {
     balance: data.balance,
-    earn: {
-      daily: num(earn.daily), dailyDone: Boolean(earn.dailyDone), playAmount: num(earn.playAmount), playEvery: num(earn.playEvery),
-      playToday: num(earn.playToday), playMax: num(earn.playMax), badge: num(earn.badge),
-    },
+    earn,
+    invites: (Array.isArray(data.invites) ? data.invites : []).slice(0, 20).map((one) => ({
+      userId: num(one.userId), name: String(one.name || ''), minutes: num(one.minutes), days: num(one.days), done: Boolean(one.done),
+    })),
     history: (Array.isArray(data.history) ? data.history : []).slice(0, entries).map((entry) => ({
       at: String(entry.at || ''), amount: num(entry.amount), reason: String(entry.reason || '').slice(0, 80),
     })),

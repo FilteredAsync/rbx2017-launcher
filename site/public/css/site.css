@@ -675,21 +675,54 @@ a.item-card:hover, .item-card:has(> a:hover) { text-decoration: none; box-shadow
 .ad-skyscraper { flex: none; width: 160px; min-height: 618px; margin: 12px 12px 12px 0; position: sticky; top: calc(var(--hdr-h) + 12px); }
 .ad-rectangle { flex: none; width: 300px; max-width: 100%; min-height: 268px; }
 
-/* ---- the chat tab, bottom right ---- */
-.dock { position: fixed; right: 24px; bottom: 0; z-index: 80; width: 250px; background: var(--card); box-shadow: 0 0 6px rgba(0, 0, 0, .35); border-radius: 3px 3px 0 0; }
-.dock-bar { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 12px; border: 0; border-radius: 3px 3px 0 0; background: var(--hdr); color: var(--hdr-text); cursor: pointer; }
-.dock-bar .menu-count { margin-left: auto; background: var(--danger); color: #fff; }
-.dock-body { display: flex; flex-direction: column; max-height: 360px; overflow-y: auto; }
-.dock-row { display: flex; align-items: center; gap: 9px; padding: 8px 12px; color: var(--text); border-bottom: 1px solid var(--line); }
-.dock-row:hover { background: var(--soft); text-decoration: none; }
-.dock-row .headshot { width: 38px; height: 38px; font-size: 16px; }
-.dock-words { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; line-height: 1.3; }
-.dock-words b { font-size: 15px; font-weight: 400; }
-.dock-words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dock-words span { color: var(--muted); }
-.dock-row.unread .dock-words b, .dock-row.unread .dock-words span { font-weight: 600; color: var(--text); }
-.dock-none { margin: 0; padding: 18px 12px; text-align: center; color: var(--muted); }
-.dock-all { padding: 9px; text-align: center; }
+/* ---- chat, docked at the bottom right (js/dock.js) ---- */
+#chat-dock { position: fixed; right: 24px; bottom: 0; z-index: 80; display: flex; align-items: flex-end; gap: 10px; pointer-events: none; }
+@media (min-width: 900px) { .has-dock .left-col a[href="/chat"] { display: none; } }
+@media (max-width: 899.98px) { #chat-dock { display: none; } }
+.dock-panel { display: flex; flex-direction: column; width: 260px; height: min(400px, calc(100vh - var(--hdr-h) - 24px)); background: var(--card); box-shadow: 0 0 6px rgba(0, 0, 0, .35); border-radius: 3px 3px 0 0; pointer-events: auto; }
+.dock-panel.closed { height: auto; }
+.dock-panel.closed > :not(.dock-head) { display: none; }
+.dock-panel.closed { width: 190px; }
+.dock-list.closed .dock-head > .dock-button { display: none; }
+.dock-head { display: flex; align-items: center; gap: 2px; flex: none; min-height: 40px; padding: 3px 6px 3px 0; border-radius: 3px 3px 0 0; background: var(--hdr); color: var(--hdr-text); }
+.dock-head.new { background: var(--accent); color: var(--accent-text); }
+.dock-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 3px 4px 3px 10px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.dock-title > svg.icon { width: 21px; height: 21px; }
+.dock-title .headshot { width: 28px; height: 28px; font-size: 13px; }
+.dock-title .menu-count { margin-left: auto; background: var(--danger); color: #fff; }
+.dock-words { min-width: 0; line-height: 1.2; }
+.dock-words > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-words b { font-size: 15px; font-weight: 600; }
+.dock-words span { font-size: 12px; opacity: .85; }
+.dock-title:hover b { text-decoration: underline; }
+.dock-button { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; cursor: pointer; }
+.dock-button svg.icon { width: 18px; height: 18px; }
+.dock-button:hover, .dock-button[aria-expanded="true"] { background: rgba(255, 255, 255, .18); }
+.dock-head .popover { max-height: 300px; overflow-y: auto; }
+.menu-list .menu-line { border-top: 1px solid var(--line); }
+.dock-find { position: relative; flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.dock-find input { width: 100%; height: 30px; padding: 0 10px 0 31px; border-radius: 15px; font-size: 15px; outline: none; }
+.dock-find input:focus { border-color: var(--accent); }
+.dock-find svg.icon { position: absolute; left: 19px; top: 15px; width: 16px; height: 16px; color: var(--muted); }
+.dock-list .chat-item { padding: 7px 10px; }
+.dock-list .chat-item .headshot { width: 36px; height: 36px; font-size: 16px; }
+.dock-list .chat-item-words { line-height: 1.3; }
+.dock-list .chat-item-words b { font-size: 15px; }
+.dock-list .chat-item-words span { font-size: 13px; }
+.dock-list .chat-item[aria-current] { box-shadow: none; }
+.chat-item.unread .chat-item-words span { font-weight: 600; color: var(--text); }
+.chat-item-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
+.chat-item-side time { color: var(--muted); font-size: 12px; }
+.dock-window .chat-messages { min-height: 0; padding: 8px 10px; }
+.dock-window .chat-msg { gap: 7px; margin-top: 9px; }
+.dock-window .chat-msg.run { margin-top: 3px; }
+.dock-window .chat-msg .headshot { width: 28px; height: 28px; font-size: 13px; }
+.dock-window .chat-msg-gap { width: 28px; }
+.dock-window .chat-msg-words { max-width: 78%; }
+.dock-window .chat-msg-text { padding: 5px 11px; border-radius: 14px; font-size: 15px; line-height: 1.35; }
+.dock-window .chat-typing { flex: none; min-height: 18px; font-size: 12px; }
+.dock-window .chat-form { padding: 4px 10px 10px; border: 0; }
+.dock-window .chat-form input { height: 34px; border-radius: 17px; font-size: 15px; }
 
 /* ---- footer ---- */
 .site-footer { padding: 18px 12px 20px; background: var(--card); text-align: center; }
@@ -802,6 +835,10 @@ button.data-row:hover { background: var(--soft); }
 .earn-list li + li { border-top: 1px solid var(--line); }
 .earn-state { display: flex; align-items: center; justify-content: flex-end; gap: 5px; font-size: 14px; color: var(--muted); }
 .earn-list .done .earn-state { color: var(--good-text); }
+.invite-link { display: flex; gap: 8px; margin-top: 10px; }
+.invite-link input { flex: 1; min-width: 0; }
+.invite-list { margin-top: 14px; }
+.invite-list li { grid-template-columns: 1fr auto; }
 
 /* ---- a game's page: picture, then name, Play and votes on the right ---- */
 .game-main { display: flex; margin-bottom: 18px; padding: 12px; }
@@ -1034,6 +1071,8 @@ button.data-row:hover { background: var(--soft); }
 .chat-msg-name { display: block; font-size: 13px; color: var(--muted); }
 .chat-msg-text { display: inline-block; padding: 7px 12px; border-radius: 6px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-msg.mine .chat-msg-text { background: var(--accent); color: var(--accent-text); }
+.chat-day { margin: 12px 0 3px; color: var(--muted); font-size: 13px; text-align: center; }
+.chat-older { display: block; margin: 0 auto; }
 .chat-typing { min-height: 22px; padding: 0 12px; font-size: 14px; color: var(--muted); }
 .chat-form { display: flex; gap: 6px; padding: 9px 12px; border-top: 1px solid var(--line); }
 .chat-form input { flex: 1; min-width: 0; height: 36px; padding: 5px 12px; border-radius: 3px; outline: none; }

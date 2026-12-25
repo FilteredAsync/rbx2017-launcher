@@ -6,45 +6,50 @@
   <link rel="stylesheet" href="/studio/studio.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand"><b>Studio</b><span id="server-line"></span></div>
-    <div class="who" id="who" style="display:none">
-      <span class="avatar" id="who-initial"></span><span class="name" id="who-name"></span><span class="tag blue" id="who-admin" style="display:none">Admin</span>
-      <button class="quiet small" id="logout" type="button">Log out</button>
-    </div>
-  </header>
+  <div class="head">
+    <div class="mark"><b>rbx2017</b>Studio</div>
+    <span class="server" id="server-line"></span>
+    <div class="who" id="who" style="display:none">Logged in as <span id="who-name"></span><button class="btn" id="logout" type="button">Logout</button></div>
+  </div>
   <div class="notice" id="not-studio" style="display:none">Open this page from Roblox Studio to edit games.</div>
 
-  <form class="login" id="login-form" autocomplete="off" style="display:none">
-    <h1>Log in</h1>
-    <p class="hint">New name? That makes your account. Use your Roblox name to get your avatar in games.</p>
-    <label for="login-name">Username</label>
-    <input type="text" id="login-name" maxlength="20" spellcheck="false">
-    <label for="login-password">Password</label>
-    <input type="password" id="login-password" maxlength="200">
-    <button type="submit" class="btn" id="login-go">Log in</button>
-    <span class="status" id="login-status"></span>
-  </form>
+  <div class="side" id="side">
+    <div id="go" style="display:none">
+      <a class="go" data-page="new">New Project</a><a class="go" data-page="games">Games</a><a class="go" data-page="mine">My Projects</a>
+    </div>
+    <div class="recent" id="recent" style="display:none"><b>Recent Files</b></div>
+  </div>
 
-  <div class="page" id="games-panel" style="display:none">
-    <div class="toolbar clear" id="toolbar">
-      <div class="tabs" id="tabs">
-        <a data-tab="mine">My games<span class="n" id="n-mine"></span></a><a data-tab="shared">Shared with me<span class="n" id="n-shared"></span></a><a data-tab="all" id="tab-all" style="display:none">All games<span class="n" id="n-all"></span></a>
-      </div>
+  <div class="main">
+    <form class="login" id="login-form" autocomplete="off" style="display:none">
+      <h2>Log in</h2>
+      <p>A new name makes a new account.</p>
+      <label for="login-name">Username</label>
+      <input type="text" id="login-name" maxlength="20" spellcheck="false">
+      <label for="login-password">Password</label>
+      <input type="password" id="login-password" maxlength="200">
+      <button type="submit" class="btn" id="login-go">Log In</button>
+      <span class="status" id="login-status"></span>
+    </form>
+
+    <div id="page-new" style="display:none">
+      <h2>Game templates</h2>
+      <div class="links" id="types"><a data-type="all">All</a><a data-type="generic">Generic</a><a data-type="theme">Theme</a><a data-type="gameplay">Gameplay</a></div>
+      <div class="tiles clear" id="templates"></div>
+    </div>
+
+    <div id="page-games" style="display:none">
       <div class="tools">
-        <span class="search">
-          <svg width="14" height="14" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="5" fill="none" stroke="#8a919a" stroke-width="2"/><line x1="10.5" y1="10.5" x2="15" y2="15" stroke="#8a919a" stroke-width="2" stroke-linecap="round"/></svg>
-          <input type="text" id="search" placeholder="Search" spellcheck="false">
-        </span>
-        <select id="sort">
-          <option value="recent">Recent</option>
+        <input type="text" id="search" placeholder="Search" spellcheck="false"><select id="sort">
+          <option value="recent">Newest</option>
           <option value="name">Name</option>
           <option value="players">Players</option>
         </select>
-        <button type="button" class="btn" id="new-place"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>New place</button>
       </div>
+      <h2 id="games-title"></h2>
+      <div class="links" id="scopes"><a data-scope="shared">Shared with me<span class="n" id="n-shared"></span></a><a data-scope="all" id="scope-all" style="display:none">All games<span class="n" id="n-all"></span></a></div>
+      <div class="rows" id="rows"></div>
     </div>
-    <div class="grid clear" id="grid"></div>
   </div>
 
   <script src="/studio/studio.js"></script>
@@ -53,7 +58,10 @@
     var $ = Studio.$, make = Studio.make;
     var me = null;
     var games = [];
-    var tab = 'mine';
+    var templates = [];
+    var page = 'new';        // new, games, mine
+    var type = 'all';        // which templates
+    var scope = 'shared';    // which games on "Games"
     var sort = 'recent';
     var editing = null;      // the game in the editors dialog
     var toastTimer = null;
@@ -75,81 +83,119 @@
       if (!sticky) toastTimer = setTimeout(function () { Studio.show(el, false); }, bad ? 7000 : 3500);
     }
 
-    // --- opening a game ------------------------------------------------------------------
-
-    function open(placeId, name) {
+    // what: { placeId } or { template }.
+    function open(what, name) {
       if (!Studio.inStudio()) { toast('Open this page from Roblox Studio to edit games.', true); return; }
-      toast(placeId ? 'Opening ' + name + '…' : 'Opening a new place…', false, true);
-      Studio.api('POST', '/studio/api/open', { placeId: placeId }, function (error, data) {
+      toast('Opening ' + name + '…', false, true);
+      Studio.api('POST', '/studio/api/open', what, function (error, data) {
         if (error) { toast(error, true); return; }
         window.external.StartGame(data.ticket || '', data.url || '', data.script);
-        toast(placeId ? name + ' opens in a new window.' : 'The new place opens in a new window.');
+        toast(name + ' opens in a new window.');
       });
     }
 
-    // --- cards -----------------------------------------------------------------------------
+    // The picture, with the name on a plain tile while there is none.
+    function picture(tag, url, name) {
+      var el = make(tag, 'pic');
+      var letter = make('div', 'letter', name);
+      el.appendChild(letter);
+      if (url) {
+        var image = new Image();
+        image.onload = function () { el.style.backgroundImage = 'url(' + url + ')'; Studio.show(letter, false); };
+        image.src = url;
+      }
+      return el;
+    }
+
+    // --- recent files -------------------------------------------------------------------------
+    // Studio lists them in this page's address: &filepath=...&filename=... for each.
+
+    function recentFiles() {
+      var found = [], re = /[?&]filepath=([^&#]*)&filename=([^&#]*)/g, match;
+      while ((match = re.exec(location.href)) !== null) {
+        try { found.push({ path: decodeURIComponent(match[1]), name: decodeURIComponent(match[2]) }); } catch (e) { /* not an address */ }
+      }
+      return found;
+    }
+
+    function fillRecent() {
+      var files = recentFiles();
+      for (var i = 0; i < files.length; i++) {
+        (function (file) {
+          if (!file.name) return;
+          var link = make('a', '', file.name);
+          link.title = file.path;
+          link.onclick = function () { try { window.external.OpenRecentFile(file.path); } catch (e) { toast('Studio could not open ' + file.name + '.', true); } };
+          $('recent').appendChild(link);
+        }(files[i]));
+      }
+      Studio.show($('recent'), files.length > 0);
+    }
+
+    // --- templates ------------------------------------------------------------------------------
+
+    function renderTemplates() {
+      mark('types', 'data-type', type);
+      var box = $('templates');
+      box.innerHTML = '';
+      for (var i = 0; i < templates.length; i++) {
+        (function (template) {
+          if (type !== 'all' && template.type !== type) return;
+          var tile = make('a', 'tile');
+          tile.appendChild(picture('span', template.id ? '/studio/template/' + template.id + '.png' : '/studio/baseplate.png', template.name));
+          tile.appendChild(make('b', '', template.name));
+          tile.onclick = function () { open({ template: template.id }, template.name); };
+          box.appendChild(tile);
+        }(templates[i]));
+      }
+    }
+
+    // --- games ------------------------------------------------------------------------------------
 
     var SHADES = ['#3d6f9e', '#4f7f5c', '#8a5a8f', '#9a6a3a', '#3f7f86', '#7a4f4f', '#5d5f9a', '#6b7a3d'];
 
-    function thumb(game) {
-      var el = make('a', 'thumb');
-      el.title = 'Edit ' + game.name;
-      if (game.thumbnail) {
-        el.style.backgroundImage = 'url(/api/thumbnails/' + game.placeId + '?v=' + Number(game.thumbnail) + ')';
-      } else {
-        el.style.backgroundColor = SHADES[game.placeId % SHADES.length];
-        el.appendChild(make('div', 'letter', (game.name.replace(/[^A-Za-z0-9]/g, '').charAt(0) || '?').toUpperCase()));
-      }
-      var pill = make('span', 'pill');
-      var dot = make('span', 'dot');
-      pill.appendChild(dot);
-      if (!game.online) pill.appendChild(document.createTextNode('Offline'));
-      else if (game.running && game.players > 0) { pill.className = 'pill live'; pill.appendChild(document.createTextNode(game.players + ' playing')); }
-      else { pill.className = 'pill idle'; pill.appendChild(document.createTextNode('Online')); }
-      el.appendChild(pill);
-      if (game.teamCreate) el.appendChild(make('span', 'tag tc', 'Team Create'));
-      el.appendChild(make('span', 'open', 'Edit'));
-      el.onclick = function () { open(game.placeId, game.name); };
-      return el;
-    }
-
-    function subLine(game) {
+    function about(game) {
+      var parts = [];
+      if (game.role !== 'owner') parts.push(game.owner ? 'By ' + game.owner : 'No owner');
       // updatedAt also moves when the name or editors change: "Updated", not "Edited".
-      var edited = Studio.timeAgo(game.updatedAt);
-      edited = edited ? 'Updated ' + edited : '';
-      if (game.role === 'owner') return edited;
-      var by = game.owner ? 'By ' + game.owner : 'No owner';
-      return edited ? by + ' · ' + edited : by;
+      var updated = Studio.timeAgo(game.updatedAt);
+      if (updated) parts.push('Updated ' + updated);
+      if (game.teamCreate) parts.push('Team Create');
+      return parts.join(' · ');
     }
 
-    function card(game) {
-      var el = make('div', 'card');
-      el.appendChild(thumb(game));
-      var body = make('div', 'body');
-      var title = make('div', 'title', game.name);
-      title.title = game.name;
-      body.appendChild(title);
-      body.appendChild(make('div', 'sub', subLine(game)));
-      var actions = make('div', 'actions');
-      var edit = make('button', 'btn small', 'Edit');
-      edit.type = 'button';
-      edit.onclick = function () { open(game.placeId, game.name); };
-      actions.appendChild(edit);
+    function row(game) {
+      var el = make('div', 'row clear');
+      var edit = function () { open({ placeId: game.placeId }, game.name); };
+      var pic = picture('a', game.thumbnail ? '/api/thumbnails/' + game.placeId + '?v=' + Number(game.thumbnail) : '', (game.name.replace(/[^A-Za-z0-9]/g, '').charAt(0) || '?').toUpperCase());
+      if (!game.thumbnail) pic.style.backgroundColor = SHADES[game.placeId % SHADES.length];
+      pic.onclick = edit;
+      el.appendChild(pic);
+      var act = make('div', 'act');
       if (game.isOwner || (me && me.admin && game.owner)) {
-        var people = make('button', 'btn small quiet', 'Editors');
+        var people = make('button', 'btn', 'Editors');
         people.type = 'button';
         people.onclick = function () { openEditors(game); };
-        actions.appendChild(people);
+        act.appendChild(people);
       }
-      actions.appendChild(make('span', 'id', '#' + game.placeId));
-      body.appendChild(actions);
-      el.appendChild(body);
+      var go = make('button', 'btn edit', 'Edit');
+      go.type = 'button';
+      go.onclick = edit;
+      act.appendChild(go);
+      el.appendChild(act);
+      var text = make('div', 'text');
+      var name = make('a', '', game.name);
+      name.title = 'Place ' + game.placeId;
+      name.onclick = edit;
+      text.appendChild(name);
+      var playing = game.online && game.running && game.players > 0;
+      text.appendChild(make('span', playing ? 'live' : '', playing ? game.players + ' playing' : game.online ? 'Online' : 'Offline'));
+      text.appendChild(make('span', '', about(game)));
+      el.appendChild(text);
       return el;
     }
 
-    // --- list --------------------------------------------------------------------------------
-
-    function inTab(game, which) {
+    function inScope(game, which) {
       if (which === 'mine') return game.role === 'owner';
       if (which === 'shared') return game.role === 'editor';
       return true;
@@ -157,7 +203,7 @@
 
     function count(which) {
       var n = 0;
-      for (var i = 0; i < games.length; i++) if (inTab(games[i], which)) n++;
+      for (var i = 0; i < games.length; i++) if (inScope(games[i], which)) n++;
       return n;
     }
 
@@ -169,33 +215,12 @@
       });
     }
 
-    function emptyState(query) {
-      var el = make('div', 'empty');
-      if (query) {
-        el.appendChild(make('b', '', 'No games match “' + query + '”'));
-        return el;
-      }
-      if (tab === 'mine') {
-        el.appendChild(make('b', '', 'No games yet'));
-        el.appendChild(document.createTextNode('Start with a baseplate, then publish it to this server.'));
-        el.appendChild(make('br'));
-        var start = make('button', 'btn', 'New place');
-        start.type = 'button';
-        start.onclick = function () { open(0); };
-        el.appendChild(start);
-      } else if (tab === 'shared') {
-        el.appendChild(make('b', '', 'Nothing shared yet'));
-        el.appendChild(document.createTextNode('Games appear here when an owner adds you as an editor.'));
-      } else {
-        el.appendChild(make('b', '', 'No games on this server'));
-      }
-      return el;
-    }
-
-    function render() {
-      var tabs = $('tabs').getElementsByTagName('a');
-      for (var t = 0; t < tabs.length; t++) tabs[t].className = tabs[t].getAttribute('data-tab') === tab ? 'on' : '';
-      Studio.text($('n-mine'), String(count('mine')));
+    function renderGames() {
+      var which = page === 'mine' ? 'mine' : scope;
+      Studio.text($('games-title'), page === 'mine' ? 'My projects' : 'Games');
+      Studio.show($('scopes'), page === 'games');
+      $('rows').style.marginTop = page === 'games' ? '' : '18px';
+      mark('scopes', 'data-scope', scope);
       Studio.text($('n-shared'), String(count('shared')));
       Studio.text($('n-all'), String(count('all')));
 
@@ -204,45 +229,52 @@
       var shown = [];
       for (var i = 0; i < games.length; i++) {
         var game = games[i];
-        if (!inTab(game, tab)) continue;
+        if (!inScope(game, which)) continue;
         if (needle && (game.name + ' ' + game.placeId + ' ' + (game.owner || '')).toLowerCase().indexOf(needle) < 0) continue;
         shown.push(game);
       }
-      var grid = $('grid');
-      grid.innerHTML = '';
       sorted(shown);
-      for (var k = 0; k < shown.length; k++) grid.appendChild(card(shown[k]));
-      if (!shown.length) grid.appendChild(emptyState(query));
-      fit();
+      var rows = $('rows');
+      rows.innerHTML = '';
+      for (var k = 0; k < shown.length; k++) rows.appendChild(row(shown[k]));
+      if (!shown.length) {
+        rows.appendChild(make('div', 'none', query ? 'No games match “' + query + '”.' : which === 'mine' ? 'No games yet. Pick a template under New Project, then publish it.'
+          : which === 'shared' ? 'Games show up here when their owner makes you an editor.' : 'No games on this server.'));
+      }
     }
 
-    // Centers the cards: as many 260 px columns as fit.
-    function fit() {
-      var room = document.documentElement.clientWidth - 48 + 16;
-      var columns = Math.max(1, Math.floor(room / 260));
-      $('grid').style.width = (columns * 260) + 'px';
-      $('grid').style.margin = '0 auto';
-      $('toolbar').style.width = Math.max(columns * 260 - 16, 0) + 'px';
-      $('toolbar').style.margin = '0 auto';
-    }
-
-    function loadGames() {
-      var scope = me && me.admin ? '?scope=all' : '';
-      Studio.api('GET', '/studio/api/games' + scope, null, function (error, data) {
-        if (error) { toast(error, true); return; }
+    // quiet: a refresh of a list that is already there.
+    function loadGames(quiet) {
+      Studio.api('GET', '/studio/api/games' + (me && me.admin ? '?scope=all' : ''), null, function (error, data) {
+        if (error) { if (!quiet) toast(error, true); return; }
+        if (!me || (quiet && editing)) return;
         games = data.games || [];
-        render();
+        if (page !== 'new') renderGames();
       });
     }
 
-    function pickTab(which) {
-      if (which === 'all' && !(me && me.admin)) which = 'mine';
-      tab = which;
-      remember('tab', tab);
-      render();
+    // --- pages ------------------------------------------------------------------------------------
+
+    function mark(id, attribute, value) {
+      var links = $(id).getElementsByTagName('a');
+      for (var i = 0; i < links.length; i++) links[i].className = links[i].className.replace(/ ?\bon\b/, '') + (links[i].getAttribute(attribute) === value ? ' on' : '');
     }
 
-    // --- editors dialog -------------------------------------------------------------------
+    function show(which) {
+      page = which;
+      remember('page', page);
+      mark('go', 'data-page', page);
+      Studio.show($('page-new'), page === 'new');
+      Studio.show($('page-games'), page !== 'new');
+      if (page !== 'new') renderGames();
+    }
+
+    function onLinks(id, attribute, pick) {
+      var links = $(id).getElementsByTagName('a');
+      for (var i = 0; i < links.length; i++) links[i].onclick = function () { pick(this.getAttribute(attribute)); };
+    }
+
+    // --- who may edit -----------------------------------------------------------------------------
 
     function closeEditors() {
       editing = null;
@@ -265,12 +297,11 @@
     function fillPeople(game) {
       var list = $('editors-list');
       list.innerHTML = '';
-      if (!game.editors.length) list.appendChild(make('span', 'none', 'No editors yet.'));
+      if (!game.editors.length) list.appendChild(make('div', 'person', 'Nobody yet'));
       for (var i = 0; i < game.editors.length; i++) {
         (function (name) {
-          var person = make('span', 'person', name);
-          var remove = make('a', '', '×');
-          remove.title = 'Remove ' + name;
+          var person = make('div', 'person', name);
+          var remove = make('a', '', 'Remove');
           remove.onclick = function () {
             var names = [];
             for (var j = 0; j < game.editors.length; j++) if (game.editors[j] !== name) names.push(game.editors[j]);
@@ -291,18 +322,18 @@
       scrim.onclick = closeEditors;
       box.appendChild(scrim);
       var dialog = make('div', 'dialog');
-      dialog.appendChild(make('h3', '', 'Editors'));
-      dialog.appendChild(make('div', 'sub', game.name));
-      var list = make('div', 'people');
+      dialog.appendChild(make('h3', '', 'Editors of ' + game.name));
+      var inside = make('div', 'in');
+      var list = make('div');
       list.id = 'editors-list';
-      dialog.appendChild(list);
+      inside.appendChild(list);
       var form = make('form', 'add');
       var input = make('input');
       input.type = 'text';
       input.maxLength = 20;
       input.placeholder = 'Username';
       input.setAttribute('spellcheck', 'false');
-      var add = make('button', 'btn ghost', 'Add');
+      var add = make('button', 'btn', 'Add');
       add.type = 'submit';
       form.appendChild(input);
       form.appendChild(add);
@@ -312,36 +343,42 @@
         if (!name) return;
         saveEditors(game, game.editors.concat([name]), function () { input.value = ''; });
       };
-      dialog.appendChild(form);
+      inside.appendChild(form);
       var state = make('span', 'status');
       state.id = 'editors-status';
-      dialog.appendChild(state);
+      inside.appendChild(state);
       var foot = make('div', 'foot');
-      var done = make('button', 'btn', 'Done');
+      var done = make('button', 'btn', 'Close');
       done.type = 'button';
       done.onclick = closeEditors;
       foot.appendChild(done);
-      dialog.appendChild(foot);
+      inside.appendChild(foot);
+      dialog.appendChild(inside);
       box.appendChild(dialog);
       document.body.appendChild(box);
       fillPeople(game);
       input.focus();
     }
 
-    // --- log in / out ----------------------------------------------------------------------
+    // --- log in and out -----------------------------------------------------------------------------
 
     function loggedIn(account) {
       me = account;
-      Studio.text($('who-initial'), account.name.charAt(0).toUpperCase());
       Studio.text($('who-name'), account.name);
-      Studio.show($('who-admin'), Boolean(account.admin));
-      Studio.show($('tab-all'), Boolean(account.admin));
+      Studio.show($('scope-all'), Boolean(account.admin));
       Studio.show($('who'), true);
+      Studio.show($('go'), true);
       Studio.show($('login-form'), false);
-      Studio.show($('games-panel'), true);
-      tab = recall('tab') || 'mine';
-      if (tab === 'all' && !account.admin) tab = 'mine';
+      scope = recall('scope') === 'all' && account.admin ? 'all' : 'shared';
+      show(/^(games|mine)$/.test(recall('page')) ? recall('page') : 'new');
       loadGames();
+      if (!templates.length) {
+        Studio.api('GET', '/studio/api/templates', null, function (error, data) {
+          if (error) { toast(error, true); return; }
+          templates = data.templates || [];
+          renderTemplates();
+        });
+      }
     }
 
     function loggedOut() {
@@ -349,34 +386,36 @@
       games = [];
       closeEditors();
       Studio.show($('who'), false);
-      Studio.show($('games-panel'), false);
+      Studio.show($('go'), false);
+      Studio.show($('page-new'), false);
+      Studio.show($('page-games'), false);
       Studio.show($('login-form'), true);
       $('login-name').focus();
     }
 
-    var tabLinks = $('tabs').getElementsByTagName('a');
-    for (var i = 0; i < tabLinks.length; i++) {
-      tabLinks[i].onclick = function () { pickTab(this.getAttribute('data-tab')); };
-    }
-    $('search').oninput = render;
+    onLinks('go', 'data-page', function (which) { show(which); refresh(); });
+    onLinks('types', 'data-type', function (value) { type = value; renderTemplates(); });
+    onLinks('scopes', 'data-scope', function (value) { scope = value; remember('scope', scope); renderGames(); });
+    $('search').oninput = renderGames;
     sort = recall('sort') || 'recent';
     $('sort').value = sort;
-    $('sort').onchange = function () { sort = $('sort').value; remember('sort', sort); render(); };
-    $('new-place').onclick = function () { open(0); };
+    $('sort').onchange = function () { sort = $('sort').value; remember('sort', sort); renderGames(); };
     $('logout').onclick = function () { Studio.logout(loggedOut); };
-    window.onresize = function () { if (me) fit(); };
     document.onkeydown = function (event) {
       if ((event.keyCode || event.which) === 27 && editing) closeEditors();
     };
 
+    fillRecent();
     Studio.loginForm(loggedIn);
     Studio.show($('not-studio'), !Studio.inStudio());
     Studio.api('GET', '/studio/api/me', null, function (error, data) {
       if (!error && data.account) loggedIn(data.account);
       else loggedOut();
     });
-    // Players come and go: keep the counts fresh (not while a dialog is open).
-    setInterval(function () { if (me && !editing) loadGames(); }, 30000);
+    // Players come and go, and games get published in Studio's other windows.
+    function refresh() { if (me && !editing && page !== 'new') loadGames(true); }
+    setInterval(refresh, 30000);
+    window.onfocus = refresh;
   }());
   </script>
 </body>

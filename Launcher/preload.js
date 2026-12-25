@@ -82,7 +82,6 @@ contextBridge.exposeInMainWorld('launcher', {
   saveOutfit: (body) => ipcRenderer.invoke('outfits:save', body),
   outfitAction: (id, verb, body) => ipcRenderer.invoke('outfits:action', { id, verb, body }),
   gameThumbnail: (options) => ipcRenderer.invoke('games:thumbnail', options),
-  openManage: (centralUrl) => ipcRenderer.invoke('open:manage', centralUrl),
   hostThumbnail: (options) => ipcRenderer.invoke('host:thumbnail', options),
   convertPlace: (options) => ipcRenderer.invoke('place:convert', options),
   installPlace: (file) => ipcRenderer.invoke('place:install', file),

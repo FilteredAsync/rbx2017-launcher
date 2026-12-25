@@ -20,6 +20,7 @@ const FIND_PAGES = [
   ['Announcements', 'news', 'messages post'],
   ['Ads', 'ads', 'banners advertising'],
   ['Status and updates', 'server', 'server restart install version website key'],
+  ['Robux', 'robux', 'economy money earn builders club daily'],
   ['Performance', 'performance', 'cpu gpu ram temperature network'],
   ['Logs', 'logs', 'errors requests studio'],
   ['Sign-in', 'signin', 'discord roblox oauth client'],

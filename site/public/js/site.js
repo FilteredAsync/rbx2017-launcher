@@ -1060,7 +1060,7 @@
       money.setAttribute('aria-haspopup', 'true');
       add(money, rbxBadge('outline'), el('span', null, short(me.robux.balance)));
       add(moneyWrap, money, popover(money, function (list) {
-        add(list, a('/robux', null, 'R$ ' + number(me.robux.balance)), a('/my/transactions', null, 'Transactions'), a('/membership', null, 'Builders Club'));
+        add(list, a('/robux', null, 'Earn R$'), a('/my/transactions', null, 'Transactions'), a('/membership', null, 'Builders Club'));
       }, 'menu-list'));
       box.appendChild(moneyWrap);
     }
@@ -1240,49 +1240,6 @@
     }
   }
 
-  // ---- the chat tab at the bottom right (wide screens) ----
-  function chatDock(me) {
-    if (!me || !me.account || me.moderation || ['chat', 'create', 'not-approved'].indexOf(document.body.dataset.page) !== -1) return;
-    if (!window.matchMedia('(min-width: 1100px)').matches) return;
-    var dock = el('section', 'dock');
-    dock.setAttribute('aria-label', 'Chat');
-    var bar = el('button', 'dock-bar');
-    bar.type = 'button';
-    bar.setAttribute('aria-expanded', 'false');
-    var count = el('span', 'menu-count hidden');
-    count.id = 'dock-count';
-    add(bar, icon('chat'), el('span', null, 'Chat'), count);
-    var body = el('div', 'dock-body hidden');
-    add(dock, bar, body);
-    document.body.appendChild(dock);
-    function fill() {
-      body.textContent = '';
-      body.appendChild(loadingState());
-      call('GET', 'talk/chat').then(function (result) {
-        body.textContent = '';
-        var list = result.ok ? result.data.conversations || [] : [];
-        list.slice(0, 20).forEach(function (c) {
-          var other = c.members.filter(function (m) { return !m.self; })[0] || c.members[0];
-          var row = a('/chat?c=' + c.id, 'dock-row' + (c.unread ? ' unread' : ''));
-          var words = el('span', 'dock-words');
-          add(words, el('b', null, c.title), el('span', null, c.last ? c.last.text : 'No messages yet'));
-          add(row, personPicture(other), words, c.unread ? el('span', 'menu-count', c.unread) : null);
-          body.appendChild(row);
-        });
-        if (!list.length) body.appendChild(el('p', 'dock-none', result.ok ? 'No chats yet.' : 'Could not load chats.'));
-        body.appendChild(a('/chat', 'dock-all', list.length ? 'Open Chat' : 'Start one'));
-      });
-    }
-    bar.addEventListener('click', function () {
-      var opening = body.classList.contains('hidden');
-      body.classList.toggle('hidden', !opening);
-      dock.classList.toggle('open', opening);
-      bar.setAttribute('aria-expanded', opening ? 'true' : 'false');
-      if (opening) fill();
-    });
-    if (counts) showCounts(counts);
-  }
-
   // ---- start ----
   var handlers = {};
   function pages(more) {
@@ -1313,10 +1270,7 @@
   loadMe().then(function (me) {
     if (moderationGate(me)) return;
     renderHeaderAccount(me);
-    if (me && me.account) {
-      chatDock(me);
-      refreshCounts();
-    }
+    if (me && me.account) refreshCounts();
   });
 
   // The 404 page's Go back button.

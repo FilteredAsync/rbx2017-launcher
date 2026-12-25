@@ -1,8 +1,8 @@
 'use strict';
 
 // Builders Club (data/membership.json): { userId: { tier, until, autoRenew, paidDay } }
-// Bought with R$ for 30 days, like 2017's monthly plans: BC 400, TBC 800,
-// OBC 1500. Members get daily R$ (15 / 35 / 60), can trade (lib/trades.js),
+// Bought with R$ for 30 days, like 2017's monthly plans. Members get daily R$
+// (prices and daily amounts: lib/robux.js, set on /manage), can trade (lib/trades.js),
 // can be in more groups (lib/groups.js), and games see their membership
 // (Player.MembershipType, from the join script in lib/routes.js).
 //
@@ -20,9 +20,9 @@ const FILE = path.join(DATA, 'membership.json');
 const DAY_MS = 24 * 3600 * 1000;
 const TERM_DAYS = 30;
 const TIERS = {
-  BC: { name: 'Builders Club', price: 400, daily: 15, level: 1, membershipType: 'BuildersClub' },
-  TBC: { name: 'Turbo Builders Club', price: 800, daily: 35, level: 2, membershipType: 'TurboBuildersClub' },
-  OBC: { name: 'Outrageous Builders Club', price: 1500, daily: 60, level: 3, membershipType: 'OutrageousBuildersClub' },
+  BC: { name: 'Builders Club', level: 1, membershipType: 'BuildersClub' },
+  TBC: { name: 'Turbo Builders Club', level: 2, membershipType: 'TurboBuildersClub' },
+  OBC: { name: 'Outrageous Builders Club', level: 3, membershipType: 'OutrageousBuildersClub' },
 };
 
 let cache = null;
@@ -44,6 +44,11 @@ function save() {
 }
 
 const robux = () => require('./robux');
+// A tier with its price and daily R$.
+function tierInfo(key) {
+  const rules = robux().rules();
+  return Object.assign({ price: rules[`${key}Price`], daily: rules[`${key}Daily`] }, TIERS[key]);
+}
 const today = () => core.isoDate().slice(0, 10);
 
 // Renews or ends a membership that ran out -> the entry or null.
@@ -54,7 +59,7 @@ function settle(userId) {
   if (!entry) return null;
   if (Date.parse(entry.until) > Date.now()) return entry;
   if (entry.autoRenew) {
-    const tier = TIERS[entry.tier];
+    const tier = tierInfo(entry.tier);
     const paid = robux().charge(Number(id), tier.price, `${tier.name} (30 days)`);
     if (paid.ok) {
       entry.until = new Date(Date.now() + TERM_DAYS * DAY_MS).toISOString();
@@ -86,7 +91,7 @@ function status(userId) {
     name: entry ? TIERS[entry.tier].name : null,
     until: entry ? entry.until : null,
     autoRenew: Boolean(entry && entry.autoRenew),
-    tiers: Object.entries(TIERS).map(([key, tier]) => ({ key, name: tier.name, price: tier.price, daily: tier.daily, days: TERM_DAYS })),
+    tiers: Object.keys(TIERS).map((key) => [key, tierInfo(key)]).map(([key, tier]) => ({ key, name: tier.name, price: tier.price, daily: tier.daily, days: TERM_DAYS })),
   };
 }
 
@@ -94,8 +99,8 @@ function status(userId) {
 function buy(userId, tierKey) {
   const id = String(Number(userId));
   if (!(Number(id) > 0)) return { error: 'Guests cannot join Builders Club.' };
-  const tier = TIERS[tierKey];
-  if (!tier) return { error: 'No such membership.' };
+  if (!Object.prototype.hasOwnProperty.call(TIERS, tierKey)) return { error: 'No such membership.' };
+  const tier = tierInfo(tierKey);
   const current = settle(id);
   if (current && TIERS[current.tier].level > tier.level) {
     return { error: `You have ${TIERS[current.tier].name} until ${current.until.slice(0, 10)}.` };
@@ -124,8 +129,8 @@ function checkIn(userId) {
   if (!entry || entry.paidDay === today()) return 0;
   entry.paidDay = today();
   save();
-  const tier = TIERS[entry.tier];
-  robux().credit(Number(userId), tier.daily, `${tier.name} daily R$`);
+  const tier = tierInfo(entry.tier);
+  robux().credit(Number(userId), tier.daily, `${tier.name} daily R$`, 'club');
   return tier.daily;
 }
 

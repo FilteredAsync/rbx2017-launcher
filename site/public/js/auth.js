@@ -53,6 +53,8 @@
     var name = text(signup ? "Username (don't use your real name)" : 'Username', 'text', 'username', 20);
     var password = text(signup ? 'Password (at least ' + MIN_PASSWORD + ' characters)' : 'Password', 'password', signup ? 'new-password' : 'current-password', 200);
     var again = signup ? text('Password again', 'password', 'new-password', 200) : null;
+    var by = signup ? text('Invited by (optional)', 'text', 'off', 21) : null;
+    if (by) by.value = (new URLSearchParams(location.search).get('by') || '').slice(0, 21); // an invite link
 
     var check = null;
     var checkId = null;
@@ -88,7 +90,7 @@
       if (check && !checkToken) return error.say('Finish the human check first.');
       submit.disabled = true;
       submit.textContent = signup ? 'Signing up…' : 'Logging in…';
-      post(signup ? 'signup' : 'login', { name: who, password: password.value, turnstile: checkToken || undefined }).then(function (result) {
+      post(signup ? 'signup' : 'login', { name: who, password: password.value, turnstile: checkToken || undefined, invitedBy: by && by.value.trim() ? by.value.trim() : undefined }).then(function (result) {
         if (result.ok) { done(); return; }
         if (result.data.twoStep) { twoStep(container, result.data, me); return; }
         submit.disabled = false;

@@ -4,7 +4,7 @@
 // all need a session; lib/launcherapi.js sends them here):
 //
 //   GET  counts                 {chat, messages, friendRequests}: what's unread
-//   GET  chat                   your conversations, newest first
+//   GET  chat                   your conversations, newest first (each says who is typing)
 //   GET  chat/<id>              ?after=<seq> newer messages | ?before=<seq> older ones
 //                               -> {conversation, messages (oldest first), typing: [names]}
 //   POST chat/start             {userId}: the one-to-one with a friend (made if needed)
@@ -72,6 +72,7 @@ module.exports = function talkApi({ sendJson, jsonBody, presenceOf, presenceCont
       updated: c.updated,
       last: last ? messageView(last, viewer) : null,
       unread: chat.unreadIn(c, viewer),
+      typing: chat.typingIn(c.id, viewer).map(nameOf),
       canSend,
       reason,
     };

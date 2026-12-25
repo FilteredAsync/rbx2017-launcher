@@ -1245,8 +1245,11 @@ function robuxPage(ctx) {
   const r = robux.rules();
   const ways = [
     r.daily > 0 ? `R$ ${r.daily} each day you open the launcher or the website` : null,
-    r.playAmount > 0 ? `R$ ${r.playAmount} for every ${r.playEvery} minutes in a game, up to R$ ${r.playDailyMax} a day` : null,
-    r.badge > 0 ? `R$ ${r.badge} for each badge you earn` : null,
+    r.streak > 0 ? `R$ ${r.streak} more every 7th day in a row` : null,
+    r.playAmount > 0 ? `R$ ${r.playAmount} for every ${r.playEvery} minutes in a game${r.badge > 0 ? ` and R$ ${r.badge} for each badge` : ''}, up to R$ ${r.playDailyMax} a day` : null,
+    r.friend > 0 ? `R$ ${r.friend} a day for ${r.friendMinutes} minutes in a game with a friend` : null,
+    r.visitAmount > 0 ? 'More while other players are in a game you made' : null,
+    r.invite > 0 ? `R$ ${r.invite} for inviting someone who then plays` : null,
   ].filter(Boolean);
   const balanceLine = player ? `<p class="bal">${esc(player.name)}, you have <b>R$ ${robux.balance(player.userId)}</b>.</p>` : '';
   sendUtf8(ctx, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, `<!DOCTYPE html>
@@ -1376,6 +1379,9 @@ const CLIENT_APP_SETTINGS = {
   FFlagUseLuaCameraAndControl: true,
   FFlagServerNotifyPlayerScriptsStatus: true,
   FFlagPlayerAcceptPlayerScriptsStatus: true,
+  // Only Studio asks here. With this set it opens its start page there and
+  // names its recent files in the address (studio/start.html lists them).
+  StartPageUrl: '/ide/welcome',
 };
 
 // Features this 2017 build already has but keeps switched off, which newer
@@ -1659,7 +1665,7 @@ async function convertUpload(ctx, query, place = null) {
     if (universeId === null) return { error: `could not find the universe of Roblox place ${query.fromplace}` };
   }
   try {
-    const converted = await placeconvert.convert(bytes, { universeId, steps: convertsettings.stepsFor(place) });
+    const converted = await placeconvert.convert(bytes, { universeId, steps: convertsettings.stepsFor(place), placeId: place ? place.placeId : null });
     return { bytes: converted.bytes, notes: converted.notes, universeId, original: bytes, converted };
   } catch (error) {
     return { error: error.message };
@@ -1743,7 +1749,7 @@ async function placesApi(ctx, match) {
     const original = places.originalFile(current, placeId);
     let result;
     try {
-      result = await placeconvert.convert(fs.readFileSync(original || places.filePath(current)), { universeId: current.universeId || null, steps: convertsettings.stepsFor(current) });
+      result = await placeconvert.convert(fs.readFileSync(original || places.filePath(current)), { universeId: current.universeId || null, steps: convertsettings.stepsFor(current), placeId });
     } catch (error) {
       return sendJson(ctx, 400, { error: `could not convert the place again: ${error.message}` });
     }
@@ -2249,7 +2255,7 @@ function badgeRoute(ctx, match) {
 }
 
 // Roblox Studio 2017: login, start page, editing and publishing (lib/studio.js).
-const studio = require('./studio')({ send, sendUtf8, sendFile, sendJson, jsonBody, sign });
+const studio = require('./studio')({ send, sendUtf8, sendFile, sendJson, jsonBody, sign, assetBytes });
 const launcher = require('./launcherapi')({ send, sendJson, sendFile, jsonBody, assetBytes });
 // The Android app (lib/mobile.js).
 const mobile = require('./mobile')({ send, sendUtf8, sendJson, launcher, sessionCookie: studio.sessionCookie });
@@ -2277,7 +2283,7 @@ const ROUTES = [
   [/^api\/places(?:\/(\d{1,15})(?:\/([a-z-]+))?)?\/?$/i, placesApi],
   [/^api\/places\/(\d{1,15})\/servers\/([0-9a-f]{16,32})\/(restart|stop)\/?$/i, placeServerApi],
   [/^api\/private-servers\/([0-9a-f]{12})\/?$/i, privateServerAdminApi],
-  ...require('./manageapi')({ send, sendJson, sendFile, jsonBody }).routes,
+  ...require('./manageapi')({ send, sendJson, sendFile, jsonBody, placeconvert }).routes,
   [/^download\/((?:client|studio|offline)-files(?:-\d{4})?(?:\.(?:zip|json|tar\.zst)|-from-[0-9a-f]{12}\.tar\.zst))$/i, downloadsRoute],
   [/^download\/menu-music\.mp3$/i, menuMusicRoute],
   [/^download\/(roblox-logo(?:-tagline)?\.png)$/i, launcherLogoRoute],
