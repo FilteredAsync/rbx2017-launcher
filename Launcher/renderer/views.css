@@ -516,11 +516,15 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
 /* ---- only here: the first screen and logging in ---- */
 #screen-start, #screen-account, #ban, #loading-screen { position: fixed; inset: 0; overflow-y: auto; background: var(--page-img) center / cover fixed, var(--page); }
 #screen-start { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
-#screen-start .brand, #screen-account .brand { margin: 0; color: var(--text); font-size: 58px; letter-spacing: -2px; }
+#screen-start .brand, #screen-account .brand { flex-wrap: wrap; justify-content: center; margin: 0; color: var(--text); font-size: 58px; letter-spacing: -2px; }
+#screen-start .brand-logo, #screen-account .brand-logo { flex-basis: 100%; height: 220px; margin: 0 0 14px; background-image: url("logo-letter.png"); }
+#screen-start .brand-logo::before, #screen-account .brand-logo::before { -webkit-mask-image: url("logo-rings.png"); mask-image: url("logo-rings.png"); }
 #start-status { min-height: 23px; margin: 0; color: var(--muted); }
 #start-foot { position: absolute; left: 0; right: 0; bottom: 12px; margin: 0; color: var(--faint); font-size: 14px; text-align: center; }
-#screen-account { display: flex; flex-direction: column; align-items: center; padding: max(42px, 13vh) 12px 24px; }
+#screen-account { display: flex; flex-direction: column; align-items: center; padding: max(20px, 5vh) 12px 24px; }
 #screen-account .brand { margin-bottom: 18px; font-size: 46px; }
+#screen-account .brand-logo { height: 150px; margin-bottom: 8px; }
+@media (max-height: 680px) { #screen-account .brand-logo { height: 96px; } }
 #account-root { width: 100%; max-width: 400px; }
 .auth-card h1 { margin-bottom: 12px; text-align: center; }
 .auth-other, .auth-server { text-align: center; }

@@ -9,7 +9,8 @@ browsers that open `https://rbx2017.com/` to `www`.
 - `public/`: the pages, `css/site.css`, and the scripts. `js/site.js` is
   loaded everywhere (header, left column, dialogs, helpers as `window.Rbx`);
   each page adds its own (`games.js`, `catalog.js`, `people.js`...). Our own
-  code and art, no Roblox files or logo.
+  code and art, no Roblox files. The logo's pictures and icons come from
+  `tools/build-logo.py`.
 - `shell.mjs`: writes the shared head, header, left column and footer into
   every page. Change them there, then run it and `stamp.mjs`.
 - `functions/`: Pages Functions. `/api/*` serves the game list, game pages,

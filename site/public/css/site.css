@@ -208,7 +208,7 @@ svg.icon .solid { fill: currentColor; stroke: none; }
 .nav-toggle:hover, .nav-toggle[aria-expanded="true"], .header-icon:hover, .header-icon[aria-expanded="true"] { background: var(--hdr-hover); }
 [data-me] .nav-toggle { display: flex; }
 .brand {
-  display: flex; align-items: baseline;
+  display: flex; align-items: center;
   margin-right: 14px;
   color: var(--hdr-text);
   font-family: var(--font-head);
@@ -218,6 +218,18 @@ svg.icon .solid { fill: currentColor; stroke: none; }
 .brand:hover { text-decoration: none; }
 .brand-name { font-weight: 700; }
 .brand-year { font-weight: 300; }
+/* The logo (tools/build-logo.py): the R is a picture, its rings take the
+   color of the words next to them, so they show on dark and light looks. */
+.brand-logo { position: relative; flex: none; display: inline-block; width: 1.36em; height: 1.36em; margin-right: .26em; background: url("/img/logo-letter-small.png") center / contain no-repeat; }
+.brand-logo::before {
+  content: ""; position: absolute; inset: 0;
+  background: currentColor;
+  -webkit-mask: url("/img/logo-rings-small.png") center / contain no-repeat;
+  mask: url("/img/logo-rings-small.png") center / contain no-repeat;
+}
+/* Bigger than the small picture is sharp. */
+.hero-words .brand-logo, .download-art .brand-logo { background-image: url("/img/logo-letter.png"); }
+.hero-words .brand-logo::before, .download-art .brand-logo::before { -webkit-mask-image: url("/img/logo-rings.png"); mask-image: url("/img/logo-rings.png"); }
 .header-nav { flex: 0 1 330px; display: flex; }
 .header-nav a {
   flex: 1;
@@ -779,6 +791,7 @@ button.data-row:hover { background: var(--soft); }
 .hero-inner { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 40px; width: 100%; max-width: 1140px; margin: 0 auto; padding: calc(var(--hdr-h) + 30px) 24px 40px; }
 .hero-words { flex: 1; min-width: 0; }
 .hero-words h1 { font-size: 88px; line-height: 1; letter-spacing: -3px; }
+.hero-words .brand-logo { display: block; width: 200px; height: 200px; margin: 0 0 12px; }
 .hero-words p { margin: 12px 0 0; font-size: 28px; font-weight: 300; }
 .hero-words .hero-online { font-size: 18px; font-weight: 400; }
 .hero-online::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: #02b757; }
@@ -800,7 +813,7 @@ button.data-row:hover { background: var(--soft); }
 /* ---- log in, sign up and the second step ---- */
 .auth-page { display: flex; align-items: flex-start; justify-content: center; padding-top: 42px; }
 .auth-card { width: 100%; max-width: 400px; padding: 24px; background: var(--card); border: 1px solid var(--card-line); border-top: 4px solid var(--accent); border-radius: var(--r); box-shadow: var(--card-shadow); }
-.auth-brand { margin: 0 0 9px; font-family: var(--font-head); font-size: 32px; line-height: 1; letter-spacing: -1px; }
+.auth-brand { display: flex; align-items: center; margin: 0 0 9px; font-family: var(--font-head); font-size: 32px; line-height: 1; letter-spacing: -1px; }
 .auth-card h1 { font-size: 24px; font-weight: 300; }
 .auth-sub { margin: 3px 0 15px; color: var(--muted); font-size: 15px; }
 .auth-other { margin: 15px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -1288,7 +1301,8 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
 .download-words p { margin: 9px 0 18px; font-size: 18px; }
 .release-info { display: flex; gap: 24px; margin-top: 15px; }
 .release-info dt { color: var(--muted); font-size: 14px; }
-.download-art { display: grid; place-content: center; grid-auto-flow: column; width: 300px; aspect-ratio: 16 / 10; background: #0074bd; color: #fff; border-radius: 6px; font-size: 52px; letter-spacing: -2px; }
+.download-art { display: flex; flex-wrap: wrap; align-content: center; justify-content: center; width: 300px; aspect-ratio: 16 / 10; background: #0074bd; color: #fff; border-radius: 6px; font-size: 52px; letter-spacing: -2px; }
+.download-art .brand-logo { flex-basis: 100%; height: 108px; margin: 0 0 6px; }
 .version-row b { flex: 1; font-weight: 400; }
 .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; counter-reset: step; }
 .steps li { counter-increment: step; }
@@ -1370,6 +1384,7 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
   .hero-inner { flex-direction: column; gap: 21px; padding: calc(var(--hdr-h) + 24px) 12px 27px; }
   .hero-words { text-align: center; }
   .hero-words h1 { font-size: 58px; letter-spacing: -2px; }
+  .hero-words .brand-logo { width: 130px; height: 130px; margin: 0 auto 9px; }
   .hero-words p { font-size: 20px; }
   .hero-signup { flex: none; width: 100%; max-width: 420px; }
   .band { padding: 36px 15px; }
@@ -1495,6 +1510,11 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
   .steps { grid-template-columns: 1fr; gap: 12px; }
   .footer-links { gap: 2px 21px; }
   .footer-links a { font-size: 17px; }
+}
+@media (max-width: 480px) {
+  /* The logo alone: a long R$ balance needs the room. */
+  .header-row .brand-logo { margin-right: 0; }
+  .header-row .brand-name, .header-row .brand-year { display: none; }
 }
 @media (max-width: 400px) {
   .header-row { padding: 0 4px; }

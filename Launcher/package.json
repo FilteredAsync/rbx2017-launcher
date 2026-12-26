@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "package": "electron-packager . \"RobloxClient Launcher\" --platform=win32 --arch=x64 --out=dist --overwrite --icon=build/icon.ico --ignore=^/dist --ignore=^/dist-installer --ignore=^/node_modules --ignore=^/build",
-    "icon": "electron build/make-icon.js",
+    "icon": "python ../tools/build-logo.py",
     "dist": "electron-builder --win nsis --x64 --publish never",
     "dist:full": "electron-builder --win nsis --x64 --publish never --config build/full.config.js",
     "dist:win7": "electron-builder --win nsis --ia32 --publish never --config build/win7.config.js",

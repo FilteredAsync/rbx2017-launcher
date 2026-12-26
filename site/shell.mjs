@@ -28,8 +28,8 @@ const line = (d) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><p
 const MENU = line('M3.5 6.5h17M3.5 12h17M3.5 17.5h17');
 const SEARCH = line('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2');
 
-const HEAD = `<link rel="icon" href="/favicon.ico" sizes="48x48">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+const HEAD = `<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -48,7 +48,7 @@ function header(page) {
   return `<header class="rbx-header" id="header">
   <div class="header-row">
     <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false">${MENU}</button>
-    <a class="brand" href="/" aria-label="rbx2017 home"><span class="brand-name">rbx</span><span class="brand-year">2017</span></a>
+    <a class="brand" href="/" aria-label="rbx2017 home"><span class="brand-logo" aria-hidden="true"></span><span class="brand-name">rbx</span><span class="brand-year">2017</span></a>
     <nav class="header-nav" aria-label="Main">
 ${tabs}
     </nav>

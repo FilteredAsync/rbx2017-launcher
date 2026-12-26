@@ -104,7 +104,7 @@ function drawBan() {
     const { line, yes } = agreement('Reactivate My Account');
     add(card, line, yes);
   }
-  const brand = add(el('div', 'brand'), el('span', 'brand-name', 'rbx'), el('span', 'brand-year', '2017'));
+  const brand = add(el('div', 'brand'), el('span', 'brand-logo'), el('span', 'brand-name', 'rbx'), el('span', 'brand-year', '2017'));
   $('ban').replaceChildren(add(el('div', 'notice-page'), brand, card, appealBox(ban), add(el('p', 'notice-out'), button('Log Out', 'btn-secondary btn-sm', () => signOut()))));
   $('ban').classList.remove('hidden');
   const first = focusables($('ban'))[0];

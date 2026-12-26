@@ -67,7 +67,7 @@ svg.icon .solid { fill: currentColor; stroke: none; }
 .header-back { width: 28px; margin-right: 4px; }
 .header-back[disabled] { opacity: .35; cursor: default; background: none; }
 .brand {
-  display: flex; align-items: baseline;
+  display: flex; align-items: center;
   margin-right: 14px;
   color: var(--hdr-text);
   font-family: var(--font-head);
@@ -77,6 +77,15 @@ svg.icon .solid { fill: currentColor; stroke: none; }
 .brand:hover { text-decoration: none; }
 .brand-name { font-weight: 700; }
 .brand-year { font-weight: 300; }
+/* The logo (tools/build-logo.py): the R is a picture, its rings take the
+   color of the words next to them, so they show on dark and light looks. */
+.brand-logo { position: relative; flex: none; width: 1.36em; height: 1.36em; margin-right: .26em; background: url("logo-letter-small.png") center / contain no-repeat; }
+.brand-logo::before {
+  content: ""; position: absolute; inset: 0;
+  background: currentColor;
+  -webkit-mask: url("logo-rings-small.png") center / contain no-repeat;
+  mask: url("logo-rings-small.png") center / contain no-repeat;
+}
 .header-nav { flex: 0 1 330px; display: flex; }
 .header-nav a {
   flex: 1;
