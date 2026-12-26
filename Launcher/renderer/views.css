@@ -92,6 +92,7 @@ button.data-row:hover { background: var(--soft); }
 .game-play { width: 88%; height: 54px; border-radius: var(--r-btn-big); }
 .game-play svg.icon { width: 30px; height: 30px; }
 .game-play.offline { opacity: .6; }
+.game-buy { font-size: 20px; }
 .game-play-note { margin: 9px 0 0; color: var(--muted); font-size: 14px; }
 .game-votes { display: flex; align-items: center; gap: 9px; padding-top: 12px; }
 .game-votes .vote-bar { height: 6px; }

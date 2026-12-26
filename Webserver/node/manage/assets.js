@@ -11,6 +11,7 @@ const assetView = {
   game: '',              // a place ID, 'avatar' or 'unknown'
   text: '',
   previews: new Map(),   // "<id>/<n>" -> object URL
+  opened: new Set(),     // "<id>/<place>" with every object listed
 };
 let pendingAsset = null;
 
@@ -22,7 +23,8 @@ function assetMatches(asset) {
   if (assetView.type && (assetView.type === 'other' ? KNOWN_TYPES.includes(asset.type) : asset.type !== assetView.type)) return false;
   if (assetView.game && !(asset.usedBy || []).some((use) => use.placeId === assetView.game)) return false;
   const text = assetView.text.trim().toLowerCase();
-  if (text && !`${asset.name || ''} ${asset.creator || ''} ${asset.id}`.toLowerCase().includes(text)) return false;
+  if (text && ![asset.name, asset.creator, asset.id, ...(asset.usedBy || []).flatMap((use) => use.objects.map((object) => object.path))]
+    .some((part) => String(part || '').toLowerCase().includes(text))) return false;
   return true;
 }
 
@@ -38,12 +40,43 @@ function searchCell(asset) {
   return h('td', { class: `sub hide-sm${entry.state === 'searching' ? ' searching' : ''}`, text, title: entry.error || (entry.searchedAt ? `Searched ${whenIn(entry.searchedAt)}` : null) });
 }
 
-function usedByCell(asset) {
-  const uses = (asset.usedBy || []).slice().sort((a, b) => (a.placeId === 'unknown') - (b.placeId === 'unknown'));
-  const names = [...new Set(uses.map(gameNameOf))];
-  if (!names.length) return h('td', { class: 'sub hide-sm', text: '' });
-  const text = names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '');
-  return h('td', { class: 'sub hide-sm', text, title: names.length > 2 ? names.join(', ') : null });
+// Where it is asked for: the games, those with a known object first.
+function usesOf(asset) {
+  const uses = (asset.usedBy || []).filter((use) => !assetView.game || use.placeId === assetView.game);
+  const rank = (use) => (use.placeId === 'unknown' ? 3 : use.placeId === 'avatar' ? 2 : use.count ? 0 : 1);
+  return uses.sort((a, b) => rank(a) - rank(b));
+}
+
+const inGame = (use) => /^\d+$/.test(use.placeId);
+const objectText = (object) => `${object.path}${object.line ? `, line ${object.line}` : ` (${object.property})`}`;
+// The first object in words, for lists with little room.
+function firstObject(use) {
+  if (!inGame(use)) return use.placeId === 'avatar' ? 'Something a player wore' : '';
+  return use.objects.length ? objectText(use.objects[0]) : use.count === null ? 'Looking' : 'Not in its file';
+}
+
+// The objects of one game that ask for the asset (lib/assetobjects.js).
+function objectCell(asset, use) {
+  const cell = h('td', { class: 'object hide-sm' });
+  if (!use) return cell;
+  if (!use.objects.length) {
+    cell.append(h('span', { class: 'sub', text: firstObject(use), title: inGame(use) && use.count === 0 ? 'A script puts the ID together, or another asset loads it.' : null }));
+    return cell;
+  }
+  const key = `${asset.id}/${use.placeId}`;
+  const all = assetView.opened.has(key);
+  for (const object of all ? use.objects : use.objects.slice(0, 1)) {
+    cell.append(h('div', { class: 'object-line', title: object.className },
+      h('span', { class: 'path', text: object.path }), h('span', { class: 'sub', text: object.line ? `line ${object.line}` : object.property })));
+  }
+  if (use.count > 1) {
+    const hidden = use.count - use.objects.length;
+    cell.append(btn(all ? 'Less' : `${use.count - 1} more`, 'object-more', () => {
+      if (all) assetView.opened.delete(key); else assetView.opened.add(key);
+      renderAssets();
+    }), all && hidden > 0 ? h('span', { class: 'sub', text: ` and ${hidden} more` }) : '');
+  }
+  return cell;
 }
 
 // A file dropped on a row replaces that asset.
@@ -119,19 +152,30 @@ function renderSearchState() {
 
 function renderMissingTable(shown) {
   const rows = $('asset-rows');
-  $('asset-table').classList.toggle('no-type', KNOWN_TYPES.includes(assetView.type));
-  const signature = JSON.stringify([shown.map((asset) => [asset, searchOf(asset.id)]), assetView.type]);
-  paint(rows, signature, () => (shown.length ? shown.map((asset) => h('tr', dropOn(asset),
-    h('td', {}, h('div', { class: 'game-name', text: asset.name || 'Unknown' }), asset.creator && h('div', { class: 'sub', text: asset.creator })),
-    h('td', { class: 'hide-sm col-type', text: asset.type || '…' }),
-    usedByCell(asset),
-    h('td', { class: 'num sub mono hide-sm' }, h('a', { href: `https://www.roblox.com/library/${asset.id}`, target: '_blank', rel: 'noopener noreferrer', text: asset.id })),
-    h('td', { class: 'sub hide-sm', text: asset.reason }),
-    searchCell(asset),
-    h('td', { class: 'actions' },
-      btn('Search', 'small quiet', () => searchAgain(asset), { title: 'Search again now' }),
-      btn('Replace', 'small', () => { pendingAsset = asset; $('missing-file').value = ''; $('missing-file').click(); }))))
-    : h('tr', {}, h('td', { class: 'empty-cell', colSpan: 7, text: data.missingError || 'Nothing missing here.' }))));
+  const signature = JSON.stringify([shown.map((asset) => [asset, searchOf(asset.id)]), assetView.type, assetView.game, [...assetView.opened]]);
+  paint(rows, signature, () => (shown.length ? shown.flatMap(missingRows)
+    : h('tr', {}, h('td', { class: 'empty-cell', colSpan: 6, text: data.missingError || 'Nothing missing here.' }))));
+}
+
+// Asset ID, game, object: one line for each game that asks for it.
+function missingRows(asset) {
+  const uses = usesOf(asset);
+  const first = uses[0] || null;
+  const across = { rowSpan: Math.max(1, uses.length) };
+  const about = [asset.name, asset.type, asset.creator && `by ${asset.creator}`].filter(Boolean).join(', ');
+  const gameCell = (use) => h('td', { class: 'hide-sm' }, use && (inGame(use) && placeById(use.placeId) ? link(gameNameOf(use), `games/${use.placeId}`) : gameNameOf(use)));
+  return [
+    h('tr', dropOn(asset),
+      h('td', across, h('a', { class: 'mono asset-id', href: `https://www.roblox.com/library/${asset.id}`, target: '_blank', rel: 'noopener noreferrer', text: asset.id }),
+        h('div', { class: 'sub', text: about }), first && h('div', { class: 'sub only-sm', text: [gameNameOf(first), firstObject(first)].filter(Boolean).join(', ') })),
+      gameCell(first), objectCell(asset, first),
+      h('td', Object.assign({ class: 'sub hide-sm', text: asset.reason }, across)),
+      Object.assign(searchCell(asset), across),
+      h('td', Object.assign({ class: 'actions' }, across),
+        btn('Search', 'small quiet', () => searchAgain(asset), { title: 'Search again now' }),
+        btn('Replace', 'small', () => { pendingAsset = asset; $('missing-file').value = ''; $('missing-file').click(); }))),
+    ...uses.slice(1).map((use) => h('tr', Object.assign({ class: 'also' }, dropOn(asset)), gameCell(use), objectCell(asset, use))),
+  ];
 }
 
 async function searchAgain(asset) {
@@ -160,12 +204,12 @@ function renderReview(list) {
       btn(`Approve those ${originals.length}`, 'small', () => approveOriginals(originals))) : null;
     return [head, ...list.map((asset) => {
       const found = pendingOf(searchOf(asset.id));
-      const uses = [...new Set((asset.usedBy || []).filter((use) => use.placeId !== 'unknown').map(gameNameOf))];
+      const uses = usesOf(asset).filter((use) => use.placeId !== 'unknown').map((use) => [gameNameOf(use), firstObject(use)].filter(Boolean).join(', '));
       return h('div', { class: 'card review' },
         h('div', { class: 'review-head' },
           h('div', {}, h('b', { text: asset.name || asset.id }),
             h('div', { class: 'sub' }, [asset.type, asset.creator, asset.id].filter(Boolean).join(', '))),
-          h('div', { class: 'sub' }, h('div', { text: asset.reason }), uses.length ? h('div', { text: uses.slice(0, 3).join(', ') }) : null)),
+          h('div', { class: 'sub' }, h('div', { text: asset.reason }), uses.slice(0, 3).map((text) => h('div', { text })))),
         h('div', { class: 'found-row' }, found.map((item) => foundCard(asset, item))));
     })];
   });
@@ -236,7 +280,7 @@ function renderReplaced(list) {
   paint($('replaced-rows'), JSON.stringify(list), () => (list.length ? list.map((asset) => h('tr', {},
     h('td', {}, h('div', { class: 'game-name', text: asset.name || 'Unknown' }), asset.creator && h('div', { class: 'sub', text: asset.creator })),
     h('td', { class: 'hide-sm', text: asset.type || '' }),
-    usedByCell(asset),
+    h('td', { class: 'sub hide-sm', text: [...new Set(usesOf(asset).map(gameNameOf))].join(', ') }),
     h('td', { class: 'sub mono hide-sm', text: asset.replacement || '' }),
     h('td', { class: 'actions' }, btn('Undo', 'small', () => act(async () => {
       await change('DELETE', `/api/assets/${asset.id}/replacement`);

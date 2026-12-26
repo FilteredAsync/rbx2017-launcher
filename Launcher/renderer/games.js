@@ -58,6 +58,10 @@ function playersIn(game) {
   return onlinePlayers.filter((player) => String(player.placeId) === String(game.placeId)).length;
 }
 
+// Your own private games are in the list too, but not among everyone's.
+const publicGames = () => lastGames.filter((game) => !game.private);
+const mustBuy = (game) => Boolean(game && game.price > 0 && !game.owned);
+
 const listedGame = (id) => lastGames.find((game) => String(game.placeId) === String(id)) || null;
 
 // A game in the list can be played when a server runs or one can start.
@@ -95,7 +99,7 @@ function drawPart(box, about, draw) {
   if (focused >= 0) { const again = box.querySelectorAll('a, button')[focused]; if (again) again.focus({ preventScroll: true }); }
 }
 
-const cardFacts = (game) => [game.placeId, game.name, game.thumbnail];
+const cardFacts = (game) => [game.placeId, game.name, game.thumbnail, game.price];
 
 // --- Home -----------------------------------------------------------------------------------
 
@@ -131,13 +135,13 @@ definePage('home', {
       }
     });
 
-    drawPart(this.rows, gamesLoaded ? [gamesError, sorted(lastGames, 'popular').slice(0, 18).map(cardFacts), lastGames.length] : ['loading'], (box) => {
+    drawPart(this.rows, gamesLoaded ? [gamesError, sorted(publicGames(), 'popular').slice(0, 18).map(cardFacts), publicGames().length] : ['loading'], (box) => {
       if (!gamesLoaded) box.append(UI.skeletonCards(6));
       else if (gamesError) box.append(UI.emptyState(gamesError));
-      else if (!lastGames.length) box.append(UI.emptyState('No games are online right now.'));
+      else if (!publicGames().length) box.append(UI.emptyState('No games are online right now.'));
       else {
-        box.append(UI.gameRow('Popular', sorted(lastGames, 'popular').slice(0, 18), ['games', { sort: 'popular' }]));
-        if (lastGames.length > 5) box.append(UI.gameRow('Recently Added', sorted(lastGames, 'recent').slice(0, 18), ['games', { sort: 'recent' }]));
+        box.append(UI.gameRow('Popular', sorted(publicGames(), 'popular').slice(0, 18), ['games', { sort: 'popular' }]));
+        if (publicGames().length > 5) box.append(UI.gameRow('Recently Added', sorted(publicGames(), 'recent').slice(0, 18), ['games', { sort: 'recent' }]));
       }
     });
 
@@ -226,24 +230,27 @@ definePage('games', {
   },
   update() {
     const { q = '', sort = '' } = current.params;
-    drawPart(this.content, gamesLoaded ? [gamesError, sorted(lastGames, sort || 'popular').map(cardFacts), sorted(lastGames, 'top-rated').map((game) => game.placeId)] : ['loading'], (box) => {
+    drawPart(this.content, gamesLoaded ? [gamesError, sorted(publicGames(), sort || 'popular').map(cardFacts), sorted(publicGames(), 'top-rated').map((game) => game.placeId),
+      lastGames.filter((game) => game.private).map(cardFacts)] : ['loading'], (box) => {
       if (!gamesLoaded) { box.append(add(el('div', 'game-grid'), ...UI.skeletonCards(12).childNodes)); return; }
       if (gamesError) { box.append(add(UI.emptyState(gamesError), button('Try Again', 'btn-secondary btn-sm', () => findGames()))); return; }
       if (q) {
         const needle = q.toLowerCase();
         const inName = (game) => (game.name.toLowerCase().includes(needle) ? 0 : 1);
-        const found = lastGames.filter((game) => `${game.name} ${game.creator} ${game.description}`.toLowerCase().includes(needle))
+        const found = publicGames().filter((game) => `${game.name} ${game.creator} ${game.description}`.toLowerCase().includes(needle))
           .sort((x, y) => inName(x) - inName(y) || SORTS.popular.compare(x, y));
         box.append(add(el('p', 'result-line'), `${plural(found.length, 'game', 'games')} `, a(['games'], null, 'Show all games')));
         if (found.length) { box.append(UI.gameGrid(found)); return; }
-        box.append(UI.emptyState('No games match that.'), UI.gameRow('Popular', sorted(lastGames, 'popular').slice(0, 18), ['games', { sort: 'popular' }]));
+        box.append(UI.emptyState('No games match that.'), UI.gameRow('Popular', sorted(publicGames(), 'popular').slice(0, 18), ['games', { sort: 'popular' }]));
         return;
       }
-      if (!lastGames.length) { box.append(UI.emptyState('No games are online right now.')); return; }
-      if (sort) { box.append(UI.gameGrid(sorted(lastGames, sort))); return; }
+      const own = sort ? [] : lastGames.filter((game) => game.private);
+      if (own.length) box.append(UI.gameRow('Your Private Games', own));
+      if (!publicGames().length) { box.append(UI.emptyState('No games are online right now.')); return; }
+      if (sort) { box.append(UI.gameGrid(sorted(publicGames(), sort))); return; }
       // Few games: all of them at once, not the same ones three times.
-      if (lastGames.length < 8) { box.append(UI.gameGrid(sorted(lastGames, 'popular'))); return; }
-      for (const key of ['popular', 'top-rated', 'recent']) box.append(UI.gameRow(SORTS[key].title, sorted(lastGames, key), ['games', { sort: key }]));
+      if (publicGames().length < 8) { box.append(UI.gameGrid(sorted(publicGames(), 'popular'))); return; }
+      for (const key of ['popular', 'top-rated', 'recent']) box.append(UI.gameRow(SORTS[key].title, sorted(publicGames(), key), ['games', { sort: key }]));
     });
   },
 });
@@ -310,8 +317,6 @@ function drawGame(root) {
 
   const play = button('', 'btn-green game-play', () => playShown());
   play.id = 'game-play';
-  play.setAttribute('aria-label', `Play ${game.name}`);
-  play.append(icon('play'));
   gameShown.votes = voteBox();
   const calls = add(el('div', 'game-calls'),
     iconButton('share', 'Copy a link to this game', 'icon-button game-share', () => copyShareLink(gameShown.game)),
@@ -333,7 +338,7 @@ function drawGame(root) {
   gameShown.stats = el('dl', 'game-stats');
   card.append(gameShown.stats);
   gameShown.badges = el('div');
-  const others = sorted(lastGames.filter((entry) => String(entry.placeId) !== String(game.placeId)), 'popular').slice(0, 14);
+  const others = sorted(publicGames().filter((entry) => String(entry.placeId) !== String(game.placeId)), 'popular').slice(0, 14);
   add(tabs.panels.about, add(el('div', 'about-row'), add(el('section', 'section game-about'), el('h2', null, 'Description'), card), UI.adSlot('rectangle')),
     gameShown.badges, others.length ? UI.gameRow('Recommended Games', others) : null);
 
@@ -353,9 +358,13 @@ function paintPlay() {
   const play = $('game-play');
   if (!play) return;
   const playable = isPlayable(game);
+  const buying = mustBuy(game);
   play.disabled = !playable || gameOpen();
+  play.classList.toggle('game-buy', buying);
+  play.replaceChildren(buying ? `Buy for R$ ${number(game.price)}` : icon('play'));
+  play.setAttribute('aria-label', `${buying ? 'Buy' : 'Play'} ${game.name}`);
   const note = play.nextSibling;
-  note.textContent = !playable ? 'This game is offline right now.' : gameOpen() ? 'A game is already open.' : me ? '' : 'You join as a guest.';
+  note.textContent = !playable ? 'This game is offline right now.' : gameOpen() ? 'A game is already open.' : game.private ? 'Private' : me || buying ? '' : 'You join as a guest.';
 }
 
 function drawGameStats() {
@@ -380,6 +389,7 @@ async function loadGamePage(at, attempt = 0) {
   const page = got.ok ? got.data : { badges: [], passes: [] }; // an older server has no game pages
   gameShown.page = page;
   if (page.votes) gameShown.votes.set(page.votes, page.canVote);
+  if (got.ok && Number.isFinite(page.price)) { Object.assign(gameShown.game, { price: page.price, owned: Boolean(page.owned) }); paintPlay(); }
   drawGameStats();
   if (Array.isArray(page.badges)) drawBadges(page.badges);
   if (Array.isArray(page.passes)) drawPasses(page.passes);
@@ -687,8 +697,38 @@ function playGame(game) {
 }
 
 // request: { placeId } | { gameId, address } | { privateId } (main.js play:join)
+// Buys a paid game (once, for good) -> true when you may play it.
+async function buyGame(game) {
+  if (!me) { openSignIn('signup'); return false; }
+  const balance = robux ? robux.balance : null;
+  if (balance !== null && balance < game.price) {
+    UI.openDialog({
+      title: 'Not Enough R$',
+      body: add(el('p'), 'You need ', UI.priceNode(game.price - balance, 'inline'), ' more to play this.'),
+      buttons: [button('Get R$', 'btn-green', () => { UI.closeDialog(); go('robux', { tab: 'robux' }); }), button('Cancel', 'btn-secondary', UI.closeDialog)],
+    });
+    return false;
+  }
+  const yes = await UI.confirmBox({
+    title: 'Buy Access',
+    body: add(el('p'), 'Buy ', el('b', null, game.name), ' for ', UI.priceNode(game.price, 'inline'), '? You pay once.'),
+    yes: 'Buy Now',
+    foot: balance === null ? null : el('p', 'modal-foot', `Your balance after this will be R$ ${number(balance - game.price)}.`),
+  });
+  if (!yes) return false;
+  const result = await ask(api.buyGame(game.placeId, game.price));
+  if (!result.ok) { feedback(result.error); findGames(); return false; }
+  setBalance(result.data && result.data.balance);
+  game.owned = true;
+  feedback(`You can play ${game.name} now.`, true);
+  if (gameShown) { if (String(gameShown.game.placeId) === String(game.placeId)) gameShown.game.owned = true; paintPlay(); loadGamePage(visit); }
+  return true;
+}
+
 async function startPlay(game, request) {
   if (!game || loading) return;
+  const listing = listedGame(game.placeId) || game;
+  if (mustBuy(listing)) { await buyGame(listing); return; }
   showLoading(game);
   lastPlayGame = game;
   const mine = loading;

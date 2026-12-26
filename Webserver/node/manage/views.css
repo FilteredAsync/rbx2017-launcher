@@ -161,6 +161,7 @@ section.dropping::after {
 .mini-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .mini-list li { display: flex; justify-content: space-between; gap: 12px; }
 .mini-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mini-list.whole li span { white-space: normal; overflow-wrap: anywhere; }
 .mini-list small { color: var(--muted); font-size: 13px; flex: none; }
 .checks { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
 .check-chip { display: inline-flex; align-items: center; gap: 7px; }
@@ -294,7 +295,19 @@ a.chip:hover { background: var(--active); }
 
 /* --- assets ------------------------------------------------------------------------------------------- */
 
-.no-type .col-type { display: none; }
+#asset-table td { vertical-align: top; }
+#asset-table td[rowspan]:first-child { max-width: 260px; }
+#asset-table tr.also td:first-child { padding-left: 14px; }
+#asset-table tr.also td:last-child { padding-right: 14px; }
+#asset-table .asset-id { font-size: 14px; }
+#asset-table .object { width: 38%; }
+.object-line { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
+.object-line .path { color: var(--strong); font-size: 14px; overflow-wrap: anywhere; }
+.object-line + .object-line { margin-top: 4px; }
+.object-more { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent-ink); font-size: 13px; }
+.object-more:hover { background: none; text-decoration: underline; }
+.only-sm { display: none; }
+@media (max-width: 860px) { .only-sm { display: block; overflow-wrap: anywhere; } }
 #asset-rows tr.drop-target td { background: var(--accent-soft); }
 .search-state .dot { background: var(--line-strong); }
 .search-state .dot.good { background: var(--good-dot); }

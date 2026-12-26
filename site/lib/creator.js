@@ -4,12 +4,12 @@
 //
 //   GET  /api/creator/games                      your games and totals
 //   GET  /api/creator/games/<placeId>?range=     one game's numbers (range=1d|7d|30d|90d, or from= and to=)
-//   POST /api/creator/games/<placeId>            {name?, description?, maxPlayers?, enabled?, onProfile?}
+//   POST /api/creator/games/<placeId>            {name?, description?, maxPlayers?, access?, price?, onProfile?}
 //   GET|POST /api/creator/games/<placeId>/products   its passes and products; makes one
 //   POST /api/creator/products/<id>              changes one
 //   GET  /api/creator/revenue?range=
 //   GET  /api/creator/product-icon/<id>?v=       a pass or product picture: public, kept at the edge
-//   GET  /api/creator/game-icon/<placeId>?v=     one of your games' pictures, offline ones too (/api/thumb has only listed games)
+//   GET  /api/creator/game-icon/<placeId>?v=     a picture of a game you own or edit, private ones too (/api/thumb has only listed games)
 //   POST /api/profile/games {placeIds}           the games on your profile
 //
 // Only known fields go on to the game server, which checks who owns what.
@@ -61,7 +61,9 @@ const whole = (value) => (Number.isInteger(value) ? value : undefined);
 // what it has for them.
 const gameFields = (body) => ({
   name: text(body.name, 200), description: text(body.description, 4000), maxPlayers: whole(body.maxPlayers),
-  enabled: flag(body.enabled), onProfile: flag(body.onProfile),
+  access: ['public', 'private'].includes(body.access) ? body.access : undefined, onProfile: flag(body.onProfile),
+  // null, not left out: the game server then says what prices can be.
+  price: body.price === undefined || Number.isInteger(body.price) ? body.price : null,
 });
 const itemFields = (body) => ({
   name: text(body.name, 200), description: text(body.description, 4000), forSale: flag(body.forSale),
@@ -105,14 +107,15 @@ async function productIcon(context, id) {
     () => image(`${gameServer(context.env)}/api/launcher/creator/product-icon/${id}`, version ? WEEK : 300));
 }
 
-// Only the owner's own games: an offline game's picture is nobody else's business,
-// and a cookie being there says nothing about whose it is.
+// Only for the game's owner and editors: a private game's picture is nobody else's
+// business, and a cookie being there says nothing about whose it is.
 async function gameIcon(context, placeId) {
   const token = sessionOf(context.request);
   if (!token) return reply({ error: 'Log in first.' }, 401);
   const mine = await ask(context, 'GET', 'creator/games', { token });
   if (mine.status !== 200) return answer(mine, token);
-  const game = Array.isArray(mine.data.games) ? mine.data.games.find((one) => String(one.placeId) === placeId) : null;
+  let game = Array.isArray(mine.data.games) ? mine.data.games.find((one) => String(one.placeId) === placeId) : null;
+  if (!game) game = (await ask(context, 'GET', `game/${placeId}`, { token })).data.game || null;
   if (!game) return reply({ error: 'That is not one of your games.' }, 404);
   let item = null;
   try { item = await image(`${gameServer(context.env)}/api/thumbnails/${placeId}?v=${encodeURIComponent(game.thumbnail || '')}`, WEEK); } catch (error) { item = null; }

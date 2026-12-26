@@ -133,7 +133,10 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
     const version = gamethumbs.version(placeId);
     return `${baseOf(ctx)}api/thumbnails/${encodeURIComponent(placeId)}${version !== null && version !== undefined ? `?v=${encodeURIComponent(version)}` : ''}`;
   };
-  const findGame = (placeId) => launcher.gameList().find((game) => game.placeId === String(placeId)) || null;
+  // Paid games are bought in the launcher or on the website; here they show
+  // once you have them.
+  const gamesFor = (viewer) => launcher.gameList(viewer).filter((game) => !game.price || game.owned);
+  const findGame = (placeId, viewer) => gamesFor(viewer).find((game) => game.placeId === String(placeId)) || null;
 
   function tile(game, viewer) {
     const tally = votes.of(game.placeId, viewer && viewer.userId);
@@ -147,7 +150,7 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
   }
 
   function sorted(sortId, viewer) {
-    const list = launcher.gameList();
+    const list = gamesFor(viewer);
     if (sortId === 2) {
       const score = (game) => { const t = votes.of(game.placeId); return t.up - t.down; };
       list.sort((a, b) => score(b) - score(a) || b.playing - a.playing || a.name.localeCompare(b.name));
@@ -176,7 +179,7 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
   function moreResults(ctx) {
     const viewer = accounts.fromRequest(ctx.req);
     if (!viewer || q(ctx, 'sortFilter').toLowerCase() !== 'myfavorite') return sendJson(ctx, 200, []);
-    const games = new Map(launcher.gameList().map((game) => [game.placeId, game]));
+    const games = new Map(gamesFor(viewer).map((game) => [game.placeId, game]));
     const items = favorites.list(viewer.userId).map((placeId) => games.get(placeId)).filter(Boolean).map((game) => tile(game, viewer));
     sendJson(ctx, 200, page(ctx, items));
   }
@@ -186,7 +189,7 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
   function toggleFavorite(ctx) {
     const viewer = accounts.fromRequest(ctx.req);
     const placeId = q(ctx, 'assetId');
-    if (!viewer || !findGame(placeId)) return sendJson(ctx, 200, { success: false });
+    if (!viewer || !findGame(placeId, viewer)) return sendJson(ctx, 200, { success: false });
     try {
       favorites.toggle(placeId, viewer.userId);
     } catch (error) {
@@ -198,15 +201,15 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
   function usersGames(ctx) {
     const owner = accounts.byUserId(q(ctx, 'userid'));
     const viewer = accounts.fromRequest(ctx.req);
-    const items = owner ? launcher.gameList().filter((game) => game.creator === owner.name).map((game) => tile(game, viewer)) : [];
+    const items = owner ? gamesFor(viewer).filter((game) => game.creator === owner.name).map((game) => tile(game, viewer)) : [];
     sendJson(ctx, 200, page(ctx, items));
   }
 
   function details(ctx) {
     const placeId = q(ctx, 'assetId') || q(ctx, 'placeId');
-    const game = findGame(placeId);
-    if (!game) return sendJson(ctx, 404, { message: 'No such game.' });
     const viewer = accounts.fromRequest(ctx.req);
+    const game = findGame(placeId, viewer);
+    if (!game) return sendJson(ctx, 404, { message: 'No such game.' });
     const tally = votes.of(game.placeId, viewer && viewer.userId);
     const builderId = creatorId(game.creator);
     sendJson(ctx, 200, {
@@ -255,7 +258,7 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
   function vote(ctx) {
     const viewer = accounts.fromRequest(ctx.req);
     const placeId = q(ctx, 'assetId');
-    if (!viewer || !findGame(placeId)) return sendJson(ctx, 200, { Success: false, ModalType: 'InvalidAssetOrUser', Model: votingModel(placeId, viewer) });
+    if (!viewer || !findGame(placeId, viewer)) return sendJson(ctx, 200, { Success: false, ModalType: 'InvalidAssetOrUser', Model: votingModel(placeId, viewer) });
     const value = q(ctx, 'vote').toLowerCase();
     try {
       votes.cast(placeId, viewer.userId, value === 'true' ? 1 : value === 'false' ? -1 : 0);
@@ -267,7 +270,7 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
 
   function recommended(ctx) {
     const current = q(ctx, 'currentPlaceId');
-    const list = launcher.gameList().filter((game) => game.placeId !== current).slice(0, 6);
+    const list = gamesFor(accounts.fromRequest(ctx.req)).filter((game) => game.placeId !== current).slice(0, 6);
     sendJson(ctx, 200, list.map((game) => ({
       PlaceId: Number(game.placeId), GameName: game.name, GameSeoUrl: `/games/${game.placeId}/`,
       Creator: { CreatorName: game.creator || '', CreatorTargetId: creatorId(game.creator), CreatorType: 1 },
@@ -277,7 +280,7 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
   }
 
   function instances(ctx) {
-    const game = findGame(q(ctx, 'placeId'));
+    const game = findGame(q(ctx, 'placeId'), accounts.fromRequest(ctx.req));
     const servers = game ? game.servers : [];
     const start = Math.max(0, int(ctx, 'startIndex'));
     sendJson(ctx, 200, {

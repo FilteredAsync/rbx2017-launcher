@@ -409,7 +409,7 @@ const UI = (function () {
     if (!line) card.dataset.place = game.placeId;
     const name = el('span', 'game-card-name', game.name);
     name.title = game.name;
-    return add(card, gameThumb(game), name, el('span', 'game-card-players', line || `${number(game.playing)} Playing`),
+    return add(card, gameThumb(game), name, game.price && !line ? priceNode(game.price, 'game-card-price') : null, el('span', 'game-card-players', line || `${number(game.playing)} Playing`),
       add(el('span', 'game-card-vote'), icon('up'), voteBar(game.placeId), icon('down')));
   }
 

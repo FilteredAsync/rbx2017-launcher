@@ -17,6 +17,7 @@ const core = require('./core');
 const assets = require('./assets');
 const places = require('./places');
 const games = require('./games');
+const assetobjects = require('./assetobjects');
 
 const OVERRIDES = core.rootPath('assets-override');
 const INFO = core.rootPath('Webserver', 'node', 'data', 'asset-info.json');
@@ -116,13 +117,15 @@ function noteUse(assetId, placeIds) {
   }
 }
 
-// -> [{ placeId, name, lastSeen }], newest first. name is null for 'avatar',
-// 'unknown' and places no longer in the library or the games list.
+// -> [{ placeId, name, lastSeen, count, objects }], newest first. name is
+// null for 'avatar', 'unknown' and places no longer in the library or the
+// games list. objects: which of the game's objects use it, count: how many
+// (lib/assetobjects.js; null before the game was searched for it).
 function usedBy(id, names) {
   const seen = readUses()[id];
   if (!seen || typeof seen !== 'object') return [];
   return Object.entries(seen)
-    .map(([placeId, lastSeen]) => ({ placeId, name: names.get(placeId) || null, lastSeen }))
+    .map(([placeId, lastSeen]) => Object.assign({ placeId, name: names.get(placeId) || null, lastSeen }, assetobjects.of(placeId, id) || { count: null, objects: [] }))
     .sort((a, b) => String(b.lastSeen).localeCompare(String(a.lastSeen)));
 }
 
@@ -135,6 +138,20 @@ function placeNames() {
     for (const [placeId, place] of Object.entries(places.load().places)) if (place && place.name) names.set(placeId, String(place.name));
   } catch (error) { /* no library */ }
   return names;
+}
+
+// Finds the objects behind the listed assets (list() then names them).
+async function lookUpObjects(ids) {
+  const wanted = new Map();
+  for (const id of ids) {
+    for (const placeId of Object.keys(readUses()[id] || {})) {
+      if (!/^\d+$/.test(placeId)) continue;
+      if (!wanted.has(placeId)) wanted.set(placeId, []);
+      wanted.get(placeId).push(id);
+    }
+  }
+  const library = places.exists() ? places.load().places : {};
+  await assetobjects.lookUp(wanted, (placeId) => (library[placeId] ? places.filePath(library[placeId]) : null));
 }
 
 // Every missing asset, plus every asset that has a replacement.
@@ -226,4 +243,4 @@ function removeReplacement(id) {
   return true;
 }
 
-module.exports = { list, lookUpNames, saveReplacement, removeReplacement, noteUse, kindOf, readInfo, TYPE_NAMES, MAX_BYTES };
+module.exports = { list, lookUpNames, lookUpObjects, saveReplacement, removeReplacement, noteUse, kindOf, readInfo, TYPE_NAMES, MAX_BYTES };

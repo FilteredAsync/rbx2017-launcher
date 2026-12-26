@@ -189,7 +189,7 @@
       name.onclick = edit;
       text.appendChild(name);
       var playing = game.online && game.running && game.players > 0;
-      text.appendChild(make('span', playing ? 'live' : '', playing ? game.players + ' playing' : game.online ? 'Online' : 'Offline'));
+      text.appendChild(make('span', playing ? 'live' : '', playing ? game.players + ' playing' : !game.online ? 'Turned off by an admin' : game.access === 'private' ? 'Private' : 'Public'));
       text.appendChild(make('span', '', about(game)));
       el.appendChild(text);
       return el;

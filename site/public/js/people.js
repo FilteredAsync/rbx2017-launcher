@@ -435,7 +435,8 @@
           mine.forEach(function (game) {
             var line = R.checkLine('', game.onProfile);
             line.classList.add('choose-game');
-            add(line, R.gameThumb(game, 'choose-picture'), add(el('span'), game.name, game.enabled ? null : el('span', 'text-secondary', ' (Private)')));
+            if (game.access === 'private') { game.private = true; game.picture = '/api/creator/game-icon/' + game.placeId + '?v=' + encodeURIComponent(game.thumbnail || ''); }
+            add(line, R.gameThumb(game, 'choose-picture'), add(el('span'), game.name, game.enabled && !game.private ? null : el('span', 'text-secondary', ' (Private)')));
             line.box.value = game.placeId;
             line.box.addEventListener('change', limit);
             boxes.push(line.box);

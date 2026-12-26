@@ -115,10 +115,9 @@ const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : 
 const count = (value) => (Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
 const id = (value) => (/^\d{1,20}$/.test(String(value)) ? String(value) : null);
 
-// The game list without player names or anything the pages don't use.
-export async function gameList(server) {
-  const { data } = await upstreamJson(`${server}/api/launcher/games`);
-  const games = (data && Array.isArray(data.games) ? data.games : []).filter((game) => game && id(game.placeId)).map((game) => ({
+// A game as the pages get it: no player names or anything they don't use.
+export function trimGame(game) {
+  return {
     placeId: String(game.placeId),
     name: text(game.name, 120) || `Place ${game.placeId}`,
     description: text(game.description, 4000),
@@ -127,15 +126,21 @@ export async function gameList(server) {
     thumbnail: Number.isFinite(game.thumbnail) ? game.thumbnail : null,
     maxPlayers: count(game.maxPlayers) || null,
     playing: count(game.playing),
+    price: count(game.price), // R$ to play it, 0: free
     online: game.canStart !== false,
     servers: (Array.isArray(game.servers) ? game.servers : [])
       .filter((s) => s && /^[0-9a-f]{8,64}$/i.test(String(s.id)))
       .map((s) => ({ id: String(s.id), playing: count(s.playing), maxPlayers: count(s.maxPlayers) || count(game.maxPlayers) || null })),
-  }));
+  };
+}
+
+export async function gameList(server) {
+  const { data } = await upstreamJson(`${server}/api/launcher/games`);
+  const games = (data && Array.isArray(data.games) ? data.games : []).filter((game) => game && id(game.placeId)).map(trimGame);
   return { status: 200, type: 'application/json; charset=utf-8', body: JSON.stringify({ games }), maxAge: 30 };
 }
 
-function trimItems(items, withPrice) {
+export function trimItems(items, withPrice) {
   if (!Array.isArray(items)) return null;
   return items.filter((item) => item && id(item.id)).slice(0, 100).map((item) => {
     const out = { id: String(item.id), name: text(item.name, 120), description: text(item.description, 1000), icon: id(item.icon) };

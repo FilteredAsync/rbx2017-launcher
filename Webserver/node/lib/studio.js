@@ -161,7 +161,9 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
       placeId: Number(place.placeId),
       name: place.name,
       description: place.description,
-      online: place.enabled,
+      online: place.enabled, // off: turned off on /manage
+      access: place.access, // a subplace has its game's
+      subplace: Boolean(place.parentId),
       running: Boolean(status && status.state === 'running'),
       players: status && Array.isArray(status.players) ? status.players.length : 0,
       owner: place.owner ? place.owner.name : null,
@@ -303,8 +305,8 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
 
   // --- the pages' API -------------------------------------------------------------------
 
-  // Online or not, chosen in the publish dialog; applied when the upload lands.
-  const pendingOnline = new Map();
+  // Public or private, chosen in the publish dialog; applied when the upload lands.
+  const pendingAccess = new Map();
 
   async function api(ctx, match) {
     const action = match[1].toLowerCase();
@@ -381,7 +383,7 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
     }
 
     if (action === 'publish') {
-      // { placeId: 0 for a new game, name, description, online } -> { placeId, uploadUrl }
+      // { placeId: 0 for a new game, name, description, access: "public"|"private" } -> { placeId, uploadUrl }
       if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
       const body = await jsonBody(ctx);
       // Censored, and written down when it is bad (lib/moderation.js).
@@ -391,7 +393,7 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
         const name = String(body.name || '').trim();
         if (!name) return sendJson(ctx, 400, { error: 'Give the game a name.' });
         place = places.create({
-          name: said(name), description: said(body.description), enabled: false, bytes: EMPTY_PLACE,
+          name: said(name), description: said(body.description), enabled: true, access: 'private', bytes: EMPTY_PLACE,
           notes: [], from: `Studio (${account.name})`, owner: { userId: account.userId, name: account.name },
         });
       } else {
@@ -403,7 +405,8 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
         }
       }
       // Applied once the upload arrives, so a failed upload changes nothing.
-      pendingOnline.set(String(place.placeId), body.online !== false);
+      // Without a choice an existing game stays as it is.
+      if (body.access === 'private' || body.access === 'public' || !Number(body.placeId)) pendingAccess.set(String(place.placeId), body.access === 'private' ? 'private' : 'public');
       return sendJson(ctx, 200, { placeId: Number(place.placeId), name: places.get(place.placeId).name, uploadUrl: editUrls(ctx, account, place.placeId).uploadUrl });
     }
 
@@ -587,9 +590,9 @@ pcall(function() history:SetEnabled(true) end)
     }
     if (!place) return refuse(404, 'This game was removed from the server.');
     const key = String(allowed.place.placeId);
-    if (pendingOnline.has(key)) {
-      if (!allowed.place.offByAdmin || allowed.account.admin) places.update(key, { enabled: pendingOnline.get(key) });
-      pendingOnline.delete(key);
+    if (pendingAccess.has(key)) {
+      places.update(key, { access: pendingAccess.get(key) });
+      pendingAccess.delete(key);
     }
     logStudio(`${allowed.account.name} published ${place.name} (place ${key}, version ${place.version}, ${bytes.length} bytes)`);
     send(ctx, 200, headers, String(place.version));

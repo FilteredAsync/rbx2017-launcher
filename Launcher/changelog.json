@@ -1,5 +1,18 @@
 [
   {
+    "version": "2.2.0",
+    "date": "2026-12-26",
+    "title": "Paid games",
+    "items": [
+      "Games can cost Robux to play. You pay once, and the game is yours.",
+      "Creators can charge R$ 25 to 1,000 and keep 70%.",
+      "Your games are now Public or Private. Private ones open only for you and your editors.",
+      "Games you had set to offline are Private now.",
+      "Your private games have their own row on the Games page.",
+      "New logo."
+    ]
+  },
+  {
     "version": "2.1.0",
     "date": "2026-12-25",
     "title": "Chat tabs",

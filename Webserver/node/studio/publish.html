@@ -28,7 +28,10 @@
           <label for="new-description">Description</label>
           <textarea id="new-description" maxlength="1000"></textarea>
         </div>
-        <label class="check"><input type="checkbox" id="online" checked>Players can join it</label>
+        <div id="access-field">
+          <label for="access">Who can play</label>
+          <select id="access"><option value="public">Public</option><option value="private">Private</option></select>
+        </div>
         <div class="end">
           <button type="button" class="btn blue" id="publish">Create Game</button><span class="status" id="publish-status"></span>
         </div>
@@ -65,10 +68,14 @@
       for (var i = 0; i < items.length; i++) items[i].className = 'tile' + (items[i].getAttribute('data-place') === String(placeId) ? ' on' : '');
       Studio.show($('new-fields'), placeId === 0);
       Studio.text($('publish'), placeId === 0 ? 'Create Game' : 'Overwrite');
+      var subplace = false;
       for (var j = 0; j < games.length; j++) {
-        if (games[j].placeId === placeId) $('online').checked = games[j].online;
+        if (games[j].placeId !== placeId) continue;
+        $('access').value = games[j].access;
+        subplace = games[j].subplace;
       }
-      if (placeId === 0) $('online').checked = true;
+      Studio.show($('access-field'), !subplace);
+      if (placeId === 0) $('access').value = 'public';
     }
 
     function loggedIn() {
@@ -99,7 +106,7 @@
 
     $('publish').onclick = function () {
       if (!Studio.inStudio()) { Studio.status($('publish-status'), 'Publish from Roblox Studio.', 'bad'); return; }
-      var body = { placeId: selected, online: $('online').checked };
+      var body = { placeId: selected, access: $('access').value };
       if (selected === 0) {
         body.name = $('new-name').value.replace(/^\s+|\s+$/g, '');
         body.description = $('new-description').value;
@@ -116,7 +123,7 @@
           Studio.status($('publish-status'), 'Studio could not upload the place. See the Output window.', 'bad');
           return;
         }
-        Studio.status($('publish-status'), 'Published ' + data.name + (body.online ? '.' : '. It stays offline.'), 'good');
+        Studio.status($('publish-status'), 'Published ' + data.name + (body.access === 'private' ? '. It is private.' : '.'), 'good');
         // Publishing again from here updates this game instead of making another.
         if (selected === 0) {
           $('new-name').value = '';

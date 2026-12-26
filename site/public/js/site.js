@@ -126,6 +126,7 @@
   function loginUrl() { return '/login?next=' + encodeURIComponent(location.pathname + location.search); }
 
   function thumbUrl(game) {
+    if (game.private) return game.picture;
     return game.thumbnail !== null && game.thumbnail !== undefined && game.thumbnail !== '' && game.thumbnail !== false
       ? '/api/thumb/' + game.placeId + '?v=' + encodeURIComponent(game.thumbnail) : null;
   }
@@ -489,6 +490,7 @@
     var name = el('span', 'game-card-name', game.name);
     name.title = game.name;
     card.appendChild(name);
+    if (game.price) card.appendChild(robuxNode(game.price, 'game-card-price'));
     card.appendChild(el('span', 'game-card-players', number(game.playing) + ' Playing'));
     var vote = el('span', 'game-card-vote');
     var bar = voteBar(game.placeId);

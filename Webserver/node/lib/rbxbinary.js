@@ -1558,4 +1558,8 @@ function placeToStore(xml) {
   return { bytes: result.bytes, notes: [] };
 }
 
-module.exports = { isBinary, read, toXml, fromXml, parseXml, placeXml, placeToStore, lz4Compress, lz4Decompress, decodeText, apiType, ROTATIONS, T, typeName };
+module.exports = {
+  isBinary, read, toXml, fromXml, parseXml, placeXml, placeToStore, lz4Compress, lz4Decompress, decodeText, apiType, ROTATIONS, T, typeName,
+  // for a quick look through a file without reading all of it (lib/assetobjects.js)
+  reader: { chunks: chunkList, chunkData, refs, readValues },
+};

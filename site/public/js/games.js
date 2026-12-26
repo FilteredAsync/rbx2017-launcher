@@ -64,23 +64,38 @@
       var game = list.games ? list.games.filter(function (g) { return g.placeId === placeId; })[0] : null;
       root.textContent = '';
       if (!list.games && !page.ok) { R.offlineAlert(list, root); return; }
-      if (!game) { notFound(root); return; }
       R.offlineAlert(list, root);
-      renderGame(root, game, page.ok ? page.data : null, list.games);
+      if (game) { renderGame(root, game, page.ok ? page.data : null, list.games); return; }
+      // Not in the list: a private game, for those who may play it.
+      R.loadMe().then(function (me) {
+        if (!me || !me.account) { notFound(root); return; }
+        R.call('GET', 'game/' + placeId + '/mine').then(function (result) {
+          if (result.ok && result.data.game) renderGame(root, result.data.game, result.data.page, list.games || []);
+          else notFound(root, result.data);
+        });
+      });
     });
   }
 
-  function notFound(root) {
+  function notFound(root, why) {
+    var hidden = why && why.reason === 'private';
     root.textContent = '';
-    document.title = 'Game not found - rbx2017';
+    document.title = (hidden ? 'Private game' : 'Game not found') + ' - rbx2017';
     var box = el('div', 'not-found');
-    add(box, el('div', 'big', '404'), el('h1', null, 'This game isn’t here.'), a('/games', 'btn btn-primary', 'Browse games'));
+    add(box, hidden ? null : el('div', 'big', '404'), el('h1', null, hidden ? 'This game is private.' : 'This game isn’t here.'), a('/games', 'btn btn-primary', 'Browse games'));
     root.appendChild(box);
   }
 
   function renderGame(root, game, page, allGames) {
     document.title = game.name + ' - rbx2017';
     var canonical = R.gameUrl(game);
+    // What Play and Join do: a paid game is bought first.
+    var access = { mustBuy: game.price > 0, known: !game.price };
+    var start = function (serverId) {
+      if (!access.known) return;
+      if (!access.mustBuy) { R.play(game, serverId); return; }
+      buyGame(game).then(function (bought) { if (bought) { access.mustBuy = false; paintPlay(); } });
+    };
     if (location.pathname !== canonical) history.replaceState(null, '', canonical + location.search + location.hash);
 
     var main = el('section', 'game-main section-content');
@@ -92,6 +107,7 @@
       var img = el('img');
       img.src = src;
       img.alt = game.name;
+      img.addEventListener('error', function () { media.textContent = ''; media.appendChild(R.coverFor(game)); });
       add(media, backdrop, img);
     } else {
       media.appendChild(R.coverFor(game));
@@ -101,11 +117,19 @@
     calls.appendChild(el('h1', 'game-name', game.name));
     if (game.creator) calls.appendChild(add(el('p', 'game-creator'), 'By ', game.creatorId ? a(R.profileUrl(game.creatorId), null, game.creator) : el('span', null, game.creator)));
     var playArea = el('div', 'game-play-area');
-    var playButton = button('', 'btn-green game-play' + (game.online ? '' : ' offline'), function () { R.play(game); });
-    playButton.setAttribute('aria-label', 'Play ' + game.name);
-    playButton.appendChild(icon('play'));
-    playArea.appendChild(playButton);
-    if (!game.online) playArea.appendChild(el('p', 'game-play-note', 'Game servers are offline right now.'));
+    var playButton = button('', '', function () { start(); });
+    var playNote = el('p', 'game-play-note');
+    add(playArea, playButton, playNote);
+    function paintPlay() {
+      var buying = access.known && access.mustBuy;
+      playButton.className = 'btn btn-green game-play' + (game.online ? '' : ' offline') + (buying ? ' game-buy' : '');
+      playButton.disabled = !access.known;
+      playButton.textContent = '';
+      playButton.appendChild(buying ? document.createTextNode('Buy for R$ ' + number(game.price)) : icon('play'));
+      playButton.setAttribute('aria-label', (buying ? 'Buy ' : 'Play ') + game.name);
+      playNote.textContent = !game.online ? 'Game servers are offline right now.' : game.private ? 'Private' : '';
+    }
+    paintPlay();
     calls.appendChild(playArea);
     calls.appendChild(voteBox(game, page));
     add(main, media, calls);
@@ -118,18 +142,58 @@
     Object.keys(tabs.panels).forEach(function (key) { root.appendChild(tabs.panels[key]); });
     aboutPanel(tabs.panels.about, game, page, badges, passes, allGames);
     storePanel(tabs.panels.store, game, passes, page);
-    serversPanel(tabs.panels.servers, game);
+    serversPanel(tabs.panels.servers, game, start);
     tabs.select(location.hash.slice(1) || 'about', false);
 
-    // What only you see: your vote, and which badges and passes you have.
+    // What only you see: your vote, which badges and passes you have, and
+    // whether a paid game is yours.
     R.loadMe().then(function (me) {
-      if (!me || !me.account) return;
+      if (!me || !me.account) { access.known = true; paintPlay(); return; }
       R.call('GET', 'game/' + game.placeId + '/mine').then(function (result) {
+        if (result.ok) {
+          // The list is up to half a minute old; this is the price now.
+          game.price = result.data.price;
+          access.mustBuy = game.price > 0 && !result.data.owned;
+        }
+        access.known = true;
+        paintPlay();
         if (!result.ok) return;
         document.dispatchEvent(new CustomEvent('rbx:votes', { detail: result.data.votes }));
         result.data.badges.concat(result.data.passes).forEach(function (id) {
           var node = root.querySelector('[data-item="' + id + '"]');
           if (node) { node.classList.add('owned'); node.querySelector('.own-mark').classList.remove('hidden'); }
+        });
+      });
+    });
+  }
+
+  // Buys a paid game -> Promise<boolean>. Once, for good.
+  function buyGame(game) {
+    return R.loadMe().then(function (me) {
+      if (!me || !me.account) { location.href = R.loginUrl(); return false; }
+      var balance = me.robux ? me.robux.balance : null;
+      if (balance !== null && balance < game.price) {
+        R.openDialog({
+          title: 'Not Enough R$',
+          body: add(el('p'), 'You need ', R.priceNode(game.price - balance, 'inline'), ' more to play this.'),
+          buttons: [a('/robux', 'btn btn-green', 'Get R$'), button('Cancel', 'btn-secondary', R.closeDialog)],
+        });
+        return false;
+      }
+      return R.confirmBox({
+        title: 'Buy Access',
+        body: add(el('p'), 'Buy ', el('b', null, game.name), ' for ', R.priceNode(game.price, 'inline'), '? You pay once.'),
+        yes: 'Buy Now',
+        foot: balance === null ? null : el('p', 'modal-foot', 'Your balance after this will be R$ ' + number(balance - game.price) + '.'),
+      }).then(function (yes) {
+        if (!yes) return false;
+        return R.post('game/' + game.placeId + '/buy', { price: game.price }).then(function (result) {
+          // Another price by now: ask again with that one.
+          if (result.status === 409 && result.data.price > 0 && result.data.price !== game.price) { game.price = result.data.price; return buyGame(game); }
+          if (!result.ok) { R.feedback(result.data.error || 'That did not work. Try again.'); return false; }
+          R.refreshMe();
+          R.feedback('You can play ' + game.name + ' now.', true);
+          return true;
         });
       });
     });
@@ -262,7 +326,7 @@
     panel.appendChild(section);
   }
 
-  function serversPanel(panel, game) {
+  function serversPanel(panel, game, start) {
     var section = el('section', 'section');
     section.appendChild(el('h2', null, 'Servers'));
     panel.appendChild(section);
@@ -282,7 +346,7 @@
         for (var i = 0; i < Math.min(max, 40); i++) seats.appendChild(el('i', i < server.playing ? 'on' : null));
         info.appendChild(seats);
       }
-      add(line, info, button('Join', 'btn-secondary btn-sm', function () { R.play(game, server.id); }));
+      add(line, info, button('Join', 'btn-secondary btn-sm', function () { start(server.id); }));
       list.appendChild(line);
     });
     section.appendChild(list);

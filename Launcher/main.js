@@ -1289,11 +1289,8 @@ function registerIpc() {
     const url = proxy.normalizeCentralUrl(centralUrl);
     if (url === null) throw new Error('That web server address does not look right (use http://host or host:port).');
     try {
-      const response = await fetch(`${url}/api/launcher/games`, { signal: AbortSignal.timeout(10000) });
-      if (response.ok) {
-        const data = await response.json();
-        if (Array.isArray(data.games)) return data.games;
-      }
+      const data = await account.games(url);
+      if (Array.isArray(data.games)) return data.games;
     } catch (error) { /* the older list below says why the server is unreachable */ }
     const byPlace = new Map();
     for (const game of await lib('joining').fetchGames(url)) {
@@ -1589,6 +1586,7 @@ function registerIpc() {
   ipcMain.handle('link:take', () => { const link = pendingLink; pendingLink = null; return link; });
   ipcMain.handle('game:page', (event, placeId) => account.gamePage(account.serverUrl(), placeId));
   ipcMain.handle('game:vote', (event, placeId, vote) => account.vote(account.serverUrl(), placeId, vote));
+  ipcMain.handle('game:buy', (event, placeId, price) => account.buyGame(account.serverUrl(), placeId, price));
   ipcMain.handle('robux:get', () => account.robux(account.serverUrl()));
 
   // Accounts, avatars and the catalog (account.js; all on the server in the

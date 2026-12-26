@@ -28,6 +28,7 @@
 // (GetGroupsAsync), groups/<id>/allies|enemies (none).
 
 const accounts = require('./accounts');
+const gameaccess = require('./gameaccess');
 const groups = require('./groups');
 const places = require('./places');
 
@@ -51,7 +52,7 @@ module.exports = function groupApi({ send, sendJson, jsonBody, presenceOf, prese
     const list = [];
     for (const [placeId, place] of Object.entries(places.load().places)) {
       const creator = places.creatorOf(place);
-      if (creator && creator.type === 'Group' && Number(creator.id) === g.id && place.enabled !== false) list.push({ placeId: String(placeId), name: place.name || `Place ${placeId}` });
+      if (creator && creator.type === 'Group' && Number(creator.id) === g.id && gameaccess.isPublic(placeId)) list.push({ placeId: String(placeId), name: place.name || `Place ${placeId}` });
     }
     return list.sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -76,8 +77,8 @@ module.exports = function groupApi({ send, sendJson, jsonBody, presenceOf, prese
     });
   }
 
-  function members(g, query) {
-    const context = presenceContext();
+  function members(g, query, viewer) {
+    const context = presenceContext(viewer);
     const roleId = Number(query.role) || 0;
     const page = Math.max(1, Number(query.page) || 1);
     const list = g.members.filter((m) => !roleId || m.roleId === roleId)
@@ -143,7 +144,7 @@ module.exports = function groupApi({ send, sendJson, jsonBody, presenceOf, prese
 
     if (method === 'GET') {
       if (!rest) return sendJson(ctx, 200, { group: view(g, viewer) });
-      if (rest === 'members') return sendJson(ctx, 200, members(g, q));
+      if (rest === 'members') return sendJson(ctx, 200, members(g, q, viewer));
       if (rest === 'wall') return sendJson(ctx, 200, wall(g, q, viewer));
       if (rest === 'requests') {
         if (!needViewer()) return undefined;

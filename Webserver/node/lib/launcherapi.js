@@ -98,6 +98,7 @@ const robux = require('./robux');
 const catalog = require('./catalog');
 const analytics = require('./analytics');
 const creatorstore = require('./creatorstore');
+const gameaccess = require('./gameaccess');
 const moderation = require('./moderation');
 const playguard = require('./playguard');
 
@@ -416,6 +417,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   const playClock = setInterval(() => {
     const online = onlinePlayers();
     try { analytics.minute(online); } catch (error) { /* only numbers */ }
+    try { gameaccess.played(online, creatorstore.soldAccess); } catch (error) { /* next minute */ }
     try { creatorstore.payOut(); } catch (error) { /* next minute */ }
     try {
       const library = libraryPlaces();
@@ -435,13 +437,14 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
 
   // What presence needs, worked out once per request: who is in which game,
   // and who is editing in Team Create.
-  function presenceContext() {
+  // viewer: who it is shown to; a private game's name is only for its members.
+  function presenceContext(viewer = null) {
     const status = runner();
     const editing = new Set();
     for (const edit of Object.values(status && status.cloudEdit && typeof status.cloudEdit === 'object' ? status.cloudEdit : {})) {
       for (const name of namesIn(edit && edit.editors)) editing.add(name.toLowerCase());
     }
-    return { online: onlinePlayers(), editing };
+    return { online: onlinePlayers(), editing, viewer };
   }
 
   // -> { presence: "game"|"studio"|"online"|"offline", online: where they play or null }
@@ -450,12 +453,17 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   function presenceOf(userId, name, context) {
     const lower = String(name || '').toLowerCase();
     const where = context.online.find((entry) => entry.userId === userId || entry.name.toLowerCase() === lower) || null;
+    const hidden = (placeId) => {
+      const problem = gameaccess.check(placeId, context.viewer);
+      return Boolean(problem && problem.reason === 'private');
+    };
     if (where) {
+      if (hidden(where.placeId)) return { presence: 'game', online: null, gameName: null };
       return { presence: 'game', online: { gameId: where.gameId, gameName: where.gameName, placeId: where.placeId, privateServer: where.privateServer } };
     }
     const said = presence.of(userId);
     if (said && said.state === 'game') {
-      const place = said.placeId ? libraryPlaces()[said.placeId] : null;
+      const place = said.placeId && !hidden(said.placeId) ? libraryPlaces()[said.placeId] : null;
       return { presence: 'game', online: null, gameName: place ? place.name : null };
     }
     if ((said && said.state === 'studio') || context.editing.has(lower)) return { presence: 'studio', online: null };
@@ -553,6 +561,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     const ban = who && moderation.activeBan(who.userId);
     if (ban) return { status: 403, error: moderation.banText(ban), banned: true };
     const library = libraryPlaces();
+    // Off, private, or not bought yet (lib/gameaccess.js).
+    const closed = (id) => gameaccess.check(id, who);
     const privateCheck = (privateId) => {
       const server = privateservers.get(privateId);
       if (!server) return { status: 404, error: 'That private server no longer exists.' };
@@ -567,6 +577,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
         const check = privateCheck(game.privateId);
         if (check.error) return check;
       }
+      const problem = closed(game.placeId);
+      if (problem) return problem;
       const place = library[game.placeId];
       const max = game.maxPlayers || (place ? places.maxPlayersOf(place) : 100);
       if (fillOf(game.id, runnerServers()[game.id]) >= max) return { status: 409, error: 'That server is full. Press Play to join another one.' };
@@ -584,7 +596,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       if (placeId === null) return { status: 400, error: 'Which game? (placeId)' };
     }
     const place = library[placeId];
-    if (place && !place.enabled) return { status: 404, error: 'This game is not online right now.' };
+    const problem = closed(placeId);
+    if (problem) return problem;
     const open = openServers(placeId, privateId);
     if (open.length) {
       // A start asked for earlier has done its job: the next full server asks again.
@@ -605,7 +618,9 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   // servers start when someone joins) and games hosted from other PCs. A
   // game with subplaces is listed once, by its start place: players in its
   // other places count towards it, but only start place servers are listed.
-  function gameList() {
+  // Private games are left out, except the viewer's own ("private": true).
+  // Paid ones have their price, and "owned" when the viewer plays for free.
+  function gameList(viewer = null) {
     const library = libraryPlaces();
     creators.fillMissing();
     const status = runner();
@@ -614,12 +629,16 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     const rootOf = (placeId) => places.rootIn({ places: library }, placeId) || String(placeId);
     const entryFor = (placeId, fields) => Object.assign({
       placeId: String(placeId), name: `Place ${placeId}`, description: '', creator: '', creatorId: null, thumbnail: gamethumbs.version(placeId),
-      maxPlayers: null, canStart: false, starting: false, playing: 0, servers: [],
+      maxPlayers: null, canStart: false, starting: false, playing: 0, servers: [], price: 0, owned: false, private: false,
     }, fields);
     for (const [placeId, place] of Object.entries(library)) {
       if (!place.enabled || rootOf(placeId) !== placeId) continue;
+      const member = Boolean(viewer && gameaccess.isMember(place, viewer.userId));
+      if (place.private && !member) continue;
       const creator = places.creatorOf(place);
+      const price = gameaccess.priceOf(place);
       result.set(placeId, entryFor(placeId, {
+        price, owned: Boolean(price && viewer && (member || gameaccess.owns(placeId, viewer.userId))), private: Boolean(place.private),
         name: place.name, description: place.description || '', creator: creator ? creator.name : '', creatorId: creator && creator.source === 'owner' ? creator.id : null,
         maxPlayers: places.maxPlayersOf(place), canStart: Boolean(status),
       }));
@@ -628,7 +647,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       const root = library[game.placeId] ? rootOf(game.placeId) : String(game.placeId);
       let entry = result.get(root);
       if (!entry) {
-        if (library[game.placeId]) continue; // turned off: its servers are stopping
+        if (library[game.placeId]) continue; // turned off (its servers are stopping) or private
         entry = entryFor(game.placeId, { name: game.name, maxPlayers: game.maxPlayers });
         result.set(entry.placeId, entry);
       }
@@ -660,7 +679,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       id: server.id,
       placeId: server.placeId,
       gameName: place ? place.name : `Place ${server.placeId}`,
-      gameOnline: Boolean(place && place.enabled),
+      gameOnline: Boolean(place && !['off', 'private'].includes((gameaccess.check(server.placeId, viewer) || {}).reason)),
       name: server.name,
       owner: { userId: server.ownerId, name: owner ? owner.name : `User ${server.ownerId}` },
       mine,
@@ -689,6 +708,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       const placeId = places.placeKey(body.placeId);
       const place = placeId ? libraryPlaces()[placeId] : null;
       if (!place || !place.enabled) return sendJson(ctx, 404, { error: 'This game is not online on this server, so it cannot have private servers.' });
+      const problem = gameaccess.check(placeId, who);
+      if (problem) return sendJson(ctx, problem.status, problem);
       const result = privateservers.create(who, placeId, body.name || `${who.name}'s server`);
       if (result.error) return sendJson(ctx, 400, { error: result.error });
       return sendJson(ctx, 200, { server: privateFor(result.server, who) });
@@ -1098,7 +1119,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   const byPresence = (a, b) => (PRESENCE_ORDER[a.presence] - PRESENCE_ORDER[b.presence]) || a.name.localeCompare(b.name);
 
   function friendSummary(who) {
-    const context = presenceContext();
+    const context = presenceContext(who);
     const person = (userId) => {
       const account = accounts.byUserId(userId);
       const name = account ? account.name : `User ${userId}`;
@@ -1296,10 +1317,9 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   // Opening a game's page in the launcher starts a server for it when none is
   // running, so it's usually ready by the time Play is pressed.
   const warmed = new Map(); // placeId -> time asked
-  function warm(placeId) {
+  function warm(placeId, who) {
     const id = String(placeId || '');
-    const place = libraryPlaces()[id];
-    if (!place || !place.enabled || !runner()) return false;
+    if (!libraryPlaces()[id] || gameaccess.check(id, who) || !runner()) return false;
     if (Date.now() - (warmed.get(id) || 0) < 60 * 1000) return false;
     warmed.set(id, Date.now());
     if (openServers(id, null).length) return false;
@@ -1339,7 +1359,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       if (!who && !body.guest) return sendJson(ctx, 401, { error: 'Your sign-in ran out. Sign in again, or play as a guest.' });
       const chosen = chooseServer(body, who);
       if (chosen.banned) return sendJson(ctx, 403, { error: chosen.error, banned: true, moderation: moderation.state(who.userId) });
-      if (chosen.error) return sendJson(ctx, chosen.status || 400, { error: chosen.error });
+      if (chosen.error) return sendJson(ctx, chosen.status || 400, { error: chosen.error, reason: chosen.reason, price: chosen.price });
       if (chosen.starting) return sendJson(ctx, 202, { starting: true, message: chosen.message || 'Starting a server…', retryMs: 1000 });
       const identity = who ? { name: who.name, userId: who.userId, guest: false } : guestIdentity();
       noteJoin(chosen.game.id, identity.name);
@@ -1359,11 +1379,11 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       return sendJson(ctx, answer.error ? 409 : 200, answer);
     }
     if (action === 'games' && method === 'GET') {
-      return sendJson(ctx, 200, { games: gameList() });
+      return sendJson(ctx, 200, { games: gameList(account(ctx)) });
     }
     if (action === 'warm' && method === 'POST') {
       const body = await jsonBody(ctx);
-      return sendJson(ctx, 200, { starting: warm(body.placeId) });
+      return sendJson(ctx, 200, { starting: warm(body.placeId, account(ctx)) });
     }
     if ((action === 'block' || action === 'unblock') && method === 'POST') {
       const who = needAccount(ctx);
@@ -1420,7 +1440,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     if (action === 'following' && method === 'GET') {
       const who = needAccount(ctx);
       if (!who) return;
-      const context = presenceContext();
+      const context = presenceContext(who);
       const people = (ids) => ids.map((id) => accounts.byUserId(id)).filter(Boolean).map((found) => personFor(found, who, context)).sort(byPresence);
       return sendJson(ctx, 200, { following: people(follows.following(who.userId)), followers: people(follows.followers(who.userId)), max: follows.MAX_FOLLOWING });
     }
@@ -1570,24 +1590,35 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
 
   // --- a game's page: votes, badges, game passes ----------------------------------------------
 
-  // Answers game/<placeId>[/vote]; false when the action is not one.
+  // Answers game/<placeId>[/vote|/buy]; false when the action is not one.
   async function gameRoute(ctx, action, method) {
-    const match = /^game\/(\d{1,15})(?:\/(vote))?$/.exec(action);
+    const match = /^game\/(\d{1,15})(?:\/(vote|buy))?$/.exec(action);
     if (!match) return false;
     const place = places.exists() ? places.get(match[1]) : null;
     if (!place) return sendJson(ctx, 404, { error: 'There is no game with that place ID.' });
+    if (match[2] === 'buy') {
+      if (method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
+      const who = needAccount(ctx);
+      if (!who) return undefined;
+      const result = gameaccess.buy(who, place.placeId, (await jsonBody(ctx)).price);
+      return sendJson(ctx, result.ok ? 200 : result.status, result);
+    }
+    const viewer = account(ctx);
+    const problem = gameaccess.check(place.placeId, viewer);
+    if (problem && problem.reason !== 'buy') return sendJson(ctx, problem.status, { error: problem.error, reason: problem.reason });
     if (match[2] === 'vote') {
       if (method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
       const who = needAccount(ctx);
       if (!who) return undefined;
+      if (problem) return sendJson(ctx, 403, { error: 'Buy this game to vote on it.' });
       const body = await jsonBody(ctx);
       const vote = Number(body.vote);
       if (![1, -1, 0].includes(vote)) return sendJson(ctx, 400, { error: 'Vote 1, -1 or 0.' });
       return sendJson(ctx, 200, { votes: votes.cast(place.placeId, who.userId, vote) });
     }
     if (method !== 'GET') return sendJson(ctx, 405, { error: 'use GET' });
-    const viewer = account(ctx);
     const userId = viewer ? viewer.userId : 0;
+    const price = gameaccess.priceOf(places.load().places[places.universeOf(place.placeId)] || {});
     // The game's Roblox universe (from its upload) has its badges and passes.
     const [passList, badgeList] = await Promise.all([marketplace.universePasses(place.universeId), marketplace.universeBadges(place.universeId)]);
     const ownPasses = creatorstore.itemsOf(place.placeId, 'pass').filter((pass) => pass.forSale)
@@ -1596,7 +1627,10 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       placeId: place.placeId,
       visits: analytics.visits(place.placeId),
       votes: votes.of(place.placeId, userId),
-      canVote: Boolean(viewer),
+      canVote: Boolean(viewer && !problem),
+      price, owned: Boolean(price && !problem),
+      // Not in the public list: what its members' pages show.
+      game: place.access === 'private' ? gameList(viewer.admin ? { userId: place.owner ? place.owner.userId : 0 } : viewer).find((entry) => entry.placeId === place.placeId) || null : undefined,
       badges: badgeList && badgeList.filter((badge) => badge.enabled).map((badge) => ({
         id: badge.id, name: badge.name, description: badge.description, icon: badge.icon, owned: Boolean(userId && badges.has(userId, badge.id)),
       })),
@@ -1625,7 +1659,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   }
 
   // A full profile: the person plus bio and counts.
-  function profileOf(found, viewer, context = presenceContext()) {
+  function profileOf(found, viewer, context = presenceContext(viewer)) {
     const data = follows.load();
     const live = (ids) => ids.filter((id) => accounts.byUserId(id)).length;
     return Object.assign(personFor(found, viewer, context), {
@@ -1645,7 +1679,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   async function peopleRoute(ctx, action, method) {
     if (action === 'people' && method === 'GET') {
       const viewer = account(ctx);
-      const context = presenceContext();
+      const context = presenceContext(viewer);
       const found = accounts.search(ctx.queryLower.search || '', 60).map((person) => personFor(person, viewer, context)).sort(byPresence);
       return sendJson(ctx, 200, { people: found });
     }
@@ -1750,6 +1784,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     clientJoin,
     playCookie,
     gameList,
+    buyGame: gameaccess.buy,
     talk,
     groupApi,
     // where a player is: {presence, online?} (lib/mobilechat.js presence/users)

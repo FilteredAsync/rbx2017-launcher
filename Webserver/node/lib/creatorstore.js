@@ -6,7 +6,7 @@
 //   data/creator-items.json  { nextId, items: { "<id>": { kind: "pass"|"product", placeId, name,
 //                              description, price, forSale, icon: "png"|"jpg"|null, by, createdAt,
 //                              updatedAt, sales, revenue } } }
-//   data/creator-sales.json  { sales: [{ id, at, itemId, kind, name, placeId, buyer, owner, price, net, paidAt }] }
+//   data/creator-sales.json  { sales: [{ id, at, itemId, kind (or "access": lib/gameaccess.js), name, placeId, buyer, owner, price, net, paidAt }] }
 //   data/creator-icons/<id>.png|jpg
 //
 // Item IDs start at 2100000000: above every asset ID of 2017 and still a
@@ -223,6 +223,19 @@ function sold(id, buyerId, price) {
   saveItems();
 }
 
+// A paid game's buyer played it for the first time (lib/gameaccess.js): sold
+// like a pass, under the game's own ID.
+function soldAccess(placeId, buyerId, price) {
+  const owner = ownerOf(placeId);
+  if (!owner || !(price > 0)) return;
+  const net = owner.userId === Number(buyerId) ? 0 : Math.floor(price * rules().share + 1e-6);
+  loadSales().push({
+    id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), itemId: Number(placeId), kind: 'access', name: 'Game access',
+    placeId: String(placeId), buyer: Number(buyerId), owner: owner.userId, price, net, paidAt: null,
+  });
+  saveSales();
+}
+
 // Pays what has been pending long enough (every minute, lib/launcherapi.js).
 function payOut() {
   const due = Date.now() - rules().pendingDays * DAY;
@@ -253,4 +266,4 @@ function payOut() {
 const salesOf = (test) => loadSales().filter(test);
 const pendingOf = (userId) => salesOf((sale) => sale.owner === Number(userId) && !sale.paidAt);
 
-module.exports = { playersFrom, rules, isItem, get, info, itemsOf, ownerOf, create, update, icon, sold, payOut, salesOf, pendingOf, FIRST_ID };
+module.exports = { playersFrom, rules, isItem, get, info, itemsOf, ownerOf, create, update, icon, sold, soldAccess, payOut, salesOf, pendingOf, FIRST_ID };

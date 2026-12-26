@@ -30,6 +30,7 @@ const ownership = require('./ownership');
 const robux = require('./robux');
 const missingassets = require('./missingassets');
 const creatorstore = require('./creatorstore');
+const gameaccess = require('./gameaccess');
 const moderation = require('./moderation');
 const places = require('./places');
 const anticheat = require('./anticheat');
@@ -634,6 +635,13 @@ async function placeLauncher(ctx) {
     if (game === null) {
       return send(ctx, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
         core.phpJson({ jobId: '', status: 5, joinScriptUrl: null, authenticationUrl: null, authenticationTicket: null, message: 'That game is no longer online.' }));
+    }
+    // Private servers, and games not open to just anyone (private or paid):
+    // only with the ticket the launcher got for this very server.
+    const closed = gameaccess.check(game.placeId, null);
+    if (closed && !launcher.ticketAllows(q.ticket, game.id)) {
+      return send(ctx, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        core.phpJson({ jobId: game.id, status: 12, joinScriptUrl: null, authenticationUrl: null, authenticationTicket: null, message: closed.error }));
     }
     if (game.privateId && !launcher.ticketAllows(q.ticket, game.id)) {
       return send(ctx, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
@@ -1276,7 +1284,8 @@ async function rewardBadge(userId, badgeId, placeId) {
 }
 
 function hasAsset(ctx) {
-  const owned = ownership.owns(ctx.queryLower.userid, ctx.queryLower.assetid);
+  // A paid game's ID: whether they bought it.
+  const owned = ownership.owns(ctx.queryLower.userid, ctx.queryLower.assetid) || gameaccess.owns(ctx.queryLower.assetid, ctx.queryLower.userid);
   send(ctx, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, owned ? 'true' : 'false');
 }
 
@@ -1521,7 +1530,7 @@ async function gamesApi(ctx, match) {
     const running = runner && !runner.stale && runner.servers ? runner.servers : {};
     // A game's subplaces are reached by teleport, not listed.
     const subplace = (game) => Boolean(library[game.placeId] && places.rootIn({ places: library }, game.placeId) !== String(game.placeId));
-    const list = games.list().filter((game) => !subplace(game)).map((game) => {
+    const list = games.list().filter((game) => !subplace(game) && gameaccess.isPublic(game.placeId)).map((game) => {
       const place = library[game.placeId];
       const creator = place ? places.creatorOf(place) : null;
       const status = running[game.id];
@@ -1794,6 +1803,9 @@ async function placesApi(ctx, match) {
   }
   if (action === null) {
     const body = await jsonBody(ctx);
+    if (body.price !== undefined && !places.isPrice(body.price)) {
+      return sendJson(ctx, 400, { error: `A game costs R$ ${places.MIN_PRICE} to ${places.MAX_PRICE.toLocaleString('en-US')}, or nothing.` });
+    }
     // First, so "enabled" below already knows whether it is a subplace.
     if (body.parentId !== undefined) {
       const moved = places.setParent(placeId, body.parentId === null ? '' : String(body.parentId));
@@ -1803,7 +1815,7 @@ async function placesApi(ctx, match) {
       name: body.name, description: body.description, enabled: body.enabled, universeId: body.universeId,
       teamCreate: body.teamCreate, creator: body.creator, keepRunning: body.keepRunning, maxPlayers: body.maxPlayers,
       avatarType: body.avatarType, allowGear: body.allowGear, converter: body.converter, anticheat: body.anticheat,
-      offByAdmin: body.enabled === undefined ? undefined : !body.enabled,
+      offByAdmin: body.enabled === undefined ? undefined : !body.enabled, access: body.access, price: body.price,
     });
     return sendJson(ctx, 200, { place });
   }
@@ -1835,9 +1847,10 @@ async function assetsApi(ctx, match) {
   if (match[1] === undefined) {
     if (ctx.method !== 'GET' && ctx.method !== 'HEAD') return sendJson(ctx, 405, { error: 'use GET' });
     if (!admin.allowed(ctx)) return sendJson(ctx, 403, admin.DENIED);
-    const list = missingassets.list();
-    missingassets.lookUpNames(list.map((entry) => entry.id)).catch(() => {});
-    return sendJson(ctx, 200, { assets: list });
+    const ids = missingassets.list().map((entry) => entry.id);
+    missingassets.lookUpNames(ids).catch(() => {});
+    await missingassets.lookUpObjects(ids).catch(() => {});
+    return sendJson(ctx, 200, { assets: missingassets.list() });
   }
   if (ctx.method !== 'POST' && ctx.method !== 'DELETE') return sendJson(ctx, 405, { error: 'use POST or DELETE' });
   if (!admin.allowed(ctx)) return sendJson(ctx, 403, admin.DENIED);
@@ -2180,7 +2193,10 @@ function sharePage(ctx, match) {
   const server = /^[0-9a-f]{8,64}$/i.test(ctx.queryLower.server || '') ? ctx.queryLower.server : '';
   if (!place) return html(404, `<!doctype html><meta charset="utf-8"><title>Game not found</title><body style="font:16px Segoe UI,sans-serif;background:#0d1b26;color:#ddd;padding:40px">There is no game with that link on this server.`);
   const link = `rbx2017://play/${place.placeId}?host=${encodeURIComponent(host)}${server ? `&server=${server}` : ''}`;
-  const thumb = gamethumbs.get(place.placeId) ? `${base}/api/thumbnails/${place.placeId}` : '';
+  // A private game's link works for its members, but tells others nothing.
+  const open = gameaccess.isPublic(place.placeId);
+  if (!open) Object.assign(place, { name: 'Private game', description: '' });
+  const thumb = open && gamethumbs.get(place.placeId) ? `${base}/api/thumbnails/${place.placeId}` : '';
   const title = server ? `Join ${place.name} (a friend's server)` : `Play ${place.name}`;
   const about = (place.description || 'A game on this RobloxClient server.').slice(0, 300);
   return html(200, `<!doctype html>
@@ -2215,10 +2231,10 @@ async function thumbnailsApi(ctx, match) {
   const placeId = match[1];
   if (ctx.method === 'GET' || ctx.method === 'HEAD') {
     const found = gamethumbs.get(placeId);
-    // An offline game's picture is only for those who were told its version:
-    // its owner and /manage. Place IDs can be counted up.
+    // The picture of a private game, or one that is off, is only for those who
+    // were told its version: its owner and /manage. Place IDs can be counted up.
     const place = places.get(placeId);
-    const hidden = Boolean(place) && !place.enabled && String(ctx.queryLower.v || '') !== String(gamethumbs.version(placeId));
+    const hidden = Boolean(place) && !gameaccess.isPublic(placeId) && String(ctx.queryLower.v || '') !== String(gamethumbs.version(placeId));
     if (!found || hidden) return sendJson(ctx, 404, { error: 'this place has no thumbnail' });
     return sendFile(ctx, found.file, { 'Content-Type': found.type, 'Cache-Control': 'no-cache' });
   }

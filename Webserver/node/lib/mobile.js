@@ -264,25 +264,26 @@ main{padding:12px;max-width:720px;margin:0 auto}h1{font-size:20px;font-weight:60
   const forumPages = require('./mobileforum')({ page, escapeHtml, send, hostOf, NEXT });
   const chatApi = require('./mobilechat')({ sendJson, jsonBody: mobileJson, launcher, baseUrl: appBase });
 
-  function gameRows() {
-    const list = launcher.gameList();
+  function gameRows(who) {
+    const list = launcher.gameList(who);
     list.sort((a, b) => b.playing - a.playing || a.name.localeCompare(b.name));
     if (!list.length) return '<p class="empty">No games are online right now.</p>';
     return list.map((game) => {
       const image = `/api/thumbnails/${encodeURIComponent(game.placeId)}${game.thumbnail !== null && game.thumbnail !== undefined ? `?v=${encodeURIComponent(game.thumbnail)}` : ''}`;
-      const meta = game.playing > 0 ? `${game.playing} playing` : (game.creator ? `By ${escapeHtml(game.creator)}` : '&nbsp;');
+      const meta = game.private ? 'Private' : game.playing > 0 ? `${game.playing} playing` : (game.creator ? `By ${escapeHtml(game.creator)}` : '&nbsp;');
+      const buy = game.price > 0 && !game.owned;
       return `<div class="game"><img src="${image}" alt="" loading="lazy"><div class="info"><div class="name">${escapeHtml(game.name)}</div>`
-        + `<div class="meta">${meta}</div></div><a class="play" href="/games/start?placeid=${encodeURIComponent(game.placeId)}">Play</a></div>`;
+        + `<div class="meta">${meta}</div></div><a class="play" href="/games/${buy ? 'buy' : 'start'}?placeid=${encodeURIComponent(game.placeId)}">${buy ? `R$ ${game.price.toLocaleString('en-US')}` : 'Play'}</a></div>`;
     }).join('');
   }
 
   function homePage(ctx) {
     const who = accounts.fromRequest(ctx.req);
-    page(ctx, 'Home', `<h1>${who ? `Hi, ${escapeHtml(who.name)}` : 'Games'}</h1>${gameRows()}`);
+    page(ctx, 'Home', `<h1>${who ? `Hi, ${escapeHtml(who.name)}` : 'Games'}</h1>${gameRows(who)}`);
   }
 
   function gamesPage(ctx) {
-    page(ctx, 'Games', `<h1>Games</h1>${gameRows()}`);
+    page(ctx, 'Games', `<h1>Games</h1>${gameRows(accounts.fromRequest(ctx.req))}`);
   }
 
   // The app starts the game itself when its web view opens this; a browser

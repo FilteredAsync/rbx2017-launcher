@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('launcher', {
   takeLink: () => ipcRenderer.invoke('link:take'),
   onOpenLink: (callback) => ipcRenderer.on('open-link', () => callback()),
   gamePage: (placeId) => ipcRenderer.invoke('game:page', placeId),
+  buyGame: (placeId, price) => ipcRenderer.invoke('game:buy', placeId, price),
   vote: (placeId, vote) => ipcRenderer.invoke('game:vote', placeId, vote),
   robux: () => ipcRenderer.invoke('robux:get'),
   setServer: (centralUrl) => ipcRenderer.invoke('server:set', centralUrl),

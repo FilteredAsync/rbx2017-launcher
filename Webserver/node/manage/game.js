@@ -23,8 +23,9 @@ function renderGame(full) {
   const state = gameState(place);
   const parent = gameOf(place);
   const meta = h('div', { class: 'meta' }, h('span', { text: `Place ${place.placeId}` }), h('span', { text: `Version ${place.version}` }),
+    !parent && place.access === 'private' && h('span', { text: 'Private' }), !parent && place.price > 0 && h('span', { text: `R$ ${place.price.toLocaleString('en-US')}` }),
     parent ? h('span', {}, 'In ', link(parent.name, `games/${parent.placeId}`)) : place.creator && h('span', { text: `By ${place.creator.name}` }));
-  paint($('game-head'), JSON.stringify([place.name, place.placeId, place.version, place.thumbnail, place.enabled, place.offByAdmin, state, liveLine(place), place.creator, parent && parent.name]), () => [
+  paint($('game-head'), JSON.stringify([place.name, place.placeId, place.version, place.thumbnail, place.enabled, place.offByAdmin, place.access, place.price, state, liveLine(place), place.creator, parent && parent.name]), () => [
     h('button', { type: 'button', class: 'thumb-edit', title: 'Change the icon', onclick: () => pick('thumb-file', place) }, thumb(place, true)),
     h('div', { class: 'head-text' }, h('h1', { text: place.name }), meta,
       h('div', { class: 'online' },
@@ -63,7 +64,7 @@ function paintOverview(place) {
   // The game's places: its start place first, then its subplaces.
   const root = gameOf(place) || place;
   const family = [root, ...subplacesOf(root)];
-  const signature = JSON.stringify([place, report, missing.map((asset) => asset.id), reports.map((item) => item.id), errors, data.runner.running,
+  const signature = JSON.stringify([place, report, missing.map((asset) => [asset.id, asset.usedBy]), reports.map((item) => item.id), errors, data.runner.running,
     family.map((member) => [member.placeId, member.name, playersIn(member)])]);
   paint($('pane-overview'), signature, () => {
     const fact = (label, value) => [h('dt', { text: label }), h('dd', {}, value)];
@@ -90,7 +91,7 @@ function paintOverview(place) {
           btn('Add', 'small', () => openUpload(root.placeId))),
           card('Converter', reportBody, link('Report', `games/${place.placeId}/report`, 'more')),
           card('Missing assets', missing.length
-            ? h('ul', { class: 'mini-list' }, missing.slice(0, 4).map((asset) => h('li', {}, h('span', { text: asset.name || asset.id }), h('small', { text: asset.type || '' }))))
+            ? h('ul', { class: 'mini-list whole' }, missing.slice(0, 4).map((asset) => h('li', { title: asset.name || null }, h('span', { text: firstObject(asset.usedBy.find((use) => use.placeId === place.placeId)) }), h('small', { text: asset.id }))))
             : h('p', { class: 'muted', text: 'None asked for.' }), missing.length ? link(`All ${missing.length}`, `assets/missing/${place.placeId}`, 'more') : null),
           card('Reports', reports.length
             ? h('ul', { class: 'mini-list' }, reports.slice(0, 3).map((item) => h('li', {}, h('span', { text: item.reportedName || 'The game' }), h('small', { text: item.reason || '' }))))
@@ -307,6 +308,10 @@ function settingsForm(place) {
     data.places.filter((other) => !other.parentId && other.placeId !== id).sort((a, b) => a.name.localeCompare(b.name))
       .map((other) => h('option', { value: other.placeId, text: `${other.name} (${other.placeId})` })));
   parentPick.value = place.parentId || '';
+  // Who may play, and the price: the whole game's, so set on its start place.
+  const access = h('select', {}, h('option', { value: 'public', text: 'Public' }), h('option', { value: 'private', text: 'Private' }));
+  access.value = place.access;
+  const price = input({ type: 'number', min: 25, max: 1000, value: place.price ? String(place.price) : '', placeholder: 'Free' });
   const owner = input({ value: place.owner ? place.owner.name : '', placeholder: 'Admins only' });
   const editors = input({ value: (place.editors || []).map((editor) => editor.name).join(', '), placeholder: 'Names, separated by commas' });
   const field = (label, control, hint) => h('label', { class: 'field' }, h('span', { text: label }), control, hint && h('small', { text: hint }));
@@ -332,6 +337,7 @@ function settingsForm(place) {
     field('Name', name),
     field('Description', description),
     field('Game', parentPick, hasPlaces ? 'It has subplaces of its own.' : 'Subplaces share their game\'s saves.'),
+    place.parentId ? [] : h('div', { class: 'pair' }, field('Who can play', access, 'Private: its owner, editors and admins.'), field('Price in R$', price, '25 to 1,000, paid once.')),
     h('div', { class: 'pair' }, field('Players per server', maxPlayers), field('Avatars', avatar, 'Used by servers started after saving.')),
     h('div', { class: 'switches' },
       toggle('Keep a server running', 'Otherwise one starts on join and stops when empty.', keepRunning),
@@ -351,6 +357,7 @@ function settingsForm(place) {
         keepRunning: keepRunning.checked, maxPlayers: Number(maxPlayers.value) || undefined, avatarType: avatar.value,
         allowGear: allowGear.checked,
       };
+      if (!place.parentId) Object.assign(fields, { access: access.value, price: Number(price.value) || 0 });
       if (antiCheat) fields.anticheat = antiCheat.value();
       if (!ownedHere) fields.creator = creator.value.trim();
       if (parentPick.value !== (place.parentId || '')) fields.parentId = parentPick.value;

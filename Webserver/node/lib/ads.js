@@ -79,7 +79,9 @@ const imageUrl = (ad) => `/api/launcher/ads/${ad.id}/image?v=${ad.imageAt}`;
 // is kept for older callers; a User Ad shows on the website and the launcher
 // both.
 function pick(size, where) {
-  const list = load().filter((ad) => ad.size === size && bidToday(ad) > 0 && ad.image);
+  // Not for a game that went private or off.
+  const open = (ad) => !ad.target || ad.target.kind !== 'game' || require('./gameaccess').isPublic(ad.target.id);
+  const list = load().filter((ad) => ad.size === size && bidToday(ad) > 0 && ad.image && open(ad));
   const total = list.reduce((sum, ad) => sum + bidToday(ad), 0);
   if (!total) return null;
   let left = Math.random() * total;
@@ -205,6 +207,7 @@ function create(by, body) {
   if (!SIZES[String(body.size)]) return { error: 'Pick a size.' };
   const target = readTarget(body.target);
   if (target.error) return target;
+  if (target.target.kind === 'game' && !require('./gameaccess').isPublic(target.target.id)) return { error: 'That game is private.' };
   // The title is public once it runs, so it is filtered and can be flagged.
   let title = String(body.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   try { title = require('./moderation').say(by, title, { source: 'ad' }); } catch (error) { /* filter off */ }

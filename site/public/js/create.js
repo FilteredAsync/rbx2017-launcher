@@ -202,9 +202,12 @@
     return box;
   }
 
+  // The page a sale belongs to: a pass, a product, or the game's own price.
+  function pageOf(kind) { return { pass: 'passes', access: 'settings' }[kind] || 'products'; }
+
   function itemPicture(item, className) {
     var box = el('span', 'c-picture item' + (className ? ' ' + className : ''));
-    var none = function () { box.textContent = ''; box.appendChild(icon(item.kind === 'pass' ? 'passes' : 'products')); };
+    var none = function () { box.textContent = ''; box.appendChild(icon(pageOf(item.kind))); };
     if (!item.icon) { none(); return box; }
     var img = el('img');
     img.alt = '';
@@ -215,8 +218,40 @@
   }
 
   function state(game) {
-    var node = el('span', 'c-state' + (game.enabled ? ' on' : ''), game.enabled ? 'Online' : 'Offline');
-    if (!game.enabled && game.offByAdmin) node.title = 'Turned off by an admin';
+    var open = game.enabled && game.access === 'public';
+    var node = el('span', 'c-state' + (open ? ' on' : ''), !game.enabled ? 'Turned off' : open ? 'Public' : 'Private');
+    if (!game.enabled) node.title = 'Turned off by an admin';
+    return node;
+  }
+
+  // One of a few: picker(label, [[value, text]], value, changed()) -> node.value
+  function picker(label, options, value, changed) {
+    var node = el('div', 'c-picker');
+    node.setAttribute('role', 'radiogroup');
+    node.setAttribute('aria-label', label);
+    var buttons = options.map(function (option) {
+      var one = el('button', null, option[1]);
+      one.type = 'button';
+      one.setAttribute('role', 'radio');
+      one.addEventListener('click', function () { set(option[0]); one.focus(); changed(); });
+      one.addEventListener('keydown', function (event) {
+        var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        buttons[(buttons.indexOf(one) + step + buttons.length) % buttons.length].click();
+      });
+      node.appendChild(one);
+      return one;
+    });
+    function set(next) {
+      node.value = next;
+      buttons.forEach(function (one, i) {
+        var on = options[i][0] === next;
+        one.setAttribute('aria-checked', on ? 'true' : 'false');
+        one.tabIndex = on ? 0 : -1;
+      });
+    }
+    set(value);
     return node;
   }
 
@@ -685,7 +720,7 @@
     box.appendChild(panelHead('Best sellers', data.sales.length ? link : null));
     if (!data.sales.length) {
       var none = el('div', 'c-empty');
-      var any = items && (items.passes.length || items.products.length);
+      var any = data.game.price || (items && (items.passes.length || items.products.length));
       none.appendChild(el('p', null, any ? 'Nothing sold in this time.' : 'Nothing to buy in this game yet.'));
       if (!any) none.appendChild(R.a(address({ game: at.game, view: 'passes' }), 'btn btn-secondary btn-sm', 'Create a pass'));
       box.appendChild(none);
@@ -721,7 +756,8 @@
     var listed = items ? items.passes.concat(items.products) : [];
     var sold = data.sales.reduce(function (sum, sale) { return sum + sale.count; }, 0);
 
-    if (!data.game.enabled) note('settings', data.game.offByAdmin ? 'An admin turned this game off, so nobody can join.' : 'The game is offline, so nobody can join.', to('settings'));
+    if (!data.game.enabled) note('settings', 'An admin turned this game off, so nobody can play it.', to('settings'));
+    else if (data.game.access === 'private') note('settings', 'Private: only you and your editors can play it.', to('settings'));
     var visits = all.visits.change;
     if (visits !== null && totals.visitsPrev >= 20 && Math.abs(visits) >= 0.15) {
       note(visits > 0 ? 'up' : 'down', number(totals.visits) + ' visits, ' + (visits > 0 ? 'up from ' : 'down from ') + number(totals.visitsPrev) + ' in ' + words + '.', to('analytics'));
@@ -738,13 +774,13 @@
     }
     if (sold >= 5 && data.sales.length >= 2) {
       var earned = data.sales.reduce(function (sum, sale) { return sum + sale.robux; }, 0);
-      if (earned > 0 && data.sales[0].robux / earned >= 0.3) note(data.sales[0].kind === 'pass' ? 'passes' : 'products', data.sales[0].name + ' made ' + percent(data.sales[0].robux / earned) + ' of your R$.', to(data.sales[0].kind === 'pass' ? 'passes' : 'products'));
+      if (earned > 0 && data.sales[0].robux / earned >= 0.3) note(pageOf(data.sales[0].kind), data.sales[0].name + ' made ' + percent(data.sales[0].robux / earned) + ' of your R$.', to(pageOf(data.sales[0].kind)));
     }
     if (sold >= 5) {
       var idle = listed.filter(function (item) { return item.forSale && Date.parse(item.createdAt) < Date.parse(data.range.from) && !data.sales.some(function (sale) { return sale.id === item.id; }); });
       if (idle.length) note(idle[0].kind === 'pass' ? 'passes' : 'products', idle.slice(0, 2).map(function (item) { return item.name; }).join(' and ') + (idle.length > 2 ? ' and ' + (idle.length - 2) + ' more' : '') + (idle.length > 1 ? ' have' : ' has') + ' not sold in this time.', to(idle[0].kind === 'pass' ? 'passes' : 'products'));
     }
-    if (items && !listed.length && totals.visits >= 20) note('passes', number(totals.visits) + ' visits and nothing to buy yet.', to('passes'));
+    if (items && !listed.length && !data.game.price && totals.visits >= 20) note('passes', number(totals.visits) + ' visits and nothing to buy yet.', to('passes'));
 
     if (!found.length) { box.appendChild(add(el('div', 'c-empty'), el('p', null, 'Not enough visits yet to say anything.'))); return box; }
     var list = el('ul', 'c-notes');
@@ -984,10 +1020,11 @@
     most.min = 1;
     most.max = 50;
     most.inputMode = 'numeric';
-    var online = toggle('Online', game.enabled, function () { changed(); });
-    // Only an admin can turn it on again.
-    var locked = game.offByAdmin && !game.enabled && !(account && account.admin);
-    online.disabled = locked;
+    var access = picker('Who can play', [['public', 'Public'], ['private', 'Private']], game.access, function () { changed(); });
+    var price = R.input({ type: 'number', value: game.price || '', placeholder: 'Free' });
+    price.min = 25;
+    price.max = 1000;
+    price.inputMode = 'numeric';
     var profile = toggle('Show on your profile', game.onProfile, function () { changed(); });
     var error = el('p', 'form-error hidden');
     error.setAttribute('role', 'alert');
@@ -998,23 +1035,34 @@
     };
     var players = R.field('Players per server', most, '1 to 50');
     players.classList.add('c-short');
+    var whoLine = switchLine('Who can play', access, 'Everyone');
+    var priceField = R.field('Price in R$', price, '25 to 1,000, paid once' + (game.buyers ? '. ' + R.plural(game.buyers, 'player', 'players') + ' bought it' : ''));
+    priceField.classList.add('c-short');
     var bar = el('div', 'c-savebar hidden');
     var yes = R.button('Save', 'btn-primary btn-sm', save);
     add(bar, el('span', null, 'Not saved yet'), R.button('Discard', 'btn-secondary btn-sm', function () { guard = null; show(); }), yes);
     add(form, R.field('Name', name), R.field('Description', about), players,
-      switchLine('Online', online, locked ? 'Turned off by an admin' : 'Offline games are hidden and nobody can join.'), switchLine('Show on your profile', profile, null), error);
-    add(main, viewHead('Settings'), form, bar);
+      whoLine, priceField, switchLine('Show on your profile', profile, null), error);
+    add(main, viewHead('Settings'), game.enabled ? null : el('div', 'alert', 'An admin turned this game off. Nobody can play it.'), form, bar);
+    paintAccess();
+
+    function paintAccess() {
+      whoLine.querySelector('.field-note').textContent = access.value === 'public' ? 'Everyone' : 'You and your editors';
+      priceField.classList.toggle('hidden', access.value !== 'public');
+    }
 
     function changes() {
       var out = {};
       if (name.value.trim() !== game.name) out.name = name.value.trim();
       if (about.value.trim() !== (game.description || '').trim()) out.description = about.value.trim();
       if (Number(most.value) !== game.maxPlayers) out.maxPlayers = Number(most.value);
-      if (online.on !== game.enabled) out.enabled = online.on;
+      if (access.value !== game.access) out.access = access.value;
+      if (Number(price.value) !== game.price) out.price = Number(price.value);
       if (profile.on !== game.onProfile) out.onProfile = profile.on;
       return out;
     }
     function changed() {
+      paintAccess();
       var any = Object.keys(changes()).length > 0;
       bar.classList.toggle('hidden', !any);
       guard = any ? function () {
@@ -1035,6 +1083,7 @@
       error.classList.add('hidden');
       if (body.name === '') return fail('Give the game a name.', name);
       if (body.maxPlayers !== undefined && !(Number.isInteger(body.maxPlayers) && body.maxPlayers >= 1 && body.maxPlayers <= 50)) return fail('Players per server is a whole number from 1 to 50.', most);
+      if (body.price && !(Number.isInteger(body.price) && body.price >= 25 && body.price <= 1000)) return fail('A price is R$ 25 to 1,000. Leave it empty for a free game.', price);
       yes.disabled = true;
       yes.textContent = 'Saving…';
       R.post('creator/games/' + game.placeId, body).then(function (result) {
@@ -1212,7 +1261,7 @@
     var rows = list.map(function (sale) {
       var row = el('tr');
       var name = el('div', 'c-sale-name');
-      add(name, el('span', null, sale.item), el('span', 'c-kind', sale.kind === 'pass' ? 'Pass' : 'Product'));
+      add(name, el('span', null, sale.item), el('span', 'c-kind', { pass: 'Pass', access: 'Paid game' }[sale.kind] || 'Product'));
       add(row, cell(stamp(sale.at), 'when'), cell(name, 'main'), cell(sale.gameName, 'game'), cell(money(sale.price), 'num price'),
         cell('−' + number(sale.cut), 'num cut'), cell(money(sale.net), 'num net'), cell(el('span', 'c-status ' + sale.status, STATUS[sale.status] || sale.status), 'status'));
       return row;

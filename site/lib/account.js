@@ -41,7 +41,7 @@
 // website key (env SITE_KEY, from /manage's Server page; the game server's
 // lib/sitekey.js). Sign-ups pass Cloudflare
 // Turnstile first when TURNSTILE_SITE_KEY and TURNSTILE_SECRET are set.
-import { cached, gameServer, image, json, SECURITY_HEADERS } from './edge.js';
+import { cached, gameServer, image, json, SECURITY_HEADERS, trimGame, trimItems } from './edge.js';
 
 const COOKIE = '__Host-rbx2017';
 const MAX_AGE = 30 * 24 * 3600;
@@ -615,17 +615,24 @@ async function groupEmblemUpload(context, route) {
   }
 }
 
-// GET /api/game/<placeId>/mine: your own vote, and the badges and passes you have.
+// GET /api/game/<placeId>/mine: your own vote, the badges and passes you
+// have, and whether a paid game is yours. A private game you may play isn't
+// in the public list, so it comes whole ("game", "page").
 async function gameMine(context, placeId) {
   if (context.request.method !== 'GET') return reply({ error: 'Use GET.' }, 405);
   const token = sessionOf(context.request);
   if (!token) return reply({ error: 'Log in first.' }, 401);
   const result = await ask(context, 'GET', `game/${placeId}`, { token });
+  if (result.status === 403 && result.data.reason === 'private') return reply({ error: 'This game is private.', reason: 'private' }, 403);
   if (result.status !== 200) return refused(result, 'The game server did not answer.');
   const votes = result.data.votes || {};
   const have = (list) => (Array.isArray(list) ? list : []).filter((item) => item && item.owned).slice(0, 200).map((item) => String(item.id));
   const n = (value) => (Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
+  const hidden = result.data.game;
   return reply({
+    owned: Boolean(result.data.owned), price: n(result.data.price),
+    game: hidden ? Object.assign(trimGame(hidden), { private: true, picture: hidden.thumbnail ? `/api/creator/game-icon/${placeId}?v=${encodeURIComponent(hidden.thumbnail)}` : null }) : undefined,
+    page: hidden ? { visits: n(result.data.visits), votes, badges: trimItems(result.data.badges, false), passes: trimItems(result.data.passes, true) } : undefined,
     votes: { up: n(votes.up), down: n(votes.down), mine: votes.mine === 1 || votes.mine === -1 ? votes.mine : 0 },
     canVote: Boolean(result.data.canVote), badges: have(result.data.badges), passes: have(result.data.passes),
   });
@@ -656,8 +663,8 @@ function socialRoute(context, route) {
     if (method !== 'GET') return reply({ error: 'Use GET.' }, 405);
     return cached(context, `/${route}`, () => image(`${gameServer(context.env)}/api/launcher/${route}`, 24 * 3600));
   }
-  if ((match = /^game\/(\d{1,15})\/(vote|mine)$/.exec(route))) {
-    return match[2] === 'vote' ? passOn(context, 'POST', route) : gameMine(context, match[1]);
+  if ((match = /^game\/(\d{1,15})\/(vote|buy|mine)$/.exec(route))) {
+    return match[2] !== 'mine' ? passOn(context, 'POST', route) : gameMine(context, match[1]);
   }
   if (route === 'announcements') return announcements(context);
   if ((match = /^friends\/(request|accept|decline|cancel|remove)$/.exec(route))) return passOn(context, 'POST', `friends/${match[1]}`);

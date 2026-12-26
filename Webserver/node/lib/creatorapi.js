@@ -5,7 +5,7 @@
 //
 //   GET  creator/games                      your games and what they do now
 //   GET  creator/games/<placeId>?range=     one game's numbers (lib/analytics.js)
-//   POST creator/games/<placeId>            {name?, description?, maxPlayers?, enabled?, onProfile?}
+//   POST creator/games/<placeId>            {name?, description?, maxPlayers?, access?: "public"|"private", price?, onProfile?}
 //   GET|POST creator/games/<placeId>/products   its game passes and developer products
 //   POST creator/products/<id>              changes one
 //   GET  creator/product-icon/<id>
@@ -21,6 +21,7 @@ const accounts = require('./accounts');
 const ads = require('./ads');
 const analytics = require('./analytics');
 const creatorstore = require('./creatorstore');
+const gameaccess = require('./gameaccess');
 const gamethumbs = require('./gamethumbs');
 const moderation = require('./moderation');
 const places = require('./places');
@@ -30,7 +31,7 @@ const votes = require('./votes');
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 const ICON_JSON_LIMIT = 2 * 1024 * 1024;
-const KEPT_ONLINE = ['name', 'description', 'maxPlayers', 'enabled'];
+const CHANGEABLE = ['name', 'description', 'maxPlayers', 'access', 'price'];
 
 module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow }) {
   const fail = (ctx, result, status = 400) => sendJson(ctx, result.status || status, { error: result.error });
@@ -52,6 +53,7 @@ module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow 
     const count = votes.of(place.placeId, 0);
     return {
       placeId: place.placeId, name: place.name, description: place.description, thumbnail: gamethumbs.version(place.placeId), enabled: place.enabled, offByAdmin: place.offByAdmin,
+      access: place.access, price: place.price, buyers: gameaccess.buyers(place.placeId),
       maxPlayers: place.maxPlayers, playing: playing.get(place.placeId) || 0, visits: analytics.visits(place.placeId),
       votes: { up: count.up, down: count.down }, createdAt: place.createdAt, updatedAt: place.updatedAt, onProfile: shown.includes(place.placeId),
     };
@@ -63,12 +65,12 @@ module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow 
     sales: item.sales || 0, revenue: item.revenue || 0, createdAt: item.createdAt, updatedAt: item.updatedAt,
   });
 
-  // Games on a profile, for everyone: those still online and still theirs.
+  // Games on a profile, for everyone: those still public and still theirs.
   function profileGames(userId, placeIds) {
     if (!placeIds.length) return [];
     const playing = playersNow();
     const owned = new Map(gamesOf(userId).map((place) => [place.placeId, place]));
-    return placeIds.map((id) => owned.get(id)).filter((place) => place && place.enabled)
+    return placeIds.map((id) => owned.get(id)).filter((place) => place && gameaccess.isPublic(place.placeId))
       .map((place) => ({ placeId: place.placeId, name: place.name, thumbnail: gamethumbs.version(place.placeId), playing: playing.get(place.placeId) || 0, visits: analytics.visits(place.placeId) }));
   }
 
@@ -230,12 +232,17 @@ module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow 
     }
     const body = await jsonBody(ctx);
     const change = {};
-    for (const key of KEPT_ONLINE) if (body[key] !== undefined) change[key] = body[key];
+    for (const key of CHANGEABLE) if (body[key] !== undefined) change[key] = body[key];
     if (change.name !== undefined && !String(change.name).trim()) return sendJson(ctx, 400, { error: 'Give the game a name.' });
     for (const key of ['name', 'description']) {
       if (change[key] !== undefined) change[key] = moderation.say(me, String(change[key]), { source: 'game page', placeId: place.placeId });
     }
-    if (change.enabled && !place.enabled && place.offByAdmin && !who.admin) return sendJson(ctx, 403, { error: 'An admin turned this game off.' });
+    // Pages from before 2.2.0 turn a game off and on.
+    if (body.enabled !== undefined && change.access === undefined) change.access = body.enabled ? 'public' : 'private';
+    if (change.access !== undefined && !['public', 'private'].includes(change.access)) return sendJson(ctx, 400, { error: 'A game is public or private.' });
+    if (change.price !== undefined && !places.isPrice(change.price)) {
+      return sendJson(ctx, 400, { error: `A game costs R$ ${places.MIN_PRICE} to ${places.MAX_PRICE.toLocaleString('en-US')}, or nothing.` });
+    }
     if (change.maxPlayers !== undefined && !(Number.isInteger(change.maxPlayers) && change.maxPlayers >= 1 && change.maxPlayers <= places.MAX_MAX_PLAYERS)) {
       return sendJson(ctx, 400, { error: `Players per server can be 1 to ${places.MAX_MAX_PLAYERS}.` });
     }

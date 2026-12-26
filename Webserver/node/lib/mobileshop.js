@@ -8,6 +8,8 @@
 //   GET  catalog/?category=&Keyword=&cursor=   items of a category, or a search
 //   GET  catalog/<id>[/<name>]                 an item's page
 //   POST catalog/buy                           kind, id, price, back -> back to that page
+//   GET  games/buy?placeid=                    a paid game (lib/gameaccess.js)
+//   POST games/buy                             placeid, price -> its Play button
 //   GET  users/<id>/inventory?category=        what a player owns (All first)
 //   GET  users/inventory                       yours (the app's link for guests)
 //   GET  my/account                            settings: change the password
@@ -149,6 +151,29 @@ module.exports = function mobileShop({ page, escapeHtml, send, launcher, hostOf 
     return redirect(ctx, `${back}${join}ok=1&msg=${encodeURIComponent(result.already ? 'You already own it.' : 'Bought! Wear it from the Avatar tab.')}`);
   }
 
+  function gameBuyPage(ctx) {
+    const who = accounts.fromRequest(ctx.req);
+    const game = launcher.gameList(who).find((entry) => entry.placeId === q(ctx, 'placeid'));
+    if (!game) return page(ctx, 'Games', `${SHOP_STYLE}<p class="note">This game isn't here.</p>`);
+    let body;
+    if (!game.price || game.owned) body = `<p><a class="play" href="/games/start?placeid=${encodeURIComponent(game.placeId)}">Play</a></p>`;
+    else if (!who) body = '<p class="note">Sign in to the app to buy games.</p>';
+    else {
+      body = `<form method="post" action="/games/buy"><input type="hidden" name="placeid" value="${escapeHtml(game.placeId)}"><input type="hidden" name="price" value="${game.price}">`
+        + `<button class="buy">Buy</button></form><p class="by">You have R$ ${robux.balance(who.userId).toLocaleString('en-US')}.</p>`;
+    }
+    page(ctx, game.name, `${SHOP_STYLE}${message(ctx)}<div class="item"><img src="/api/thumbnails/${encodeURIComponent(game.placeId)}?v=${encodeURIComponent(game.thumbnail || '')}" alt="">`
+      + `<h1>${escapeHtml(game.name)}</h1>${game.price && !game.owned ? priceHtml(game.price) : ''}${body}</div><p><a href="/games">Back to games</a></p>`);
+  }
+
+  async function gameBuy(ctx) {
+    if (!sameSite(ctx)) return send(ctx, 403, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Buy from the app.');
+    const fields = await form(ctx);
+    const placeId = /^\d{1,15}$/.test(fields.get('placeid') || '') ? fields.get('placeid') : '0';
+    const result = launcher.buyGame(accounts.fromRequest(ctx.req), placeId, Number(fields.get('price')));
+    return redirect(ctx, `/games/buy?placeid=${placeId}&${result.ok ? 'ok=1&' : ''}msg=${encodeURIComponent(result.ok ? 'You can play it now.' : result.error)}`);
+  }
+
   async function inventoryPage(ctx, match) {
     const owner = accounts.byUserId(match[1]);
     if (!owner) return page(ctx, 'Inventory', `${SHOP_STYLE}<p class="note">No such player.</p>`);
@@ -195,6 +220,7 @@ module.exports = function mobileShop({ page, escapeHtml, send, launcher, hostOf 
     pageRoutes: [
       [/^catalog\/?$/i, methodIs('GET', catalogPage)],
       [/^catalog\/buy\/?$/i, methodIs('POST', buy)],
+      [/^games\/buy\/?$/i, (ctx, match) => (ctx.method === 'POST' ? gameBuy(ctx) : gameBuyPage(ctx, match))],
       [/^catalog\/(\d{1,15})(?:\/[^/]*)?\/?$/i, methodIs('GET', itemPage)],
       [/^users\/(\d{1,15})\/inventory\/?$/i, methodIs('GET', inventoryPage)],
       [/^users\/inventory\/?$/i, methodIs('GET', ownInventory)],

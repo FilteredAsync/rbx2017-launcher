@@ -429,7 +429,10 @@ module.exports = function accountModule({ ROOT, lib }) {
       return authed(centralUrl, 'POST', `friends/${verb}`, { body });
     },
     presence: (centralUrl, body) => authed(centralUrl, 'POST', 'presence', { body, timeoutMs: 8000 }),
-    warm: (centralUrl, placeId) => open(centralUrl, 'POST', 'warm', { body: { placeId: String(placeId || '') }, timeoutMs: 8000 }),
+    // The games on the server, with your own private ones and the paid ones you have.
+    games: (url) => maybeAuthed(url, 'GET', 'games', { timeoutMs: 10000 }),
+    buyGame: (centralUrl, placeId, price) => authed(centralUrl, 'POST', `game/${encodeURIComponent(String(placeId))}/buy`, { body: { price: Number(price) }, timeoutMs: 15000 }),
+    warm: (centralUrl, placeId) => maybeAuthed(centralUrl, 'POST', 'warm', { body: { placeId: String(placeId || '') }, timeoutMs: 8000 }),
     // A game's page: votes, badges and game passes (badges/passes null while the server first looks them up).
     gamePage: (centralUrl, placeId) => maybeAuthed(centralUrl, 'GET', `game/${encodeURIComponent(String(placeId))}`, { timeoutMs: 12000 }),
     vote: (centralUrl, placeId, vote) => authed(centralUrl, 'POST', `game/${encodeURIComponent(String(placeId))}/vote`, { body: { vote: Number(vote) } }),

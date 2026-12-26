@@ -41,7 +41,7 @@ module.exports = function talkApi({ sendJson, jsonBody, presenceOf, presenceCont
   }
 
   // A conversation as `viewer` sees it.
-  function conversationView(c, viewer, context = presenceContext()) {
+  function conversationView(c, viewer, context = presenceContext(accounts.byUserId(viewer))) {
     const others = c.members.filter((id) => id !== Number(viewer));
     const members = c.members.map((userId) => {
       const name = nameOf(userId);
@@ -107,7 +107,7 @@ module.exports = function talkApi({ sendJson, jsonBody, presenceOf, presenceCont
   async function chatRoute(ctx, who, action, method) {
     if (action === 'chat') {
       if (method !== 'GET') return sendJson(ctx, 405, { error: 'use GET' });
-      const context = presenceContext();
+      const context = presenceContext(who);
       return sendJson(ctx, 200, {
         conversations: chat.list(who.userId).map((c) => conversationView(c, who.userId, context)),
         maxText: chat.MAX_TEXT, maxMembers: chat.MAX_MEMBERS, counts: counts(who),

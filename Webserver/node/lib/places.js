@@ -9,7 +9,7 @@
 //   Server/content/places/old/                 replaced versions (last 3 kept; /manage can restore them)
 //   Server/content/places/deleted/             removed places
 //
-// "enabled": true means players can play the game: the always-on server
+// "enabled": true means the game is on (/manage turns games off): the always-on server
 // (dedicated.js) starts a server for it when someone joins and stops it once
 // it has been empty for a while; "keepRunning": true keeps one server up all
 // the time (off unless ticked on /manage, also for places from before servers
@@ -17,6 +17,9 @@
 // "maxPlayers": players per server; more players get another server. The web server changes the library (lib/routes.js, /manage);
 // dedicated.js reads it, takes restart requests from data/control.json and
 // reports what runs in data/runner-status.json.
+// "private": true: only its owner, editors and admins can play it; "price":
+// what it costs to play, in R$ (lib/gameaccess.js; none is free). Both count
+// for the whole game.
 // "parentId": the place is a subplace of that game (its start place), as in
 // a Roblox universe: it is not listed as a game of its own, players reach it
 // with TeleportService, it shares the start place's DataStores, and it is
@@ -111,9 +114,21 @@ function load() {
   const library = core.readJsonFile(LIBRARY);
   if (library && library.places && typeof library.places === 'object') {
     if (!Number.isFinite(library.nextPlaceId)) library.nextPlaceId = FIRST_UPLOAD_ID;
+    ownersOff(library);
     return library;
   }
   return initialLibrary();
+}
+
+// Before 2.2.0 owners turned their games off themselves. That is "private"
+// now, and off is only for games turned off on /manage.
+function ownersOff(library) {
+  for (const [id, place] of Object.entries(library.places)) {
+    if (!place || place.enabled || place.offByAdmin || place.parentId || !place.owner || !place.owner.userId) continue;
+    place.enabled = true;
+    place.private = true;
+    for (const sub of subplacesIn(library, id)) library.places[sub].enabled = true;
+  }
 }
 
 function exists() {
@@ -178,6 +193,9 @@ function parentProblem(library, id, parentId) {
 function attach(place, parent, parentId) {
   place.parentId = parentId;
   place.enabled = Boolean(parent.enabled);
+  delete place.offByAdmin;
+  delete place.private;
+  delete place.price;
   if (!place.universeId && parent.universeId) place.universeId = parent.universeId;
 }
 
@@ -212,8 +230,15 @@ function creatorOf(place) {
   };
 }
 
+// What it costs to play, as in 2017: R$ 25 to 1,000, or 0 (free).
+const MIN_PRICE = 25;
+const MAX_PRICE = 1000;
+const isPrice = (value) => value === 0 || (Number.isInteger(value) && value >= MIN_PRICE && value <= MAX_PRICE);
+const priceOf = (place) => (place && isPrice(place.price) ? place.price : 0);
+
 // Library entries as the API shows them.
-function describe(placeId, place) {
+function describe(placeId, place, library) {
+  const game = (place.parentId && library && library.places[place.parentId]) || place;
   let size = null;
   try { size = fs.statSync(filePath(place)).size; } catch (error) { size = null; }
   return {
@@ -222,6 +247,8 @@ function describe(placeId, place) {
     description: place.description || '',
     enabled: Boolean(place.enabled),
     offByAdmin: place.offByAdmin === true,
+    access: game.private ? 'private' : 'public',
+    price: priceOf(game),
     keepRunning: place.keepRunning === true,
     // Players' gear loads into this game's backpacks (lib/avatar.js).
     allowGear: place.allowGear === true,
@@ -257,14 +284,15 @@ function describe(placeId, place) {
 function list() {
   const library = load();
   return Object.entries(library.places)
-    .map(([id, place]) => describe(id, place))
+    .map(([id, place]) => describe(id, place, library))
     .sort((a, b) => Number(a.placeId) - Number(b.placeId));
 }
 
 function get(placeId) {
   const id = placeKey(placeId);
-  const place = id === null ? null : load().places[id];
-  return place ? describe(id, place) : null;
+  const library = load();
+  const place = id === null ? null : library.places[id];
+  return place ? describe(id, place, library) : null;
 }
 
 // --- changes -----------------------------------------------------------------------
@@ -347,7 +375,7 @@ function removeOldVersion(placeId, versionId, savedAt) {
 // A new place from an already converted .rbxlx -> its description.
 // parentId: make it a subplace of that game (checked first: a bad one
 // throws with badParent: true and stores nothing).
-function create({ name, description, universeId, enabled, bytes, notes, from, owner, parentId }) {
+function create({ name, description, universeId, enabled, access, bytes, notes, from, owner, parentId }) {
   const library = load();
   const parentKey = placeKey(parentId);
   if (parentKey !== null) {
@@ -374,10 +402,11 @@ function create({ name, description, universeId, enabled, bytes, notes, from, ow
     notes: Array.isArray(notes) ? notes.slice(0, 60) : [],
   };
   if (owner && owner.userId) library.places[placeId].owner = { userId: Number(owner.userId), name: String(owner.name || '') };
+  if (access === 'private') library.places[placeId].private = true;
   if (parentKey !== null) attach(library.places[placeId], library.places[parentKey], parentKey);
   library.nextPlaceId = id + 1;
   save(library);
-  return describe(placeId, library.places[placeId]);
+  return describe(placeId, library.places[placeId], library);
 }
 
 // A new file for an existing place; its servers restart with it. When the
@@ -411,7 +440,7 @@ function replaceFileNow(placeId, { bytes, notes, universeId, from, source }) {
   place.notes = Array.isArray(notes) ? notes.slice(0, 60) : [];
   place.versionSource = source || 'upload';
   save(library);
-  return describe(id, place);
+  return describe(id, place, library);
 }
 
 function update(placeId, fields) {
@@ -430,6 +459,14 @@ function update(placeId, fields) {
   // Turned off on /manage: its owner can't turn it on again (Create page, Studio).
   if (fields.offByAdmin === true) place.offByAdmin = true;
   else if (fields.offByAdmin === false) delete place.offByAdmin;
+  // Who can play and the price are the start place's too.
+  const isGame = !(place.parentId && library.places[place.parentId]);
+  if (isGame && fields.access === 'private') place.private = true;
+  else if (isGame && fields.access === 'public') delete place.private;
+  if (isGame && isPrice(fields.price)) {
+    if (fields.price) place.price = fields.price;
+    else delete place.price;
+  }
   if (fields.keepRunning !== undefined && fields.keepRunning !== null) place.keepRunning = Boolean(fields.keepRunning);
   if (fields.allowGear !== undefined && fields.allowGear !== null) place.allowGear = Boolean(fields.allowGear);
   if (fields.avatarType === 'R6' || fields.avatarType === 'R15') place.avatarType = fields.avatarType;
@@ -460,11 +497,12 @@ function update(placeId, fields) {
   }
   place.updatedAt = now();
   save(library);
-  return describe(id, place);
+  return describe(id, place, library);
 }
 
 // Makes a place a subplace of the game parentId, or its own game again
-// (parentId '' or null; it keeps its online state). -> { place } or { error }.
+// (parentId '' or null; it stays off or private when the game was).
+// -> { place } or { error }.
 function setParent(placeId, parentId) {
   const id = placeKey(placeId);
   const library = load();
@@ -473,16 +511,19 @@ function setParent(placeId, parentId) {
   const parentKey = placeKey(parentId);
   if (parentKey === null) {
     if (!place.parentId) return { place: describe(id, place) };
+    const game = library.places[place.parentId];
+    if (game && game.private) place.private = true;
+    if (game && game.offByAdmin) place.offByAdmin = true;
     delete place.parentId;
   } else {
-    if (String(place.parentId || '') === parentKey) return { place: describe(id, place) };
+    if (String(place.parentId || '') === parentKey) return { place: describe(id, place, library) };
     const problem = parentProblem(library, id, parentKey);
     if (problem) return { error: problem };
     attach(place, library.places[parentKey], parentKey);
   }
   place.updatedAt = now();
   save(library);
-  return { place: describe(id, place) };
+  return { place: describe(id, place, library) };
 }
 
 // A new universe ID: a creator looked up from the old one is looked up again.
@@ -500,7 +541,7 @@ function setLookedUpCreator(placeId, creator) {
   if (!place || place.creator !== undefined || !creator || !creator.name) return null;
   place.creator = { id: Number(creator.id) || 0, name: cleanText(creator.name, 60), type: creator.type === 'Group' ? 'Group' : 'User', source: 'roblox' };
   save(library);
-  return describe(id, place);
+  return describe(id, place, library);
 }
 
 // Owner and editors: { owner: {userId, name} | null, editors: [{userId, name}] }.
@@ -522,7 +563,7 @@ function setAccess(placeId, { owner, editors }) {
   }
   place.updatedAt = now();
   save(library);
-  return describe(id, place);
+  return describe(id, place, library);
 }
 
 // Takes a place off the library. Its file moves to places/deleted; its saves
@@ -652,6 +693,7 @@ function writeRunnerStatus(status) {
 module.exports = {
   load, exists, ensure, list, get, create, replaceFile, oldVersions, oldVersionBytes, removeOldVersion, update, setAccess, remove, filePath, placeKey,
   setParent, universeOf, rootIn, subplacesIn,
+  priceOf, isPrice, MIN_PRICE, MAX_PRICE,
   creatorOf, setLookedUpCreator, maxPlayersOf, MAX_MAX_PLAYERS, avatarTypeOf, needs2017, set2017, storeOriginal, originalFile, keepOriginal,
   requestRestart, requestStart, requestStopServer, requestCloudEdit, requestServer, readRequests, runnerStatus, writeRunnerStatus,
   LIBRARY, CONTROL, STATUS,

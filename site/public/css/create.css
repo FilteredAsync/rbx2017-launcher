@@ -291,6 +291,10 @@ html:not([data-dark]) .c-menu-group.last { border-color: var(--faint); }
 .c-short input { max-width: 110px; }
 .c-switch-line { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 13px 0; border-top: 1px solid var(--hair); }
 .c-short { margin-bottom: 18px; }
+.c-picker { display: flex; flex: none; padding: 2px; border-radius: 5px; background: var(--soft); box-shadow: inset 0 0 0 1px var(--hair); }
+.c-picker button { min-width: 84px; height: 32px; padding: 0 12px; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; font-size: 15px; cursor: pointer; }
+.c-picker button:hover { color: inherit; }
+.c-picker button[aria-checked="true"] { background: var(--card); color: inherit; box-shadow: 0 0 0 1px var(--hair), 0 1px 2px rgba(0, 0, 0, .18); }
 .c-switch-line .field-note:empty { display: none; }
 .c-savebar { position: sticky; bottom: 14px; z-index: 5; display: flex; align-items: center; gap: 8px; max-width: 640px; margin-top: 14px; padding: 10px 12px 10px 18px; background: var(--card); border-radius: 6px; box-shadow: 0 0 0 1px var(--hair), 0 4px 18px rgba(0, 0, 0, .28); }
 .c-savebar span { flex: 1; }
