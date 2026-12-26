@@ -1216,7 +1216,7 @@ async function productInfo(ctx) {
 async function submitPurchase(ctx) {
   if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
   const body = await ctx.body(FORM_LIMIT);
-  sendJson(ctx, 200, await marketplace.submitPurchase(launcher.playerAt(ctx.remote), body));
+  sendJson(ctx, 200, await marketplace.submitPurchase(launcher.playerOf(ctx), body));
 }
 
 // The universe IDs of the game(s) a request comes from (their game passes).
@@ -1233,15 +1233,16 @@ function universesOf(ctx) {
 async function purchaseAsset(ctx) {
   if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
   const body = await ctx.body(FORM_LIMIT);
-  sendJson(ctx, 200, await marketplace.purchaseAsset(launcher.playerAt(ctx.remote), body, universesOf(ctx)));
+  sendJson(ctx, 200, await marketplace.purchaseAsset(launcher.playerOf(ctx), body, universesOf(ctx)));
 }
 
 // The purchase prompt's balance (currency/balance): the player's Robux. With
 // no player known at the address, the prompt says it can't get the balance.
+// The Xbox app's store asks here too, with its sign-in.
 function currencyBalance(ctx) {
-  const buyer = launcher.playerAt(ctx.remote);
+  const buyer = xbox.viewerOf(ctx) || launcher.playerOf(ctx);
   if (!buyer) return send(ctx, 403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, '');
-  sendJson(ctx, 200, { robux: robux.balance(buyer.userId), tickets: 0 });
+  sendJson(ctx, 200, { robux: buyer.guest ? 0 : robux.balance(buyer.userId), tickets: 0 });
 }
 
 // The prompt's "Buy R$" button opens BaseUrl/Upgrades/Robux.aspx in a
@@ -1249,7 +1250,7 @@ function currencyBalance(ctx) {
 // HTML for the 2017 client's own browser window.
 function robuxPage(ctx) {
   const esc = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const player = launcher.playerAt(ctx.remote);
+  const player = launcher.playerOf(ctx);
   const r = robux.rules();
   const ways = [
     r.daily > 0 ? `R$ ${r.daily} each day you open the launcher or the website` : null,

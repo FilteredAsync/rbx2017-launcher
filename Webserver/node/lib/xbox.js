@@ -481,14 +481,16 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
     sendJson(ctx, 200, { success: true, balance: result.balance });
   }
 
+  // The store reads "Robux" here and "robux" from currency/balance, which is
+  // also the PC client's purchase prompt (routes.js currencyBalance).
   function balance(ctx) {
     const who = viewerOf(ctx);
-    // The store reads "Robux" from my/platform-currency-budget and "robux" from currency/balance.
     const amount = who && !who.guest ? robux.balance(who.userId) : 0;
     sendJson(ctx, 200, { Robux: amount, robux: amount, tickets: 0 });
   }
 
   return {
+    viewerOf,
     routes: [
       // sign-in (api.)
       [/^xboxlive\/link-existing-user\/?$/i, linkExistingUser],
@@ -512,7 +514,7 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
       [/^users\/(\d{1,15})\/onlinestatus\/?$/i, (ctx, match) => sendJson(ctx, 200, onlineStatus(match[1]))],
       [/^users\/online-status\/?$/i, onlineStatuses],
       [/^my\/friendsonline\/?$/i, friendsOnline],
-      [/^(?:my\/platform-currency-budget|currency\/balance)\/?$/i, balance],
+      [/^my\/platform-currency-budget\/?$/i, balance],
       [/^xbox\/robux-products\/?$/i, robuxProducts],
       [/^xbox\/robux-purchase\/?$/i, robuxPurchase],
       // the Lua screens (assetgame.)

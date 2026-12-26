@@ -351,6 +351,15 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     return entry && entry.at > Date.now() - PLAYER_MS && !entry.guest && entry.userId > 0 ? entry : null;
   }
 
+  // Whose game client is asking (null: nobody known, or a guest): the play
+  // cookie its join set, else whoever joined last from that address. Two
+  // players in one house share the address, and one must not pay for the other.
+  function playerOf(ctx) {
+    const kept = playTokenIdentity(ctx);
+    if (!kept) return playerAt(ctx.remote);
+    return !kept.guest && kept.userId > 0 ? kept : null;
+  }
+
   // join.php gets the name and ID in its address, with this signature so they
   // cannot be changed on the way.
   function joinSignature(userId, name, placeId) {
@@ -1234,7 +1243,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
           .map((account) => ({ Id: account.userId, Username: account.name, IsOnline: online.some((p) => p.userId === account.userId), IsBestFriend: false }));
         return reply(page === 1 ? list : []);
       }
-      const me = playerAt(ctx.remote);
+      const me = playerOf(ctx);
       if (kind === 'count') {
         const userId = q.userid !== undefined ? Number(q.userid) : (me ? me.userId : 0);
         return reply({ success: true, count: userId > 0 ? friends.friendIds(userId).length : 0 });
@@ -1304,7 +1313,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
           })),
         });
       }
-      const me = playerAt(ctx.remote);
+      const me = playerOf(ctx);
       if (!me) return reply({ success: false, message: 'Only signed-in players can follow.' });
       const target = Number(q.followeduserid);
       if (!accounts.byUserId(target)) return reply({ success: false, message: 'That player cannot be followed.' });
@@ -1774,7 +1783,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       [/^user\/unfollow\/?$/i, socialRoute('unfollow')],
     ],
     joinIdentity,
-    playerAt,
+    playerOf,
     placeAt,
     ticketAllows,
     joinSignature,
