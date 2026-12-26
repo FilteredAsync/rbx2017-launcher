@@ -130,6 +130,17 @@ function assetForVersionId(versionId) {
   return assetId === '' ? null : assetId;
 }
 
+// The same with a "7", for body parts: /asset then answers with a model the
+// 2017 engine can read (lib/rbxm.js bodyPartXml).
+function versionIdForBodyPart(assetId) {
+  const id = versionIdForAsset(assetId);
+  return id && `7${id.slice(1)}`;
+}
+
+function bodyPartForVersionId(versionId) {
+  return versionId[0] === '7' ? assetForVersionId(`8${versionId.slice(1)}`) : null;
+}
+
 // --- Settings -------------------------------------------------------------
 
 const ASSET_DEFAULTS = {
@@ -339,7 +350,7 @@ function tailscaleIPv4() {
 module.exports = {
   ROOT, OFFLINE: Boolean(FILES), WEBSERVER, WWW, localUserId, tailscaleIPv4,
   rootPath, cacheDir, stripBom, readText, readJsonFile, writeFileAtomic, mtimeMs, isFile, isDirectory,
-  decimal, decimalCompare, versionIdForAsset, assetForVersionId,
+  decimal, decimalCompare, versionIdForAsset, assetForVersionId, versionIdForBodyPart, bodyPartForVersionId,
   settingsFile, assetConfig,
   gmdate, isoDate, appendLog, assetLog,
   phpJson, phpJsonString, strtr, parseQuery, lowerKeys, phpInt,

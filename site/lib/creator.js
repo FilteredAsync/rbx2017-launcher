@@ -1,4 +1,4 @@
-// The Create page's data (public/create.html): the signed-in visitor's own
+// The Develop page's data (public/develop.html): the signed-in visitor's own
 // games, their numbers, passes, developer products and earnings, passed on to
 // the game server's lib/creatorapi.js with the visitor's session.
 //
@@ -164,7 +164,7 @@ async function promosRoute(context, route) {
   return reply({ error: 'Not found.' }, 404);
 }
 
-// Handles the Create page's routes -> a Response, or null for other routes.
+// Handles the Develop page's routes -> a Response, or null for other routes.
 export async function creatorRoute(context, route) {
   const { request } = context;
   const reading = request.method === 'GET' || request.method === 'HEAD';

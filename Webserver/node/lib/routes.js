@@ -379,6 +379,8 @@ async function assetEndpoint(ctx) {
 
   // Synthetic version IDs come from avatar-fetch and stand for an asset ID.
   if (assetVersionId !== null) {
+    const bodyPart = core.bodyPartForVersionId(assetVersionId);
+    if (bodyPart !== null) return avatarBodyPart(ctx, bodyPart);
     const translated = core.assetForVersionId(assetVersionId);
     if (translated !== null) {
       assetId = translated;
@@ -484,6 +486,17 @@ async function assetEndpoint(ctx) {
   return send(ctx, 200, cachedHeaders('MISS', outcome.contentType, fileEtag(cachePath)), outcome.bytes);
 }
 
+// A body part for the engine's own avatar loading (R6 and R15 in one model).
+async function avatarBodyPart(ctx, assetId) {
+  const bytes = await assetBytes(assetId);
+  if (bytes === null) {
+    noteMissing(ctx, assetId, ['avatar']);
+    return fail(ctx, 404, 'This body part could not be downloaded');
+  }
+  const xml = rbxm.bodyPartXml(bytes);
+  send(ctx, 200, { 'Content-Type': 'text/xml', 'Cache-Control': 'no-store', 'X-Legacy-Asset-Cache': xml === null ? 'BODYPART-UNCHANGED' : 'BODYPART' }, xml === null ? bytes : xml);
+}
+
 // A body part asset reduced to its R6 CharacterMesh as an XML model. Older
 // XML body parts are already readable and are sent unchanged.
 async function legacyBodyPart(ctx, assetId) {
@@ -579,6 +592,12 @@ async function avatarFetch(ctx) {
   const { userId, username } = characterParams(ctx);
   const placeId = /^\d{1,15}$/.test(String(ctx.queryLower.placeid || '')) ? String(ctx.queryLower.placeid) : null;
   const character = await avatar.characterFor(userId, username, { placeId });
+  // The game decides: R6, R15, or what the player picked in the avatar editor.
+  const place = placeId === null ? null : places.load().places[placeId];
+  if (place) {
+    const wanted = places.avatarTypeOf(place);
+    if (wanted !== 'choice') character.avatarType = wanted;
+  }
   const json = avatar.avatarFetchJson(character, userId, username);
   const headers = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8' };
   if (ctx.queryLower.debug !== undefined) {
@@ -2199,7 +2218,7 @@ function sharePage(ctx, match) {
   if (!open) Object.assign(place, { name: 'Private game', description: '' });
   const thumb = open && gamethumbs.get(place.placeId) ? `${base}/api/thumbnails/${place.placeId}` : '';
   const title = server ? `Join ${place.name} (a friend's server)` : `Play ${place.name}`;
-  const about = (place.description || 'A game on this RobloxClient server.').slice(0, 300);
+  const about = (place.description || 'A game on Radon.').slice(0, 300);
   return html(200, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
@@ -2219,9 +2238,9 @@ a.get{color:#9fd8ff}
 <body><main>
 ${thumb ? `<img src="${esc(thumb)}" alt="">` : ''}
 <h1>${esc(place.name)}</h1>
-<p>${server ? 'A friend shared the server they are in.' : 'Shared from the RobloxClient Launcher.'}</p>
-<a class="play" href="${esc(link)}">Open in the launcher</a>
-<p style="margin-top:18px">No launcher yet? <a class="get" href="${LAUNCHER_DOWNLOAD}">Get it</a>, then open this link again.</p>
+<p>${server ? 'A friend shared the server they are in.' : 'Shared from Radon.'}</p>
+<a class="play" href="${esc(link)}">Open in Radon Player</a>
+<p style="margin-top:18px">Don't have it yet? <a class="get" href="${LAUNCHER_DOWNLOAD}">Get it</a>, then open this link again.</p>
 </main>
 <script>setTimeout(function () { location.href = ${JSON.stringify(link).replace(/</g, '\\u003c')}; }, 400);</script>
 </body></html>`);

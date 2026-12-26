@@ -7,9 +7,9 @@
 //   node tools/publish-release.js                  notes from Launcher/changelog.json
 //   node tools/publish-release.js --notes notes.md
 //
-// Uploads RobloxClient-Setup-<version>.exe, its .blockmap and latest.yml
+// Uploads Radon-Setup-<version>.exe, its .blockmap and latest.yml
 // (what electron-updater reads), and the same three for the Windows 7, 8 and
-// 8.1 build (RobloxClient-Setup-Win7-<version>.exe, win7.yml) to a new
+// 8.1 build (Radon-Setup-Win7-<version>.exe, win7.yml) to a new
 // release v<version>, using the
 // GitHub CLI (gh). Raise "version" in Launcher/package.json for each release
 // and add its entry at the top of Launcher/changelog.json.
@@ -32,9 +32,9 @@ const launcherVersion = () => JSON.parse(fs.readFileSync(path.join(LAUNCHER, 'pa
 // its block map inside, latest-linux.yml). Installed launchers update from
 // their own .yml in the newest release, so all three must be in every one.
 const BUILDS = [
-  { setup: (version) => `RobloxClient-Setup-${version}.exe`, yml: 'latest.yml', command: 'npm run dist', blockmap: true },
-  { setup: (version) => `RobloxClient-Setup-Win7-${version}.exe`, yml: 'win7.yml', command: 'npm run dist:win7', blockmap: true },
-  { setup: (version) => `RobloxClient-Linux-${version}.AppImage`, yml: 'latest-linux.yml', command: 'wsl -d Debian -- bash tools/linux/build-launcher.sh', blockmap: false },
+  { setup: (version) => `Radon-Setup-${version}.exe`, yml: 'latest.yml', command: 'npm run dist', blockmap: true },
+  { setup: (version) => `Radon-Setup-Win7-${version}.exe`, yml: 'win7.yml', command: 'npm run dist:win7', blockmap: true },
+  { setup: (version) => `Radon-Linux-${version}.AppImage`, yml: 'latest-linux.yml', command: 'wsl -d Debian -- bash tools/linux/build-launcher.sh', blockmap: false },
 ];
 
 // The built installer files for the version in package.json -> { version, tag, files }, or throws why not.
@@ -51,7 +51,7 @@ function checkBuild(version = launcherVersion()) {
     if (!new RegExp(`^version: ${version.replace(/\./g, '\\.')}\\s*$`, 'm').test(text)) {
       throw new Error(`${build.yml} is not for version ${version}: run "${build.command}" again.`);
     }
-    if (/RobloxClient-Setup-Full/i.test(text)) {
+    if (/Radon-Setup-Full/i.test(text)) {
       throw new Error(`${build.yml} points at the full installer, which must never be published.`);
     }
     if (!new RegExp(`^path: ${build.setup(version).replace(/\./g, '\\.')}\\s*$`, 'm').test(text)) {
@@ -117,7 +117,7 @@ function main() {
   // --latest: launchers (electron-updater) and the website follow GitHub's
   // "Latest" release. Left to GitHub, 1.21.0 and 1.21.1 never became Latest,
   // so players stayed on 1.20.0 until 1.22.0.
-  const result = spawnSync('gh', ['release', 'create', build.tag, ...build.files, '--title', `RobloxClient Launcher ${build.version}`, ...notesArgs, '--target', 'main', '--latest'],
+  const result = spawnSync('gh', ['release', 'create', build.tag, ...build.files, '--title', `Radon Player ${build.version}`, ...notesArgs, '--target', 'main', '--latest'],
     { cwd: ROOT, stdio: 'inherit' });
   process.exit(result.status === null ? 1 : result.status);
 }

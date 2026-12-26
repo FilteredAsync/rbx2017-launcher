@@ -1,5 +1,5 @@
 @echo off
-REM Starts the RobloxClient Launcher (Play, Host, Web server, Setup).
+REM Starts Radon Player, the launcher (Play, Host, Web server, Setup).
 set "APP=%~dp0Launcher\dist\RobloxClient Launcher-win32-x64\RobloxClient Launcher.exe"
 if exist "%APP%" (
     start "" "%APP%"

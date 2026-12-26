@@ -52,7 +52,7 @@ FILES = ['Client/apidump.txt', 'Launcher/renderer/roblox-logo.png', 'Launcher/re
 TEXT = {'.sh', '.service'}
 
 STUB = r'''#!/usr/bin/env bash
-# The rbx2017 always-on server for Linux, in one file. As root:
+# Radon's always-on server for Linux, in one file. As root:
 #   bash @NAME@ --data OLD [--tunnel FILE]   install, with the old server's games, accounts and saves
 #   bash @NAME@ --fresh [--tunnel FILE]      install with no games or accounts
 #   bash @NAME@                              update the server that is installed

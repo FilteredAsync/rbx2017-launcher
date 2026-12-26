@@ -169,6 +169,48 @@ function closeClient(child, { exe, closeWindow = null, graceMs = CLOSE_GRACE_MS 
   askToClose({ pid: child.pid, exe, closeWindow }).then((asked) => { if (!asked) end(); });
 }
 
+// Studio reads GlobalBasicSettings_13.xml when it starts and writes it back as
+// it was when it closes, so what a player changed in a game meanwhile was gone.
+// The game's own copy: made when a client closed normally (it has just saved),
+// and put back before the next one starts.
+function settingsFiles() {
+  const dir = path.join(LINUX ? require('./clientwine').localAppData() : PROFILE_LOCAL_APPDATA, 'Roblox');
+  return { file: path.join(dir, 'GlobalBasicSettings_13.xml'), copy: path.join(dir, 'GlobalBasicSettings_13.game.xml') };
+}
+
+function wholeSettings(file) {
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    return /<\/roblox>\s*$/.test(text) && text.includes('UserGameSettings') ? text : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function keepGameSettings(startedAt, files = settingsFiles()) {
+  try {
+    if (fs.statSync(files.file).mtimeMs < startedAt) return false; // not saved by this client
+    const text = wholeSettings(files.file);
+    if (!text) return false;
+    fs.writeFileSync(`${files.copy}.new`, text);
+    fs.renameSync(`${files.copy}.new`, files.copy);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function putBackGameSettings(files = settingsFiles()) {
+  const text = wholeSettings(files.copy);
+  if (!text || text === wholeSettings(files.file)) return false;
+  try {
+    fs.writeFileSync(files.file, text);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
 // Studio's plugins folder is AppData\Local\ROBLOX2017 Revival\Plugins under
 // the real home folder (its Qt side ignores USERPROFILE). Before Studio files
 // had tools/patch-2017-isolation.py's folder patch it was AppData\Local\Roblox\
@@ -338,6 +380,7 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
   }
 
   log(`Joining "${game.name}" as ${ticket ? name || 'your account' : `${username} (user ID ${userId})`}.`);
+  if (putBackGameSettings()) log('Studio had changed the game\'s settings (volume, mouse, graphics): the player\'s are back.');
   const startedAt = Date.now();
   let stopped = false;
   let child;
@@ -365,6 +408,7 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
   const exited = new Promise((resolve, reject) => {
     child.on('exit', (code, signal) => {
       closeAll();
+      if (code === 0) keepGameSettings(startedAt);
       const seconds = (Date.now() - startedAt) / 1000;
       const outcome = { code, signal, seconds, stopped, problem: null };
       log(`The client closed after ${seconds < 120 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`} (exit code ${exitCodeText(code)}${stopped ? ', closed from the launcher' : ''}).`);
@@ -399,4 +443,5 @@ module.exports = {
   joinGame, joinTicket, fetchGames, validUsername, loadConfig, saveConfig, CONFIG, CLIENT_EXE,
   earlyExitProblem, startProblem, exitCodeText, clientLogTail, EARLY_EXIT_SECONDS, isolatedEnv, PROFILE, PROFILE_LOCAL_APPDATA,
   moveStudioPluginsSetting, closeClient, CLOSE_GRACE_MS, clientExe,
+  keepGameSettings, putBackGameSettings,
 };

@@ -1,18 +1,18 @@
-// The Create page (/create): your games and what they earn, one game's
+// The Develop page (/develop): your games and what they earn, one game's
 // numbers, its passes and developer products, and its settings.
-//   /create                      your games
-//   /create?view=revenue         R$ from all your games
-//   /create?game=<placeId>       a game's overview; &view=analytics|passes|products|settings
+//   /develop                     your games
+//   /develop?view=revenue         R$ from all your games
+//   /develop?game=<placeId>       a game's overview; &view=analytics|passes|products|settings
 // range=1d|7d|30d|90d, or from= and to= (days), on the pages with numbers.
 // The data is lib/creator.js's /api/creator/...; charts are in
-// js/create-charts.js, the pass and product dialogs in js/create-items.js.
+// js/develop-charts.js, the pass and product dialogs in js/develop-items.js.
 (function () {
   'use strict';
 
   var R = window.Rbx;
-  var C = window.CreateCharts;
-  var Items = window.CreateItems;
-  var Promos = window.CreatePromos;
+  var C = window.DevelopCharts;
+  var Items = window.DevelopItems;
+  var Promos = window.DevelopPromos;
   var el = R.el;
   var add = R.add;
   var number = R.number;
@@ -116,7 +116,7 @@
     if (at.view && at.view !== 'overview' && at.view !== 'games') query.set('view', at.view);
     if (at.from) { query.set('from', at.from); query.set('to', at.to); } else if (at.range) query.set('range', at.range);
     var text = query.toString();
-    return '/create' + (text ? '?' + text : '');
+    return '/develop' + (text ? '?' + text : '');
   }
 
   // What to ask the server for: the chosen range, or the page's usual one.
@@ -142,7 +142,7 @@
   function mayLeave() { return guard ? guard() : Promise.resolve(true); }
 
   function follow(event) {
-    var link = event.target.closest('a[href^="/create"]');
+    var link = event.target.closest('a[href^="/develop"]');
     if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     mayLeave().then(function (yes) {
@@ -355,9 +355,9 @@
   // ---- your games ----
   function topHead(view, side) {
     var head = el('div', 'c-top');
-    head.appendChild(el('h1', null, 'Create'));
+    head.appendChild(el('h1', null, 'Develop'));
     var tabs = el('nav', 'c-tabs');
-    tabs.setAttribute('aria-label', 'Create');
+    tabs.setAttribute('aria-label', 'Develop');
     [['games', 'Games'], ['ads', 'Ads'], ['revenue', 'Revenue']].forEach(function (entry) {
       var link = R.a(address({ view: entry[0] }), null, entry[1]);
       if (entry[0] === view) link.setAttribute('aria-current', 'page');
@@ -465,7 +465,7 @@
   function gameLayout(at, game) {
     var layout = el('div', 'c-layout');
     var side = el('aside', 'c-side');
-    var back = R.a('/create', 'c-back');
+    var back = R.a('/develop', 'c-back');
     add(back, icon('back'), 'All games');
 
     var head = el('div', 'c-game');
@@ -530,12 +530,12 @@
         if (!result.ok) { root.appendChild(problem(result, show)); return; }
         if (result.data.games.some(function (game) { return game.placeId === at.game; })) { show(); return; }
         var box = panel('c-problem');
-        add(box, el('p', null, 'That is not one of your games.'), R.a('/create', 'btn btn-secondary btn-sm', 'All games'));
+        add(box, el('p', null, 'That is not one of your games.'), R.a('/develop', 'btn btn-secondary btn-sm', 'All games'));
         root.appendChild(box);
       });
       return;
     }
-    document.title = known.name + ' - Create - rbx2017';
+    document.title = known.name + ' - Develop - Radon';
     var main = gameLayout(at, known);
     if (at.view === 'overview') overview(at, turn, main);
     else if (at.view === 'analytics') analytics(at, turn, main);
@@ -1108,18 +1108,18 @@
   var SIZE_LABEL = { leaderboard: 'Leaderboard', skyscraper: 'Skyscraper', rectangle: 'Rectangle' };
 
   function adStatus(ad) {
-    if (ad.status === 'approved') return ad.running ? ['c-ok', 'Running'] : ['c-ready', 'Approved'];
+    if (ad.status === 'approved') return ad.running ? ['c-ok', 'Running'] : ['c-ready', 'Ready to run'];
     if (ad.status === 'rejected') return ['c-no', 'Turned down'];
     return ['c-wait', 'Waiting'];
   }
 
   function adThumb(ad) {
-    var box = el('span', 'c-adthumb c-ad-' + ad.size);
+    var box = el('span', 'c-adthumb c-thumb-' + ad.size);
     var img = el('img');
     img.alt = '';
     img.loading = 'lazy';
-    // ad.image is the game server's path; the edge serves it under /api/ads.
-    img.src = String(ad.image).replace('/api/launcher/ads/', '/api/ads/');
+    // ad.image is the game server's path; the edge serves it under /api/spots.
+    img.src = String(ad.image).replace('/api/launcher/ads/', '/api/spots/');
     img.addEventListener('error', function () { box.classList.add('c-adthumb-none'); img.remove(); });
     box.appendChild(img);
     return box;
@@ -1159,9 +1159,9 @@
       var badge = adStatus(ad);
       var status = el('span', 'c-badge ' + badge[0], badge[1]);
       if (ad.status === 'rejected' && ad.reason) status.title = ad.reason;
-      var today = ad.running ? money(ad.bidToday) + ' today' : (ad.status === 'approved' ? 'Not running' : '\u2014');
+      var today = ad.running ? money(ad.bidToday) + ' today' : (ad.status === 'approved' ? 'No bid yet' : '\u2014');
       var actions = el('div', 'c-actions');
-      if (ad.status === 'approved') actions.appendChild(R.button(ad.running ? 'Bid more' : 'Run', 'btn-secondary btn-xs', function () {
+      if (ad.status === 'approved') actions.appendChild(R.button(ad.running ? 'Bid more' : 'Run', ad.running ? 'btn-secondary btn-xs' : 'btn-primary btn-xs', function () {
         if (Promos) Promos.run({ ad: ad, limits: adLimits, balance: myRobux, onRan: function (next, left) { if (typeof left === 'number') { myRobux = left; R.refreshMe && R.refreshMe(); } replace(next); } });
       }));
       actions.appendChild(R.button('Delete', 'btn-secondary btn-xs', function () { removeAd(ad); }));
@@ -1266,7 +1266,7 @@
         cell('−' + number(sale.cut), 'num cut'), cell(money(sale.net), 'num net'), cell(el('span', 'c-status ' + sale.status, STATUS[sale.status] || sale.status), 'status'));
       return row;
     });
-    box.appendChild(table([['Sold', 'when'], ['Item', 'main'], ['Game', 'game'], ['Price', 'num price'], ['rbx2017\u2019s cut', 'num cut'], ['You get', 'num net'], ['Payout', 'status']], rows));
+    box.appendChild(table([['Sold', 'when'], ['Item', 'main'], ['Game', 'game'], ['Price', 'num price'], ['Radon\u2019s cut', 'num cut'], ['You get', 'num net'], ['Payout', 'status']], rows));
     showSome(box, rows, 15, 40);
     if (cutOff) box.appendChild(el('p', 'c-under', 'Only the last 200 sales are listed.'));
     return box;
@@ -1287,7 +1287,7 @@
       held = document.createDocumentFragment();
       while (stack.firstChild) held.appendChild(stack.firstChild);
     }
-    document.title = 'Create - rbx2017';
+    document.title = 'Develop - Radon';
     if (current.game) gameView(current, shown);
     else if (current.view === 'revenue') revenueView(current, shown);
     else if (current.view === 'ads') adsView(current, shown);
@@ -1295,7 +1295,7 @@
   }
 
   R.pages({
-    create: function () {
+    develop: function () {
       root = R.$('create-root');
       root.appendChild(waiting());
       R.signedInOnly(root).then(function (me) {

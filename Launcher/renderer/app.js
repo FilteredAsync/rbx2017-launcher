@@ -64,7 +64,7 @@ function dismissNews(item) {
 
 function newsArticle(item) {
   return add(el('article', 'news-item'), item.title ? el('h3', null, item.title) : null, el('p', 'about-text', item.text),
-    el('time', 'text-secondary', `${item.source === 'project' ? 'From rbx2017, ' : ''}${UI.dayText(item.postedAt, 'long')}`));
+    el('time', 'text-secondary', `${item.source === 'project' ? 'From Radon, ' : ''}${UI.dayText(item.postedAt, 'long')}`));
 }
 
 async function loadNews() {

@@ -1,6 +1,6 @@
-"""Build the rbx2017 Android app from the 2017 Roblox app (2.299.137632).
+"""Build the Radon Android app from the 2017 Roblox app (2.299.137632).
 
-The app talks to this server instead of Roblox, as "rbx2017" (package
+The app talks to this server instead of Roblox, as "Radon" (package
 com.rbx2017.client, so it installs next to the real Roblox app):
 
   - its base address is m.<domain> and its API calls go to api.<domain>
@@ -40,7 +40,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSION = '2.299.137632'
 PACKAGE = 'com.rbx2017.client'
-APP_NAME = 'rbx2017'
+APP_NAME = 'Radon'
 OBB = 'assets/main.1.com.roblox.client.obb'
 SIGNED_SCRIPT = 'content/fonts/LoadingScript.lua'
 ENGINE = 'lib/armeabi-v7a/libroblox.so'
@@ -255,7 +255,7 @@ def signing_key():
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Build the rbx2017 Android app.')
+    parser = argparse.ArgumentParser(description='Build the Radon Android app.')
     parser.add_argument('apk', help=f'the Roblox {VERSION} APK')
     parser.add_argument('--apktool', required=True, help='apktool .jar')
     parser.add_argument('--domain', default='rbx2017.com')

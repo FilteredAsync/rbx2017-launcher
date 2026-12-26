@@ -71,7 +71,7 @@ function registerLinks({ scheme, name, icon, root }) {
     '[Desktop Entry]',
     'Type=Application',
     `Name=${name}`,
-    'Comment=Play rbx2017 games',
+    'Comment=Play Radon games',
     `Exec=${quoted} %U`,
     ...(iconPath ? [`Icon=${iconPath}`] : []),
     'Terminal=false',

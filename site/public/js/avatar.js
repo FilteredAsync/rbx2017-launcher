@@ -1,4 +1,7 @@
-// The avatar page: your picture, what you wear, body colors and outfits.
+// The avatar page: your character in 3D (avatar3d.js, the launcher's own),
+// what you wear, R6 or R15, body colors and outfits. Every change is saved
+// and then drawn as your new picture. Browsers without WebGL show the last
+// picture instead; the launcher draws the next one.
 (function () {
   'use strict';
   var R = window.Rbx;
@@ -40,6 +43,13 @@
     return found ? found[1] : '#A3A2A5';
   }
 
+  var LATER = 'Your picture updates when you open the launcher.';
+  window.AVATAR3D_FROM = {
+    item: function (id) { return '/api/look/item/' + id; },
+    asset: function (id) { return '/api/look/asset/' + id; },
+    client: function (name) { return '/api/look/client/' + name; },
+  };
+
   function page() {
     var root = $('avatar-root');
     root.appendChild(R.loadingState());
@@ -61,36 +71,96 @@
 
       // Left: the picture and the body in its colors.
       var picture = el('div', 'avatar-picture section-content');
-      var img = el('img');
-      img.alt = 'Your avatar';
-      img.src = '/api/avatar/' + userId;
-      img.addEventListener('error', function () { img.classList.add('hidden'); note.classList.remove('hidden'); });
-      var note = el('p', 'avatar-note hidden', 'Your picture updates when you open the launcher.');
+      var note = el('p', 'avatar-note');
+      var view = null;
+      var drawn = 0; // goes up with every redraw asked for, so only the last one is sent
+      function say(text, kind) { note.textContent = text || ''; note.className = 'avatar-note' + (kind ? ' ' + kind : ''); }
       var figure = el('div', 'body-figure');
       figure.setAttribute('aria-hidden', 'true');
       PARTS.forEach(function (p) { figure.appendChild(el('i', p[2])); });
-      add(picture, img, note);
       var left = add(el('div', 'avatar-left'), picture);
+      if (window.Avatar3D) {
+        var canvas = el('canvas', 'avatar-canvas');
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', 'Your avatar');
+        picture.appendChild(canvas);
+        view = window.Avatar3D.create(canvas);
+        if (!view.works) { canvas.remove(); view = null; }
+      }
+      if (view) turnable();
+      else {
+        var img = el('img');
+        img.alt = 'Your avatar';
+        img.src = R.avatarUrl(userId);
+        img.addEventListener('error', function () { img.classList.add('hidden'); say(LATER); });
+        picture.appendChild(img);
+      }
+      picture.appendChild(note);
+      var types = el('div', 'button-group avatar-types');
+      types.title = 'Some games choose for you';
+      ['R6', 'R15'].forEach(function (type) {
+        types.appendChild(button(type, 'btn-secondary btn-sm', function () {
+          if (avatar.avatarType === type) return;
+          avatar.avatarType = type;
+          save();
+        }));
+      });
+      if (avatar.avatarType) left.appendChild(types);
+      if (view) left.appendChild(add(el('p', 'avatar-redraw text-secondary'), "Avatar isn't loading correctly? ", button('Redraw', 'link-button', function () { redraw('Redrawn.'); })));
       var bar = el('nav', 'rbx-tabs');
       bar.setAttribute('aria-label', 'Avatar');
       var subs = el('nav', 'avatar-subs');
       var panel = el('div', 'avatar-panel');
       root.appendChild(add(el('div', 'avatar-layout'), left, add(el('div', 'avatar-right'), bar, subs, panel)));
 
-      function paintFigure() {
+      // What you wear now, on the page: the body's colors, R6 or R15, the character.
+      function paint() {
         PARTS.forEach(function (p, index) { figure.children[index].style.background = hexOf(avatar.bodyColors[p[0]]); });
+        types.childNodes.forEach(function (one) { one.setAttribute('aria-pressed', one.textContent === avatar.avatarType ? 'true' : 'false'); });
+        return view ? view.show(avatar) : Promise.resolve();
       }
+
+      function turnable() {
+        var from = null;
+        canvas.addEventListener('pointerdown', function (event) { from = event.clientX; canvas.setPointerCapture(event.pointerId); });
+        canvas.addEventListener('pointermove', function (event) {
+          if (from === null) return;
+          view.rotateBy((event.clientX - from) * 0.012);
+          from = event.clientX;
+        });
+        ['pointerup', 'pointercancel'].forEach(function (type) { canvas.addEventListener(type, function () { from = null; }); });
+      }
+
+      // Draws your picture again and sends it: games, friends and the launcher show it from the server.
+      function redraw(done) {
+        if (!view) { say(LATER); return Promise.resolve(); }
+        var mine = ++drawn;
+        say('Drawing…');
+        return view.show(avatar).then(function () { return view.snapshot('full', 420); }).then(function (blob) {
+          if (mine !== drawn) return null;
+          return fetch('/api/my/avatar/image', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'image/png' }, body: blob }).then(function (response) {
+            if (mine !== drawn) return;
+            if (response.ok) { R.newAvatar(userId); say(done || 'Saved', 'good'); setTimeout(function () { if (mine === drawn) say(''); }, 2500); } else say("Your picture didn't save. Try Redraw.", 'error');
+          });
+        }).catch(function () { if (mine === drawn) say("Your picture didn't save. Try Redraw.", 'error'); });
+      }
+
+      function parts() { return { avatarType: avatar.avatarType, bodyColors: avatar.bodyColors, assets: avatar.assets }; }
 
       function worn(id) { return avatar.assets.some(function (asset) { return asset.id === String(id); }); }
 
       function save() {
-        paintFigure();
+        paint();
+        drawn++;
+        say('Saving…');
         clearTimeout(saveTimer);
         saveTimer = setTimeout(function () {
           saveTimer = null;
-          R.post('my/avatar', { bodyColors: avatar.bodyColors, assets: avatar.assets }).then(function (result) {
-            if (!result.ok) { R.feedback(result.data.error || 'Could not save your avatar.'); return; }
-            note.classList.remove('hidden');
+          var mine = drawn;
+          R.post('my/avatar', parts()).then(function (result) {
+            if (mine !== drawn) return; // changed again since
+            if (!result.ok) { say(result.data.error || 'Could not save your avatar.', 'error'); return; }
+            redraw();
           });
         }, 500);
       }
@@ -188,7 +258,7 @@
         var head = add(el('div', 'container-header'), el('p', 'text-secondary', saved.outfits.length + ' of ' + saved.max), button('Create New Outfit', 'btn-secondary btn-sm', function () {
           R.promptBox({ title: 'Create New Outfit', label: 'Name', max: 40, yes: 'Create' }).then(function (name) {
             if (name === null || !name.trim()) return;
-            done(R.post('my/outfits', { name: name.trim() }), 'Outfit saved.');
+            shot().then(function (image) { done(R.post('my/outfits', { name: name.trim(), image: image }), 'Outfit saved.'); });
           });
         }));
         panel.appendChild(head);
@@ -210,8 +280,7 @@
               if (!yes) return;
               R.post('my/outfits/' + outfit.id + '/wear').then(function (result) {
                 if (!result.ok) { R.feedback(result.data.error || 'That did not work.'); return; }
-                R.call('GET', 'my/avatar').then(function (fresh) { if (fresh.ok) { avatar = fresh.data; paintFigure(); show(); } });
-                note.classList.remove('hidden');
+                R.call('GET', 'my/avatar').then(function (fresh) { if (fresh.ok) { avatar = fresh.data; paint(); show(); redraw(); } });
                 R.feedback('You are wearing “' + outfit.name + '”.', true);
               });
             });
@@ -258,14 +327,29 @@
         else items(part[tab]);
       }
 
-      paintFigure();
+      // Your character as an outfit's picture ('' without WebGL).
+      function shot() {
+        if (!view) return Promise.resolve('');
+        return view.show(avatar).then(function () { return view.snapshot('full', 420); }).then(function (blob) {
+          return new Promise(function (resolve) {
+            var reader = new FileReader();
+            reader.onload = function () { resolve(String(reader.result).replace(/^data:[^,]*,/, '')); };
+            reader.onerror = function () { resolve(''); };
+            reader.readAsDataURL(blob);
+          });
+        }).catch(function () { return ''; });
+      }
+
+      if (view) view.resize(); // now that the canvas is on the page
+      paint();
+      if (!avatar.hasImage) redraw(); // never drawn, or changed where nothing could draw it
       show();
       // Leaving within half a second of a change still saves it.
       window.addEventListener('pagehide', function () {
         if (!saveTimer) return;
         clearTimeout(saveTimer);
         saveTimer = null;
-        fetch('/api/my/avatar', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bodyColors: avatar.bodyColors, assets: avatar.assets }) }).catch(function () {});
+        fetch('/api/my/avatar', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parts()) }).catch(function () {});
       });
     }
   }

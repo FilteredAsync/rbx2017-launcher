@@ -1,6 +1,6 @@
 'use strict';
 
-// The rbx2017 Android app: the 2017 Roblox app (2.299), rebuilt by
+// The Radon Android app: the 2017 Roblox app (2.299), rebuilt by
 // tools/build-android-apk.py to use this server. Its names, all this server
 // through the VPS (tools/vps/setup-vps.sh --android):
 //   m.<domain>    its pages (the Home and Games tabs are web pages) and the
@@ -25,6 +25,7 @@ const core = require('./core');
 const accounts = require('./accounts');
 const publicnet = require('./publicnet');
 const robux = require('./robux');
+const look = require('./mobilelook');
 
 // The app's settings (com.roblox.client.b): Roblox's analytics, reporting
 // and ads off. Realtime (SignalR) is on: the Chat tab loads nothing until it
@@ -49,7 +50,6 @@ const APP_SETTINGS = {
 // A route handler's answer meaning "not mine, try the next route" (server.js).
 const NEXT = Symbol('next route');
 
-const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 
 module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessionCookie }) {
   function hostOf(ctx) {
@@ -226,25 +226,38 @@ module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessio
 
   // --- pages ------------------------------------------------------------------------------------
 
-  const STYLE = `
-*{box-sizing:border-box}body{margin:0;font-family:"Source Sans Pro",Roboto,Arial,sans-serif;background:#e3e3e3;color:#191919}
-main{padding:12px;max-width:720px;margin:0 auto}h1{font-size:20px;font-weight:600;margin:4px 2px 12px}
-.game{display:flex;align-items:center;background:#fff;border-radius:4px;padding:8px;margin-bottom:8px;box-shadow:0 1px 2px rgba(0,0,0,.12)}
-.game img{width:96px;height:54px;object-fit:cover;border-radius:3px;background:#ccc;flex:none;margin-right:12px}
-.info{flex:1;min-width:0}.name{font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.meta{color:#757575;font-size:13px}.play{flex:none;margin-left:12px;background:#02b757;color:#fff;text-decoration:none;font-weight:600;padding:9px 16px;border-radius:4px}
-.empty,.note{background:#fff;border-radius:4px;padding:16px;text-align:center;color:#555}.note a{color:#00a2ff}`;
-
   function page(ctx, title, body) {
     keepAppCookie(ctx);
     sendUtf8(ctx, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`);
+<title>${look.escapeHtml(title)}</title><style>${look.STYLE}</style></head><body><main>${body}</main></body></html>`);
   }
 
-  // The More tab's catalog, inventory and settings pages (lib/mobileshop.js),
-  // and the avatar editor's API (lib/mobileavatar.js).
-  const shop = require('./mobileshop')({ page, escapeHtml, send, launcher, hostOf });
+  // What the page modules share.
+  const FORM_LIMIT = 48 * 1024; // the longest forum post, encoded
+  const kit = {
+    page, send, launcher, NEXT,
+    q: (ctx, name) => String(ctx.queryLower[name.toLowerCase()] ?? ''),
+    redirect: (ctx, location) => send(ctx, 303, { Location: location, 'Cache-Control': 'no-store' }, ''),
+    wantsHtml: (ctx) => /text\/html/i.test(String(ctx.req.headers.accept || '')),
+    form: async (ctx) => new URLSearchParams((await ctx.body(FORM_LIMIT)).toString('utf8')),
+    // A form posted from this host's own pages (the cookie is the app's session).
+    sameSite: (ctx) => {
+      try {
+        return new URL(String(ctx.req.headers.origin || ctx.req.headers.referer || '')).hostname.toLowerCase() === hostOf(ctx);
+      } catch (error) {
+        return false;
+      }
+    },
+    // Back to a page with the answer to show there (mobilelook.js note).
+    backTo: (path, text, ok) => `${path}${path.includes('?') ? '&' : '?'}${ok ? 'ok=1&' : ''}msg=${encodeURIComponent(text)}`,
+  };
+
+  // Home and Games (lib/mobilegames.js), the More tab's catalog, inventory and
+  // settings pages (lib/mobileshop.js), and the avatar editor's API
+  // (lib/mobileavatar.js).
+  const gamePages = require('./mobilegames')(kit);
+  const shop = require('./mobileshop')(kit);
   const avatarEditor = require('./mobileavatar')({ send, sendJson, launcher });
   // A JSON body (the chat API's), or {} when it isn't one.
   async function mobileJson(ctx) {
@@ -258,45 +271,16 @@ main{padding:12px;max-width:720px;margin:0 auto}h1{font-size:20px;font-weight:60
 
   // Friends, profiles, search and Messages pages (lib/mobilesocial.js), and the
   // native Chat tab's API and realtime connection (lib/mobilechat.js).
-  const social = require('./mobilesocial')({ page, escapeHtml, send, launcher, hostOf, NEXT });
-  const groupPages = require('./mobilegroups')({ page, escapeHtml, send, hostOf, NEXT });
-  const economyPages = require('./mobileeconomy')({ page, escapeHtml, send, hostOf, NEXT });
-  const forumPages = require('./mobileforum')({ page, escapeHtml, send, hostOf, NEXT });
+  const social = require('./mobilesocial')(kit);
+  const groupPages = require('./mobilegroups')(kit);
+  const economyPages = require('./mobileeconomy')(kit);
+  const forumPages = require('./mobileforum')(kit);
   const chatApi = require('./mobilechat')({ sendJson, jsonBody: mobileJson, launcher, baseUrl: appBase });
-
-  function gameRows(who) {
-    const list = launcher.gameList(who);
-    list.sort((a, b) => b.playing - a.playing || a.name.localeCompare(b.name));
-    if (!list.length) return '<p class="empty">No games are online right now.</p>';
-    return list.map((game) => {
-      const image = `/api/thumbnails/${encodeURIComponent(game.placeId)}${game.thumbnail !== null && game.thumbnail !== undefined ? `?v=${encodeURIComponent(game.thumbnail)}` : ''}`;
-      const meta = game.private ? 'Private' : game.playing > 0 ? `${game.playing} playing` : (game.creator ? `By ${escapeHtml(game.creator)}` : '&nbsp;');
-      const buy = game.price > 0 && !game.owned;
-      return `<div class="game"><img src="${image}" alt="" loading="lazy"><div class="info"><div class="name">${escapeHtml(game.name)}</div>`
-        + `<div class="meta">${meta}</div></div><a class="play" href="/games/${buy ? 'buy' : 'start'}?placeid=${encodeURIComponent(game.placeId)}">${buy ? `R$ ${game.price.toLocaleString('en-US')}` : 'Play'}</a></div>`;
-    }).join('');
-  }
-
-  function homePage(ctx) {
-    const who = accounts.fromRequest(ctx.req);
-    page(ctx, 'Home', `<h1>${who ? `Hi, ${escapeHtml(who.name)}` : 'Games'}</h1>${gameRows(who)}`);
-  }
-
-  function gamesPage(ctx) {
-    page(ctx, 'Games', `<h1>Games</h1>${gameRows(accounts.fromRequest(ctx.req))}`);
-  }
-
-  // The app starts the game itself when its web view opens this; a browser
-  // gets a link that opens the app.
-  function startPage(ctx) {
-    const placeId = /^\d{1,15}$/.test(String(ctx.queryLower.placeid || '')) ? ctx.queryLower.placeid : '';
-    page(ctx, 'Play', `<p class="note">${placeId ? `<a href="rbx2017://placeID=${placeId}">Open in the rbx2017 app</a>` : 'Which game?'}</p>`);
-  }
 
   // Tabs and links this server has no phone page for (groups, messages,
   // profile...).
   function notHerePage(ctx) {
-    page(ctx, 'rbx2017', '<p class="note">This part isn\'t on the phone yet. Use the launcher on a PC for it.<br><br><a href="/games">Games</a></p>');
+    page(ctx, 'Not here yet', look.empty('This part isn\'t on the phone yet. Use the launcher on a PC for it.<br><br><a href="/games">Games</a>'));
   }
 
   return {
@@ -331,9 +315,7 @@ main{padding:12px;max-width:720px;margin:0 auto}h1{font-size:20px;font-weight:60
       ...chatApi.routes,
     ],
     pageRoutes: [
-      [/^(?:home)?\/?$/i, homePage],
-      [/^games\/?$/i, gamesPage],
-      [/^games\/start\/?$/i, startPage],
+      ...gamePages.pageRoutes,
       ...shop.pageRoutes,
       ...social.pageRoutes,
       ...groupPages.pageRoutes,

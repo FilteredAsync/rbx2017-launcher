@@ -1,7 +1,7 @@
 'use strict';
 
 // Game passes and developer products players make for their own games (the
-// website's Create page, lib/creatorapi.js), and what their sales pay.
+// website's Develop page, lib/creatorapi.js), and what their sales pay.
 //
 //   data/creator-items.json  { nextId, items: { "<id>": { kind: "pass"|"product", placeId, name,
 //                              description, price, forSale, icon: "png"|"jpg"|null, by, createdAt,

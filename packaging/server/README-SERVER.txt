@@ -1,4 +1,4 @@
-RobloxServer - always-on server for the 2017 RobloxClient
+RobloxServer - Radon's always-on server for the 2017 client
 ==========================================================
 
 This folder runs the web server and the games for everyone, around the
@@ -48,7 +48,7 @@ Setup (once)
 
 Players
 -------
-Players install the launcher with RobloxClient-Setup-<version>.exe (from the
+Players install the launcher with Radon-Setup-<version>.exe (from the
 GitHub release). Release builds have the server's public address built in
 (the VPS relay, see "Players over the internet" below), so players sign in
 and play: no Tailscale, no join code. The game files come from here.

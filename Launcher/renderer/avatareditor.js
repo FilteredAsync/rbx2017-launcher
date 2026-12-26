@@ -27,7 +27,8 @@ const editor = (() => {
   ];
 
   let account = null; // whose avatar this is, null for guests
-  let avatar = null; // { bodyColors, assets: [{ id, typeId, name }] }
+  let avatar = null; // { avatarType: 'R6' | 'R15', bodyColors, assets: [{ id, typeId, name }] }
+  const lookOf = (data) => ({ avatarType: data.avatarType === 'R15' ? 'R15' : 'R6', bodyColors: data.bodyColors, assets: data.assets });
   let loaded = Promise.resolve(null);
   let edits = 0; // changes made here, so a slow save's answer can't undo newer ones
   let saveTimer = null;
@@ -48,7 +49,18 @@ const editor = (() => {
   const copy = button('Copy My Roblox Avatar', 'btn-secondary btn-sm', copyRoblox);
   const stage = add(el('div', 'section-content avatar-picture'), canvas,
     iconButton('turnLeft', 'Turn left', 'icon-button avatar-turn left', () => view.rotateBy(-0.6)), iconButton('turnRight', 'Turn right', 'icon-button avatar-turn right', () => view.rotateBy(0.6)), status);
-  const left = add(el('div', 'avatar-left'), stage, copy);
+  // R6 or R15: for games that let players choose (/manage, "Avatars").
+  const types = add(el('div', 'button-group avatar-types hidden'), ...['R6', 'R15'].map((type) => button(type, 'btn-secondary btn-sm', () => {
+    if (!avatar || avatar.avatarType === type) return;
+    avatar.avatarType = type;
+    markType();
+    changed();
+  })));
+  types.title = 'Some games choose for you';
+  function markType() {
+    for (const one of types.children) one.setAttribute('aria-pressed', String(Boolean(avatar) && avatar.avatarType === one.textContent));
+  }
+  const left = add(el('div', 'avatar-left'), stage, types, copy);
   const bar = el('nav', 'rbx-tabs');
   const subs = el('nav', 'avatar-subs');
   const panel = el('div', 'avatar-panel');
@@ -93,13 +105,14 @@ const editor = (() => {
     const newer = () => edits !== sent || saveAgain || saveTimer;
     const take = async (from) => {
       if (newer()) return false;
-      avatar = { bodyColors: from.bodyColors, assets: from.assets };
+      avatar = lookOf(from);
+      markType();
       await preview();
       markWorn();
       return true;
     };
     try {
-      if (await take(await api.saveAvatar({ bodyColors: avatar.bodyColors, assets: avatar.assets.map((asset) => ({ id: asset.id })) }))) {
+      if (await take(await api.saveAvatar({ avatarType: avatar.avatarType, bodyColors: avatar.bodyColors, assets: avatar.assets.map((asset) => ({ id: asset.id })) }))) {
         say('Saved', 'good');
         refreshPictures(true, false);
       }
@@ -399,7 +412,8 @@ const editor = (() => {
     await settle();
     const result = await ask(api.outfitAction(outfit.id, 'wear', {}));
     if (!result.ok) { feedback(result.error); return; }
-    avatar = { bodyColors: result.data.bodyColors, assets: result.data.assets };
+    avatar = lookOf(result.data);
+    markType();
     await preview();
     say(`Wearing “${outfit.name}”.`, 'good');
     refreshPictures(true, false);
@@ -411,7 +425,8 @@ const editor = (() => {
     await settle();
     const result = await ask(api.copyAvatar());
     if (!result.ok) { say(result.error, 'error'); return; }
-    avatar = { bodyColors: result.data.bodyColors, assets: result.data.assets };
+    avatar = lookOf(result.data);
+    markType();
     await preview();
     show();
     say('Copied from Roblox.', 'good');
@@ -428,12 +443,15 @@ const editor = (() => {
     say('Loading your avatar…');
     right.classList.toggle('hidden', !who);
     copy.classList.toggle('hidden', !who);
+    types.classList.add('hidden');
     show();
     const mine = (loaded = (async () => {
       const got = await ask(who ? api.getAvatar() : api.guestAvatar());
       if (mine !== loaded) return null;
       if (!got.ok) { say(got.error, 'error'); panel.replaceChildren(); return null; }
-      avatar = { bodyColors: got.data.bodyColors, assets: got.data.assets };
+      avatar = lookOf(got.data);
+      types.classList.toggle('hidden', !who || !got.data.avatarType); // servers before 2.3.0 have R6 only
+      markType();
       await preview();
       say(got.data.source === 'roblox-copy' ? 'Copied from the Roblox account with your name.' : '');
       show();

@@ -1,6 +1,6 @@
 'use strict';
 
-// RobloxClient Launcher: one window for playing, hosting and running the web
+// Radon Player: one window for playing, hosting and running the web
 // server. The work is done by the same modules as playGame.bat, hostGame.bat
 // and startWeb.bat (RobloxClient/Webserver/node/lib), so the console scripts
 // and the launcher behave the same. Node scripts run on Electron's own Node,
@@ -18,6 +18,12 @@ const os = require('os');
 const path = require('path');
 const bootstrapper = require('./bootstrapper');
 const { LINK_SCHEME, linkIn, linkPlay } = require('./playlink');
+
+// Settings, themes, music and the log stay where they were when this was the
+// "RobloxClient Launcher" (up to 2.2.0). First, before anything opens them.
+const APP_DATA = path.join(app.getPath('appData'), 'RobloxClient Launcher');
+fs.mkdirSync(APP_DATA, { recursive: true });
+app.setPath('userData', APP_DATA);
 
 // Menu music is the server's (config/menu-music.mp3, served to the window as
 // launcher-media://menu-music) or the player's own files (app data\music,
@@ -1197,7 +1203,7 @@ function registerThemeIpc() {
   ipcMain.handle('themes:export', async (event, input) => {
     const ThemePack = require('./renderer/themepack.js');
     const pack = ThemePack.check(JSON.stringify(input || null));
-    const name = `${pack.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'theme'}.rbx2017theme.json`;
+    const name = `${pack.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'theme'}.radontheme.json`;
     const pick = await dialog.showSaveDialog(win, {
       title: 'Export a theme',
       defaultPath: path.join(app.getPath('documents'), name),
@@ -1762,7 +1768,7 @@ function createWindow({ behind = false } = {}) {
     minWidth: 960,
     minHeight: 600,
     backgroundColor: '#121820',
-    title: 'RobloxClient Launcher',
+    title: 'Radon Player',
     // Packaged Windows builds take the icon from the .exe; running from source
     // uses this; the Linux build has icon.png next to its resources.
     ...windowIcon(),
@@ -1883,7 +1889,7 @@ function registerLinkScheme() {
   let ok;
   if (process.platform === 'linux') {
     try {
-      ok = require('./linux').registerLinks({ scheme: LINK_SCHEME, name: 'RobloxClient Launcher', icon: path.join(process.resourcesPath, 'icon.png'), root: ROOT });
+      ok = require('./linux').registerLinks({ scheme: LINK_SCHEME, name: 'Radon Player', icon: path.join(process.resourcesPath, 'icon.png'), root: ROOT });
     } catch (error) {
       ok = false;
     }
@@ -2044,7 +2050,7 @@ if (process.platform === 'win32') app.commandLine.appendSwitch('disable-direct-c
 
 app.whenReady().then(() => {
   if (ROOT === null) {
-    dialog.showErrorBox('RobloxClient Launcher', 'Put the launcher inside the RobloxClient folder (next to Client, Server and Webserver).');
+    dialog.showErrorBox('Radon Player', 'Put it inside the RobloxClient folder (next to Client, Server and Webserver).');
     app.quit();
     return;
   }

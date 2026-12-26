@@ -202,7 +202,7 @@
     }
 
     function draw(person, me) {
-      document.title = person.name + ' - rbx2017';
+      document.title = person.name + ' - Radon';
       root.appendChild(header(person, me));
       var shown = tabs ? tabs.current() : location.hash.slice(1);
       tabs = R.pageTabs([['about', 'About'], ['creations', 'Creations']]);
@@ -319,7 +319,7 @@
       var picture = el('div', 'profile-avatar-picture');
       var img = el('img');
       img.alt = person.name + '’s avatar';
-      img.src = '/api/avatar/' + person.userId;
+      img.src = R.avatarUrl(person.userId);
       img.addEventListener('error', function () { img.remove(); picture.appendChild(el('span', 'text-secondary', 'No picture yet')); });
       picture.appendChild(img);
       var items = el('div', 'profile-items');

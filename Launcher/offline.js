@@ -1,19 +1,19 @@
 'use strict';
 
 // Offline play: a place file (.rbxl or .rbxlx) played with a game server on
-// this PC. It is the rbx2017 server software (Webserver/node/dedicated.js,
+// this PC. It is Radon's server software (Webserver/node/dedicated.js,
 // its web server and RCC), run in folders of its own so it never mixes with
 // the server the launcher plays on:
 //   <root>/Offline        the server files ("offline-files", downloaded from
-//                         the rbx2017 server like the game files and swapped
+//                         Radon's server like the game files and swapped
 //                         whole when they update)
 //   <root>/offline-data   its settings, games, saves, caches and logs
 // The game client and RCC only run scripts signed with a key they trust. The
-// real key never leaves the rbx2017 server, so this PC makes its own once
+// real key never leaves Radon's server, so this PC makes its own once
 // (offline-data/config/offline-key.pem) and patches its copies of RCC
 // (Offline/Server/RCCService.exe) and of the game client
 // (Client/RobloxPlayerBetaOffline.exe) to trust it, as tools/patch-studio-key.py
-// does for Studio. Assets the place needs come from the rbx2017 server
+// does for Studio. Assets the place needs come from Radon's server
 // (RBX2017_ASSET_SERVER) and stay in offline-data/cache.
 // With "others can join", phones and the Xbox app on the same network can join
 // at this PC's address; they need an app made for that address.

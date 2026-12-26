@@ -25,7 +25,7 @@
       var warning = state.type === 'warn';
       var length = state.until ? new Date(state.until) - new Date(state.at) : 0;
       var title = warning ? 'Warning' : state.until ? 'Banned for ' + span(length) : 'Banned';
-      document.title = title + ' - rbx2017';
+      document.title = title + ' - Radon';
       var card = el('section', 'section-content notice');
       card.appendChild(el('h1', null, title));
       card.appendChild(el('p', null, warning ? 'Something on your account broke the rules, ' + account.name + '.'

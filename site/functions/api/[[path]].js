@@ -9,7 +9,7 @@
 // Game, thumbnail and icon IDs are checked against the cached game list and
 // game page first, so made-up IDs never reach the game server.
 // Signing in and the signed-in pages' data: lib/account.js.
-// The catalog's search: lib/catalog.js. The Create page's data: lib/creator.js.
+// The catalog's search: lib/catalog.js. The Develop page's data: lib/creator.js.
 import { cached, gameServer, json, gameList, allVotes, gamePage, image, release } from '../../lib/edge.js';
 import { accountRoute } from '../../lib/account.js';
 import { catalogRoute } from '../../lib/catalog.js';

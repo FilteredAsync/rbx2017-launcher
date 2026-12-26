@@ -49,4 +49,4 @@ function cast(placeId, userId, vote) {
   return of(place, user, data);
 }
 
-module.exports = { of, cast };
+module.exports = { of, cast, load };

@@ -16,7 +16,7 @@ module.exports = {
     icon: 'build/icon.png',
     category: 'Game',
     executableName: 'rbx2017-launcher',
-    synopsis: 'Play rbx2017 games',
-    artifactName: 'RobloxClient-Linux-${version}.${ext}',
+    synopsis: 'Play Radon games',
+    artifactName: 'Radon-Linux-${version}.${ext}',
   },
 };

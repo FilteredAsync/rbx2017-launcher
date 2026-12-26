@@ -178,26 +178,26 @@ async function callback(provider, method, fields) {
   const state = String(fields.state || '');
   const entry = /^[0-9a-f]{48}$/.test(state) ? states.get(state) : null;
   if (!entry || entry.provider !== provider || entry.expires < Date.now()) {
-    return { status: 410, html: page('This page ran out', 'Go back to rbx2017 and try again.') };
+    return { status: 410, html: page('This page ran out', 'Go back to Radon and try again.') };
   }
   const label = NAMES[provider];
   if (method === 'POST') {
-    if (!entry.link || !entry.confirm || String(fields.confirm || '') !== entry.confirm) return { status: 403, html: page('That did not work', 'Go back to rbx2017 and try again.') };
+    if (!entry.link || !entry.confirm || String(fields.confirm || '') !== entry.confirm) return { status: 403, html: page('That did not work', 'Go back to Radon and try again.') };
     states.delete(state);
     if (!entry.challenge) {
       if (fields.answer !== 'yes') return { status: 200, html: page('Nothing was linked', 'You can close this page.') };
       const result = accounts.setLink(entry.userId, provider, entry.link);
       if (result.error) return { status: result.status || 400, html: page('Not linked', result.error) };
-      return { status: 200, html: page(`${label} linked`, `${entry.link.username} is linked. You can close this page and go back to rbx2017.`) };
+      return { status: 200, html: page(`${label} linked`, `${entry.link.username} is linked. You can close this page and go back to Radon.`) };
     }
     const challenge = twostep.challenge(entry.challenge);
     if (!challenge) return { status: 410, html: page('This page ran out', 'Sign in again.') };
     if (fields.answer !== 'yes') {
       twostep.finish(entry.challenge);
-      return { status: 200, html: page('Sign-in stopped', 'If it was not you, change your rbx2017 password: someone knows it.') };
+      return { status: 200, html: page('Sign-in stopped', 'If it was not you, change your Radon password: someone knows it.') };
     }
     challenge.approved = true;
-    return { status: 200, html: page('You are signed in', 'You can close this page and go back to rbx2017.') };
+    return { status: 200, html: page('You are signed in', 'You can close this page and go back to Radon.') };
   }
   if (fields.error || !fields.code) {
     states.delete(state);
@@ -214,7 +214,7 @@ async function callback(provider, method, fields) {
   const player = account ? account.name : 'this player';
   if (!entry.challenge) {
     entry.link = found;
-    return ask(provider, state, entry, `Link ${label} to ${player}?`, `${found.username} on ${label} will belong to ${player} on rbx2017.`, 'Link');
+    return ask(provider, state, entry, `Link ${label} to ${player}?`, `${found.username} on ${label} will belong to ${player} on Radon.`, 'Link');
   }
   // A sign-in: the right account, and a yes, so a link someone was tricked
   // into opening lets nobody in by itself.
@@ -223,7 +223,7 @@ async function callback(provider, method, fields) {
     return { status: 403, html: page(`Wrong ${label} account`, `${found.username} is not the account linked to this player.`) };
   }
   entry.link = found;
-  return ask(provider, state, entry, `Sign in as ${player}?`, 'Someone typed your rbx2017 password and is waiting to get in. Only say yes if it is you, now.', "Yes, it's me");
+  return ask(provider, state, entry, `Sign in as ${player}?`, 'Someone typed your Radon password and is waiting to get in. Only say yes if it is you, now.', "Yes, it's me");
 }
 
 // The waiting sign-in -> { waiting } | { token, account } | { status, error }

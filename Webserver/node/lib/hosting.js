@@ -283,37 +283,6 @@ function antiCheatCall(placeId, domain, joinKey) {
   }
 }
 
-// R15 games (/manage, "Avatars"). The 2017 RCC makes R15 characters only
-// through its own avatar loading, which never runs here (see appearanceHook),
-// so everyone came out R6. A game set to R15 gets the engine's own R15 rig
-// (content/fonts/characterR15_3.rbxm, its joints built from its attachments,
-// the classic face) as StarterPlayer.StarterCharacter, unless the place has
-// a StarterCharacter of its own. The engine adds the R15 Animate script.
-const R15_STARTER = `pcall(function()
-local starter = game:GetService("StarterPlayer")
-if starter:FindFirstChild("StarterCharacter") then return end
-local rig = game:GetObjects("rbxasset://fonts/characterR15_3.rbxm")[1]
-rig.Humanoid:BuildRigFromAttachments()
-local head = rig:FindFirstChild("Head")
-if head and not head:FindFirstChild("face") then
-	local face = Instance.new("Decal")
-	face.Name = "face"
-	face.Texture = "rbxasset://textures/face.png"
-	face.Parent = head
-end
-rig.Name = "StarterCharacter"
-rig.Parent = starter
-print("[host] R15 characters")
-end)\r\n`;
-
-function avatarTypeCall(placeId) {
-  try {
-    const places = require('./places');
-    if (places.exists() && places.avatarTypeOf(places.load().places[String(placeId)]) === 'R15') return R15_STARTER;
-  } catch (error) { /* no place library on this PC */ }
-  return '';
-}
-
 // GamePassService:PlayerHasPass asks this address (answered by
 // lib/ownership.js: passes the player bought). gameserver.lua never sets
 // it, so RCC had none and every PlayerHasPass failed ("LuaWebService error").
@@ -405,32 +374,91 @@ function creatorCall(placeId) {
   return `pcall(function() game:SetCreatorID(${Math.floor(creator.id)}, Enum.CreatorType.${creator.type === 'Group' ? 'Group' : 'User'}) end)\r\n`;
 }
 
-// Runs after start(): dresses each character in the player's avatar.
-// RCC's own appearance loading never runs here: it builds its avatar-fetch
-// URL without a host and blocks it ("HTTP 0 (http: Trust check failed)").
-// So on every spawn this asks the web server for the legacy appearance list
-// (game/characterappearance.ashx: body colors + one URL per worn item) and
-// applies each item with LoadCharacterAppearance, as older servers did.
-// The Lua lives in Server/appearance-hook.lua, shared with start-server.ps1.
-// Each dressed character (or one whose appearance list could not be had) is
-// marked with a BoolValue __2017Dressed: RCC never fires
-// Player.CharacterAppearanceLoaded here, and lib/luacompat.js has scripts
-// wait for that mark instead (Jailbreak gives police their items, and
-// prisoners their clothes, in that event).
-const DRESSED_MARK = 'pcall(function() local c = player.Character if c and not c:FindFirstChild("__2017Dressed") then '
-  + 'local m = Instance.new("BoolValue") m.Name = "__2017Dressed" m.Value = true m.Parent = c end end) ';
-function appearanceHook() {
-  const file = core.rootPath('Server', 'appearance-hook.lua');
-  if (!core.isFile(file)) return '';
-  let source = fs.readFileSync(file, 'latin1');
-  for (const line of ['print("[host] no appearance list', 'print("[host] dressed ']) {
-    if (source.includes(line) && !source.includes(`${DRESSED_MARK}${line}`)) source = source.split(line).join(`${DRESSED_MARK}${line}`);
-  }
-  // The hook renames a player to "Name_" and back, so their client gets the
-  // real name. With a wait in between, the chat could take the player in as
-  // "Name_" and lose everything they typed; back at once sends the same.
-  return source.replace(/(player\.Name = name \.\. "_" end\) then\r?\n)[ \t]*wait\(\)\r?\n/, '$1');
+// Runs after start(). RCC dresses characters itself: it asks avatar-fetch
+// (lib/routes.js) for each player's R6 or R15 body and what they wear, makes
+// the character and fires Player.CharacterAppearanceLoaded. This
+//   - marks each dressed character with a BoolValue __2017Dressed, which
+//     scripts converted by lib/luacompat.js wait for (Jailbreak gives police
+//     their items, and prisoners their clothes, once a player is dressed);
+//   - dresses a character RCC left bare after 12 s, the way older servers did:
+//     the legacy appearance list (game/characterappearance.ashx) applied with
+//     LoadCharacterAppearance. That happens where RCC cannot reach
+//     avatar-fetch ("Trust check failed");
+//   - renames a player to "Name_" and back once: with the place-auth patch a
+//     joining client gets its player object before RCC names it, and would go
+//     on showing "Player". Both in the same moment, or the chat takes the
+//     player in as "Name_" and loses what they type; and before any game
+//     script runs on their client, as some anti-cheats kick for a new name.
+//     (About one join in ten still shows "Player" at the top: the client's
+//     top bar reads the name once, sometimes before it is there.)
+const APPEARANCE_HOOK = `pcall(function()
+local usable = {
+	Accessory = true, Hat = true, Shirt = true, Pants = true, ShirtGraphic = true,
+	CharacterMesh = true, Decal = true, SpecialMesh = true, BodyColors = true,
 }
+local function mark(c)
+	pcall(function()
+		if c and not c:FindFirstChild("__2017Dressed") then
+			local m = Instance.new("BoolValue") m.Name = "__2017Dressed" m.Value = true m.Parent = c
+		end
+	end)
+end
+local function dress(player, c)
+	local ok, list = pcall(function()
+		return game:HttpGet("http://localhost./game/characterappearance.ashx?userId=" .. tostring(player.userId), true)
+	end)
+	if not ok then
+		print("[host] no appearance list for " .. player.Name .. ": " .. tostring(list))
+		return
+	end
+	local applied, failed = 0, 0
+	for url in string.gmatch(list, "[^;]+") do
+		local loaded, objects = pcall(function() return game:GetObjects(url) end)
+		if not loaded then failed = failed + 1 end
+		for _, object in pairs(loaded and objects or {}) do
+			if usable[object.ClassName] and player.Character == c then
+				if pcall(function() player:LoadCharacterAppearance(object) end) then applied = applied + 1 else failed = failed + 1 end
+			end
+		end
+	end
+	print("[host] dressed " .. player.Name .. ": " .. applied .. " items, " .. failed .. " could not load")
+end
+local function bare(c)
+	for _, x in pairs(c:GetChildren()) do
+		if x.ClassName == "BodyColors" then return false end
+	end
+	return true
+end
+local function came(player, c)
+	local t = 0
+	while t < 12 do
+		if c:FindFirstChild("__2017Dressed") then return end
+		t = t + wait(0.25)
+		if player.Character ~= c or not c.Parent then return end
+	end
+	if bare(c) then dress(player, c) end
+	mark(c)
+end
+local function refreshName(player)
+	local name = player.Name
+	for _ = 1, 60 do
+		if name ~= "" and name ~= "Player" then break end
+		wait()
+		name = player.Name
+	end
+	if pcall(function() player.Name = name .. "_" end) then
+		pcall(function() player.Name = name end)
+	end
+end
+local function watch(player)
+	player.CharacterAppearanceLoaded:connect(mark)
+	player.CharacterAdded:connect(function(c) spawn(function() came(player, c) end) end)
+	if player.Character then local c = player.Character spawn(function() came(player, c) end) end
+	spawn(function() refreshName(player) end)
+end
+game:GetService("Players").PlayerAdded:connect(watch)
+for _, player in pairs(game:GetService("Players"):GetPlayers()) do watch(player) end
+end)`;
 
 // Same job as start-server.ps1: open "GameServer", then run gameserver.lua,
 // which loads rbxasset://place.rbxlx (Server/content/place.rbxlx) unless the
@@ -457,7 +485,7 @@ async function startGameJob(placeId, port, domain, scriptTimeout, log, soapPort 
   // before and after the place loads, in case the place file has its own) is not.
   const limit = !cloudEdit && Number(maxPlayers) >= 1
     ? `pcall(function() game:GetService("Players").MaxPlayersInternal = ${Math.round(Number(maxPlayers))} end)\r\n` : '';
-  const script = `${source}\r\n${NETWORK_SETTINGS}${creatorCall(placeId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain)}${limit}${startCall(placeId, port, domain, scriptTimeout, Boolean(cloudEdit))}\r\n${limit}${cloudEdit ? '' : `${badgeCall(domain)}${avatarTypeCall(placeId)}${appearanceHook()}\r\n${PLAYERGUI_HOOK}\r\n${joinCheckCall(domain, joinKey)}\r\n${watched ? chatWatchCall(domain, joinKey) : ''}\r\n${adminConsoleCall(placeId)}\r\n${watched ? antiCheatCall(placeId, domain, joinKey) : ''}`}\r\n`;
+  const script = `${source}\r\n${NETWORK_SETTINGS}${creatorCall(placeId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain)}${limit}${startCall(placeId, port, domain, scriptTimeout, Boolean(cloudEdit))}\r\n${limit}${cloudEdit ? '' : `${badgeCall(domain)}${APPEARANCE_HOOK}\r\n${PLAYERGUI_HOOK}\r\n${joinCheckCall(domain, joinKey)}\r\n${watched ? chatWatchCall(domain, joinKey) : ''}\r\n${adminConsoleCall(placeId)}\r\n${watched ? antiCheatCall(placeId, domain, joinKey) : ''}`}\r\n`;
   soap('Execute', executeEnvelope('GameServer', script), 0, soapPort).then((result) => {
     if (result.status < 200 || result.status >= 300) log(`RCC answered the game job with HTTP ${result.status}`);
   }, (error) => log(`game job connection ended: ${error.code || error.message}`));

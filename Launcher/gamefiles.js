@@ -344,7 +344,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
             await over(root);
           } catch (overError) {
             log(`Could not lay the new files over the old ones: ${overError.message}`);
-            throw new Error(`Some of ${k.what} are in use. Close any rbx2017 game that is still open, then try again.`);
+            throw new Error(`Some of ${k.what} are in use. Close any Radon game that is still open, then try again.`);
           }
           return;
         }

@@ -64,7 +64,7 @@ function stepOf(secret, code, lastStep = 0) {
 const newSecret = () => toBase32(crypto.randomBytes(20));
 
 function uri(name, secret) {
-  return `otpauth://totp/rbx2017:${encodeURIComponent(name)}?secret=${secret}&issuer=rbx2017`;
+  return `otpauth://totp/Radon:${encodeURIComponent(name)}?secret=${secret}&issuer=Radon`;
 }
 
 // Secrets are encrypted with the server's own secret, so accounts.json alone

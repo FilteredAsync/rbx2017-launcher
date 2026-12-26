@@ -492,7 +492,7 @@ async function route() {
   if (changed) window.scrollTo(0, 0);
   views[view].show(args, changed);
 }
-function titleTab(text) { document.title = text ? `${text} - rbx2017 Manage` : 'rbx2017 Manage'; }
+function titleTab(text) { document.title = text ? `${text} - Radon Manage` : 'Radon Manage'; }
 
 // --- lock ---------------------------------------------------------------------------------------
 

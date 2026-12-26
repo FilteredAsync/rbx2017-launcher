@@ -1,4 +1,4 @@
-# rbx2017 website
+# Radon's website
 
 The public website, laid out like the 2017 site: games, catalog, profiles,
 friends, messages, groups, forum, avatar, trades, settings, Create, download
@@ -31,7 +31,7 @@ browsers that open `https://rbx2017.com/` to `www`.
   sorts and numbered pages over an index of Roblox's catalog that the game
   server fills by itself. Signed-out answers are kept at the edge for 5
   minutes.
-- Create (`create.html`, `js/create*.js`, `lib/creator.js`): the creator
+- Develop (`develop.html`, `js/develop*.js`, `lib/creator.js`): the creator
   dashboard. It uses the shared shell and `css/site.css` too.
 - Ads: `/api/ads` hands out the banners made on the /manage page. A page
   without one keeps no empty space. `ADS_CLIENT` is a switched-off hook for

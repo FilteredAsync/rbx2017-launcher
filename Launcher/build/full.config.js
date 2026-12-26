@@ -31,5 +31,5 @@ module.exports = {
   // word instead); this private edition has it if you keep a copy locally.
   files: base.files.filter((entry) => entry !== '!renderer/roblox-logo*.png'),
   extraFiles,
-  nsis: { ...base.nsis, artifactName: 'RobloxClient-Setup-Full-${version}.${ext}' },
+  nsis: { ...base.nsis, artifactName: 'Radon-Setup-Full-${version}.${ext}' },
 };

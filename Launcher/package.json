@@ -1,9 +1,9 @@
 {
   "name": "robloxclient-launcher",
-  "productName": "RobloxClient Launcher",
-  "version": "2.2.0",
-  "description": "Play, host and run the web server for the RobloxClient 2017 bundle.",
-  "author": "rbx2017-launcher",
+  "productName": "Radon Player",
+  "version": "2.3.0",
+  "description": "Play on the 2017 client.",
+  "author": "Radon",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -23,7 +23,7 @@
   },
   "build": {
     "appId": "com.rbx2017.launcher",
-    "productName": "RobloxClient Launcher",
+    "productName": "Radon Player",
     "electronVersion": "45.3.1",
     "electronDist": "node_modules/electron/dist",
     "directories": {
@@ -72,7 +72,8 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "executableName": "RobloxClient Launcher"
     },
     "nsis": {
       "installerIcon": "build/icon.ico",
@@ -83,11 +84,11 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "RobloxClient Launcher",
+      "shortcutName": "Radon Player",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": true,
       "include": "build/installer.nsh",
-      "artifactName": "RobloxClient-Setup-${version}.${ext}"
+      "artifactName": "Radon-Setup-${version}.${ext}"
     },
     "publish": [
       {
@@ -99,7 +100,7 @@
     ],
     "protocols": [
       {
-        "name": "RobloxClient Launcher game link",
+        "name": "Radon Player game link",
         "schemes": [
           "rbx2017"
         ]

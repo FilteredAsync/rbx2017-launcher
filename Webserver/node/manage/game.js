@@ -4,6 +4,7 @@
 // settings and its file (replace, previous versions, icon, delete).
 
 const TABS = ['overview', 'servers', 'report', 'log', 'settings', 'files'];
+const AVATARS = { R6: 'R6', R15: 'R15', choice: 'Player choice' }; // lib/places.js AVATAR_TYPES
 const game = {
   id: null,
   tab: 'overview',
@@ -79,7 +80,7 @@ function paintOverview(place) {
     return [
       h('div', { class: 'overview-grid' },
         h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', { text: 'About' }), link('Edit', `games/${place.placeId}/settings`, 'more')), place.description ? h('p', { class: 'about', text: place.description }) : null, h('dl', { class: 'facts' },
-          fact('Avatars', place.avatarType === 'R15' ? 'R15' : 'R6'),
+          fact('Avatars', AVATARS[place.avatarType] || 'R6'),
           fact('Players', `${playersIn(place)} now, ${place.maxPlayers} per server`),
           fact('Servers', servers ? `${servers} running` : 'None running'),
           fact('Added', when(place.createdAt)),
@@ -291,8 +292,8 @@ function settingsForm(place) {
   const name = input({ value: place.name, maxLength: 60, required: true });
   const description = h('textarea', { value: place.description || '', maxLength: 1000, rows: 3 });
   const maxPlayers = input({ type: 'number', min: 1, max: 50, value: String(place.maxPlayers) });
-  const avatar = h('select', {}, h('option', { value: 'R6', text: 'R6' }), h('option', { value: 'R15', text: 'R15' }));
-  avatar.value = place.avatarType === 'R15' ? 'R15' : 'R6';
+  const avatar = h('select', {}, Object.entries(AVATARS).map(([value, text]) => h('option', { value, text })));
+  avatar.value = AVATARS[place.avatarType] ? place.avatarType : 'R6';
   const keepRunning = input({ type: 'checkbox', class: 'switch', checked: place.keepRunning });
   const allowGear = input({ type: 'checkbox', class: 'switch', checked: place.allowGear });
   const teamCreate = input({ type: 'checkbox', class: 'switch', checked: place.teamCreate });
@@ -338,7 +339,7 @@ function settingsForm(place) {
     field('Description', description),
     field('Game', parentPick, hasPlaces ? 'It has subplaces of its own.' : 'Subplaces share their game\'s saves.'),
     place.parentId ? [] : h('div', { class: 'pair' }, field('Who can play', access, 'Private: its owner, editors and admins.'), field('Price in R$', price, '25 to 1,000, paid once.')),
-    h('div', { class: 'pair' }, field('Players per server', maxPlayers), field('Avatars', avatar, 'Used by servers started after saving.')),
+    h('div', { class: 'pair' }, field('Players per server', maxPlayers), field('Avatars', avatar, 'Changes when players next spawn.')),
     h('div', { class: 'switches' },
       toggle('Keep a server running', 'Otherwise one starts on join and stops when empty.', keepRunning),
       toggle('Team Create', 'The owner and editors build it together in Studio.', teamCreate),

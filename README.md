@@ -1,7 +1,8 @@
-# rbx2017-launcher
+# Radon (rbx2017)
 
-A launcher, web server and hosting tools for playing a 2017-era Roblox client
-(RobloxPlayerBeta 0.299 / RCCService 0.300) together over Tailscale.
+Radon, formerly rbx2017: a launcher, web server and hosting tools for playing
+a 2017-era Roblox client (RobloxPlayerBeta 0.299 / RCCService 0.300)
+together over Tailscale. The website is [www.rbx2017.com](https://www.rbx2017.com).
 
 - **Launcher** (`Launcher/`, Electron): styled like the 2017 Roblox website,
   with sign-in (accounts on your server, or play as a guest), Home with your avatar, friends, recently played and
@@ -58,7 +59,7 @@ There are two installers. Both install per user (no administrator rights),
 let the player pick a folder, and add a Desktop and Start menu shortcut and
 an entry in Apps & features.
 
-| | `RobloxClient-Setup-<version>.exe` | `RobloxClient-Setup-Full-<version>.exe` |
+| | `Radon-Setup-<version>.exe` | `Radon-Setup-Full-<version>.exe` |
 | --- | --- | --- |
 | Build | `npm run dist` | `npm run dist:full` |
 | Size | about 120 MB | about 190 MB |
@@ -91,7 +92,7 @@ npm run dist:win7   # small Setup.exe for Windows 7, 8 and 8.1
 npm run dist:full   # full Setup.exe
 ```
 
-The Windows 7 Setup.exe (`RobloxClient-Setup-Win7-<version>.exe`) is the
+The Windows 7 Setup.exe (`Radon-Setup-Win7-<version>.exe`) is the
 same launcher on Electron 22, the last Electron for Windows 7, 8 and 8.1,
 32-bit like the 2017 client. It updates from `win7.yml`, so every release
 carries both small installers (`tools/publish-release.js` checks). That

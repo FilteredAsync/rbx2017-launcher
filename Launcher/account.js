@@ -348,7 +348,11 @@ module.exports = function accountModule({ ROOT, lib }) {
     // Ad banners: { ad } or { ad: null } (lib/ads.js on the server).
     ad: (centralUrl, size) => {
       if (!['leaderboard', 'skyscraper', 'rectangle'].includes(size)) throw new Error('unknown ad size');
-      return open(centralUrl, 'GET', `ads?size=${size}&where=launcher`, { timeoutMs: 8000 });
+      return open(centralUrl, 'GET', `ads?size=${size}&where=launcher&reports=1`, { timeoutMs: 8000 });
+    },
+    adSeen: (centralUrl, id) => {
+      if (!/^[0-9a-f]{1,32}$/.test(String(id || ''))) throw new Error('unknown ad');
+      return open(centralUrl, 'POST', `ads/${id}/seen`, { body: {}, timeoutMs: 8000 });
     },
     adClicked: (centralUrl, id) => {
       if (!/^[0-9a-f]{1,32}$/.test(String(id || ''))) throw new Error('unknown ad');

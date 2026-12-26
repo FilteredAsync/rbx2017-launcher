@@ -303,10 +303,10 @@ function main() {
   const entry = announcementFor(version, publishAt, now);
   const message = `Announce launcher ${version} for ${stampText(publishAt)}`;
   const hidden = marker(publishAt, tag);
-  const files = build ? build.files : [`RobloxClient-Setup-${version}.exe`, `RobloxClient-Setup-${version}.exe.blockmap`, 'latest.yml',
-    `RobloxClient-Setup-Win7-${version}.exe`, `RobloxClient-Setup-Win7-${version}.exe.blockmap`, 'win7.yml'].map((name) => path.join(DIST, name));
+  const files = build ? build.files : [`Radon-Setup-${version}.exe`, `Radon-Setup-${version}.exe.blockmap`, 'latest.yml',
+    `Radon-Setup-Win7-${version}.exe`, `Radon-Setup-Win7-${version}.exe.blockmap`, 'win7.yml'].map((name) => path.join(DIST, name));
   const launcherArgs = ['release', 'create', tag, ...files.map(repoPath),
-    '--draft', '--title', `RobloxClient Launcher ${version}`, '--notes', `${notes || ''}\n${hidden}\n`, '--target', target];
+    '--draft', '--title', `Radon Player ${version}`, '--notes', `${notes || ''}\n${hidden}\n`, '--target', target];
   const serverArgs = server && ['release', 'create', server.tag, repoPath(path.resolve(server.file)), '--draft', '--prerelease', '--latest=false',
     '--title', server.title, '--notes', `${server.body}\n\n${marker(publishAt, server.tag)}\n`, '--target', server.commit];
   const notesShown = (args) => args.map((arg, i) => (args[i - 1] === '--notes' ? '<notes below>' : arg));

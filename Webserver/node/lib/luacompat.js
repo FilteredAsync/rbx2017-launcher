@@ -551,10 +551,10 @@ const HELPERS = {
   C0: 'function(o) local S = _G.__rbx2017Transform local e = S and S.joints[o] if e then return e.base end return o.C0 end',
   SetC0: 'function(o, n, v) local S = _G.__rbx2017Transform local e = S and S.joints[o] '
     + 'if e then e.base = v if e.frame == S.frame then o.C0 = v * e.value * e.anim:inverse() else o.C0 = v end return end o.C0 = v end',
-  // Player.CharacterAppearanceLoaded. RCC never fires it on these servers
-  // (its own avatar loading never runs; Server/appearance-hook.lua dresses
-  // characters instead and then marks them __2017Dressed, lib/hosting.js).
-  // This fires once per character, when it is dressed (or after 6 s; the
+  // Player.CharacterAppearanceLoaded. RCC fires it when it dressed the
+  // character itself, not when lib/hosting.js APPEARANCE_HOOK had to; both
+  // mark the character __2017Dressed. This fires once per character, when it
+  // is dressed (or after 6 s; the
   // 2017 engine fires CharacterAdded before the character is in Workspace).
   AppearanceLoaded: 'function(p) local sig = {} local function ready(char) local t = 0 while t < 6 and not (char.Parent and char:FindFirstChild("__2017Dressed")) do t = t + wait(0.1) end end '
     + 'function sig:connect(f) local done = setmetatable({}, {__mode = "k"}) local function go(char) if done[char] then return end done[char] = true ready(char) if char.Parent then f(char) end end '

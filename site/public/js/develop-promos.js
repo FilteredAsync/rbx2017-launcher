@@ -1,7 +1,7 @@
-// The Create page's dialogs for User Ads: making one (a banner for a game,
+// The Develop page's dialogs for User Ads: making one (a banner for a game,
 // catalog item or group) and running it with a daily Robux bid. The file, its
 // ids and its classes say "promo", not "ad", because ad blockers stop files
-// and requests called "ad"-something. window.CreatePromos, used by js/create.js.
+// and requests called "ad"-something. window.DevelopPromos, used by js/develop.js.
 (function () {
   'use strict';
 
@@ -247,5 +247,5 @@
     });
   }
 
-  window.CreatePromos = { open: open, run: run };
+  window.DevelopPromos = { open: open, run: run };
 })();

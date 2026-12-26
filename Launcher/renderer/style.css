@@ -76,7 +76,6 @@ svg.icon .solid { fill: currentColor; stroke: none; }
 }
 .brand:hover { text-decoration: none; }
 .brand-name { font-weight: 700; }
-.brand-year { font-weight: 300; }
 /* The logo (tools/build-logo.py): the R is a picture, its rings take the
    color of the words next to them, so they show on dark and light looks. */
 .brand-logo { position: relative; flex: none; width: 1.36em; height: 1.36em; margin-right: .26em; background: url("logo-letter-small.png") center / contain no-repeat; }
@@ -548,10 +547,10 @@ body:has(.modal-backdrop) .feedback { z-index: 210; top: 0; }
 .play-box .btn { display: flex; margin: 0 auto 9px; max-width: 260px; }
 
 /* ---- ads: their size, a small label, nothing when there is none ---- */
-.ad { display: block; margin: 0 auto 12px; }
-.ad-link { display: block; }
-.ad-link img { display: block; width: 100%; height: auto; }
-.ad-label { display: block; font-size: 12px; line-height: 1.5; color: var(--muted); }
-.ad-leaderboard { width: 728px; max-width: 100%; min-height: 108px; }
-.ad-skyscraper { flex: none; width: 160px; min-height: 618px; margin: 12px 12px 12px 0; position: sticky; top: calc(var(--hdr-h) + 12px); }
-.ad-rectangle { flex: none; width: 300px; max-width: 100%; min-height: 268px; }
+.spot { display: block; margin: 0 auto 12px; }
+.spot-link { display: block; }
+.spot-link img { display: block; width: 100%; height: auto; }
+.spot-note { display: block; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.spot-wide { width: 728px; max-width: 100%; min-height: 108px; }
+.spot-tall { flex: none; width: 160px; min-height: 618px; margin: 12px 12px 12px 0; position: sticky; top: calc(var(--hdr-h) + 12px); }
+.spot-box { flex: none; width: 300px; max-width: 100%; min-height: 268px; }

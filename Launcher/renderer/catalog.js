@@ -160,7 +160,7 @@ definePage('catalog', {
     this.filterBox = el('div', 'filters');
     this.count = el('div', 'num-results');
     this.crumbList = el('ul', 'crumbs');
-    this.featured = add(el('h2', 'hidden'), 'Featured Items on ', el('b', null, 'rbx2017'));
+    this.featured = add(el('h2', 'hidden'), 'Featured Items on ', el('b', null, 'Radon'));
     this.grid = el('div', 'item-cards');
     this.pages = el('div');
     root.replaceChildren(

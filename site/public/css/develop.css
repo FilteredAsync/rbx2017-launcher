@@ -1,4 +1,4 @@
-/* The Create page (/create): your games' numbers, passes, products and
+/* The Develop page (/develop): your games' numbers, passes, products and
    settings. It uses the site's theme variables (site.css), so Light, Dark
    and theme packs all work; only the charts' two colors are made here. */
 
@@ -316,7 +316,7 @@ html:not([data-dark]) .c-menu-group.last { border-color: var(--faint); }
 .c-status.paid { color: var(--good-text); }
 .c-status.refunded { color: var(--bad-text); }
 
-/* ---- charts (js/create-charts.js) ---- */
+/* ---- charts (js/develop-charts.js) ---- */
 .cc { position: relative; }
 .cc-people { --cc: var(--cc-people); }
 .cc-money { --cc: var(--cc-money); }

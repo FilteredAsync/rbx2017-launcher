@@ -67,13 +67,13 @@ async function missing() {
 function setupScript(what) {
   const lines = ['set -e'];
   if (what.includes('ports')) {
-    lines.push(`printf '%s\\n' '# Roblox Studio in RobloxClient Launcher: its proxy needs ports 80 and 443.' 'net.ipv4.ip_unprivileged_port_start=80' > ${SYSCTL_FILE}`);
+    lines.push(`printf '%s\\n' '# Roblox Studio in Radon Player: its proxy needs ports 80 and 443.' 'net.ipv4.ip_unprivileged_port_start=80' > ${SYSCTL_FILE}`);
     lines.push('sysctl -q -w net.ipv4.ip_unprivileged_port_start=80');
   }
   if (what.includes('names')) {
     const entries = NAMES.map((name) => (name === 'localhost' ? '127.0.0.1\\tlocalhost.' : `127.0.0.1\\t${name} ${name}.`));
     lines.push("sed -i '/^# rbx2017 studio begin/,/^# rbx2017 studio end/d' /etc/hosts");
-    lines.push(`printf '%b\\n' '# rbx2017 studio begin (RobloxClient Launcher)' ${entries.map((entry) => `'${entry}'`).join(' ')} '# rbx2017 studio end' >> /etc/hosts`);
+    lines.push(`printf '%b\\n' '# rbx2017 studio begin (Radon Player)' ${entries.map((entry) => `'${entry}'`).join(' ')} '# rbx2017 studio end' >> /etc/hosts`);
   }
   return lines.join('\n');
 }

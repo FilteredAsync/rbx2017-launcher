@@ -191,7 +191,8 @@ function serve(ctx, send, sendFile, log) {
   }
 
   const extension = path.extname(file).slice(1).toLowerCase();
-  sendFile(ctx, file, { 'Content-Type': STATIC_TYPES[extension] || 'application/octet-stream' });
+  // Fonts never change, and every page of the phone app uses them (lib/mobilelook.js).
+  sendFile(ctx, file, Object.assign({ 'Content-Type': STATIC_TYPES[extension] || 'application/octet-stream' }, extension === '.ttf' ? { 'Cache-Control': 'public, max-age=2592000' } : {}));
   return true;
 }
 

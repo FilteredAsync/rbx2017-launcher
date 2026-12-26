@@ -1,4 +1,4 @@
-// rbx2017 site: what every page shares. The bar and the left column, signing
+// Radon's website: what every page shares. The bar and the left column, signing
 // in state, game and item cards, dialogs, ads and starting a game. The pages
 // themselves are the other files in js/ (<body data-js="...">, site/shell.mjs);
 // they take what they need from window.Rbx and call Rbx.pages({...}).
@@ -705,7 +705,7 @@
 
   // ---- play ----
   function play(game, serverId) {
-    // Android phones: the rbx2017 app (tools/build-android-apk.py) takes the
+    // Android phones: the Radon app (tools/build-android-apk.py) takes the
     // 2017 app's own link and picks a server itself.
     var android = /Android/i.test(navigator.userAgent);
     var link = android ? 'rbx2017://placeID=' + game.placeId
@@ -713,7 +713,7 @@
     var body = el('div', 'play-box');
     var spinner = loadingState();
     var status = el('p', null, android ? game.name : serverId ? 'Joining a server.' : 'Finding a server.');
-    var help = el('p', 'play-help hidden', android ? 'Nothing happened? You need the rbx2017 app.' : 'Nothing happened? You need the launcher first.');
+    var help = el('p', 'play-help hidden', android ? 'Nothing happened? You need the Radon app.' : 'Nothing happened? You need the launcher first.');
     var get = a('/download', 'btn btn-green btn-lg hidden', android ? 'Get the app' : 'Download the launcher');
     var inLauncher = a(link, 'btn btn-secondary hidden', 'Open the launcher');
     add(body, spinner, status, help, get, inLauncher);
@@ -837,6 +837,19 @@
     return PRESENCE_TEXT[person.presence] || 'Offline';
   }
 
+  // Your picture as you last redrew it (js/avatar.js): browsers and the edge
+  // keep the old one for up to 5 minutes, so it gets a new address.
+  function avatarUrl(userId) {
+    var drawn = null;
+    try { drawn = JSON.parse(sessionStorage.getItem('avatar-drawn')); } catch (error) { drawn = null; }
+    return '/api/avatar/' + userId + (drawn && String(drawn.userId) === String(userId) ? '?v=' + Number(drawn.at) : '');
+  }
+  function newAvatar(userId) {
+    var old = avatarUrl(userId);
+    try { sessionStorage.setItem('avatar-drawn', JSON.stringify({ userId: String(userId), at: Date.now() })); } catch (error) { return; }
+    document.querySelectorAll('img').forEach(function (img) { if (img.getAttribute('src') === old) img.src = avatarUrl(userId); });
+  }
+
   function avatarPicture(userId, name, className) {
     var box = el('span', 'headshot' + (className ? ' ' + className : ''));
     box.appendChild(el('span', 'avatar-letter', String(name || '?').charAt(0).toUpperCase()));
@@ -845,7 +858,7 @@
     img.decoding = 'async';
     img.addEventListener('load', function () { box.classList.add('has-picture'); });
     img.addEventListener('error', function () { img.remove(); });
-    img.src = '/api/avatar/' + userId;
+    img.src = avatarUrl(userId);
     box.appendChild(img);
     return box;
   }
@@ -1158,7 +1171,10 @@
   // and a skyscraper beside it on wide screens; pages place rectangles with
   // Rbx.adSlot. A size with no ad to show leaves nothing on the page. Last
   // time's answer holds the place while this one loads, so nothing jumps.
+  // The names say "spot", not "ad": ad blockers hide elements and stop
+  // addresses named after ads or their sizes.
   var AD_KEY = 'rbx2017.ads';
+  var SHAPES = { leaderboard: 'wide', skyscraper: 'tall', rectangle: 'box' };
   var AD_SIZES = { leaderboard: [728, 90], skyscraper: [160, 600], rectangle: [300, 250] };
 
   function adMemory(size, had) {
@@ -1188,12 +1204,32 @@
     return false;
   }
 
+  // Counts the ad as shown once half of it has been on screen for a second,
+  // or when it is clicked before that.
+  function reportSeen(slot, id) {
+    var told = false;
+    function report() {
+      if (told) return;
+      told = true;
+      fetch('/api/spots/' + id + '/seen', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function () {});
+    }
+    if (!window.IntersectionObserver) { report(); return; }
+    var timer = null;
+    var watcher = new IntersectionObserver(function (entries) {
+      clearTimeout(timer);
+      if (!entries[entries.length - 1].isIntersecting) return;
+      timer = setTimeout(function () { watcher.disconnect(); report(); }, 1000);
+    }, { threshold: 0.5 });
+    watcher.observe(slot);
+    slot.addEventListener('click', function (event) { if (event.target.closest('.spot-link')) report(); });
+  }
+
   // -> the slot's node, filled in or removed once the server has answered.
   function adSlot(size) {
-    var slot = el('aside', 'ad ad-' + size);
+    var slot = el('aside', 'spot spot-' + SHAPES[size]);
     slot.setAttribute('aria-label', 'Advertisement');
     slot.classList.toggle('hidden', !adMemory(size));
-    call('GET', 'ads?size=' + size).then(function (result) {
+    call('GET', 'spots?shape=' + SHAPES[size]).then(function (result) {
       var ad = result.ok ? result.data.ad : null;
       var network = result.ok ? result.data.network : null;
       if (!ad && !(network && networkAd(slot, size, network))) {
@@ -1204,7 +1240,7 @@
       }
       if (ad) {
         var href = adLink(ad);
-        var frame = href ? a(href, 'ad-link') : el('span', 'ad-link');
+        var frame = href ? a(href, 'spot-link') : el('span', 'spot-link');
         if (href && /^https:/.test(href)) { frame.target = '_blank'; frame.rel = 'noopener nofollow sponsored'; }
         var img = el('img');
         img.alt = ad.title || 'Advertisement';
@@ -1215,15 +1251,16 @@
         frame.appendChild(img);
         if (href) {
           frame.addEventListener('click', function () {
-            fetch('/api/ads/' + ad.id + '/click', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function () {});
+            fetch('/api/spots/' + ad.id + '/click', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function () {});
           });
         }
         slot.textContent = '';
         slot.appendChild(frame);
-        slot.appendChild(el('span', 'ad-label', 'Advertisement'));
+        slot.appendChild(el('span', 'spot-note', 'Advertisement'));
       }
       adMemory(size, true);
       slot.classList.remove('hidden');
+      if (ad) reportSeen(slot, ad.id);
       document.dispatchEvent(new CustomEvent('rbx:ad', { detail: { size: size, shown: true } }));
     });
     return slot;
@@ -1261,7 +1298,7 @@
     emptyState: emptyState, loadingState: loadingState, feedback: feedback, offlineAlert: offlineAlert,
     openDialog: openDialog, closeDialog: closeDialog, confirmBox: confirmBox, promptBox: promptBox,
     play: play, loadMe: loadMe, storeMe: storeMe, refreshMe: refreshMe, safeNext: safeNext, signedInOnly: signedInOnly, logOut: logOut,
-    presenceWord: presenceWord, avatarPicture: avatarPicture, personPicture: personPicture, bcTag: bcTag, adminTag: adminTag, BC_NAMES: BC_NAMES,
+    presenceWord: presenceWord, avatarPicture: avatarPicture, avatarUrl: avatarUrl, newAvatar: newAvatar, personPicture: personPicture, bcTag: bcTag, adminTag: adminTag, BC_NAMES: BC_NAMES,
     rbxBadge: rbxBadge, priceNode: priceNode, robuxNode: robuxNode, showCounts: showCounts, refreshCounts: refreshCounts,
     adSlot: adSlot, pages: pages, DISCORD: DISCORD,
   };

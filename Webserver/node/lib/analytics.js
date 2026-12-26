@@ -1,7 +1,7 @@
 'use strict';
 
 // Who plays what, when, and from which country: /manage's Analytics and the
-// Create page's numbers for each game. One file per UTC day,
+// Develop page's numbers for each game. One file per UTC day,
 // data/analytics/YYYY-MM-DD.json:
 //   { hours: [24 x { ccu, sessions, minutes, robux, users: [ids] }],
 //     users: { "<userId>": { c: "US", p: "Windows", m: minutes, s: sessions } },
@@ -390,7 +390,7 @@ function topGames(range) {
     .slice(0, 25);
 }
 
-// --- one game (the Create page) --------------------------------------------------------------------
+// --- one game (the Develop page) --------------------------------------------------------------------
 
 function gameTotals(placeId, from, to) {
   const totals = { peakCcu: 0, visits: 0, players: 0, newPlayers: 0, avgSessionMinutes: 0, robux: 0 };

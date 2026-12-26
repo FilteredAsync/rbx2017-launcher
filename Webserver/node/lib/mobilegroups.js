@@ -14,167 +14,121 @@
 
 const accounts = require('./accounts');
 const groups = require('./groups');
+const look = require('./mobilelook');
 
-const FORM_LIMIT = 8 * 1024;
+const { escapeHtml, number } = look;
 
-const STYLE = `<style>
-.msg{border-radius:4px;padding:10px;margin-bottom:10px;background:#e8f8ee;color:#027a3a}.msg.bad{background:#fdeaea;color:#a12b2b}
-h2{font-size:16px;font-weight:600;margin:16px 2px 8px}
-.search{display:flex;gap:6px;margin-bottom:10px}.search input{flex:1;font-size:16px;padding:8px;border:1px solid #bbb;border-radius:4px}
-.list{display:flex;flex-direction:column;gap:6px}
-.row{display:flex;align-items:center;gap:10px;background:#fff;border-radius:4px;padding:8px;box-shadow:0 1px 2px rgba(0,0,0,.12);color:#191919;text-decoration:none}
-.row img,.row .ph{width:52px;height:52px;border-radius:6px;background:#eee;object-fit:cover;flex:none}
-.row .t{flex:1;min-width:0}.row b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sub{font-size:13px;color:#757575}
-.card{background:#fff;border-radius:4px;padding:12px;box-shadow:0 1px 2px rgba(0,0,0,.12);margin-bottom:10px}
-.head{display:flex;gap:12px;align-items:center}.head img,.head .ph{width:96px;height:96px;border-radius:8px;background:#eee;object-fit:cover;flex:none}
-.head h1{margin:0 0 2px;overflow-wrap:anywhere}.desc{white-space:pre-wrap;overflow-wrap:anywhere}
-.shout{border-left:3px solid #00a2ff;padding:6px 10px;background:#f2f9ff;margin-top:8px;overflow-wrap:anywhere}
-.btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.btns form{margin:0}
-.b{border:0;border-radius:4px;font-weight:600;font-size:14px;padding:8px 14px;background:#00a2ff;color:#fff;text-decoration:none;display:inline-block}
-.b.green{background:#02b757}.b.grey{background:#fff;color:#191919;box-shadow:inset 0 0 0 1px #bbb}
-.post{border-top:1px solid #eee;padding:8px 0}.post:first-child{border-top:0}.post .who{font-weight:600;font-size:14px}.post .when{font-size:12px;color:#757575}
-.post .txt{white-space:pre-wrap;overflow-wrap:anywhere}
-.form label{display:block;margin-bottom:10px;font-size:14px;color:#555}.form input[type=text],.form textarea{display:block;width:100%;box-sizing:border-box;font-size:16px;padding:8px;border:1px solid #bbb;border-radius:4px;margin-top:3px;font-family:inherit}
-.pages{display:flex;justify-content:space-between;margin:10px 0;font-size:14px}.pages a{color:#00a2ff}
-</style>`;
-
-module.exports = function mobileGroups({ page, escapeHtml, send, hostOf, NEXT }) {
-  const q = (ctx, name) => String(ctx.queryLower[name.toLowerCase()] ?? '');
-  const redirect = (ctx, location) => send(ctx, 303, { Location: location, 'Cache-Control': 'no-store' }, '');
-  const wantsHtml = (ctx) => /text\/html/i.test(String(ctx.req.headers.accept || ''));
+module.exports = function mobileGroups({ page, send, q, redirect, wantsHtml, sameSite, form, backTo, NEXT }) {
   const nameOf = (userId) => {
     const found = accounts.byUserId(userId);
     return found ? found.name : 'Deleted account';
   };
-  const ownerName = (g) => (g.owner ? nameOf(g.owner) : groups.WEBSITE);
-  const emblem = (g, cls = '') => (g.emblem
-    ? `<img${cls} src="/group-thumbnail/image?groupId=${g.id}&amp;v=${Date.parse(g.emblem.at).toString(36)}" alt="" loading="lazy">`
-    : `<span class="ph"${cls}></span>`);
-  const note = (ctx) => {
-    const text = q(ctx, 'msg').slice(0, 200);
-    return text ? `<div class="msg${q(ctx, 'ok') === '1' ? '' : ' bad'}">${escapeHtml(text)}</div>` : '';
-  };
-  const back = (path, text, ok) => `${path}${path.includes('?') ? '&' : '?'}${ok ? 'ok=1&' : ''}msg=${encodeURIComponent(text)}`;
+  const ownerName = (g) => (g.owner ? `<a href="/users/${g.owner}/profile">${escapeHtml(nameOf(g.owner))}</a>` : escapeHtml(groups.WEBSITE));
+  const emblem = (g) => (g.emblem ? `<img src="/group-thumbnail/image?groupId=${g.id}&amp;v=${Date.parse(g.emblem.at).toString(36)}" alt="" loading="lazy">` : '<span class="ph"></span>');
   const when = (iso) => {
     const date = new Date(iso);
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   };
-
-  function sameSite(ctx) {
-    const from = String(ctx.req.headers.origin || ctx.req.headers.referer || '');
-    try {
-      return new URL(from).hostname.toLowerCase() === hostOf(ctx);
-    } catch (error) {
-      return false;
-    }
-  }
-
-  async function form(ctx) {
-    return new URLSearchParams((await ctx.body(FORM_LIMIT)).toString('utf8'));
-  }
+  const members = (g) => `${number(g.members.length)} ${g.members.length === 1 ? 'member' : 'members'}`;
 
   function groupRow(g, extra = '') {
-    return `<a class="row" href="/groups/${g.id}">${emblem(g)}<span class="t"><b>${escapeHtml(g.name)}</b>`
-      + `<span class="sub">${extra ? `${escapeHtml(extra)} · ` : ''}${g.members.length} ${g.members.length === 1 ? 'member' : 'members'}</span></span></a>`;
+    return `<a class="line" href="/groups/${g.id}">${emblem(g)}<span class="t"><b>${escapeHtml(g.name)}</b>`
+      + `<span class="sub cut">${extra ? `${escapeHtml(extra)} · ` : ''}${members(g)}</span></span></a>`;
   }
-
-  const searchBox = (keyword = '') => '<form class="search" method="get" action="/search/groups">'
-    + `<input name="keyword" value="${escapeHtml(keyword)}" placeholder="Find groups" maxlength="50"></form>`;
+  const groupRows = (list) => `<div class="list">${list.join('')}</div>`;
+  const searchBox = (keyword = '') => look.search('/search/groups', 'Find groups', keyword);
 
   function myGroups(ctx) {
     if (ctx.method !== 'GET') return NEXT;
     const who = accounts.fromRequest(ctx.req);
-    let body = `${STYLE}<h1>Groups</h1>${note(ctx)}${searchBox()}`;
-    if (!who) return page(ctx, 'Groups', `${body}<p class="note">Sign in to the app to join groups.</p>`);
+    let body = `<div class="head"><h1 style="margin:0">Groups</h1>${who ? '<a class="b grey xs" href="/groups/create">Create Group</a>' : ''}</div>${look.note(ctx)}${searchBox()}`;
+    if (!who) return page(ctx, 'Groups', body + look.empty('Sign in to the app to join groups.'));
     const mine = groups.groupsOf(who.userId);
-    body += `<div class="btns" style="margin:0 0 10px"><a class="b green" href="/groups/create">Create Group</a></div>`;
-    body += mine.length ? `<div class="list">${mine.map(({ group, membership }) => groupRow(group, membership.role)).join('')}</div>`
-      : '<p class="note">You are not in any groups yet. Find some above.</p>';
-    if (!q(ctx, 'keyword')) {
-      const popular = groups.search('', 10).filter((g) => !groups.memberOf(g, who.userId));
-      if (popular.length) body += `<h2>Popular</h2><div class="list">${popular.map((g) => groupRow(g)).join('')}</div>`;
-    }
-    page(ctx, 'Groups', body);
+    body += look.head('My Groups') + (mine.length ? groupRows(mine.map(({ group, membership }) => groupRow(group, membership.role))) : look.empty('You are not in any groups yet.'));
+    const popular = groups.search('', 10).filter((g) => !groups.memberOf(g, who.userId));
+    if (popular.length) body += look.head('Popular') + groupRows(popular.map((g) => groupRow(g)));
+    return page(ctx, 'Groups', body);
   }
 
   function searchPage(ctx) {
     if (ctx.method !== 'GET') return NEXT;
     const keyword = q(ctx, 'keyword').slice(0, 50);
     const found = groups.search(keyword, 40);
-    page(ctx, 'Groups', `${STYLE}<h1>Groups</h1>${searchBox(keyword)}`
-      + (found.length ? `<div class="list">${found.map((g) => groupRow(g)).join('')}</div>` : '<p class="note">No groups found.</p>'));
+    return page(ctx, 'Groups', `<h1>Groups</h1>${searchBox(keyword)}${found.length ? groupRows(found.map((g) => groupRow(g))) : look.empty('No groups found.')}`);
   }
 
   function action(path, label, kind, fields = '') {
     return `<form method="post" action="${path}">${fields}<button class="b ${kind}">${label}</button></form>`;
   }
 
+  // Somebody's words with their picture: the shout and the wall.
+  const said = (userId, text, at) => `<div class="line" style="align-items:flex-start"><a href="/users/${userId}/profile">${look.face(userId)}</a><div class="t"><a class="cut" href="/users/${userId}/profile">${escapeHtml(nameOf(userId))}</a>`
+    + `<div class="text">${escapeHtml(text)}</div><div class="sub">${escapeHtml(when(at))}</div></div></div>`;
+
   function groupPage(ctx, match) {
     if (!wantsHtml(ctx) || ctx.method !== 'GET') return NEXT;
     const g = groups.get(match[1]);
-    if (!g) return page(ctx, 'Groups', `${STYLE}<p class="note">No such group.<br><br><a href="/my/groups">Groups</a></p>`);
+    if (!g) return page(ctx, 'Groups', look.empty('No such group.<br><br><a href="/my/groups">Groups</a>'));
     const who = accounts.fromRequest(ctx.req);
     const mine = who ? groups.membership(g.id, who.userId) : null;
     const manage = Boolean(who && groups.canManage(g, who.userId));
     const base = `/groups/${g.id}`;
-    let buttons = '';
+    let buttons = `<a class="b grey" href="${base}/members">Members</a>`;
     if (who) {
       if (mine) {
         if (g.owner !== who.userId) buttons += action(`${base}/leave`, 'Leave Group', 'grey');
       } else if (g.requests.some((r) => r.userId === who.userId)) {
-        buttons += action(`${base}/leave`, 'Request Sent (cancel)', 'grey');
-      } else buttons += action(`${base}/join`, g.public ? 'Join Group' : 'Ask to Join', 'green');
+        buttons += action(`${base}/leave`, 'Cancel Request', 'grey');
+      } else buttons += action(`${base}/join`, g.public ? 'Join Group' : 'Ask to Join', '');
     }
-    let body = `${STYLE}${note(ctx)}<div class="card"><div class="head">${emblem(g)}<div><h1>${escapeHtml(g.name)}</h1>`
-      + `<div class="sub">By ${escapeHtml(ownerName(g))} · ${g.members.length} ${g.members.length === 1 ? 'member' : 'members'}</div>`
-      + `${mine ? `<div class="sub">Your rank: ${escapeHtml(mine.role)}</div>` : ''}</div></div>`
-      + (g.shout ? `<div class="shout">${escapeHtml(g.shout.text)}<div class="sub">${escapeHtml(nameOf(g.shout.by))} · ${escapeHtml(when(g.shout.at))}</div></div>` : '')
-      + `<div class="btns">${buttons}<a class="b grey" href="${base}/members">Members</a></div></div>`;
-    if (g.description) body += `<div class="card"><h2 style="margin-top:0">About</h2><div class="desc">${escapeHtml(g.description)}</div></div>`;
-    if (manage) {
-      body += `<div class="card"><h2 style="margin-top:0">Shout</h2><form class="form" method="post" action="${base}/shout">`
-        + `<label><input type="text" name="text" maxlength="${groups.MAX_SHOUT}" value="${escapeHtml(g.shout ? g.shout.text : '')}"></label><button class="b">Shout</button></form></div>`;
-      if (g.requests.length) {
-        body += `<div class="card"><h2 style="margin-top:0">Requests (${g.requests.length})</h2>${g.requests.slice(0, 30).map((r) => `<div class="post"><span class="who">${escapeHtml(nameOf(r.userId))}</span>`
-          + `<div class="btns">${action(`${base}/requests`, 'Accept', 'green', `<input type="hidden" name="userId" value="${r.userId}"><input type="hidden" name="accept" value="1">`)}`
-          + `${action(`${base}/requests`, 'Decline', 'grey', `<input type="hidden" name="userId" value="${r.userId}"><input type="hidden" name="accept" value="0">`)}</div></div>`).join('')}</div>`;
-      }
+    let body = `${look.note(ctx)}<div class="list"><div class="line big">${emblem(g)}<div class="t"><h1 style="margin:0;font-size:24px">${escapeHtml(g.name)}</h1>`
+      + `<div class="sub">By ${ownerName(g)}</div><div class="sub">${members(g)}${mine ? ` · Rank: ${escapeHtml(mine.role)}` : ''}</div></div></div>`
+      + `<div class="line whole"><div class="btns even" style="margin-top:-3px">${buttons}</div></div></div>`;
+    if (g.shout || manage) {
+      body += `${look.head('Shout')}<div class="list">${g.shout ? said(g.shout.by, g.shout.text, g.shout.at) : ''}`
+        + (manage ? `<form class="line whole form" method="post" action="${base}/shout"><input type="text" name="text" maxlength="${groups.MAX_SHOUT}" value="${escapeHtml(g.shout ? g.shout.text : '')}" placeholder="Enter your shout"><div class="btns"><button class="b grey">Group Shout</button></div></form>` : '')
+        + '</div>';
     }
-    body += '<div class="card"><h2 style="margin-top:0">Wall</h2>';
-    if (mine) {
-      body += `<form class="form" method="post" action="${base}/wall"><label><textarea name="text" rows="3" maxlength="${groups.MAX_POST}" placeholder="Say something"></textarea></label><button class="b">Post</button></form>`;
+    if (g.description) body += `${look.head('Description')}<div class="card text">${escapeHtml(g.description)}</div>`;
+    if (manage && g.requests.length) {
+      const answer = (r, accept) => action(`${base}/requests`, accept ? 'Accept' : 'Decline', accept ? 'xs' : 'grey xs', `<input type="hidden" name="userId" value="${r.userId}"><input type="hidden" name="accept" value="${accept ? 1 : 0}">`);
+      body += `${look.head(`Requests (${g.requests.length})`)}<div class="list">${g.requests.slice(0, 30).map((r) => `<div class="line">${look.face(r.userId)}<div class="t"><a class="cut" href="/users/${r.userId}/profile">${escapeHtml(nameOf(r.userId))}</a></div>`
+        + `<div class="side">${answer(r, false)}${answer(r, true)}</div></div>`).join('')}</div>`;
     }
     const posts = g.wall.slice(-20).reverse();
-    body += posts.length ? posts.map((p) => `<div class="post"><span class="who">${escapeHtml(nameOf(p.from))}</span> <span class="when">${escapeHtml(when(p.at))}</span><div class="txt">${escapeHtml(p.text)}</div></div>`).join('')
-      : '<p class="sub">No posts yet.</p>';
-    body += '</div>';
-    page(ctx, g.name, body);
+    body += look.head('Wall');
+    if (mine || posts.length) {
+      body += '<div class="list">';
+      if (mine) body += `<form class="line whole form" method="post" action="${base}/wall"><textarea name="text" rows="3" maxlength="${groups.MAX_POST}" placeholder="Say something..."></textarea><div class="btns"><button class="b grey">Post</button></div></form>`;
+      body += `${posts.map((p) => said(p.from, p.text, p.at)).join('')}</div>`;
+    } else body += look.empty('No posts yet.');
+    return page(ctx, g.name, body);
   }
 
   function membersPage(ctx, match) {
     if (ctx.method !== 'GET') return NEXT;
     const g = groups.get(match[1]);
-    if (!g) return page(ctx, 'Groups', `${STYLE}<p class="note">No such group.</p>`);
+    if (!g) return page(ctx, 'Groups', look.empty('No such group.'));
     const list = g.members.map((m) => ({ m, role: groups.roleOf(g, m.roleId) || groups.lowestRole(g) }))
       .sort((a, b) => b.role.rank - a.role.rank || nameOf(a.m.userId).localeCompare(nameOf(b.m.userId)));
     const per = 40;
     const pages = Math.max(1, Math.ceil(list.length / per));
-    const number = Math.min(pages, Math.max(1, Number(q(ctx, 'page')) || 1));
-    let body = `${STYLE}<h1>${escapeHtml(g.name)}</h1><div class="list">${list.slice((number - 1) * per, number * per).map(({ m, role }) => `<a class="row" href="/users/${m.userId}/profile">`
-      + `<img src="/headshot-thumbnail/image?userId=${m.userId}&amp;width=150&amp;height=150&amp;format=png" alt="" loading="lazy"><span class="t"><b>${escapeHtml(nameOf(m.userId))}</b><span class="sub">${escapeHtml(role.name)}</span></span></a>`).join('')}</div>`;
-    if (!list.length) body += '<p class="note">No members yet.</p>';
-    if (pages > 1) {
-      body += `<div class="pages">${number > 1 ? `<a href="/groups/${g.id}/members?page=${number - 1}">‹ Back</a>` : '<span></span>'}<span>${number} / ${pages}</span>`
-        + `${number < pages ? `<a href="/groups/${g.id}/members?page=${number + 1}">More ›</a>` : '<span></span>'}</div>`;
+    const n = Math.min(pages, Math.max(1, Math.floor(Number(q(ctx, 'page'))) || 1));
+    const link = (to, label) => `<a class="b grey xs" href="/groups/${g.id}/members?page=${to}">${label}</a>`;
+    let body = `<h1><a href="/groups/${g.id}">${escapeHtml(g.name)}</a></h1>${look.head(`Members (${number(list.length)})`)}`;
+    if (!list.length) body += look.empty('No members yet.');
+    else {
+      body += `<div class="list">${list.slice((n - 1) * per, n * per).map(({ m, role }) => `<a class="line" href="/users/${m.userId}/profile">`
+        + `${look.face(m.userId)}<span class="t"><b>${escapeHtml(nameOf(m.userId))}</b><span class="sub cut">${escapeHtml(role.name)}</span></span></a>`).join('')}</div>`;
     }
-    body += `<p><a href="/groups/${g.id}">Back to the group</a></p>`;
-    page(ctx, g.name, body);
+    if (pages > 1) body += `<div class="pages">${n > 1 ? link(n - 1, 'Back') : '<span></span>'}<span>Page ${n} of ${pages}</span>${n < pages ? link(n + 1, 'Next') : '<span></span>'}</div>`;
+    return page(ctx, g.name, body);
   }
 
   function createPage(ctx) {
     const who = accounts.fromRequest(ctx.req);
-    if (!who) return page(ctx, 'Create Group', `${STYLE}<p class="note">Sign in to the app first.</p>`);
-    page(ctx, 'Create Group', `${STYLE}<h1>Create Group</h1>${note(ctx)}<form class="form card" method="post" action="/groups/create">`
+    if (!who) return page(ctx, 'Create Group', look.empty('Sign in to the app first.'));
+    return page(ctx, 'Create Group', `<h1>Create a Group</h1>${look.note(ctx)}<form class="form card" method="post" action="/groups/create">`
       + `<label>Name<input type="text" name="name" maxlength="${groups.MAX_NAME}" value="${escapeHtml(q(ctx, 'name').slice(0, groups.MAX_NAME))}"></label>`
       + `<label>Description<textarea name="description" rows="4" maxlength="${groups.MAX_DESCRIPTION}"></textarea></label>`
       + '<label><input type="checkbox" name="public" value="1" checked> Anyone can join</label>'
@@ -189,11 +143,11 @@ module.exports = function mobileGroups({ page, escapeHtml, send, hostOf, NEXT })
     if (match[1] === 'create') {
       if (!who) return redirect(ctx, '/my/groups');
       const result = groups.create(who.userId, { name: fields.get('name'), description: fields.get('description'), public: fields.get('public') === '1' });
-      if (result.error) return redirect(ctx, back(`/groups/create?name=${encodeURIComponent(fields.get('name') || '')}`, result.error));
-      return redirect(ctx, back(`/groups/${result.group.id}`, `Made ${result.group.name}.`, true));
+      if (result.error) return redirect(ctx, backTo(`/groups/create?name=${encodeURIComponent(fields.get('name') || '')}`, result.error));
+      return redirect(ctx, backTo(`/groups/${result.group.id}`, `Made ${result.group.name}.`, true));
     }
     const base = `/groups/${match[1]}`;
-    if (!who) return redirect(ctx, back(base, 'Sign in to the app first.'));
+    if (!who) return redirect(ctx, backTo(base, 'Sign in to the app first.'));
     const verb = match[2];
     let result;
     let done = '';
@@ -213,7 +167,7 @@ module.exports = function mobileGroups({ page, escapeHtml, send, hostOf, NEXT })
       result = groups.answerRequest(match[1], who.userId, Number(fields.get('userId')), fields.get('accept') === '1');
       done = fields.get('accept') === '1' ? 'Accepted.' : 'Declined.';
     }
-    return redirect(ctx, result.error ? back(base, result.error) : back(base, done, true));
+    return redirect(ctx, result.error ? backTo(base, result.error) : backTo(base, done, true));
   }
 
   return {

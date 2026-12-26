@@ -77,8 +77,13 @@ const ROUTES = [
   [/^\/download\/linux$/, 'functions/download/linux.js'],
 ];
 
+// _redirects: "<from> <to> <status>"; the query goes along.
+const REDIRECTS = fs.readFileSync(path.join(PUBLIC, '_redirects'), 'utf8').split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#')).map((line) => line.split(/\s+/));
+
 async function handle(request) {
   const url = new URL(request.url);
+  const moved = REDIRECTS.find(([from]) => from === url.pathname);
+  if (moved) return new Response(null, { status: Number(moved[2]) || 302, headers: { Location: moved[1] + url.search } });
   for (const [pattern, file] of ROUTES) {
     const match = pattern.exec(url.pathname);
     if (!match) continue;
@@ -125,4 +130,4 @@ http.createServer(async (req, res) => {
     res.writeHead(500, { 'Content-Type': 'text/plain' });
     res.end('dev server error');
   }
-}).listen(PORT, '127.0.0.1', () => console.log(`rbx2017 site preview: http://localhost:${PORT}`));
+}).listen(PORT, '127.0.0.1', () => console.log(`Radon site preview: http://localhost:${PORT}`));

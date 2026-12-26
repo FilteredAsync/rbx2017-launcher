@@ -113,6 +113,7 @@ contextBridge.exposeInMainWorld('launcher', {
   acknowledge: () => ipcRenderer.invoke('moderation:acknowledge'),
   appeal: (options) => ipcRenderer.invoke('moderation:appeal', options),
   ad: (size) => ipcRenderer.invoke('ads:get', size),
+  adSeen: (id) => ipcRenderer.invoke('ads:seen', id),
   adClicked: (id) => ipcRenderer.invoke('ads:click', id),
   gameVotes: (placeIds) => ipcRenderer.invoke('games:votes', placeIds),
   myGames: () => ipcRenderer.invoke('games:mine'),

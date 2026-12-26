@@ -1,4 +1,4 @@
-/* rbx2017 site: the 2017 website's look, written from scratch (no Roblox CSS,
+/* Radon's website: the 2017 website's look, written from scratch (no Roblox CSS,
    logo or art; the wordmark is text). Sizes, spacing and colors were measured
    on saved 2016-2018 pages. Every color, size and font comes from the custom
    properties below: Light is 2017 as it was, Dark (the default) is our night
@@ -217,7 +217,6 @@ svg.icon .solid { fill: currentColor; stroke: none; }
 }
 .brand:hover { text-decoration: none; }
 .brand-name { font-weight: 700; }
-.brand-year { font-weight: 300; }
 /* The logo (tools/build-logo.py): the R is a picture, its rings take the
    color of the words next to them, so they show on dark and light looks. */
 .brand-logo { position: relative; flex: none; display: inline-block; width: 1.36em; height: 1.36em; margin-right: .26em; background: url("/img/logo-letter-small.png") center / contain no-repeat; }
@@ -680,13 +679,13 @@ a.item-card:hover, .item-card:has(> a:hover) { text-decoration: none; box-shadow
 .play-box .btn { display: flex; margin: 0 auto 9px; max-width: 260px; }
 
 /* ---- ads: their size, a small label, nothing when there is none ---- */
-.ad { display: block; margin: 0 auto 12px; }
-.ad-link { display: block; }
-.ad-link img { display: block; width: 100%; height: auto; }
-.ad-label { display: block; font-size: 12px; line-height: 1.5; color: var(--muted); }
-.ad-leaderboard { width: 728px; max-width: 100%; min-height: 108px; }
-.ad-skyscraper { flex: none; width: 160px; min-height: 618px; margin: 12px 12px 12px 0; position: sticky; top: calc(var(--hdr-h) + 12px); }
-.ad-rectangle { flex: none; width: 300px; max-width: 100%; min-height: 268px; }
+.spot { display: block; margin: 0 auto 12px; }
+.spot-link { display: block; }
+.spot-link img { display: block; width: 100%; height: auto; }
+.spot-note { display: block; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.spot-wide { width: 728px; max-width: 100%; min-height: 108px; }
+.spot-tall { flex: none; width: 160px; min-height: 618px; margin: 12px 12px 12px 0; position: sticky; top: calc(var(--hdr-h) + 12px); }
+.spot-box { flex: none; width: 300px; max-width: 100%; min-height: 268px; }
 
 /* ---- chat, docked at the bottom right (js/dock.js) ---- */
 #chat-dock { position: fixed; right: 24px; bottom: 0; z-index: 80; display: flex; align-items: flex-end; gap: 10px; pointer-events: none; }
@@ -879,7 +878,7 @@ button.data-row:hover { background: var(--soft); }
 .vote-button.on svg.icon path { fill: currentColor; fill-opacity: .35; }
 .about-row { display: flex; align-items: flex-start; gap: 15px; }
 .game-about { flex: 1; min-width: 0; }
-.about-row .ad-rectangle { margin: 42px 0 18px; }
+.about-row .spot-box { margin: 42px 0 18px; }
 .game-description { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .game-description.collapsed { max-height: 270px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
 .game-stats { display: flex; margin-top: 15px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -1253,6 +1252,20 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
 .avatar-picture { position: relative; display: grid; place-items: center; min-height: 300px; padding: 0; }
 .avatar-picture img { max-width: 100%; }
 .avatar-note { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 7px 9px; background: rgba(0, 0, 0, .7); color: #fff; font-size: 14px; text-align: center; }
+.avatar-note:empty { display: none; }
+.avatar-note.good { background: rgba(0, 105, 40, .82); }
+.avatar-note.error { background: rgba(160, 25, 25, .88); }
+.avatar-canvas { display: block; width: 100%; aspect-ratio: 3 / 4; cursor: grab; touch-action: pan-y; }
+.avatar-canvas:active { cursor: grabbing; }
+.button-group { display: flex; }
+.button-group .btn { border-radius: 0; }
+.button-group .btn:first-child { border-radius: var(--r-btn) 0 0 var(--r-btn); }
+.button-group .btn:last-child { margin-left: -1px; border-radius: 0 var(--r-btn) var(--r-btn) 0; }
+.button-group .btn[aria-pressed="true"] { position: relative; border-color: var(--accent); color: var(--accent); }
+.avatar-types { margin-top: 9px; }
+.avatar-types .btn { flex: 1; }
+.avatar-redraw { margin: 9px 0 0; font-size: 14px; text-align: center; }
+.avatar-redraw .link-button { padding: 0; font-size: inherit; }
 .avatar-right { flex: 1; min-width: 0; }
 .avatar-right .rbx-tabs { margin-bottom: 9px; }
 .avatar-subs { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 12px; }
@@ -1329,7 +1342,7 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
   .friends-row > .friend:nth-child(n+7) { display: none; }
   .game-calls { flex-basis: 250px; padding: 0 3px 0 15px; }
   .about-row { flex-direction: column; align-items: stretch; }
-  .about-row .ad-rectangle { margin: 0 auto 18px; }
+  .about-row .spot-box { margin: 0 auto 18px; }
   .item-cards.one-row { grid-template-columns: repeat(5, 1fr); }
   .item-cards.one-row > :nth-child(n+6) { display: none; }
   .avatar-left { flex-basis: 220px; }
@@ -1372,7 +1385,7 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
   .item-cards, .avatar-panel .item-cards { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 9px; }
   .item-cards.one-row { grid-template-columns: repeat(3, 1fr); }
   .item-cards.one-row > :nth-child(n+4) { display: none; }
-  .ad-leaderboard { min-height: 0; }
+  .spot-wide { min-height: 0; }
 
   /* menus down the left become a row to swipe */
   .side-layout { flex-direction: column; gap: 9px; }
@@ -1501,6 +1514,7 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
   .setting-value { order: 3; flex: 1 0 100%; }
   .avatar-layout { flex-direction: column; }
   .avatar-left { flex: none; width: 100%; }
+  .avatar-canvas { aspect-ratio: 1; max-height: 330px; }
   .avatar-right { width: 100%; }
   .avatar-subs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .avatar-subs .link-button { flex: none; }
@@ -1516,7 +1530,7 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
 @media (max-width: 480px) {
   /* The logo alone: a long R$ balance needs the room. */
   .header-row .brand-logo { margin-right: 0; }
-  .header-row .brand-name, .header-row .brand-year { display: none; }
+  .header-row .brand-name { display: none; }
 }
 @media (max-width: 400px) {
   .header-row { padding: 0 4px; }

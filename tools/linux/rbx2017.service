@@ -7,7 +7,7 @@
 #   systemctl restart rbx2017      players are saved first
 
 [Unit]
-Description=rbx2017 always-on server (web server, RCCService under Wine)
+Description=Radon always-on server (web server, RCCService under Wine)
 After=network-online.target wg-quick@@TUNNEL@.service
 Wants=network-online.target
 # Never give up starting it again.

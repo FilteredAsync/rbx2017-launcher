@@ -632,13 +632,13 @@ const UI = (function () {
 
   // --- ads -------------------------------------------------------------------------------------------
 
-  // A banner of the server's (Create, the website sells them). None to show, or
+  // A banner of the server's (Develop, the website sells them). None to show, or
   // an older server: the slot takes no room. The last one shown holds the
   // place while the next is asked for, so the page doesn't jump.
   const AD_SIZES = { leaderboard: [728, 90], skyscraper: [160, 600], rectangle: [300, 250] };
   const lastAds = {};
   function adSlot(size) {
-    const slot = el('aside', `ad ad-${size} hidden`);
+    const slot = el('aside', `spot spot-${{ leaderboard: 'wide', skyscraper: 'tall', rectangle: 'box' }[size]} hidden`);
     slot.setAttribute('aria-label', 'Advertisement');
     const show = (ad) => {
       const frame = a(() => {
@@ -646,20 +646,36 @@ const UI = (function () {
         const link = ad.link || {};
         if (link.kind === 'url') window.launcher.openPage(link.url).catch((error) => feedback(message(error)));
         else if (link.kind && link.id) UI.go({ game: 'game', group: 'group', item: 'item' }[link.kind], { id: String(link.id) });
-      }, 'ad-link');
+      }, 'spot-link');
       const img = el('img');
       [img.width, img.height] = AD_SIZES[size];
       img.alt = ad.title || 'Advertisement';
       img.addEventListener('error', () => { lastAds[size] = null; slot.classList.add('hidden'); });
       img.src = NET + String(ad.image).replace(/^\//, '');
-      slot.replaceChildren(add(frame, img), el('span', 'ad-label', 'Advertisement'));
+      slot.replaceChildren(add(frame, img), el('span', 'spot-note', 'Advertisement'));
       slot.classList.remove('hidden');
     };
     if (lastAds[size]) show(lastAds[size]);
     window.launcher.ad(size).then(({ ad }) => {
       lastAds[size] = ad;
-      if (ad) show(ad);
-      else slot.classList.add('hidden');
+      if (!ad) { slot.classList.add('hidden'); return; }
+      show(ad);
+      // Counted as shown once half of it has been on screen for a second, or
+      // when it is clicked before that.
+      let told = false;
+      const report = () => {
+        if (told) return;
+        told = true;
+        window.launcher.adSeen(ad.id);
+      };
+      slot.addEventListener('click', (event) => { if (event.target.closest('.spot-link')) report(); });
+      let timer = null;
+      const watcher = new IntersectionObserver((entries) => {
+        clearTimeout(timer);
+        if (!entries[entries.length - 1].isIntersecting) return;
+        timer = setTimeout(() => { watcher.disconnect(); report(); }, 1000);
+      }, { threshold: 0.5 });
+      watcher.observe(slot);
     }, () => {});
     return slot;
   }

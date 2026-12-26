@@ -10,7 +10,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(HERE, 'public');
+// The avatar page draws with the launcher's own code: copied here first.
+for (const [from, to] of [['avatar3d.js', 'avatar3d.js'], ['vendor/three.min.js', 'three-min.js']]) {
+  fs.copyFileSync(path.join(HERE, '..', 'Launcher', 'renderer', from), path.join(PUBLIC, 'js', to));
+}
 // Every script and stylesheet, so a new one can't be forgotten here.
 const ASSETS = ['css', 'js'].flatMap((folder) => fs.readdirSync(path.join(PUBLIC, folder)).filter((file) => /\.(?:css|js)$/.test(file)).sort().map((file) => `${folder}/${file}`));
 

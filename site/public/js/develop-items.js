@@ -1,6 +1,6 @@
-// The Create page's dialogs for game passes and developer products: making
+// The Develop page's dialogs for game passes and developer products: making
 // and changing one (with its picture), and the script that sells it.
-// window.CreateItems, used by js/create.js.
+// window.DevelopItems, used by js/develop.js.
 (function () {
   'use strict';
 
@@ -53,8 +53,8 @@
     node.title = label;
     node.setAttribute('aria-label', label);
     function draw(d) {
-      var svg = window.CreateCharts.svgNode('svg', 'c-icon', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-      svg.appendChild(window.CreateCharts.svgNode('path', null, { d: d }));
+      var svg = window.DevelopCharts.svgNode('svg', 'c-icon', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+      svg.appendChild(window.DevelopCharts.svgNode('path', null, { d: d }));
       node.textContent = '';
       node.appendChild(svg);
     }
@@ -275,5 +275,5 @@
     R.openDialog({ title: isNew ? item.name + ' is ready' : item.name, body: body, className: 'wide ci-dialog', buttons: [done], focus: done });
   }
 
-  window.CreateItems = { open: open, script: script, copyButton: copyButton, copyIcon: copyIcon, WORDS: WORDS };
+  window.DevelopItems = { open: open, script: script, copyButton: copyButton, copyIcon: copyIcon, WORDS: WORDS };
 })();

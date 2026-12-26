@@ -4,7 +4,7 @@
 // Avatar tab: what was worn when it was saved, under a name, with the picture
 // the launcher drew of it. Wearing one makes it the account's avatar again.
 //
-//   data/outfits.json                         { "<userId>": [{ id, name, bodyColors, assets, createdAt }] }
+//   data/outfits.json                         { "<userId>": [{ id, name, avatarType, bodyColors, assets, createdAt }] }
 //   data/outfit-images/<userId>-<id>.png      the picture
 
 const crypto = require('crypto');
@@ -42,6 +42,7 @@ function describe(userId, outfit) {
   return {
     id: outfit.id,
     name: outfit.name,
+    avatarType: outfit.avatarType === 'R15' ? 'R15' : 'R6',
     bodyColors: outfit.bodyColors,
     assets: outfit.assets,
     createdAt: outfit.createdAt,
@@ -64,7 +65,7 @@ function cleanName(name, fallback) {
   return String(name || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, MAX_NAME) || fallback;
 }
 
-// avatar: { bodyColors, assets: [{ id, typeId, name }] } (already checked);
+// avatar: { avatarType, bodyColors, assets: [{ id, typeId, name }] } (already checked);
 // image: PNG bytes or null -> { outfit } or { error }
 function add(userId, { name, avatar, image }) {
   if (!validUser(userId)) return { error: 'Guests cannot save outfits.' };
@@ -77,6 +78,7 @@ function add(userId, { name, avatar, image }) {
   const outfit = {
     id: crypto.randomBytes(6).toString('hex'),
     name: cleanName(name, `Outfit ${mine.length + 1}`),
+    avatarType: avatar.avatarType === 'R15' ? 'R15' : 'R6',
     bodyColors: avatar.bodyColors,
     assets: avatar.assets.map((asset) => ({ id: String(asset.id), typeId: Number(asset.typeId) || 0, name: String(asset.name || '') })),
     createdAt: new Date().toISOString(),

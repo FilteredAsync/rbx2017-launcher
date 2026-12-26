@@ -436,7 +436,7 @@ function voteBox() {
   return { node: add(el('div', 'game-votes'), thumbs[0].node, bar, thumbs[1].node), set: (next, can) => { canVote = Boolean(can); draw(Object.assign({ mine: 0 }, next)); } };
 }
 
-// A badge's or pass's picture: the asset, or for a pass made on Create the
+// A badge's or pass's picture: the asset, or for a pass made on Develop the
 // server's own copy (its icon is the pass itself).
 function itemIcon(item) {
   const blank = () => el('span', 'icon-blank');

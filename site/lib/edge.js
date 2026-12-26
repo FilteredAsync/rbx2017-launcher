@@ -96,6 +96,14 @@ export async function cached(context, key, produce, failure = 'The game server d
   return json(problem ? { error: failure, detail: problem } : { error: failure }, 502);
 }
 
+// Makes the next visitor get a new answer for `key` (at this edge location;
+// the others keep theirs until it runs out).
+export async function forget(context, key) {
+  const cache = globalThis.caches ? globalThis.caches.default : null;
+  const base = new URL(context.request.url).origin;
+  if (cache) await Promise.all([cache.delete(new Request(`${base}/__edge${key}`)), cache.delete(new Request(`${base}/__edge-stale${key}`))]);
+}
+
 async function upstream(url, timeoutMs = 8000, headers = {}) {
   return fetch(url, {
     headers: Object.assign({ 'User-Agent': 'rbx2017-site', Accept: '*/*' }, headers),
@@ -215,14 +223,27 @@ export async function image(url, maxAge) {
   return { status: 200, type, body: bytes, maxAge };
 }
 
+// A mesh or picture the 3D avatar is drawn with, only if it really is one.
+export async function lookFile(url, maxAge) {
+  const response = await upstream(url);
+  if (response.status === 404) return { status: 404, type: 'text/plain; charset=utf-8', body: 'Not found', maxAge: 300 };
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const bytes = await response.arrayBuffer();
+  const mesh = new TextDecoder().decode(bytes.slice(0, 8)) === 'version ';
+  const type = mesh ? 'application/octet-stream' : imageType(bytes);
+  if (!type || bytes.byteLength > MAX_IMAGE_BYTES) return { status: 404, type: 'text/plain; charset=utf-8', body: 'Not a mesh or picture', maxAge: 300 };
+  return { status: 200, type, body: bytes, maxAge };
+}
+
 // The newest launcher release: { version, file, size, date, url } for
 // channel 'latest' (Windows 10 and 11), 'win7' (Windows 7, 8 and 8.1) or
 // 'latest-linux' (the Linux AppImage).
+// (Releases up to 2.2.0 were called RobloxClient-...)
 // From the .yml electron-builder publishes, or else GitHub's API.
 const SETUP_NAMES = {
-  latest: /^RobloxClient-Setup-(\d+\.\d+\.\d+)\.exe$/,
-  win7: /^RobloxClient-Setup-Win7-(\d+\.\d+\.\d+)\.exe$/,
-  'latest-linux': /^RobloxClient-Linux-(\d+\.\d+\.\d+)\.AppImage$/,
+  latest: /^(?:Radon|RobloxClient)-Setup-(\d+\.\d+\.\d+)\.exe$/,
+  win7: /^(?:Radon|RobloxClient)-Setup-Win7-(\d+\.\d+\.\d+)\.exe$/,
+  'latest-linux': /^(?:Radon|RobloxClient)-Linux-(\d+\.\d+\.\d+)\.AppImage$/,
 };
 
 async function releaseFromYml(channel) {

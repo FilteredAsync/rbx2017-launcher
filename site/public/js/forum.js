@@ -36,7 +36,7 @@
     }
 
     function index() {
-      document.title = 'Forum - rbx2017';
+      document.title = 'Forum - Radon';
       R.call('GET', 'forum').then(function (result) {
         root.textContent = '';
         root.appendChild(el('h1', 'page-title', 'Forum'));
@@ -59,7 +59,7 @@
         root.textContent = '';
         if (!result.ok) { root.appendChild(R.emptyState(result.data.error || 'Could not load this forum.')); return; }
         var data = result.data;
-        document.title = data.forum.name + ' - Forum - rbx2017';
+        document.title = data.forum.name + ' - Forum - Radon';
         root.appendChild(crumbs([['Forum', '/forum'], [data.forum.section, null], [data.forum.name, null]]));
         var form = el('form', 'input-group');
         var box = R.input({ type: 'search', placeholder: 'Search this forum', value: search, max: 50, label: 'Search this forum' });
@@ -122,7 +122,7 @@
         if (!result.ok) { root.appendChild(R.emptyState(result.data.error || 'Could not load this thread.')); return; }
         var data = result.data;
         var t = data.thread;
-        document.title = t.title + ' - Forum - rbx2017';
+        document.title = t.title + ' - Forum - Radon';
         root.appendChild(crumbs([['Forum', '/forum'], [data.forum.section, null], [data.forum.name, '/forum/' + data.forum.id]]));
         var head = add(el('div', 'page-head'), add(el('h1', 'forum-title'), t.locked ? marked('lock', 'Locked') : null, t.title));
         if (data.canReply) head.appendChild(button('Reply', 'btn-primary btn-sm', function () { $('reply-text').focus(); }));

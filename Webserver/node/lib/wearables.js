@@ -7,7 +7,8 @@
 //                attachment: name | null, attachmentCFrame, legacyPoint }
 //   shirt      { templateId }            pants { templateId }      tshirt { graphicId }
 //   face       { textureId }             head  { meshType, meshId, scale }
-//   bodypart   { parts: [{ bodyPart, meshId, baseTextureId, overlayTextureId }] }
+//   bodypart   { parts: [{ bodyPart, meshId, baseTextureId, overlayTextureId }],     (R6)
+//                r15: [{ name, meshId, textureId, size, attachments: { name: [x, y, z] } }] }
 //
 // IDs are strings, or { builtin: "textures/face.png" } for the client's own
 // files (rbxasset://).
@@ -108,7 +109,15 @@ function describe(typeId, bytes) {
       baseTextureId: modelreader.contentId(mesh.props.BaseTextureId),
       overlayTextureId: modelreader.contentId(mesh.props.OverlayTextureId),
     })).filter((part) => part.bodyPart && part.meshId);
-    return parts.length ? { kind: 'bodypart', parts } : null;
+    const r15 = modelreader.r15Parts(instances).map((part) => ({
+      name: part.name,
+      meshId: modelreader.contentId(part.props.MeshID || part.props.MeshId),
+      textureId: modelreader.contentId(part.props.TextureID),
+      size: vector(part.props.size, null),
+      attachments: Object.fromEntries(part.children.filter((child) => child.className === 'Attachment' && cframe(child.props.CFrame))
+        .map((child) => [child.name, child.props.CFrame.p])),
+    }));
+    return parts.length || r15.length ? { kind: 'bodypart', parts, r15 } : null;
   }
   return null;
 }

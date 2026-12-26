@@ -10,5 +10,5 @@ module.exports = {
   ...base,
   electronVersion: '22.3.27',
   publish: base.publish.map((target) => ({ ...target, channel: 'win7' })),
-  nsis: { ...base.nsis, artifactName: 'RobloxClient-Setup-Win7-${version}.${ext}' },
+  nsis: { ...base.nsis, artifactName: 'Radon-Setup-Win7-${version}.${ext}' },
 };

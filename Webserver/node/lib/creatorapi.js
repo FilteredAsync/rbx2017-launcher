@@ -1,6 +1,6 @@
 'use strict';
 
-// The Create page (the website's creator dashboard), games on profiles and
+// The Develop page (the website's creator dashboard), games on profiles and
 // ad banners, under /api/launcher/ (from lib/launcherapi.js):
 //
 //   GET  creator/games                      your games and what they do now
@@ -11,7 +11,7 @@
 //   GET  creator/product-icon/<id>
 //   GET  creator/revenue?range=
 //   POST profile/games   {placeIds}         the games on your profile
-//   GET  ads?size=&where=, GET ads/<id>/image, POST ads/<id>/click   (lib/ads.js)
+//   GET  ads?size=&where=&reports=, GET ads/<id>/image, POST ads/<id>/seen|click   (lib/ads.js)
 //   GET  promos/mine   POST promos   POST promos/<id>/run   DELETE promos/<id>   your User Ads
 //
 // "Your games" are those you own (made and published from Studio, or given
@@ -106,14 +106,14 @@ module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow 
     if (action === 'ads' && method === 'GET') {
       const where = ctx.queryLower.where === 'launcher' ? 'launcher' : 'site';
       if (!ads.SIZES[ctx.queryLower.size]) { sendJson(ctx, 400, { error: 'Which size?' }); return true; }
-      sendJson(ctx, 200, { ad: ads.pick(ctx.queryLower.size, where) });
+      sendJson(ctx, 200, { ad: ads.pick(ctx.queryLower.size, where, ctx.queryLower.reports === '1') });
       return true;
     }
-    const match = /^ads\/([0-9a-f]{12})\/(image|click)$/.exec(action);
+    const match = /^ads\/([0-9a-f]{12})\/(image|seen|click)$/.exec(action);
     if (!match) return false;
-    if (match[2] === 'click') {
+    if (match[2] !== 'image') {
       if (method !== 'POST') sendJson(ctx, 405, { error: 'use POST' });
-      else sendJson(ctx, ads.click(match[1]) ? 200 : 404, { ok: true });
+      else sendJson(ctx, ads[match[2]](match[1]) ? 200 : 404, { ok: true });
       return true;
     }
     const image = ads.image(match[1]);

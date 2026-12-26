@@ -307,7 +307,7 @@
       var featured = state.category === 'featured' && state.sub === 'all' && !state.keyword && state.page === 1;
       $('catalog-featured').classList.toggle('hidden', !featured);
       var title = state.keyword ? '“' + state.keyword + '”' : state.sub !== 'all' ? catalogSubName(state.category, state.sub) : catalogCategory(state.category)[1];
-      document.title = title + ' - Catalog - rbx2017';
+      document.title = title + ' - Catalog - Radon';
     }
 
     function drawPager(page, pages) {
@@ -378,7 +378,7 @@
   }
 
   function drawItem(root, item, me) {
-    document.title = item.name + ' - rbx2017';
+    document.title = item.name + ' - Radon';
     var place = TYPE_PLACE[item.typeId];
     if (place) {
       var crumbs = el('ul', 'crumbs item-crumbs');
@@ -518,7 +518,7 @@
         var own = me && me.account && String(me.account.userId) === userId;
         $('inventory-heading').textContent = own ? 'My Inventory' : data.name + '’s Inventory';
       });
-      document.title = data.name + '’s Inventory - rbx2017';
+      document.title = data.name + '’s Inventory - Radon';
       data.items.forEach(function (item) { grid.appendChild(R.items.card(item, false)); });
       if (!data.items.length) grid.appendChild(el('div', 'empty-state wide', 'Nothing here yet.'));
     });

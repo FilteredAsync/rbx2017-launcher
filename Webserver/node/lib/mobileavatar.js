@@ -17,9 +17,8 @@
 // so every answer here is JSON (errors too). Saves answer { success }; a
 // failed save is sent again every 5 seconds. Inventory pages stop when a page
 // has fewer than itemsPerPage ids. The engine session cookie (the app's, set
-// for the whole domain) says who is editing. Avatars here are R6 (games are
-// R6 unless set R15 on /manage); scales and the avatar type are accepted and
-// not kept.
+// for the whole domain) says who is editing. R6 or R15 is kept (it shows in
+// games that let players choose); scales are accepted and not kept.
 
 const accounts = require('./accounts');
 const outfits = require('./outfits');
@@ -80,7 +79,7 @@ module.exports = function mobileAvatar({ send, sendJson, launcher }) {
     for (const [field, key] of Object.entries(COLOR_FIELDS)) bodyColors[field] = saved.bodyColors[key];
     sendJson(ctx, 200, {
       scales: { height: 1, width: 1, head: 1, depth: 1 },
-      playerAvatarType: 'R6',
+      playerAvatarType: saved.avatarType,
       bodyColors,
       assets: saved.assets.map((asset) => ({
         id: Number(asset.id), name: asset.name, assetType: { id: asset.typeId, name: ASSET_TYPE_NAMES[asset.typeId] || '' },
@@ -111,7 +110,16 @@ module.exports = function mobileAvatar({ send, sendJson, launcher }) {
     return result.ok ? ok(ctx) : nope(ctx, result.error);
   }
 
-  // Scales and R6/R15: accepted, not kept (see above).
+  async function setType(ctx) {
+    const who = viewer(ctx);
+    if (!who) return nope(ctx, 'Not signed in.');
+    const { playerAvatarType } = await jsonBody(ctx);
+    if (playerAvatarType !== 'R6' && playerAvatarType !== 'R15') return nope(ctx, 'Pick R6 or R15.');
+    const result = await launcher.saveAvatarParts(who, { avatarType: playerAvatarType });
+    return result.ok ? ok(ctx) : nope(ctx, result.error);
+  }
+
+  // Scales: accepted, not kept (see above).
   async function accepted(ctx) {
     await jsonBody(ctx);
     return viewer(ctx) ? ok(ctx) : nope(ctx, 'Not signed in.');
@@ -146,7 +154,7 @@ module.exports = function mobileAvatar({ send, sendJson, launcher }) {
     const bodyColors = {};
     for (const [field, key] of Object.entries(COLOR_FIELDS)) bodyColors[field] = outfit.bodyColors[key];
     sendJson(ctx, 200, {
-      id: outfit.id, name: outfit.name, bodyColors, playerAvatarType: 'R6', isEditable: true,
+      id: outfit.id, name: outfit.name, bodyColors, playerAvatarType: outfit.avatarType, isEditable: true,
       scale: { height: 1, width: 1, head: 1, depth: 1 },
       assets: outfit.assets.map((asset) => ({ id: Number(asset.id), name: asset.name || '' })),
     });
@@ -174,7 +182,8 @@ module.exports = function mobileAvatar({ send, sendJson, launcher }) {
       [/^v1\/avatar\/?$/i, avatar],
       [/^v1\/avatar\/set-body-colors\/?$/i, post(setBodyColors)],
       [/^v1\/avatar\/set-wearing-assets\/?$/i, post(setWearing)],
-      [/^v1\/avatar\/(?:set-scales|set-player-avatar-type)\/?$/i, post(accepted)],
+      [/^v1\/avatar\/set-player-avatar-type\/?$/i, post(setType)],
+      [/^v1\/avatar\/set-scales\/?$/i, post(accepted)],
       [/^v1\/users\/(\d{1,15})\/inventory\/([A-Za-z]{1,40})\/?$/i, inventory],
       [/^v1\/users\/(\d{1,15})\/outfits\/?$/i, outfitList],
       [/^v1\/outfits\/([0-9a-f]{12})\/details\/?$/i, outfitDetails],

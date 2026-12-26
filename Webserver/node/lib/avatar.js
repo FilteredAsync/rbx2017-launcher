@@ -139,6 +139,7 @@ function storedCharacter(username, stored, source, placeId = null) {
   const character = emptyCharacter();
   character.username = username;
   character.source = source;
+  character.avatarType = stored.avatarType === 'R15' ? 'R15' : 'R6';
   character.bodyColors = Object.assign({}, character.bodyColors, stored.bodyColors);
   const gear = gearAllowed(placeId);
   for (const asset of stored.assets) {
@@ -165,7 +166,7 @@ async function characterFor(localUserId, usernameParam, { placeId = null } = {})
     const copied = await robloxCharacter(account.name);
     if (['live', 'cache', 'stale-cache'].includes(copied.source)) {
       try {
-        avatarStore.set(account.userId, { bodyColors: copied.bodyColors, assets: copied.assets }, 'roblox-copy');
+        avatarStore.set(account.userId, { avatarType: copied.avatarType, bodyColors: copied.bodyColors, assets: copied.assets }, 'roblox-copy');
       } catch (error) { /* read-only data folder: copied again next time */ }
     }
     return copied;
@@ -296,7 +297,8 @@ function fixed4(value) {
 // The JSON the 2017 server's handleAvatarFetchResponse reads (same bytes as
 // the PHP version).
 function avatarFetchJson(character, localUserId, usernameParam) {
-  const versionIds = character.assets.map((asset) => core.versionIdForAsset(asset.id)).filter((id) => id !== null);
+  const versionIds = character.assets
+    .map((asset) => (BODY_PARTS.has(asset.typeId) ? core.versionIdForBodyPart(asset.id) : core.versionIdForAsset(asset.id))).filter((id) => id !== null);
   const gearIds = character.gear.map((gear) => core.versionIdForAsset(gear.id)).filter((id) => id !== null);
   const colors = Object.entries(character.bodyColors).map(([name, value]) => `${JSON.stringify(name)}:${Math.trunc(value)}`);
   const scales = Object.entries(character.scales).map(([name, value]) => `${JSON.stringify(name)}:${fixed4(value)}`);

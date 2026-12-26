@@ -1,5 +1,19 @@
 [
   {
+    "version": "2.3.0",
+    "date": "2026-12-26",
+    "title": "Radon",
+    "items": [
+      "rbx2017 is now Radon, and this app is Radon Player. Your account, games and settings stay as they are.",
+      "R15 avatars: pick R6 or R15 in the avatar editor. Games that let players choose use your pick.",
+      "The website can redraw your avatar's picture.",
+      "Create is now called Develop.",
+      "Game settings no longer reset if Studio was open while you played.",
+      "The phone pages look like July 2017, and searching for games works there.",
+      "An ad only counts as shown once someone has it on screen."
+    ]
+  },
+  {
     "version": "2.2.0",
     "date": "2026-12-26",
     "title": "Paid games",

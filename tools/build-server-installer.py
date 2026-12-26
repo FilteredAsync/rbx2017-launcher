@@ -122,7 +122,7 @@ Caption "Roblox Server Setup"
 OutFile "{nsis(out)}"
 InstallDir "C:\\RobloxServer"
 InstallDirRegKey HKLM "Software\\RobloxServer" "InstallDir"
-BrandingText "RobloxClient always-on server, {made}"
+BrandingText "Radon always-on server, {made}"
 ShowInstDetails show
 ShowUninstDetails show
 
@@ -185,7 +185,7 @@ Section "Roblox server, with games, accounts and saves" SecServer
   WriteRegStr HKLM "Software\\RobloxServer" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "${{ARP}}" "DisplayName" "Roblox Server"
   WriteRegStr HKLM "${{ARP}}" "DisplayVersion" "{made}"
-  WriteRegStr HKLM "${{ARP}}" "Publisher" "RobloxClient"
+  WriteRegStr HKLM "${{ARP}}" "Publisher" "Radon"
   WriteRegStr HKLM "${{ARP}}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${{ARP}}" "UninstallString" '"$INSTDIR\\${{UNINSTALLER}}"'
   WriteRegStr HKLM "${{ARP}}" "DisplayIcon" "$INSTDIR\\${{UNINSTALLER}}"

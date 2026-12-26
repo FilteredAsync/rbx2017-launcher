@@ -94,7 +94,7 @@
 
   // ---- the dock ----
   function startDock(me) {
-    if (!me || !me.account || me.moderation || ['chat', 'create', 'not-approved'].indexOf(document.body.dataset.page) !== -1) return;
+    if (!me || !me.account || me.moderation || ['chat', 'develop', 'not-approved'].indexOf(document.body.dataset.page) !== -1) return;
     var wide = window.matchMedia(WIDE);
     if (!wide.matches) { wide.addEventListener('change', function () { startDock(me); }, { once: true }); return; }
     var KEY = 'chatDock:' + me.account.userId;

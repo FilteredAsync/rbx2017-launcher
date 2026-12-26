@@ -127,7 +127,7 @@
     });
 
     function render(group) {
-      document.title = group.name + ' - rbx2017';
+      document.title = group.name + ' - Radon';
       root.textContent = '';
       var card = el('section', 'section-content group-head');
       var words = el('div', 'group-words');

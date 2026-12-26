@@ -310,4 +310,13 @@ function contentId(value) {
   return null;
 }
 
-module.exports = { read, contentId };
+// A body part file's R15 MeshParts. Some newer files only have the other two
+// folders.
+function r15Parts(instances) {
+  const folder = ['R15', 'R15Fixed', 'R15ArtistIntent']
+    .map((name) => instances.find((item) => item.className === 'Folder' && item.name === name)).find(Boolean);
+  return (folder ? folder.children : [])
+    .filter((item) => item.className === 'MeshPart' && item.props.size && typeof contentId(item.props.MeshID || item.props.MeshId) === 'string');
+}
+
+module.exports = { read, contentId, r15Parts };

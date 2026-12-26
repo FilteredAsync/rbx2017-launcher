@@ -49,10 +49,12 @@ function maxPlayersOf(place) {
   return n >= 1 && n <= MAX_MAX_PLAYERS ? n : DEFAULT_MAX_PLAYERS;
 }
 
-// Avatars in the game's servers (/manage): "R6" (the default) or "R15"
-// (lib/hosting.js gives R15 games an R15 StarterCharacter).
+// Avatars in the game's servers (/manage): "R6" (the default), "R15", or
+// "choice": what each player picked in the avatar editor. The game server
+// asks for each player's (lib/routes.js avatarFetch).
+const AVATAR_TYPES = ['R6', 'R15', 'choice'];
 function avatarTypeOf(place) {
-  return place && place.avatarType === 'R15' ? 'R15' : 'R6';
+  return place && AVATAR_TYPES.includes(place.avatarType) ? place.avatarType : 'R6';
 }
 
 // Games run on Roblox 2017. Until 2026-12 a game could be set to another year
@@ -456,7 +458,7 @@ function update(placeId, fields) {
     place.enabled = Boolean(fields.enabled);
     for (const sub of subplacesIn(library, id)) library.places[sub].enabled = place.enabled;
   }
-  // Turned off on /manage: its owner can't turn it on again (Create page, Studio).
+  // Turned off on /manage: its owner can't turn it on again (Develop page, Studio).
   if (fields.offByAdmin === true) place.offByAdmin = true;
   else if (fields.offByAdmin === false) delete place.offByAdmin;
   // Who can play and the price are the start place's too.
@@ -469,7 +471,7 @@ function update(placeId, fields) {
   }
   if (fields.keepRunning !== undefined && fields.keepRunning !== null) place.keepRunning = Boolean(fields.keepRunning);
   if (fields.allowGear !== undefined && fields.allowGear !== null) place.allowGear = Boolean(fields.allowGear);
-  if (fields.avatarType === 'R6' || fields.avatarType === 'R15') place.avatarType = fields.avatarType;
+  if (AVATAR_TYPES.includes(fields.avatarType)) place.avatarType = fields.avatarType;
   if (fields.maxPlayers !== undefined && fields.maxPlayers !== null && fields.maxPlayers !== '') {
     const n = Math.round(Number(fields.maxPlayers));
     if (n >= 1 && n <= MAX_MAX_PLAYERS) place.maxPlayers = n;

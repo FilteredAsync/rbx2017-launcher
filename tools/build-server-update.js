@@ -184,7 +184,7 @@ Caption "Roblox Server update ${nsis(header.label)}"
 OutFile "${nsis(out)}"
 InstallDir "C:\\RobloxServer"
 InstallDirRegKey HKLM "Software\\RobloxServer" "InstallDir"
-BrandingText "RobloxClient always-on server, ${header.kind} update ${nsis(header.label)}"
+BrandingText "Radon always-on server, ${header.kind} update ${nsis(header.label)}"
 ShowInstDetails show
 
 !include "MUI2.nsh"

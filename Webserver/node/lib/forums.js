@@ -16,9 +16,9 @@ const core = require('./core');
 const DATA = core.rootPath('Webserver', 'node', 'data');
 const FILE = path.join(DATA, 'forums.json');
 const SECTIONS = [
-  { name: 'rbx2017', forums: [
+  { name: 'Radon', forums: [
     { id: 1, name: 'Announcements', description: 'News from the admins.', adminOnly: true },
-    { id: 2, name: 'General Discussion', description: 'Talk about anything rbx2017.' },
+    { id: 2, name: 'General Discussion', description: 'Talk about anything Radon.' },
     { id: 3, name: 'Suggestions & Ideas', description: 'What should come next?' },
     { id: 4, name: 'Help', description: 'Accounts, the launcher, the app and bugs.' },
   ] },

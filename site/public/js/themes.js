@@ -45,7 +45,7 @@
   }
 
   function themeFileName(name) {
-    return String(name || 'theme').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) + '.rbx2017theme.json';
+    return String(name || 'theme').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) + '.radontheme.json';
   }
   function downloadPack(pack) {
     var clean = {};

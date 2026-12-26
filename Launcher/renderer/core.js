@@ -198,7 +198,7 @@ const LEFT_PAGES = [
 ];
 // Pages of the website the launcher has no page for; they open in the browser.
 const SITE = 'https://www.rbx2017.com';
-const SITE_PAGES = [['forum', 'Forum', '/forum'], ['tools', 'Create', '/create']];
+const SITE_PAGES = [['forum', 'Forum', '/forum'], ['tools', 'Develop', '/develop']];
 
 function renderLeftCol() {
   const col = $('left-col');

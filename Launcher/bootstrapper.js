@@ -23,10 +23,10 @@ const fs = require('fs');
 const path = require('path');
 
 const TEXT = {
-  connect: 'Connecting to rbx2017...',
-  update: 'Getting the latest rbx2017...',
-  configure: 'Configuring rbx2017...',
-  start: 'Starting rbx2017...',
+  connect: 'Connecting to Radon...',
+  update: 'Getting the latest Radon...',
+  configure: 'Configuring Radon...',
+  start: 'Starting Radon...',
   launcher: 'Updating the launcher...',
 };
 
@@ -154,7 +154,7 @@ function open({ BrowserWindow, ipcMain, parent = null, icon = {}, onCancel = () 
     maximizable: false,
     fullscreenable: false,
     center: true,
-    title: 'rbx2017',
+    title: 'Radon',
     backgroundColor: '#ffffff',
     webPreferences: { preload: path.join(folder, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });

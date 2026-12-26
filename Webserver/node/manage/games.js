@@ -130,7 +130,7 @@ function gameRow(place) {
   h('td', { class: 'pick' }, pick),
   h('td', {}, h('div', { class: 'game-cell' }, thumb(place),
     h('div', { class: 'game-text' },
-      h('div', { class: 'game-name' }, h('span', { text: place.name }), place.avatarType === 'R15' && h('span', { class: 'tag', text: 'R15' }),
+      h('div', { class: 'game-name' }, h('span', { text: place.name }), place.avatarType !== 'R6' && h('span', { class: 'tag', text: place.avatarType === 'choice' ? 'R6 or R15' : 'R15' }),
         !parent && place.access === 'private' && h('span', { class: 'tag', text: 'Private' }), !parent && place.price > 0 && h('span', { class: 'tag', text: `R$ ${place.price.toLocaleString('en-US')}` })),
       h('div', { class: 'sub' }, h('span', { text: `Place ${place.placeId}` }), parent && h('span', { text: `in ${parent.name}` }))))),
   h('td', {}, h('span', { class: `state ${state.kind}`, text: state.text, title: state.title || null }),

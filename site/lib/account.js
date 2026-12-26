@@ -19,6 +19,8 @@
 //   POST /api/play    {placeId, server?}         -> {ticket, game, name} (202 {starting} while a server starts; {ticket: null} signed out)
 //   GET  /api/friends   -> {friends: [{userId, name, presence, placeId, gameName, gameId}], requests}
 //   GET  /api/avatar/<userId>   an account's avatar picture (cached 5 minutes)
+//   POST /api/my/avatar/image   PNG the avatar page drew of you, your new picture
+//   GET  /api/look/<item|asset>/<id>, /api/look/client/<file>   what the 3D avatar is drawn with
 //   GET  /api/friends/all       friends, requests to you and from you
 //   POST /api/friends/<request|accept|decline|cancel|remove>  {userId} or {name}
 //   GET  /api/people?search=    players; GET /api/profile/<userId> a profile
@@ -26,7 +28,7 @@
 //   GET  /api/following; POST /api/<follow|unfollow|block|unblock|report>  {userId, ...}
 //   GET  /api/game/<placeId>/mine   your vote and passes; POST /api/game/<placeId>/vote {vote}
 //   GET  /api/announcements     the host's notices (cached a minute)
-//   GET  /api/ads?size=         one ad banner or null; /api/ads/<id>/image, POST /api/ads/<id>/click
+//   GET  /api/spots?shape=      one ad banner or null; /api/spots/<id>/image, POST /api/spots/<id>/seen|click
 //   GET|POST /api/groups...     groups (pages public; POST groups/<id>/emblem takes PNG/JPG bytes)
 //   GET  /api/group-emblem/<id>?v=  a group's picture (cached at the edge)
 //   GET|POST /api/membership..., /api/limiteds..., /api/trades...   Builders Club, limiteds, trades
@@ -41,7 +43,7 @@
 // website key (env SITE_KEY, from /manage's Server page; the game server's
 // lib/sitekey.js). Sign-ups pass Cloudflare
 // Turnstile first when TURNSTILE_SITE_KEY and TURNSTILE_SECRET are set.
-import { cached, gameServer, image, json, SECURITY_HEADERS, trimGame, trimItems } from './edge.js';
+import { cached, forget, gameServer, image, json, lookFile, SECURITY_HEADERS, trimGame, trimItems } from './edge.js';
 
 const COOKIE = '__Host-rbx2017';
 const MAX_AGE = 30 * 24 * 3600;
@@ -71,11 +73,11 @@ function sameOrigin(request) {
   return request.headers.get('Sec-Fetch-Site') === 'same-origin';
 }
 
-async function readBody(request) {
+async function readBody(request, limit = MAX_BODY) {
   const length = Number(request.headers.get('Content-Length') || 0);
-  if (length > MAX_BODY) return null;
+  if (length > limit) return null;
   const text = await request.text();
-  if (text.length > MAX_BODY) return null;
+  if (text.length > limit) return null;
   try {
     const data = JSON.parse(text);
     return data && typeof data === 'object' ? data : null;
@@ -508,7 +510,10 @@ async function accountSettings(context, route) {
 
 // ---- ad banners (game server lib/ads.js) ----
 
-const AD_SIZES = ['leaderboard', 'skyscraper', 'rectangle'];
+// Called "spots" here and on the pages: ad blockers hide and stop whatever is
+// named after ads or their sizes, and these are players' own banners.
+const AD_SHAPES = { wide: 'leaderboard', tall: 'skyscraper', box: 'rectangle' };
+const AD_SIZES = Object.values(AD_SHAPES);
 const AD_ID = /^[0-9a-f]{8,32}$/;
 
 function adOf(ad, size) {
@@ -518,7 +523,7 @@ function adOf(ad, size) {
   let to = null;
   if (['game', 'group', 'item'].includes(link.kind) && /^\d{1,15}$/.test(String(link.id))) to = { kind: link.kind, id: String(link.id) };
   else if (link.kind === 'url' && /^https:\/\/[^\s"'<>]{1,500}$/.test(String(link.url))) to = { kind: 'url', url: String(link.url) };
-  return { id: String(ad.id), size, title: str(ad.title, 120), image: `/api/ads/${ad.id}/image${version ? `?v=${version}` : ''}`, link: to };
+  return { id: String(ad.id), size, title: str(ad.title, 120), image: `/api/spots/${ad.id}/image${version ? `?v=${version}` : ''}`, link: to };
 }
 
 // An outside ad network's ID (env ADS_CLIENT), for the hook in js/site.js.
@@ -531,16 +536,18 @@ function adNetwork(env) {
 async function adsRoute(context, route) {
   const { request } = context;
   const query = new URL(request.url).searchParams;
-  if (route === 'ads') {
+  // Pages from before "spots" (still open, or in a cache) say ads?size=.
+  if (route === 'ads' || route === 'spots') {
     if (request.method !== 'GET') return reply({ error: 'Use GET.' }, 405);
-    const size = query.get('size');
+    const size = route === 'spots' ? AD_SHAPES[query.get('shape')] : query.get('size');
     if (!AD_SIZES.includes(size)) return reply({ error: 'Which size?' }, 400);
-    // Not cached: the game server takes turns between ads and counts them.
-    const result = await ask(context, 'GET', `ads?size=${size}&where=site`);
+    // Not cached: the game server takes turns between ads. A page that asks
+    // for a spot says itself when the ad is on screen.
+    const result = await ask(context, 'GET', `ads?size=${size}&where=site${route === 'spots' ? '&reports=1' : ''}`);
     const network = adNetwork(context.env);
     return reply(Object.assign({ ad: result.status === 200 ? adOf(result.data.ad, size) : null }, network ? { network } : {}));
   }
-  const match = /^ads\/([0-9a-f]{8,32})\/(image|click)$/.exec(route);
+  const match = /^(?:ads|spots)\/([0-9a-f]{8,32})\/(image|seen|click)$/.exec(route);
   if (!match) return null;
   if (match[2] === 'image') {
     if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Use GET.' }, 405);
@@ -549,7 +556,7 @@ async function adsRoute(context, route) {
   }
   if (request.method !== 'POST') return reply({ error: 'Use POST.' }, 405);
   if (!sameOrigin(request)) return reply({ error: 'Do this from this site.' }, 403);
-  await ask(context, 'POST', `ads/${match[1]}/click`, { body: {} });
+  await ask(context, 'POST', `ads/${match[1]}/${match[2]}`, { body: {} });
   return reply({ ok: true });
 }
 
@@ -569,7 +576,7 @@ function queryOf(request) {
   return text ? `?${text}` : '';
 }
 
-async function passOn(context, method, route, { needsSession = true } = {}) {
+async function passOn(context, method, route, { needsSession = true, limit = MAX_BODY } = {}) {
   const { request } = context;
   if (request.method !== method) return reply({ error: `Use ${method}.` }, 405);
   if (method === 'POST' && !sameOrigin(request)) return reply({ error: 'Do this from this site.' }, 403);
@@ -577,7 +584,7 @@ async function passOn(context, method, route, { needsSession = true } = {}) {
   if (!token && needsSession) return reply({ error: 'Log in first.' }, 401);
   let body = null;
   if (method === 'POST') {
-    body = await readBody(request);
+    body = await readBody(request, limit);
     if (!body) return reply({ error: 'That was too long.' }, 400);
   }
   const result = await ask(context, method, `${route}${method === 'GET' ? queryOf(request) : ''}`, { token, body });
@@ -593,14 +600,15 @@ const FORUM_ROUTE = /^forum(?:\/\d{1,3}(?:\/threads)?|\/thread\/\d{1,12}(?:\/(?:
 const GROUP_ROUTE = /^groups(?:\/mine|\/of\/\d{1,15}|\/\d{1,15}(?:\/(?:members|wall|requests|join|leave|settings|roles|transfer|emblem|emblem\/remove|shout|delete|requests\/\d{1,15}\/(?:accept|decline)|members\/\d{1,15}\/(?:rank|kick)|wall\/\d{1,12}\/delete))?)?$/;
 const MAX_EMBLEM = 1024 * 1024;
 
-// A group picture: PNG or JPG bytes, passed on as they are.
-async function groupEmblemUpload(context, route) {
+// A group picture (PNG or JPG) or your avatar's (PNG): the bytes, passed on
+// as they are.
+async function pictureUpload(context, route, types = /^image\/(?:png|jpeg)$/i) {
   const { request } = context;
   if (!sameOrigin(request)) return reply({ error: 'Do this from this site.' }, 403);
   const token = sessionOf(request);
   if (!token) return reply({ error: 'Log in first.' }, 401);
   const type = String(request.headers.get('Content-Type') || '');
-  if (!/^image\/(?:png|jpeg)$/i.test(type)) return reply({ error: 'Use a PNG or JPG picture.' }, 415);
+  if (!types.test(type)) return reply({ error: 'Use a PNG or JPG picture.' }, 415);
   if (Number(request.headers.get('Content-Length') || 0) > MAX_EMBLEM) return reply({ error: 'Pictures can be up to 1 MB.' }, 413);
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength > MAX_EMBLEM) return reply({ error: 'Pictures can be up to 1 MB.' }, 413);
@@ -609,10 +617,34 @@ async function groupEmblemUpload(context, route) {
     const response = await fetch(`${gameServer(context.env)}/api/launcher/${route}`, { method: 'POST', headers, body: bytes, signal: AbortSignal.timeout(20000) });
     let data = {};
     try { data = await response.json(); } catch (error) { data = {}; }
+    if (route === 'avatar/image' && response.ok && /^\d{1,15}$/.test(String(data.userId))) await forget(context, `/avatar/${data.userId}`);
     return reply(data, response.status >= 500 ? 502 : response.status);
   } catch (error) {
     return reply({ error: 'The game server did not answer. Try again in a minute.' }, 502);
   }
+}
+
+// What the avatar page draws you with (js/avatar3d.js): an item's parts, its
+// meshes and pictures, and the few body files of the 2017 client. Signed-in
+// pages only, and kept at the edge, so the game server is rarely asked.
+const LOOK_FILE = /^(?:fonts\/(?:R15)?Composit[A-Za-z]{4,20}\.mesh|fonts\/(?:torso|leftarm|rightarm|leftleg|rightleg)\.mesh|avatar\/heads\/head\.mesh|textures\/face\.png)$/;
+
+function lookRoute(context, what) {
+  if (context.request.method !== 'GET') return reply({ error: 'Use GET.' }, 405);
+  if (!sessionOf(context.request)) return reply({ error: 'Log in first.' }, 401);
+  const server = gameServer(context.env);
+  const [, kind, id] = /^(item|asset)\/(\d{1,19})$/.exec(what) || [];
+  if (kind === 'item') {
+    return cached(context, `/look/${what}`, async () => {
+      const result = await ask(context, 'GET', `item/${id}`);
+      if (result.status !== 200) throw new Error(`HTTP ${result.status}`);
+      return { status: 200, type: 'application/json; charset=utf-8', body: JSON.stringify({ item: result.data.item || null }), maxAge: 24 * 3600 };
+    });
+  }
+  if (kind === 'asset') return cached(context, `/look/${what}`, () => lookFile(`${server}/asset/?id=${id}`, 7 * 24 * 3600));
+  const file = what.replace(/^client\//, '');
+  if (file === what || !LOOK_FILE.test(file)) return reply({ error: 'No such file.' }, 404);
+  return cached(context, `/look/${what}`, () => lookFile(`${server}/content/${file}`, 7 * 24 * 3600));
 }
 
 // GET /api/game/<placeId>/mine: your own vote, the badges and passes you
@@ -656,7 +688,13 @@ function socialRoute(context, route) {
   if (/^(?:follow|unfollow|block|unblock|report|profile|profile\/games)$/.test(route)) return passOn(context, 'POST', route);
   if (route === 'following') return passOn(context, 'GET', 'following');
   // What you wear and your saved outfits; the pictures are public, like avatars.
-  if (/^my\/(?:avatar|outfits)$/.test(route)) return passOn(context, method, route.slice(3));
+  if (route === 'my/avatar/image') {
+    if (method !== 'POST') return reply({ error: 'Use POST.' }, 405);
+    return pictureUpload(context, 'avatar/image', /^image\/png$/i);
+  }
+  // A new outfit comes with its picture (as base64).
+  if (/^my\/(?:avatar|outfits)$/.test(route)) return passOn(context, method, route.slice(3), { limit: route === 'my/outfits' ? 2 * MAX_EMBLEM : MAX_BODY });
+  if (route.startsWith('look/')) return lookRoute(context, route.slice(5));
   if (/^my\/outfits\/[0-9a-f]{12}\/(?:wear|rename|delete)$/.test(route)) return passOn(context, 'POST', route.slice(3));
   let match;
   if ((match = /^outfit-image\/(\d{1,15})\/([0-9a-f]{12})$/.exec(route))) {
@@ -678,7 +716,7 @@ function socialRoute(context, route) {
   }
   // Groups: pages are public, changes need the session (lib/groupapi.js on the game server).
   if (GROUP_ROUTE.test(route)) {
-    if (method === 'POST' && /^groups\/\d{1,15}\/emblem$/.test(route)) return groupEmblemUpload(context, route);
+    if (method === 'POST' && /^groups\/\d{1,15}\/emblem$/.test(route)) return pictureUpload(context, route);
     return passOn(context, method, route, { needsSession: method === 'POST' || route === 'groups/mine' });
   }
   if ((match = /^group-emblem\/(\d{1,15})$/.exec(route))) {
@@ -726,7 +764,7 @@ async function playTicket(context) {
 export async function accountRoute(context, route) {
   const social = socialRoute(context, route);
   if (social) return social;
-  if (route === 'ads' || route.startsWith('ads/')) return adsRoute(context, route);
+  if (/^(?:ads|spots)(?:\/|$)/.test(route)) return adsRoute(context, route);
   if (route === 'account/security' || ACCOUNT_ROUTE.test(route)) return accountSettings(context, route);
   if (route === 'moderation/acknowledge' || route === 'moderation/appeal') return moderation(context, route.slice(11));
   if (route === 'login') return signIn(context, 'signin');

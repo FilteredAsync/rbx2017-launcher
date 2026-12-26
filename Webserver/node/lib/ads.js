@@ -75,10 +75,11 @@ function count(ad, index) {
 const linkOf = (ad) => (ad.target && KINDS.includes(ad.target.kind) ? { kind: ad.target.kind, id: String(ad.target.id) } : null);
 const imageUrl = (ad) => `/api/launcher/ads/${ad.id}/image?v=${ad.imageAt}`;
 
-// One running ad of a size, chosen by today's bid; counts it as shown. where
-// is kept for older callers; a User Ad shows on the website and the launcher
-// both.
-function pick(size, where) {
+// One running ad of a size, chosen by today's bid. where is kept for older
+// callers; a User Ad shows on the website and the launcher both. A page that
+// says so (reports) tells the server itself once the ad is on screen (seen);
+// for older ones being handed the ad counts as shown.
+function pick(size, where, reports = false) {
   // Not for a game that went private or off.
   const open = (ad) => !ad.target || ad.target.kind !== 'game' || require('./gameaccess').isPublic(ad.target.id);
   const list = load().filter((ad) => ad.size === size && bidToday(ad) > 0 && ad.image && open(ad));
@@ -87,8 +88,14 @@ function pick(size, where) {
   let left = Math.random() * total;
   const ad = list.find((entry) => (left -= bidToday(entry)) < 0) || list[list.length - 1];
   if (!ad) return null;
-  count(ad, 0);
+  if (!reports) count(ad, 0);
   return { id: ad.id, size: ad.size, image: imageUrl(ad), link: linkOf(ad), title: ad.title };
+}
+
+function seen(id) {
+  const ad = find(id);
+  if (ad && bidToday(ad) > 0) count(ad, 0);
+  return Boolean(ad);
 }
 
 function click(id) {
@@ -285,7 +292,7 @@ function remove(id) {
 
 module.exports = {
   SIZES, KINDS, MIN_BID, MAX_BID, MAX_DAYS,
-  pick, click, image, linkOf,
+  pick, seen, click, image, linkOf,
   create, run, mine, removeMine,
   list, review, remove,
 };

@@ -2,7 +2,7 @@
 
 // Avatars of this server's accounts, made in the launcher's avatar editor.
 //
-//   data/avatars.json              { "<userId>": { bodyColors, assets, source, updatedAt } }
+//   data/avatars.json              { "<userId>": { avatarType, bodyColors, assets, source, updatedAt } }
 //   data/avatar-images/<id>.png    the picture the launcher draws of each avatar,
 //                                  shown in the launcher and in games' menus
 //
@@ -58,10 +58,15 @@ function cleanAssets(list) {
     .filter((asset) => asset.id !== null && asset.id !== '0' && asset.typeId > 0);
 }
 
+// "R6" (also for avatars saved before there was a choice) or "R15". It shows
+// in games that let players choose (/manage, "Avatars").
+const typeOf = (value) => (value === 'R15' ? 'R15' : 'R6');
+
 function get(userId) {
   const entry = load()[String(userId)];
   if (!entry) return null;
   return {
+    avatarType: typeOf(entry.avatarType),
     bodyColors: cleanColors(entry.bodyColors, GUEST_DEFAULT.bodyColors),
     assets: cleanAssets(entry.assets),
     source: entry.source || 'edited',
@@ -71,7 +76,10 @@ function get(userId) {
 
 function set(userId, avatar, source = 'edited') {
   const data = load();
+  const before = data[String(userId)];
   data[String(userId)] = {
+    // Launchers before 2.3.0 do not send it: it stays what it was.
+    avatarType: typeOf(avatar.avatarType || (before && before.avatarType)),
     bodyColors: cleanColors(avatar.bodyColors, GUEST_DEFAULT.bodyColors),
     assets: cleanAssets(avatar.assets),
     source,
@@ -85,7 +93,7 @@ function set(userId, avatar, source = 'edited') {
 function guest() {
   const configured = core.assetConfig().guestAppearance;
   const source = configured && typeof configured === 'object' ? configured : GUEST_DEFAULT;
-  return { bodyColors: cleanColors(source.bodyColors, GUEST_DEFAULT.bodyColors), assets: cleanAssets(source.assets || GUEST_DEFAULT.assets), source: 'guest' };
+  return { avatarType: 'R6', bodyColors: cleanColors(source.bodyColors, GUEST_DEFAULT.bodyColors), assets: cleanAssets(source.assets || GUEST_DEFAULT.assets), source: 'guest' };
 }
 
 function isGuestId(userId) {
@@ -111,6 +119,19 @@ function imageFor(userId) {
   }
 }
 
+// Whether that picture shows what the player wears now: a change made where
+// nothing could draw it (a phone, a browser without WebGL) leaves the old one
+// until the launcher or the website draws it again.
+function imageIsCurrent(userId) {
+  try {
+    const drawn = fs.statSync(imagePath(userId)).mtimeMs;
+    const entry = load()[String(userId)];
+    return !(entry && Date.parse(entry.updatedAt) > drawn);
+  } catch (error) {
+    return false;
+  }
+}
+
 function saveImage(userId, bytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length < PNG.length || bytes.length > MAX_IMAGE_BYTES || !bytes.subarray(0, 8).equals(PNG)) {
     return { error: 'the picture must be a PNG under 2 MB' };
@@ -122,4 +143,4 @@ function saveImage(userId, bytes) {
   return { ok: true };
 }
 
-module.exports = { get, set, guest, isGuestId, imageFor, saveImage, COLOR_KEYS, GUEST_DEFAULT };
+module.exports = { get, set, guest, isGuestId, imageFor, imageIsCurrent, saveImage, COLOR_KEYS, GUEST_DEFAULT };

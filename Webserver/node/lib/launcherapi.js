@@ -57,7 +57,7 @@
 //   GET|POST forum...    the forums (lib/forumapi.js)
 //   GET|POST login/..., account/..., moderation/...   2-step verification, linked accounts,
 //                        a new username, warnings and bans (lib/accountapi.js)
-//   GET|POST creator..., profile/games, ads...   the Create page, games on profiles, banners (lib/creatorapi.js)
+//   GET|POST creator..., profile/games, ads...   the Develop page, games on profiles, banners (lib/creatorapi.js)
 //
 // The session is the token from login, sent as "Authorization: Bearer ...",
 // the same accounts and sessions Studio uses (lib/accounts.js).
@@ -790,11 +790,11 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       // First visit: start from the Roblox account with the same name.
       const copied = await avatar.robloxCharacter(who.name);
       const found = ['live', 'cache', 'stale-cache'].includes(copied.source);
-      saved = { bodyColors: copied.bodyColors, assets: copied.assets, source: found ? 'roblox-copy' : 'default' };
+      saved = { avatarType: copied.avatarType, bodyColors: copied.bodyColors, assets: copied.assets, source: found ? 'roblox-copy' : 'default' };
       if (found) avatarStore.set(who.userId, saved, 'roblox-copy');
     }
     for (const asset of saved.assets) rememberDetails(asset.id, asset.typeId, asset.name);
-    return { account: who, bodyColors: saved.bodyColors, assets: saved.assets, source: saved.source || 'edited', hasImage: Boolean(avatarStore.imageFor(who.userId)) };
+    return { account: who, avatarType: saved.avatarType === 'R15' ? 'R15' : 'R6', bodyColors: saved.bodyColors, assets: saved.assets, source: saved.source || 'edited', hasImage: avatarStore.imageIsCurrent(who.userId) };
   }
 
   // Checks what the editor sends: known, wearable items, at most one of each
@@ -828,7 +828,9 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       if (!Number.isInteger(value) || value < 0 || value > 1999) return { error: 'Pick each body color from the palette.' };
       colors[key] = value;
     }
-    return { avatar: { bodyColors: colors, assets: result } };
+    // Without one (launchers before 2.3.0) the saved one stays (lib/avatarstore.js).
+    const avatarType = ['R6', 'R15'].includes(body.avatarType) ? body.avatarType : undefined;
+    return { avatar: { avatarType, bodyColors: colors, assets: result } };
   }
 
   // Wear a package (bundle): its body parts, head and face replace those the
@@ -847,11 +849,11 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     return { ok: true };
   }
 
-  // The phone's avatar editor (lib/mobileavatar.js): new body colors and/or
-  // the items worn. Items the player doesn't own, or this client can't wear,
+  // The phone's avatar editor (lib/mobileavatar.js): new body colors, R6 or
+  // R15, and/or the items worn. Items the player doesn't own, or this client can't wear,
   // are left off rather than failing the save (the editor sends a failed save
   // again every few seconds); one of each single kind, at most 3 hats.
-  async function saveAvatarParts(who, { bodyColors, assetIds }) {
+  async function saveAvatarParts(who, { bodyColors, assetIds, avatarType }) {
     const current = await describeAvatar(who);
     const colors = Object.assign({}, current.bodyColors, bodyColors || {});
     let assets = current.assets.map((asset) => ({ id: asset.id }));
@@ -873,7 +875,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       }
       assets = kept;
     }
-    const cleaned = await cleanAvatar({ bodyColors: colors, assets }, who);
+    const cleaned = await cleanAvatar({ avatarType, bodyColors: colors, assets }, who);
     if (cleaned.error) return cleaned;
     avatarStore.set(who.userId, cleaned.avatar, 'edited');
     return { ok: true };
@@ -1098,7 +1100,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
 
   // --- items for the 3D preview (lib/wearables.js) --------------------------------------------
 
-  const WEARABLE_FORMAT = 1;
+  const WEARABLE_FORMAT = 2; // 2: R15 parts
   const wearableCache = new Map();
 
   async function wearable(id) {
@@ -1512,7 +1514,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       if (!['live', 'cache', 'stale-cache'].includes(copied.source)) {
         return sendJson(ctx, 404, { error: `Could not find a Roblox account named ${who.name}.` });
       }
-      avatarStore.set(who.userId, { bodyColors: copied.bodyColors, assets: copied.assets }, 'roblox-copy');
+      avatarStore.set(who.userId, { avatarType: copied.avatarType, bodyColors: copied.bodyColors, assets: copied.assets }, 'roblox-copy');
       return sendJson(ctx, 200, await describeAvatar(who));
     }
     if (action === 'avatar/image' && method === 'POST') {
@@ -1524,7 +1526,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       // Anyone may draw the shared guest picture, but only once it is missing.
       if (guest && avatarStore.imageFor('-1')) return sendJson(ctx, 200, { ok: true, kept: true });
       const result = avatarStore.saveImage(guest ? 'guest' : who.userId, await ctx.body(AVATAR_IMAGE_LIMIT));
-      return sendJson(ctx, result.error ? 400 : 200, result);
+      return sendJson(ctx, result.error ? 400 : 200, result.error || guest ? result : { ok: true, userId: who.userId });
     }
     if (action === 'guest-avatar' && method === 'GET') {
       const look = avatarStore.guest();
@@ -1626,13 +1628,19 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       return sendJson(ctx, 200, { votes: votes.cast(place.placeId, who.userId, vote) });
     }
     if (method !== 'GET') return sendJson(ctx, 405, { error: 'use GET' });
+    return sendJson(ctx, 200, await gameDetails(place, viewer, problem));
+  }
+
+  // What a game's page shows besides its entry in gameList. problem: what
+  // gameaccess.check said (null, or that viewer has to buy it first).
+  async function gameDetails(place, viewer, problem) {
     const userId = viewer ? viewer.userId : 0;
     const price = gameaccess.priceOf(places.load().places[places.universeOf(place.placeId)] || {});
     // The game's Roblox universe (from its upload) has its badges and passes.
     const [passList, badgeList] = await Promise.all([marketplace.universePasses(place.universeId), marketplace.universeBadges(place.universeId)]);
     const ownPasses = creatorstore.itemsOf(place.placeId, 'pass').filter((pass) => pass.forSale)
       .map((pass) => Object.assign(pass, { icon: pass.icon ? pass.id : 0 }));
-    return sendJson(ctx, 200, {
+    return {
       placeId: place.placeId,
       visits: analytics.visits(place.placeId),
       votes: votes.of(place.placeId, userId),
@@ -1647,7 +1655,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       passes: (ownPasses.length || passList) && ownPasses.concat(passList || []).map((pass) => ({
         id: pass.id, name: pass.name, description: pass.description, price: pass.price, icon: pass.icon, owned: Boolean(userId && ownership.owns(userId, pass.id)),
       })),
-    });
+    };
   }
 
   // --- people, profiles and outfits ----------------------------------------------------------
@@ -1751,7 +1759,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
         return sendJson(ctx, 200, { outfits: outfits.list(who.userId), max: outfits.MAX_OUTFITS });
       }
       // Wear: checked again like an edit (items may have stopped working).
-      const cleaned = await cleanAvatar({ bodyColors: outfit.bodyColors, assets: outfit.assets }, who);
+      const cleaned = await cleanAvatar({ avatarType: outfit.avatarType, bodyColors: outfit.bodyColors, assets: outfit.assets }, who);
       if (cleaned.error) return sendJson(ctx, 400, { error: cleaned.error });
       avatarStore.set(who.userId, cleaned.avatar, 'outfit');
       return sendJson(ctx, 200, Object.assign(await describeAvatar(who), { outfit: outfit.name }));
@@ -1794,6 +1802,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     playCookie,
     gameList,
     buyGame: gameaccess.buy,
+    gameDetails,
     talk,
     groupApi,
     // where a player is: {presence, online?} (lib/mobilechat.js presence/users)

@@ -18,10 +18,10 @@
     });
     if (q) {
       heading.textContent = 'Results for “' + q + '”';
-      document.title = q + ' - Games - rbx2017';
+      document.title = q + ' - Games - Radon';
     } else if (sort) {
       heading.textContent = R.SORTS[sort].title;
-      document.title = R.SORTS[sort].title + ' Games - rbx2017';
+      document.title = R.SORTS[sort].title + ' Games - Radon';
     }
     R.skeletonCards(content.appendChild(el('div', 'game-grid')), 12);
 
@@ -80,14 +80,14 @@
   function notFound(root, why) {
     var hidden = why && why.reason === 'private';
     root.textContent = '';
-    document.title = (hidden ? 'Private game' : 'Game not found') + ' - rbx2017';
+    document.title = (hidden ? 'Private game' : 'Game not found') + ' - Radon';
     var box = el('div', 'not-found');
     add(box, hidden ? null : el('div', 'big', '404'), el('h1', null, hidden ? 'This game is private.' : 'This game isn’t here.'), a('/games', 'btn btn-primary', 'Browse games'));
     root.appendChild(box);
   }
 
   function renderGame(root, game, page, allGames) {
-    document.title = game.name + ' - rbx2017';
+    document.title = game.name + ' - Radon';
     var canonical = R.gameUrl(game);
     // What Play and Join do: a paid game is bought first.
     var access = { mustBuy: game.price > 0, known: !game.price };

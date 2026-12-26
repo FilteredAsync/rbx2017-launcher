@@ -1,4 +1,9 @@
-; Extra steps for the RobloxClient Launcher installer (electron-builder NSIS).
+; Extra steps for Radon Player's installer (electron-builder NSIS).
+;
+; Up to 2.2.0 this was the "RobloxClient Launcher". The .exe, the install folder
+; and the folder in %APPDATA% keep that name (package.json executableName,
+; main.js APP_DATA): updates, taskbar pins and firewall rules follow the .exe.
+; An update renames the shortcuts itself (shortcutName).
 ;
 ; Installing a new version first removes the old one. Normally that deletes
 ; the whole install folder, which would lose each player's settings

@@ -1,14 +1,16 @@
 'use strict';
 
-// 3D avatar for the launcher: a 2017 R6 character with body colors, classic
-// clothing, a face, hats and packages, drawn with three.js
-// (renderer/vendor/three.min.js). What each item is made of comes from the
-// web server, which reads it out of the item's model file
-// (/api/launcher/item/<id>, Webserver/node/lib/wearables.js); meshes and
-// pictures come through launcher-net:// (account.js in the main process).
+// 3D avatar for the launcher and the website: a 2017 R6 or R15 character with
+// body colors, classic clothing, a face, hats and packages, drawn with
+// three.js (renderer/vendor/three.min.js). What each item is made of comes
+// from the web server, which reads it out of the item's model file
+// (/api/launcher/item/<id>, Webserver/node/lib/wearables.js); in the launcher
+// meshes and pictures come through launcher-net:// (account.js in the main
+// process), on the website from the addresses in window.AVATAR3D_FROM.
+// site/public/js/avatar3d.js is a copy of this file (node site/stamp.mjs).
 //
 //   const view = Avatar3D.create(canvas)
-//   await view.show({ bodyColors, assets: [{ id, typeId }] })
+//   await view.show({ avatarType: 'R6' | 'R15', bodyColors, assets: [{ id, typeId }] })
 //   view.rotateBy(radians)          view.snapshot('full' | 'head', size) -> Promise<Blob>
 //
 // Roblox's coordinates are used as they are (Y up, the character faces -Z);
@@ -16,8 +18,12 @@
 
 /* global THREE */
 (function () {
-  const NET = 'launcher-net://server';
-  const CLIENT = 'launcher-net://client';
+  const from = () => window.AVATAR3D_FROM || LAUNCHER;
+  const LAUNCHER = {
+    item: (id) => `launcher-net://server/api/launcher/item/${encodeURIComponent(id)}`,
+    asset: (id) => `launcher-net://server/asset/?id=${encodeURIComponent(id)}`,
+    client: (name) => `launcher-net://client/${name}`, // the game's own files
+  };
 
   // Roblox's avatar body color palette (avatar.roblox.com/v1/avatar-rules).
   const BRICK_COLORS = [
@@ -58,8 +64,7 @@
   const imageCache = new Map();
 
   function assetUrl(id) {
-    if (id && typeof id === 'object' && id.builtin) return `${CLIENT}/${id.builtin}`;
-    return `${NET}/asset/?id=${encodeURIComponent(String(id))}`;
+    return id && typeof id === 'object' && id.builtin ? from().client(id.builtin) : from().asset(String(id));
   }
 
   function cached(map, key, load) {
@@ -69,7 +74,7 @@
 
   function item(id) {
     return cached(itemCache, String(id), async () => {
-      const response = await fetch(`${NET}/api/launcher/item/${encodeURIComponent(String(id))}`);
+      const response = await fetch(from().item(String(id)));
       if (!response.ok) return null;
       const data = await response.json();
       return data.item || null;
@@ -334,24 +339,30 @@
     return new THREE.Mesh(geometry, material);
   }
 
-  function placeAccessory(object, description) {
+  // body: { head: [x, y, z], point(attachment name) -> [x, y, z] or null }
+  const R6_BODY = {
+    head: HEAD_AT,
+    point(name) {
+      const known = ATTACHMENTS[name];
+      return known ? partOrigin(known[0]).map((value, k) => value + known[1][k]) : null;
+    },
+  };
+
+  function placeAccessory(object, description, body) {
     let world;
-    const known = description.attachment && ATTACHMENTS[description.attachment];
-    if (known && description.attachmentCFrame) {
-      const [partName, offset] = known;
-      const origin = partOrigin(partName);
-      world = translation(origin[0] + offset[0], origin[1] + offset[1], origin[2] + offset[2])
-        .multiply(matrixFrom(description.attachmentCFrame).invert());
+    const at = description.attachment && description.attachmentCFrame ? body.point(description.attachment) : null;
+    if (at) {
+      world = translation(...at).multiply(matrixFrom(description.attachmentCFrame).invert());
     } else {
       // Older hats: the hat's AttachmentPoint meets the top of the head.
-      world = translation(HEAD_AT[0], HEAD_AT[1] + 0.5, HEAD_AT[2])
+      world = translation(body.head[0], body.head[1] + 0.5, body.head[2])
         .multiply(matrixFrom(description.legacyPoint || { p: [0, 0, 0], r: [1, 0, 0, 0, 1, 0, 0, 0, 1] }).invert());
     }
     object.matrixAutoUpdate = false;
     object.matrix.copy(world);
   }
 
-  async function headObject(look) {
+  async function headObject(look, at) {
     let geometry = null;
     const head = look.head;
     if (head && head.meshType === 5 && head.meshId) {
@@ -371,7 +382,7 @@
       }
     }
     const group = new THREE.Group();
-    group.position.set(...HEAD_AT);
+    group.position.set(...at);
     group.add(new THREE.Mesh(geometry, lambert({ color: new THREE.Color(colorHex(look.bodyColors.HeadColor)).convertSRGBToLinear() })));
     // The face: a decal on the front of the head, bent around it.
     const face = look.face === undefined ? await image({ builtin: 'textures/face.png' }) : look.face;
@@ -407,20 +418,27 @@
   const BODY_MESHES = { Torso: 'torso', LeftArm: 'leftarm', RightArm: 'rightarm', LeftLeg: 'leftleg', RightLeg: 'rightleg' };
   let compositor = null;
 
-  function compositorRenderer() {
+  // Draws the layers into a picture of this size.
+  function compositePicture(scene, [width, height]) {
     if (!compositor) {
-      const canvas = document.createElement('canvas');
-      canvas.width = ATLAS[0];
-      canvas.height = ATLAS[1];
-      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, preserveDrawingBuffer: true });
-      renderer.outputEncoding = THREE.sRGBEncoding;
-      renderer.setSize(ATLAS[0], ATLAS[1], false);
-      // The atlas's y runs upward (y = 0 is its bottom row).
-      const camera = new THREE.OrthographicCamera(0, ATLAS[0], ATLAS[1], 0, -1000, 1000);
-      camera.position.set(0, 0, 500);
-      compositor = { renderer, camera };
+      compositor = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), alpha: true, preserveDrawingBuffer: true });
+      compositor.outputEncoding = THREE.sRGBEncoding;
     }
-    return compositor;
+    compositor.setSize(width, height, false);
+    // The picture's y runs upward (y = 0 is its bottom row).
+    const camera = new THREE.OrthographicCamera(0, width, height, 0, -1000, 1000);
+    camera.position.set(0, 0, 500);
+    compositor.setClearColor(0x808080, 1);
+    compositor.render(scene, camera);
+    const picture = document.createElement('canvas');
+    picture.width = width;
+    picture.height = height;
+    picture.getContext('2d').drawImage(compositor.domElement, 0, 0);
+    dispose(scene);
+    const texture = new THREE.CanvasTexture(picture);
+    texture.encoding = THREE.sRGBEncoding;
+    texture.anisotropy = 4;
+    return texture;
   }
 
   function flat(options) {
@@ -464,18 +482,149 @@
     if (state.shirt && shirtMesh) add(geometryFrom(shirtMesh), flat({ map: canvasTexture(state.shirt) }), 4);
     if (state.tshirt && tshirtMesh) add(geometryFrom(tshirtMesh), flat({ map: canvasTexture(state.tshirt) }), 5);
 
-    const { renderer, camera } = compositorRenderer();
-    renderer.setClearColor(0x808080, 1);
-    renderer.render(scene, camera);
-    const atlas = document.createElement('canvas');
-    atlas.width = ATLAS[0];
-    atlas.height = ATLAS[1];
-    atlas.getContext('2d').drawImage(renderer.domElement, 0, 0);
-    dispose(scene);
-    const texture = new THREE.CanvasTexture(atlas);
-    texture.encoding = THREE.sRGBEncoding;
-    texture.anisotropy = 4;
-    return texture;
+    return compositePicture(scene, ATLAS);
+  }
+
+  // --- the R15 body --------------------------------------------------------------------------
+  // The 2017 client's own rig: each part's mesh, size and joint points. A
+  // package brings its own for the parts it has. Each limb has a picture of
+  // its own, painted with the R15Composit*.mesh files the way composite() does
+  // it for R6.
+
+  const RIG = {
+    LowerTorso: { mesh: '532220036', size: [2, 0.4, 1], limb: 'Torso', points: { WaistRig: [0, 0.55, 0], LeftHipRig: [-0.5, -0.2, 0], RightHipRig: [0.5, -0.2, 0], WaistCenter: [0, -0.2, 0], WaistFront: [0, -0.2, -0.5], WaistBack: [0, -0.2, 0.5] } },
+    UpperTorso: { mesh: '532220007', size: [2, 1.6, 1], limb: 'Torso', points: { WaistRig: [0, -0.45, 0], NeckRig: [0, 0.8, 0], LeftShoulderRig: [-1.25, 0.55, 0], RightShoulderRig: [1.25, 0.55, 0], BodyFront: [0, -0.2, -0.5], BodyBack: [0, -0.2, 0.5], LeftCollar: [-1, 0.8, 0], RightCollar: [1, 0.8, 0], Neck: [0, 0.8, 0] } },
+    LeftUpperArm: { mesh: '532219996', size: [1, 1.4, 1], limb: 'LeftArm', points: { LeftShoulderRig: [0.25, 0.45, 0], LeftElbowRig: [0, -0.2, 0], LeftShoulder: [0, 0.7, 0] } },
+    LeftLowerArm: { mesh: '532219991', size: [1, 1.2, 1], limb: 'LeftArm', points: { LeftElbowRig: [0, 0.25, 0], LeftWristRig: [0, -0.55, 0] } },
+    LeftHand: { mesh: '532219986', size: [1, 0.3, 1], limb: 'LeftArm', points: { LeftWristRig: [0, 0.15, 0], LeftGrip: [0, -0.15, 0] } },
+    RightUpperArm: { mesh: '532220004', size: [1, 1.4, 1], limb: 'RightArm', points: { RightShoulderRig: [-0.25, 0.45, 0], RightElbowRig: [0, -0.2, 0], RightShoulder: [0, 0.7, 0] } },
+    RightLowerArm: { mesh: '532219999', size: [1, 1.2, 1], limb: 'RightArm', points: { RightElbowRig: [0, 0.25, 0], RightWristRig: [0, -0.55, 0] } },
+    RightHand: { mesh: '532219997', size: [1, 0.3, 1], limb: 'RightArm', points: { RightWristRig: [0, 0.15, 0], RightGrip: [0, -0.15, 0] } },
+    LeftUpperLeg: { mesh: '532220018', size: [1, 1.5, 1], limb: 'LeftLeg', points: { LeftHipRig: [0, 0.5, 0], LeftKneeRig: [0, -0.3, 0] } },
+    LeftLowerLeg: { mesh: '532220017', size: [1, 1.5, 1], limb: 'LeftLeg', points: { LeftKneeRig: [0, 0.25, 0], LeftAnkleRig: [0, -0.75, 0] } },
+    LeftFoot: { mesh: '532220012', size: [1, 0.3, 1], limb: 'LeftLeg', points: { LeftAnkleRig: [0, 0.05, 0], LeftFoot: [0, -0.15, 0] } },
+    RightUpperLeg: { mesh: '532220031', size: [1, 1.5, 1], limb: 'RightLeg', points: { RightHipRig: [0, 0.5, 0], RightKneeRig: [0, -0.3, 0] } },
+    RightLowerLeg: { mesh: '532220027', size: [1, 1.5, 1], limb: 'RightLeg', points: { RightKneeRig: [0, 0.25, 0], RightAnkleRig: [0, -0.75, 0] } },
+    RightFoot: { mesh: '532220020', size: [1, 0.3, 1], limb: 'RightLeg', points: { RightAnkleRig: [0, 0.05, 0], RightFoot: [0, -0.15, 0] } },
+  };
+  // Which point holds each part to which other one, from the hips outwards.
+  const JOINTS = [
+    ['LowerTorso', 'UpperTorso', 'Waist'], ['UpperTorso', 'Head', 'Neck'],
+    ['UpperTorso', 'LeftUpperArm', 'LeftShoulder'], ['LeftUpperArm', 'LeftLowerArm', 'LeftElbow'], ['LeftLowerArm', 'LeftHand', 'LeftWrist'],
+    ['UpperTorso', 'RightUpperArm', 'RightShoulder'], ['RightUpperArm', 'RightLowerArm', 'RightElbow'], ['RightLowerArm', 'RightHand', 'RightWrist'],
+    ['LowerTorso', 'LeftUpperLeg', 'LeftHip'], ['LeftUpperLeg', 'LeftLowerLeg', 'LeftKnee'], ['LeftLowerLeg', 'LeftFoot', 'LeftAnkle'],
+    ['LowerTorso', 'RightUpperLeg', 'RightHip'], ['RightUpperLeg', 'RightLowerLeg', 'RightKnee'], ['RightLowerLeg', 'RightFoot', 'RightAnkle'],
+  ];
+  const R15_HEAD = { NeckRig: [0, -0.5, 0], Hat: [0, 0.6, 0], Hair: [0, 0.6, 0], FaceFront: [0, 0, -0.6], FaceCenter: [0, 0, 0] };
+  const LIMBS = {
+    Torso: { size: [388, 272], mesh: 'R15CompositTorsoBase' },
+    LeftArm: { size: [264, 284], mesh: 'R15CompositLeftArmBase' }, RightArm: { size: [264, 284], mesh: 'R15CompositRightArmBase' },
+    LeftLeg: { size: [264, 284], mesh: 'R15CompositLeftArmBase' }, RightLeg: { size: [264, 284], mesh: 'R15CompositRightArmBase' },
+  };
+
+  function layer(x, y, width, height, options, order) {
+    const object = new THREE.Mesh(new THREE.PlaneGeometry(width, height), flat(options));
+    object.position.set(x + width / 2, y + height / 2, 0);
+    object.renderOrder = order;
+    return object;
+  }
+
+  // One limb's picture: its color, a package's texture, pants, shirt, t-shirt.
+  async function limbPicture(name, state, textureId) {
+    const { size, mesh: file } = LIMBS[name];
+    const [data, base] = await Promise.all([mesh({ builtin: `${COMPOSIT}/${file}.mesh` }), image(textureId)]);
+    const scene = new THREE.Scene();
+    const part = PARTS[name];
+    const color = new THREE.Color(colorHex(state.bodyColors[part.color])).convertSRGBToLinear();
+    scene.add(layer(0, 0, ...size, { color, transparent: false }, 1));
+    if (base) scene.add(layer(0, 0, ...size, { map: canvasTexture(base) }, 2));
+    [part.pants && state.pants, part.shirt && state.shirt].forEach((clothes, n) => {
+      if (!clothes || !data) return;
+      const object = new THREE.Mesh(geometryFrom(data), flat({ map: canvasTexture(clothes) }));
+      object.renderOrder = 3 + n;
+      scene.add(object);
+    });
+    if (name === 'Torso' && state.tshirt) scene.add(layer(66, 70, 128, 128, { map: canvasTexture(state.tshirt) }, 5));
+    return compositePicture(scene, size);
+  }
+
+  async function bodyR15(state, bundles) {
+    const parts = {};
+    for (const [name, part] of Object.entries(RIG)) parts[name] = { mesh: part.mesh, size: part.size, limb: part.limb, points: part.points, texture: null };
+    for (const own of bundles) {
+      if (!parts[own.name] || !own.size) continue;
+      const points = Object.fromEntries(Object.entries(own.attachments || {}).map(([name, at]) => [name.replace(/Attachment$/, ''), at]));
+      parts[own.name] = {
+        mesh: own.meshId, size: [own.size.x, own.size.y, own.size.z], limb: parts[own.name].limb,
+        points: Object.assign({}, parts[own.name].points, points), texture: own.textureId,
+      };
+    }
+    // Where each part is, with the feet where an R6 character has them.
+    const at = { LowerTorso: [0, 0, 0] };
+    const pointsOf = (name) => (name === 'Head' ? R15_HEAD : parts[name].points);
+    for (const [from, to, joint] of JOINTS) {
+      const [a, b] = [pointsOf(from)[`${joint}Rig`], pointsOf(to)[`${joint}Rig`]];
+      at[to] = at[from].map((value, k) => value + a[k] - b[k]);
+    }
+    const floor = Math.min(...['LeftFoot', 'RightFoot'].map((name) => at[name][1] - parts[name].size[1] / 2));
+    for (const place of Object.values(at)) place[1] -= floor + 3;
+
+    const pictures = {};
+    await Promise.all(Object.keys(LIMBS).map(async (limb) => {
+      const textured = Object.values(parts).find((part) => part.limb === limb && part.texture);
+      pictures[limb] = await limbPicture(limb, state, textured ? textured.texture : null);
+    }));
+    const objects = await Promise.all(Object.entries(parts).map(async ([name, part]) => {
+      const data = await mesh(part.mesh);
+      const material = lambert({ map: pictures[part.limb] });
+      let geometry = null;
+      if (data) {
+        const box = bounds(data);
+        const k = box.size.map((value, i) => (value > 1e-6 ? part.size[i] / value : 1));
+        geometry = geometryFrom(data, (x, y, z) => [(x - box.center[0]) * k[0], (y - box.center[1]) * k[1], (z - box.center[2]) * k[2]]);
+      } else {
+        geometry = new THREE.BoxGeometry(...part.size);
+      }
+      const object = new THREE.Mesh(geometry, material);
+      object.position.set(...at[name]);
+      return object;
+    }));
+    return {
+      objects,
+      head: at.Head,
+      point(attachment) {
+        const name = attachment.replace(/Attachment$/, '');
+        const on = ['Head', ...Object.keys(parts)].find((one) => pointsOf(one)[name]);
+        return on ? at[on].map((value, k) => value + pointsOf(on)[name][k]) : null;
+      },
+    };
+  }
+
+  async function bodyR6(state, bundles) {
+    // Packages replace a body part's mesh with their own.
+    const packageParts = new Map();
+    for (const part of bundles) packageParts.set(part.bodyPart, part);
+    const packaged = new Map();
+    await Promise.all([...packageParts].map(async ([name, part]) => {
+      if (!PARTS[name]) return;
+      const data = await mesh(part.meshId);
+      if (!data) return;
+      const [base, overlay] = await Promise.all([image(part.baseTextureId), image(part.overlayTextureId)]);
+      packaged.set(name, { data, base, overlay });
+    }));
+    const atlas = await composite(state, packaged);
+
+    const objects = await Promise.all(Object.entries(PARTS).map(async ([name, part]) => {
+      const own = packaged.get(name);
+      const data = own ? own.data : await mesh({ builtin: `${COMPOSIT}/${BODY_MESHES[name]}.mesh` });
+      // Without the client's files: plain boxes with the template laid on.
+      const object = atlas && data
+        ? new THREE.Mesh(geometryFrom(data), lambert({ map: atlas }))
+        : new THREE.Mesh(boxGeometry(part.size, part.rects), lambert({ map: partTexture(part, state, own) }));
+      object.position.set(...part.at);
+      return object;
+    }));
+    return Object.assign({ objects }, R6_BODY);
   }
 
   async function build(look) {
@@ -501,37 +650,18 @@
     };
 
     const root = new THREE.Group();
-    root.add(await headObject(state));
-
-    // Packages replace a body part's mesh with their own.
-    const packageParts = new Map();
-    for (const part of byKind('bodypart').flatMap((entry) => entry.parts)) packageParts.set(part.bodyPart, part);
-    const packaged = new Map();
-    await Promise.all([...packageParts].map(async ([name, part]) => {
-      if (!PARTS[name]) return;
-      const data = await mesh(part.meshId);
-      if (!data) return;
-      const [base, overlay] = await Promise.all([image(part.baseTextureId), image(part.overlayTextureId)]);
-      packaged.set(name, { data, base, overlay });
-    }));
-    const atlas = await composite(state, packaged);
-
-    for (const [name, part] of Object.entries(PARTS)) {
-      const own = packaged.get(name);
-      const data = own ? own.data : await mesh({ builtin: `${COMPOSIT}/${BODY_MESHES[name]}.mesh` });
-      // Without the client's files: plain boxes with the template laid on.
-      const object = atlas && data
-        ? new THREE.Mesh(geometryFrom(data), lambert({ map: atlas }))
-        : new THREE.Mesh(boxGeometry(part.size, part.rects), lambert({ map: partTexture(part, state, own) }));
-      object.position.set(...part.at);
-      root.add(object);
-    }
+    const body = look.avatarType === 'R15'
+      ? await bodyR15(state, byKind('bodypart').flatMap((entry) => entry.r15 || []))
+      : await bodyR6(state, byKind('bodypart').flatMap((entry) => entry.parts));
+    body.objects.forEach((object) => root.add(object));
+    root.add(await headObject(state, body.head));
+    root.userData.headY = body.head[1];
 
     const accessories = await Promise.all(descriptions
       .filter((entry) => entry.item && entry.item.kind === 'accessory' && ACCESSORY_TYPES.has(entry.asset.typeId || 8))
       .map(async (entry) => {
         const object = await accessoryMesh(entry.item);
-        if (object) placeAccessory(object, entry.item);
+        if (object) placeAccessory(object, entry.item, body);
         return object;
       }));
     accessories.filter(Boolean).forEach((object) => root.add(object));
@@ -565,10 +695,15 @@
     head: { target: [0, 1.6, 0], distance: 6.2, fov: 26 },
   };
 
-  function placeCamera(camera, frame) {
+  // taller: how much higher than R6's the character's head is (R15 bodies
+  // differ in height; their feet are where an R6 character's are).
+  function placeCamera(camera, kind, taller = 0) {
+    const frame = FRAMES[kind] || FRAMES.full;
+    const head = frame === FRAMES.head;
+    const y = frame.target[1] + (head ? taller : taller / 2);
     camera.fov = frame.fov;
-    camera.position.set(frame.target[0], frame.target[1] + 0.25, -frame.distance);
-    camera.lookAt(new THREE.Vector3(...frame.target));
+    camera.position.set(frame.target[0], y + 0.25, -frame.distance * (head ? 1 : 1 + Math.max(0, taller) / 5.4));
+    camera.lookAt(new THREE.Vector3(frame.target[0], y, frame.target[2]));
     camera.updateProjectionMatrix();
   }
 
@@ -582,7 +717,7 @@
       // fail, and the callers already skip them then.
       console.warn(`3D avatar off: ${error.message}`);
       const off = () => Promise.reject(new Error('the 3D avatar needs WebGL'));
-      return { show: async () => {}, rotateBy() {}, setRotation() {}, resize() {}, render() {}, snapshot: off, current: () => null };
+      return { works: false, show: async () => {}, rotateBy() {}, setRotation() {}, resize() {}, render() {}, snapshot: off, current: () => null };
     }
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -592,8 +727,9 @@
     pivot.rotation.y = -0.45;
     scene.add(pivot);
     const camera = new THREE.PerspectiveCamera(26, 1, 0.1, 100);
-    placeCamera(camera, FRAMES.full);
+    placeCamera(camera, 'full');
     let character = null;
+    const taller = () => (character ? character.userData.headY - HEAD_AT[1] : 0);
     let version = 0;
     let shown = null;
 
@@ -612,13 +748,14 @@
 
     async function show(look) {
       const mine = ++version;
-      const clean = { bodyColors: Object.assign({}, look.bodyColors), assets: (look.assets || []).map((asset) => ({ id: String(asset.id), typeId: Number(asset.typeId) || 0 })) };
+      const clean = { avatarType: look.avatarType === 'R15' ? 'R15' : 'R6', bodyColors: Object.assign({}, look.bodyColors), assets: (look.assets || []).map((asset) => ({ id: String(asset.id), typeId: Number(asset.typeId) || 0 })) };
       const object = await build(clean);
       if (mine !== version) { dispose(object); return false; }
       if (character) { pivot.remove(character); dispose(character); }
       character = object;
       shown = clean;
       pivot.add(character);
+      placeCamera(camera, 'full', taller());
       render();
       return true;
     }
@@ -642,7 +779,7 @@
       offscreen.outputEncoding = THREE.sRGBEncoding;
       offscreen.setSize(size, size, false);
       const shotCamera = new THREE.PerspectiveCamera(26, 1, 0.1, 100);
-      placeCamera(shotCamera, FRAMES[kind] || FRAMES.full);
+      placeCamera(shotCamera, kind, taller());
       const saved = pivot.rotation.y;
       pivot.rotation.y = kind === 'head' ? -0.3 : -0.45;
       offscreen.render(scene, shotCamera);
@@ -655,7 +792,7 @@
 
     window.addEventListener('resize', resize);
     resize();
-    return { show, rotateBy, setRotation, resize, render, snapshot, current: () => shown };
+    return { works: true, show, rotateBy, setRotation, resize, render, snapshot, current: () => shown };
   }
 
   window.Avatar3D = { create, BRICK_COLORS, colorHex };

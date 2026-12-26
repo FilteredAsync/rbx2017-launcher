@@ -80,11 +80,11 @@ module.exports.register = ({ ipcMain, account, shell, send }) => {
     const { app, dialog, BrowserWindow } = require('electron');
     const pick = await dialog.showSaveDialog(BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0], {
       title: 'Save your backup codes',
-      defaultPath: path.join(app.getPath('documents'), 'rbx2017 backup codes.txt'),
+      defaultPath: path.join(app.getPath('documents'), 'Radon backup codes.txt'),
       filters: [{ name: 'Text', extensions: ['txt'] }],
     });
     if (pick.canceled || !pick.filePath) return { canceled: true };
-    fs.writeFileSync(pick.filePath, `rbx2017 backup codes. Each works once.\r\n\r\n${list.join('\r\n')}\r\n`);
+    fs.writeFileSync(pick.filePath, `Radon backup codes. Each works once.\r\n\r\n${list.join('\r\n')}\r\n`);
     return { file: path.basename(pick.filePath) };
   });
 
@@ -94,6 +94,7 @@ module.exports.register = ({ ipcMain, account, shell, send }) => {
 
   // Ad banners: an older server, or none reached, means no ad.
   handle('ads:get', (size) => account.ad(undefined, size).catch(() => ({ ad: null })));
+  handle('ads:seen', (id) => account.adSeen(undefined, id).catch(() => null));
   handle('ads:click', (id) => account.adClicked(undefined, id).catch(() => null));
 
   // Votes for the bars on game cards -> { placeId: { up, down } }. They come

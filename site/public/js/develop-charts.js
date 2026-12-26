@@ -1,6 +1,6 @@
-// The Create page's charts: hand-drawn SVG with axes and a read-out under the
-// mouse, a finger or the arrow keys. Colors come from css/create.css, so they
-// follow the theme. window.CreateCharts, used by js/create.js.
+// The Develop page's charts: hand-drawn SVG with axes and a read-out under the
+// mouse, a finger or the arrow keys. Colors come from css/develop.css, so they
+// follow the theme. window.DevelopCharts, used by js/develop.js.
 (function () {
   'use strict';
 
@@ -248,5 +248,5 @@
     return svg;
   }
 
-  window.CreateCharts = { chart: chart, spark: spark, when: when, dayHere: dayHere, svgNode: svgNode };
+  window.DevelopCharts = { chart: chart, spark: spark, when: when, dayHere: dayHere, svgNode: svgNode };
 })();

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Linux launcher (Launcher/build/linux.config.js: an AppImage) on
-# Linux or in WSL, and puts RobloxClient-Linux-<version>.AppImage and
+# Linux or in WSL, and puts Radon-Linux-<version>.AppImage and
 # latest-linux.yml in Launcher/dist-installer next to the Windows builds,
 # where tools/publish-release.js looks for them. From Windows:
 #   wsl -d Debian -- bash tools/linux/build-launcher.sh
@@ -28,7 +28,7 @@ rm -rf dist-installer
 npm run dist:linux
 
 VERSION=$(node -p "require('./package.json').version")
-APPIMAGE="RobloxClient-Linux-$VERSION.AppImage"
+APPIMAGE="Radon-Linux-$VERSION.AppImage"
 mkdir -p "$REPO/Launcher/dist-installer"
 cp "dist-installer/$APPIMAGE" "dist-installer/latest-linux.yml" "$REPO/Launcher/dist-installer/"
 echo "Built Launcher/dist-installer/$APPIMAGE and latest-linux.yml"

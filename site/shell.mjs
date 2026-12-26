@@ -7,7 +7,7 @@
 //
 // A page says who it is with <body data-page="...">, and what it needs with
 //   data-js="games people"   its scripts (js/games.js, js/people.js)
-//   data-css="create"        a stylesheet of its own (css/create.css)
+//   data-css="develop"       a stylesheet of its own (css/develop.css)
 //   data-ads="leaderboard skyscraper"  where ads may go (js/site.js fills them)
 // Everything else in the file is left as it is.
 import fs from 'node:fs';
@@ -20,9 +20,9 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 const TAB_OF = {
   games: 'games', game: 'games',
   catalog: 'catalog', item: 'catalog',
-  create: 'create',
+  develop: 'develop',
 };
-const TABS = [['games', '/games', 'Games'], ['catalog', '/catalog', 'Catalog'], ['create', '/create', 'Create']];
+const TABS = [['games', '/games', 'Games'], ['catalog', '/catalog', 'Catalog'], ['develop', '/develop', 'Develop']];
 
 const line = (d) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 const MENU = line('M3.5 6.5h17M3.5 12h17M3.5 17.5h17');
@@ -48,7 +48,7 @@ function header(page) {
   return `<header class="rbx-header" id="header">
   <div class="header-row">
     <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false">${MENU}</button>
-    <a class="brand" href="/" aria-label="rbx2017 home"><span class="brand-logo" aria-hidden="true"></span><span class="brand-name">rbx</span><span class="brand-year">2017</span></a>
+    <a class="brand" href="/" aria-label="Radon home"><span class="brand-logo" aria-hidden="true"></span><span class="brand-name">Radon</span></a>
     <nav class="header-nav" aria-label="Main">
 ${tabs}
     </nav>
@@ -74,7 +74,7 @@ const FOOTER = `<footer class="site-footer">
     <a href="/my/account#theme">Theme</a>
     <a href="https://github.com/FilteredAsync/rbx2017-launcher">GitHub</a>
   </nav>
-  <p class="footer-note">rbx2017 is a fan project. It is not affiliated with or endorsed by Roblox Corporation.</p>
+  <p class="footer-note">Radon is a fan project. It is not affiliated with or endorsed by Roblox Corporation.</p>
 </footer>`;
 
 const words = (tag, name) => ((new RegExp(`\\b${name}="([^"]*)"`).exec(tag) || [])[1] || '').split(/\s+/).filter((word) => /^[a-z0-9-]+$/.test(word));
