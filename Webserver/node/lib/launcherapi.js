@@ -782,6 +782,13 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     return details()[String(id)];
   }
 
+  // An asset's type (8 hat, 27 torso...) if it was looked up before, as all
+  // that players own or wear is; 0 if not.
+  function knownType(id) {
+    const info = details()[String(id)];
+    return info ? info.typeId : 0;
+  }
+
   // --- avatar ----------------------------------------------------------------------------
 
   async function describeAvatar(who) {
@@ -1798,6 +1805,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     checkJoinSignature,
     guestIdentity,
     mobileJoin,
+    knownType,
     clientJoin,
     playCookie,
     gameList,

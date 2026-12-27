@@ -12,6 +12,8 @@
 //   www.m.<domain>        Thumbs/Asset.ashx (lib/routes.js), outfit-thumbnail/image,
 //                         catalog/<id> (the phone's item page, lib/mobileshop.js)
 // Items load through the engine's own marketplace/productinfo and Asset/?id=.
+// Newer items have IDs too big for that engine: the editor gets short
+// stand-ins (lib/mobileids.js), in every answer here that names an item.
 //
 // The script decodes every answer as JSON without guarding against bad JSON,
 // so every answer here is JSON (errors too). Saves answer { success }; a
@@ -22,6 +24,7 @@
 
 const accounts = require('./accounts');
 const outfits = require('./outfits');
+const mobileIds = require('./mobileids');
 
 const PAGE_SIZE_MAX = 100;
 const COLOR_FIELDS = {
@@ -77,12 +80,13 @@ module.exports = function mobileAvatar({ send, sendJson, launcher }) {
     const saved = await launcher.describeAvatar(who);
     const bodyColors = {};
     for (const [field, key] of Object.entries(COLOR_FIELDS)) bodyColors[field] = saved.bodyColors[key];
+    const ids = mobileIds.shorten(saved.assets.map((asset) => asset.id));
     sendJson(ctx, 200, {
       scales: { height: 1, width: 1, head: 1, depth: 1 },
       playerAvatarType: saved.avatarType,
       bodyColors,
-      assets: saved.assets.map((asset) => ({
-        id: Number(asset.id), name: asset.name, assetType: { id: asset.typeId, name: ASSET_TYPE_NAMES[asset.typeId] || '' },
+      assets: saved.assets.map((asset, i) => ({
+        id: ids[i], name: asset.name, assetType: { id: asset.typeId, name: ASSET_TYPE_NAMES[asset.typeId] || '' },
       })),
       defaultShirtApplied: false,
       defaultPantsApplied: false,
@@ -106,7 +110,7 @@ module.exports = function mobileAvatar({ send, sendJson, launcher }) {
     if (!who) return nope(ctx, 'Not signed in.');
     const body = await jsonBody(ctx);
     const ids = Array.isArray(body.assetIds) ? body.assetIds : [];
-    const result = await launcher.saveAvatarParts(who, { assetIds: ids });
+    const result = await launcher.saveAvatarParts(who, { assetIds: ids.map((id) => mobileIds.real(id)) });
     return result.ok ? ok(ctx) : nope(ctx, result.error);
   }
 
@@ -136,7 +140,7 @@ module.exports = function mobileAvatar({ send, sendJson, launcher }) {
     const typeId = TYPE_NAMES[match[2]];
     if (!owner || !typeId) return sendJson(ctx, 200, { data: [] });
     const items = await launcher.shop.inventory(owner.userId, TYPE_CATEGORY[typeId]);
-    sendJson(ctx, 200, { data: pageOf(ctx, items.filter((item) => item.typeId === typeId).map((item) => Number(item.id))) });
+    sendJson(ctx, 200, { data: mobileIds.shorten(pageOf(ctx, items.filter((item) => item.typeId === typeId)).map((item) => item.id)) });
   }
 
   // Outfits: only your own (the launcher saves them; outfit IDs are 12 hex digits).
@@ -153,10 +157,11 @@ module.exports = function mobileAvatar({ send, sendJson, launcher }) {
     if (!outfit) return sendJson(ctx, 200, { errors: [{ code: 1, message: 'No such outfit.' }] });
     const bodyColors = {};
     for (const [field, key] of Object.entries(COLOR_FIELDS)) bodyColors[field] = outfit.bodyColors[key];
+    const ids = mobileIds.shorten(outfit.assets.map((asset) => asset.id));
     sendJson(ctx, 200, {
       id: outfit.id, name: outfit.name, bodyColors, playerAvatarType: outfit.avatarType, isEditable: true,
       scale: { height: 1, width: 1, head: 1, depth: 1 },
-      assets: outfit.assets.map((asset) => ({ id: Number(asset.id), name: asset.name || '' })),
+      assets: outfit.assets.map((asset, i) => ({ id: ids[i], name: asset.name || '' })),
     });
   }
 

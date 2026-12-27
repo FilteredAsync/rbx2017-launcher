@@ -1,10 +1,12 @@
 'use strict';
 
-// The Android app's Builders Club and Trade pages (More > Builders Club opens
-// mobile-app-upgrades/native-ios/bc, More > Trade opens My/Money.aspx): plain HTML and
+// The Android app's R$, Builders Club and Trade pages (the R$ button opens
+// upgrades/robux, More > Builders Club mobile-app-upgrades/native-ios/bc,
+// More > Trade My/Money.aspx): plain HTML and
 // forms on m.<domain> with the app's session cookie (lib/mobile.js). Rules:
-// lib/membership.js, lib/limiteds.js, lib/trades.js.
+// lib/robux.js, lib/membership.js, lib/limiteds.js, lib/trades.js.
 //
+//   GET  upgrades/robux                 ways to earn, invite link, where it went
 //   GET  mobile-app-upgrades/[native-ios/bc]  the tiers and your membership
 //   POST mobile-app-upgrades/join       tier
 //   GET  My/Money.aspx                  ?kind=inbound|outbound|completed|inactive
@@ -20,7 +22,7 @@ const look = require('./mobilelook');
 
 const { escapeHtml, number } = look;
 
-module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, form, backTo, NEXT }) {
+module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, form, backTo, siteUrl, NEXT }) {
   const rs = (n) => `R$ ${number(n)}`;
   const nameOf = (userId) => {
     const found = accounts.byUserId(userId);
@@ -29,6 +31,55 @@ module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, for
   const signIn = (ctx, title) => page(ctx, title, look.empty('Sign in to the app first.'));
 
   const refuse = (ctx) => send(ctx, 403, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Do this from the app.');
+
+  // --- R$ --------------------------------------------------------------------------------------
+
+  const plural = (n, word) => `${number(n)} ${word}${n === 1 ? '' : 's'}`;
+
+  function robuxPage(ctx) {
+    if (ctx.method !== 'GET') return NEXT;
+    const who = accounts.fromRequest(ctx.req);
+    if (!who) return page(ctx, 'R$', look.empty('Sign up to earn R$.'));
+    robux.checkIn(who.userId);
+    const { earn, invites, history } = robux.summary(who.userId);
+
+    // Today's ways to earn, each with how far you are.
+    const row = (what, amount, state, done) => `<div class="line"><div class="t"><div>${what}</div><div class="sub">${done ? look.ICONS.check : ''}${state}</div></div><div class="side price">${rs(amount)}</div></div>`;
+    const ofDay = `${number(earn.playToday)} of ${number(earn.playMax)} today`;
+    const full = earn.playToday >= earn.playMax;
+    const together = earn.friendToday >= earn.friendMinutes;
+    const ways = [
+      earn.daily && row('Visit every day', earn.daily, earn.dailyDone ? 'Done today' : 'Not yet', earn.dailyDone),
+      earn.streak && row(`Visit ${earn.streakDays} days in a row`, earn.streak, `Day ${earn.streakDay} of ${earn.streakDays}`, earn.streakDay === earn.streakDays),
+      earn.playAmount && row(`Play for ${plural(earn.playEvery, 'minute')}`, earn.playAmount, ofDay, full),
+      earn.badge && row('Win a badge', earn.badge, ofDay, full),
+      earn.friend && row(`Play ${plural(earn.friendMinutes, 'minute')} with a friend`, earn.friend, together ? 'Done today' : `${number(earn.friendToday)} of ${number(earn.friendMinutes)} min`, together),
+      earn.visitAmount && row(`Someone plays your game for ${plural(earn.visitEvery, 'minute')}`, earn.visitAmount, `${number(earn.visitToday)} of ${number(earn.visitMax)} today`, earn.visitToday >= earn.visitMax),
+    ].filter(Boolean).join('');
+
+    // The link to send, and how far each one is.
+    let invite = '';
+    if (earn.invite) {
+      const time = earn.inviteMinutes % 60 === 0 ? plural(earn.inviteMinutes / 60, 'hour') : plural(earn.inviteMinutes, 'minute');
+      invite = `${look.head('Invite a friend')}<div class="card"><p>You both get ${rs(earn.invite)} once they have played ${time} on ${plural(earn.inviteDays, 'day')}.</p>`
+        + `<p class="after sub">Hold the link to copy it</p><p class="copy">${escapeHtml(`${siteUrl(ctx)}signup?by=${encodeURIComponent(who.name)}`)}</p></div>`;
+      if (invites.length) {
+        invite += `<div class="list">${invites.map((one) => `<a class="line" href="/users/${one.userId}/profile">${look.face(one.userId)}<span class="t"><b>${escapeHtml(one.name)}</b><span class="sub">`
+          + `${one.done ? `${look.ICONS.check}Done` : `${number(Math.min(one.minutes, earn.inviteMinutes))} of ${number(earn.inviteMinutes)} min, day ${Math.min(one.days, earn.inviteDays)} of ${earn.inviteDays}`}</span></span></a>`).join('')}</div>`;
+      }
+    }
+
+    const day = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const recent = history.length
+      ? `<div class="list">${history.slice(0, 12).map((entry) => `<div class="line"><div class="t"><div>${escapeHtml(entry.reason)}</div><div class="sub">${day(entry.at)}</div></div>`
+        + `<div class="side price${entry.amount < 0 ? ' off' : ''}">${entry.amount < 0 ? '-' : '+'}${number(Math.abs(entry.amount))}</div></div>`).join('')}</div>`
+      : look.empty('Nothing yet.');
+
+    // The app shows the balance itself, above this page.
+    return page(ctx, 'R$', (ways ? `${look.head('Earn R$')}<div class="list">${ways}</div>` : '') + invite
+      + `${look.head('Get more every day')}<div class="card"><p>Builders Club members get R$ every day, trade limiteds and join more groups.</p><p class="after"><a class="b" style="display:block" href="/mobile-app-upgrades/">See Builders Club</a></p></div>`
+      + look.head('Recent') + recent);
+  }
 
   // --- Builders Club ---------------------------------------------------------------------------
 
@@ -148,6 +199,7 @@ module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, for
 
   return {
     pageRoutes: [
+      [/^upgrades\/robux(?:\.aspx)?\/?$/i, robuxPage],
       // The More tab's Builders Club tile opens mobile-app-upgrades/native-ios/bc.
       [/^mobile-app-upgrades(?:\/native-ios\/bc)?\/?$/i, upgrades],
       [/^mobile-app-upgrades\/join\/?$/i, join],

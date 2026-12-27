@@ -268,7 +268,7 @@ function adjust(userId, amount, reason) {
   return result.ok ? { balance: result.balance } : { error: `They only have R$ ${result.balance}.` };
 }
 
-// The launcher or website checked in: the daily bonus, once a day, and the
+// The launcher, website or phone app checked in: the daily bonus, once a day, and the
 // extra on every 7th day in a row -> the amount given (0 if not).
 function checkIn(userId) {
   const entry = entryFor(userId);

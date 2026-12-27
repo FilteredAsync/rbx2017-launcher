@@ -36,6 +36,7 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .tabs::-webkit-scrollbar{display:none}.tabs a{flex:1 0 auto;padding:10px 12px;color:#191919;font-weight:400;text-align:center;white-space:nowrap}.tabs a.on{box-shadow:inset 0 -4px 0 #00a2ff}
 .search{margin-bottom:12px}input[type=text],input[type=search],input[type=password],input[type=number],textarea{display:block;width:100%;padding:8px 12px;border:1px solid #b8b8b8;border-radius:3px;background:#fff;color:#191919;font-family:inherit;font-size:16px;font-weight:300;line-height:20px;-webkit-appearance:none}
 input:focus,textarea:focus{border-color:#00a2ff;outline:0}::-webkit-input-placeholder{color:#b8b8b8}
+.copy{padding:8px 12px;border:1px solid #b8b8b8;border-radius:3px;line-height:20px;-webkit-user-select:all;user-select:all}
 .form label{display:block;margin-bottom:12px;color:#757575;font-size:14px}.form label input,.form label textarea{margin-top:3px}
 .list{background:#fff;border-radius:3px;box-shadow:0 1px 4px 0 rgba(25,25,25,.3);margin-bottom:12px}
 .line{display:flex;align-items:center;padding:9px 12px;color:#191919;border-top:1px solid #e3e3e3}.line:first-child{border-top:0}
@@ -73,6 +74,7 @@ const ICONS = {
   up: `<svg viewBox="0 0 24 24"><path d="${THUMB}"/></svg>`,
   down: `<svg viewBox="0 0 24 24"><path transform="rotate(180 12 12)" d="${THUMB}"/></svg>`,
   play: '<svg viewBox="0 0 24 24"><path stroke="none" d="M7 4.2v15.6L20 12z"/></svg>',
+  check: '<svg viewBox="0 0 24 24" style="margin:-3px 4px 0 0;color:#02b757;stroke-width:3"><path d="M4.5 12.5l5 5 10-11"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><path d="M5.5 10.5h13V20h-13zM8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5M12 14v2.5"/></svg>',
 };
 

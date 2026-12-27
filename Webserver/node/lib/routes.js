@@ -26,6 +26,7 @@ const gamethumbs = require('./gamethumbs');
 const placefile = require('./placefile');
 const rbxbinary = require('./rbxbinary');
 const marketplace = require('./marketplace');
+const mobileIds = require('./mobileids');
 const ownership = require('./ownership');
 const robux = require('./robux');
 const missingassets = require('./missingassets');
@@ -341,6 +342,14 @@ async function assetEndpoint(ctx) {
   if (assetId === undefined) assetId = null;
   if (assetVersionId === undefined) assetVersionId = null;
   const assetName = query.assetname !== undefined ? String(query.assetname) : null;
+
+  // The phone app's avatar editor putting an item on (InsertService, outside
+  // any place): newer items by their stand-in (lib/mobileids.js), and body
+  // parts in the form this engine reads.
+  if (assetId !== null && query.serverplaceid === '0' && query.clientinsert === '0' && mobile.isMobile(ctx)) {
+    assetId = mobileIds.real(assetId);
+    if (avatar.BODY_PARTS.has(launcher.knownType(assetId))) return avatarBodyPart(ctx, assetId);
+  }
 
   // rbxassetid:// of a pass or product made here is its picture.
   if (assetId !== null && creatorstore.isItem(assetId)) {
@@ -1216,7 +1225,14 @@ async function productInfo(ctx) {
   if (!place && assetId !== 1818) {
     const library = places.exists() ? places.load().places : {};
     const universeIds = placeOf(ctx).map((id) => library[id] && library[id].universeId).filter(Boolean);
-    return send(ctx, 200, { 'Content-Type': 'application/json; charset=utf-8' }, core.phpJson(await marketplace.assetInfo(assetId, universeIds)));
+    // The phone's avatar editor knows newer items by a stand-in (lib/mobileids.js).
+    const realId = Number(mobileIds.real(assetId));
+    const info = await marketplace.assetInfo(realId, universeIds);
+    if (realId !== assetId) Object.assign(info, { AssetId: assetId, TargetId: assetId });
+    // When Roblox doesn't answer: the editor takes off items of the same
+    // type, so two without one would push each other out.
+    if (!info.AssetTypeId) info.AssetTypeId = launcher.knownType(realId);
+    return send(ctx, 200, { 'Content-Type': 'application/json; charset=utf-8' }, core.phpJson(info));
   }
   if (place) creators.fillMissing();
   send(ctx, 200, { 'Content-Type': 'application/json; charset=utf-8' }, core.phpJson({
@@ -1272,7 +1288,7 @@ function robuxPage(ctx) {
   const player = launcher.playerOf(ctx);
   const r = robux.rules();
   const ways = [
-    r.daily > 0 ? `R$ ${r.daily} each day you open the launcher or the website` : null,
+    r.daily > 0 ? `R$ ${r.daily} each day you open the launcher, the website or the phone app` : null,
     r.streak > 0 ? `R$ ${r.streak} more every 7th day in a row` : null,
     r.playAmount > 0 ? `R$ ${r.playAmount} for every ${r.playEvery} minutes in a game${r.badge > 0 ? ` and R$ ${r.badge} for each badge` : ''}, up to R$ ${r.playDailyMax} a day` : null,
     r.friend > 0 ? `R$ ${r.friend} a day for ${r.friendMinutes} minutes in a game with a friend` : null,
@@ -1361,6 +1377,7 @@ function thumbnailRoute(kind) {
     }
     let id = core.decimal(raw);
     if (id === null || id === '0' || id.length > 15) return fail(ctx, 400, 'Invalid id');
+    if (kind === 'asset') id = mobileIds.real(id);
     // The picture of a pass or product made here (lib/creatorstore.js).
     if (kind === 'asset' && creatorstore.isItem(id)) {
       const icon = creatorstore.icon(id);

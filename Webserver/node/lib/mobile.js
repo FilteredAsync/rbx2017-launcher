@@ -47,6 +47,14 @@ const APP_SETTINGS = {
   AppRatingsEnabled: false,
 };
 
+// Its game engine's own switches (Setting/QuietGet/AndroidAppSettings, on top
+// of the PC client's ClientAppSettings, lib/routes.js).
+const ENGINE_SETTINGS = {
+  // The avatar editor saves nothing until all you wear has loaded. Without it,
+  // opening the editor saved the avatar without the items still on their way.
+  FFlagAvatarEditorWaitsForInitialLoad: true,
+};
+
 // A route handler's answer meaning "not mine, try the next route" (server.js).
 const NEXT = Symbol('next route');
 
@@ -110,6 +118,8 @@ module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessio
   function balance(ctx) {
     const who = accounts.fromRequest(ctx.req);
     if (!who) return sendJson(ctx, 401, { errors: [{ code: 0, message: 'Authorization has been denied for this request.' }] });
+    // Opening the app counts as visiting: the daily R$, once a day.
+    robux.checkIn(who.userId);
     sendJson(ctx, 200, { robux: robux.balance(who.userId), tickets: 0 });
   }
 
@@ -249,6 +259,8 @@ module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessio
         return false;
       }
     },
+    // The website, on the same domain.
+    siteUrl: (ctx) => baseUrl(ctx).replace('://m.', '://www.'),
     // Back to a page with the answer to show there (mobilelook.js note).
     backTo: (path, text, ok) => `${path}${path.includes('?') ? '&' : '?'}${ok ? 'ok=1&' : ''}msg=${encodeURIComponent(text)}`,
   };
@@ -293,6 +305,7 @@ module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessio
     notHerePage,
     routes: [
       [/^setting\/get\/androidappsettings\/?$/i, appSettings],
+      [/^setting\/quietget\/androidappsettings\/?$/i, json(ENGINE_SETTINGS)],
       [/^mobileapi\/check-app-version\/?$/i, json({ data: { UpgradeAction: 'None' } })],
       [/^ab\/v1\/(?:get-enrollments|enroll)\/?$/i, json({ data: [] })],
       [/^sponsoredpage\/list-json\/?$/i, json([])],

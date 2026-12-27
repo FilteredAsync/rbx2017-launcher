@@ -15,6 +15,7 @@
 
 const accounts = require('./accounts');
 const robux = require('./robux');
+const mobileIds = require('./mobileids');
 const look = require('./mobilelook');
 
 const { escapeHtml, number } = look;
@@ -75,7 +76,8 @@ module.exports = function mobileShop({ page, send, launcher, q, redirect, sameSi
 
   async function itemPage(ctx, match) {
     const who = accounts.fromRequest(ctx.req);
-    const info = await launcher.shop.itemInfo(match[1]);
+    // The avatar editor's "View details" may name an item by its stand-in.
+    const info = await launcher.shop.itemInfo(mobileIds.real(match[1]));
     if (!info || !info.typeName) return page(ctx, 'Catalog', look.empty(`${info ? 'This is not a catalog item.' : 'Could not look this item up. Try again in a minute.'}<br><br><a href="/catalog/">Catalog</a>`));
     const owned = who ? launcher.shop.owns(who.userId, info.id) : false;
     const price = info.limited ? null : info.price;
