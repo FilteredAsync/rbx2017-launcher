@@ -32,9 +32,11 @@ module.exports = {
       ['\t\tdataToSave.CanSave = false\n', '\t\t-- CanSave stays on: the autosave needs it\n'],
     ] },
     // "Logged-in on another server" stayed after a crash and refused the next join.
-    // The server now gives a sign of life every 10 seconds; without one for 15 the
-    // other server is gone. A refused join gets no data, so it has none to save,
-    // and no longer clears the other one's mark.
+    // The server now gives a sign of life with its job ID every 10 seconds; without
+    // one for 15 the other server is gone. Its own is no other server: that mark is
+    // often written seconds late, so a second quick return still found it.
+    // A refused join gets no data, so it has none to save, and no longer clears the
+    // other one's mark.
     // Who comes back while his old connection is still being saved takes over the
     // living table: it is newer than the store, and the old one's end deleted it.
     { name: 'join after a crash', pairs: [
@@ -45,10 +47,11 @@ module.exports = {
         + "leftAt = {}\n"
         + "function OnOtherServer(userId)\n"
         + "\tlocal ok, alive = pcall(function() return InGame:GetAsync('alive'..userId) end)\n"
-        + "\treturn ok and type(alive) == 'number' and os.time() - alive < 15\n"
+        + "\tlocal at, job = tostring(alive):match('^(%d+) ?(%w*)$')\n"
+        + "\treturn ok and at ~= nil and job ~= game.JobId and os.time() - at < 15\n"
         + "end\n"
         + "function SignOfLife(userId)\n"
-        + "\tpcall(function() InGame:SetAsync('alive'..userId, os.time()) end)\n"
+        + "\tpcall(function() InGame:SetAsync('alive'..userId, os.time()..' '..game.JobId) end)\n"
         + "end\n"
         + "spawn(function()\n"
         + "\twhile wait(10) and not gameClosing do\n"
@@ -61,17 +64,21 @@ module.exports = {
         + "end)\n\n"
         + "function LoadData(p) -- the joining player\n"
         + "\tlocal userId = p.UserId\n"
-        + "\tlocal living, left = _G.sessionData[userId], leftAt[userId]\n"
+        + "\tlocal living, left = _G.sessionData[userId], leftAt[userId] or tick()\n"
         + "\tnewestPlayer[userId], leftAt[userId] = p, nil\n"
-        + "\tif living and tick() - (left or tick()) < 60 then\n"
+        + "\tif living and tick() - left < 60 then\n"
         + "\t\tliving.hasSpawned = false\n"
         + "\t\tspawn(function() InGame:SetAsync(userId, 1) end)\n"
-        // a window that connects before the old player is gone often shows only sky, for good
-        + "\t\tdelay(30, function()\n"
+        // A window that connects before the old player is gone often shows only sky,
+        // for good. The web server ends the old connection first (lib/games.js
+        // takeOut); where it could not, the engine does as the new one comes in,
+        // in the same moment (0.02 seconds at most seen; a healthy join came 0.5 or
+        // more after the old player left).
+        + "\t\tif tick() - left < .3 then delay(30, function()\n"
         + "\t\t\tif p.Parent == game.Players and not p:FindFirstChild('DeviceType') then\n"
         + "\t\t\t\tp:Kick'Your last connection was still open. Please join again.'\n"
         + "\t\t\tend\n"
-        + "\t\tend)\n"
+        + "\t\tend) end\n"
         + "\t\treturn living\n"
         + "\tend\n"
         + "\t_G.sessionData[userId] = nil\n"
@@ -85,6 +92,15 @@ module.exports = {
       ["SaveData(player.UserId,_G.sessionData[player.UserId])\n_G.sessionData[player.UserId] = nil\n",
         "SaveData(player.UserId,_G.sessionData[player.UserId])\nif newestPlayer[player.UserId] == player then _G.sessionData[player.UserId] = nil end\n"],
       ["repeat sendData = _G.sessionData[player.UserId] if not sendData then wait() end\nuntil sendData\n", "repeat sendData = _G.sessionData[player.UserId] if not sendData then wait() end\nuntil sendData or player.Parent ~= game.Players\n"],
+    ] },
+    // An animal picks a random spot near its own. When that was the very spot it
+    // stood on, it looked from a point to the same point: a direction that is not a
+    // number. The engine passed that on to the other animals and did not finish
+    // the step, so the server hung (about 1 start in 35).
+    { name: 'server hangs when an animal stays where it is', pairs: [
+      ['local cf = CFrame.new(Vector3.new(pos.X, 0, pos.Z), Vector3.new(goal.X, 0, goal.Z))',
+        'if math.abs(goal.X - pos.X) + math.abs(goal.Z - pos.Z) < .1 then goal = goal + Vector3.new(1, 0, 0) end '
+        + 'local cf = CFrame.new(Vector3.new(pos.X, 0, pos.Z), Vector3.new(goal.X, 0, goal.Z))'],
     ] },
     // At every spawn without the bag: only what is missing, nothing is taken away.
     { name: 'coins and mojo above the start sum', pairs: [

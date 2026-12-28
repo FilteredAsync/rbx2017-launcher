@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const dns = require('dns').promises;
 const fs = require('fs');
 const net = require('net');
+const path = require('path');
 const core = require('./core');
 
 const HEARTBEAT_SECONDS = 15;
@@ -81,6 +82,13 @@ function prune() {
   }
 }
 
+// Where this web server reaches the game's RCC (hosting.js): only one on this PC.
+function rccOf(given, remote) {
+  if (!/^(?:127\.|::1$)/.test(bareAddress(remote)) || !given || typeof given !== 'object') return null;
+  const port = Number(given.port);
+  return Number.isInteger(port) && port > 0 && port < 65536 && /^[0-9a-f]{16,32}$/.test(String(given.jobId || '')) ? { port, jobId: String(given.jobId) } : null;
+}
+
 function register(fields, remote) {
   const address = parseAddress(fields.address);
   if (address === null) return { error: 'address must look like host:port (the playit UDP address of the game)' };
@@ -100,6 +108,7 @@ function register(fields, remote) {
     maxPlayers: maxPlayers >= 1 && maxPlayers <= 100 ? maxPlayers : null,
     // The game server's own key for /game/join-check (hosting.js); never listed.
     joinKey: /^[0-9a-f]{32}$/.test(String(fields.joinKey || '')) ? String(fields.joinKey) : null,
+    rcc: rccOf(fields.rcc, remote), // never listed either
     address,
     registeredFrom: remote,
     startedAt: before ? before.startedAt : now,
@@ -235,21 +244,41 @@ function checkJoin(joinKey, userId) {
   if (!pass) return { answer: 'no', game };
   if (pass.usedAt === null) pass.usedAt = Date.now();
   for (const [key, entry] of joined) if (Date.now() - entry.at > JOINED_MS) joined.delete(key);
-  joined.set(String(userId), { placeId: game.placeId, at: Date.now() });
+  joined.set(String(userId), { placeId: game.placeId, gameId: game.id, at: Date.now() });
   return { answer: 'ok', game };
 }
 
 // The place a player's own game server last said they joined (in the last
-// day), or null.
+// day), or null; joinedGame: that server.
 const JOINED_MS = 24 * 60 * 60 * 1000;
-const joined = new Map(); // userId -> { placeId, at }
-function joinedPlace(userId) {
+const joined = new Map(); // userId -> { placeId, gameId, at }
+function lastJoined(userId) {
   const entry = joined.get(String(userId));
-  return entry && Date.now() - entry.at < JOINED_MS ? entry.placeId : null;
+  return entry && Date.now() - entry.at < JOINED_MS ? entry : null;
+}
+const joinedPlace = (userId) => (lastJoined(userId) || { placeId: null }).placeId;
+const joinedGame = (userId) => (lastJoined(userId) || { gameId: null }).gameId;
+
+// --- a player's old connection ----------------------------------------------------
+// A player whose window died stays in the game server for about 10 seconds. A
+// new window that connects in that time loses its own player and may show only
+// the sky for good: the engine takes the old one out too late. So the join
+// answer (routes.js placeLauncher, launcherapi.js clientJoin) waits until they
+// are gone, TAKE_OUT_MS at most. Only for a player known for sure (a ticket, a
+// sign-in, a play cookie), or anybody could throw others out. Never rejects.
+// Game servers on other PCs cannot be asked: there it stays as it was.
+const TAKE_OUT_MS = 3000;
+async function takeOut(gameId, userId) {
+  const game = get(gameId);
+  if (!game || !game.rcc) return;
+  const ms = await require('./hosting').takeOutPlayer(game.rcc.port, game.rcc.jobId, userId, TAKE_OUT_MS);
+  if (ms === null) return;
+  core.appendLog(path.join(__dirname, '..', 'logs', 'server.log'),
+    `${core.gmdate()}  join: user ${userId} was still in server ${game.id} (place ${game.placeId}); taken out in ${ms} ms`, 5 * 1024 * 1024);
 }
 
 module.exports = {
   HEARTBEAT_SECONDS, ensureHostKey, checkHostKey, parseAddress,
   register, heartbeat, close, get, list, listAll, resolve, addressText, hostedFrom,
-  allowJoin, checkJoin, byJoinKey, joinedPlace,
+  allowJoin, checkJoin, byJoinKey, joinedPlace, joinedGame, takeOut,
 };

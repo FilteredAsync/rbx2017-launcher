@@ -607,6 +607,38 @@ async function rccPlayers(soapPort = SOAP_PORT, jobId = STOCK_JOB) {
   }
 }
 
+// Ends a player's connection to a game server and waits until they are gone,
+// limitMs at most: how long that took, or null when they were not in it.
+// Not Player:Kick(): with a message it takes a second and then ends whichever
+// connection has that user ID, their next window's too. A busy RCC may run
+// this long after it gave up here, when that window can be in: past the limit
+// it does nothing (os.time() is this PC's clock too).
+async function takeOutPlayer(soapPort, jobId, userId, limitMs) {
+  const from = Date.now();
+  const until = from + limitMs;
+  const lua = [
+    `if os.time() >= ${Math.floor(until / 1000)} then return 0 end`,
+    'local n = 0',
+    `for _, p in pairs(game:GetService("Players"):GetPlayers()) do if p.userId == ${Number(userId)} then n = n + 1 end end`,
+    'if n > 0 then',
+    '  for _, r in pairs(game:GetService("NetworkServer"):GetChildren()) do',
+    `    pcall(function() if r:GetPlayer().userId == ${Number(userId)} then r:CloseConnection() end end)`,
+    '  end',
+    'end',
+    'return n',
+  ].join('\r\n');
+  let found = false;
+  try {
+    while (Date.now() < until) {
+      const result = await soap('Execute', executeEnvelope(jobId, 'TakeOut', lua), until - Date.now(), soapPort);
+      if (!(Number((/<ns1:value>(\d+)<\/ns1:value>/.exec(result.body) || [])[1]) > 0)) break;
+      found = true;
+      await sleep(50);
+    }
+  } catch (error) { /* RCC not answering: the join goes on */ }
+  return found ? Date.now() - from : null;
+}
+
 function resolvePublicAddress(address, log) {
   // "tailscale:<port>" stands for this PC's Tailscale address.
   const tailscale = /^tailscale:(\d{1,5})$/i.exec(String(address || ''));
@@ -755,6 +787,8 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   if (config.privateId) fields.privateId = config.privateId;
   if (config.maxPlayers) fields.maxPlayers = config.maxPlayers;
   if (joinKey && startRcc) fields.joinKey = joinKey;
+  // Where a web server on this PC reaches the game's RCC (games.takeOut).
+  if (joinKey && startRcc && local) fields.rcc = { port: soapPort, jobId };
   const listed = !config.cloudEdit;
   let gameId = null;
   let heartbeatSeconds = 15;
@@ -875,6 +909,6 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
 }
 
 module.exports = {
-  startHosting, startGameJob, loadConfig, saveConfig, localHostKey, lanAddress, rccPlayers, rccOnPort, processAlive,
+  startHosting, startGameJob, loadConfig, saveConfig, localHostKey, lanAddress, rccPlayers, takeOutPlayer, rccOnPort, processAlive,
   dedicatedServerPid, CONFIG, SOAP_PORT, DEDICATED_PID,
 };

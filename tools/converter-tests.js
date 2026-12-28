@@ -447,6 +447,18 @@ test('every file of the games\' own fixes loads', [], () => {
   assert.strictEqual(gamepatches.gameFixes().length, fs.readdirSync(path.join(lib, 'gamefixes')).length);
 });
 
+// Booga Booga's animals: a look from a point to the same point hung the server.
+test('an animal that stays where it is gets a goal of its own', [], () => {
+  const gamepatches = require(path.join(lib, 'gamepatches.js'));
+  const look = 'local cf = CFrame.new(Vector3.new(pos.X, 0, pos.Z), Vector3.new(goal.X, 0, goal.Z))';
+  const own = gamepatches.forPlace(Buffer.from('Lurky Boi, Shelly Bag, Iron Turret Rubble')).scripts;
+  const applied = new Set();
+  const fixed = gamepatches.apply(`\tlocal pos = shelly.PrimaryPart.Position\n\t${look}\n\tbg.CFrame = cf\n`, applied, own);
+  assert.strictEqual(applied.size, 1);
+  assert.ok(/then goal = goal \+ Vector3\.new\(1, 0, 0\) end local cf = /.test(fixed) && fixed.endsWith(`${look}\n\tbg.CFrame = cf\n`), fixed);
+  assert.strictEqual(gamepatches.apply(fixed, new Set(), own), fixed); // converted again
+});
+
 console.log(`${passed} passed, ${failures.length} failed, ${skipped} skipped${skipped ? ' (no API dumps: --api-dumps <dir>)' : ''}`);
 for (const failure of failures) console.log(`  FAIL ${failure}`);
 process.exit(failures.length ? 1 : 0);

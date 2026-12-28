@@ -700,6 +700,7 @@ async function placeLauncher(ctx) {
   let userId;
   let username;
   let cookie = null;
+  let oldGone = null;
   if (core.assetConfig().allowNamedJoins === true && q.ticket === undefined) {
     userId = ctypeDigit(q.id) ? q.id : '1';
     const activeUser = avatar.activeUsername();
@@ -710,6 +711,8 @@ async function placeLauncher(ctx) {
     username = who.name;
     // Names the player for their teleports (launcher.clientJoin).
     cookie = launcher.playCookie(ctx, who);
+    // Their old connection to that server goes first; a guest is always new.
+    if (!who.guest) oldGone = games.takeOut(state.jobId, who.userId);
   }
   // The game server lets this player in for the next few minutes (games.checkJoin).
   games.allowJoin(state.jobId, userId);
@@ -726,7 +729,7 @@ async function placeLauncher(ctx) {
   // An answer within about a tenth of a second can hit the moment between the
   // two: both then read the player's name before the engine has set it, and
   // say "Player" for the whole session.
-  await new Promise((resolve) => setTimeout(resolve, JOIN_ANSWER_MS));
+  await Promise.all([new Promise((resolve) => setTimeout(resolve, JOIN_ANSWER_MS)), oldGone]);
   send(ctx, 200, Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, cookie ? { 'Set-Cookie': cookie } : {}), core.phpJson({
     jobId: state.jobId,
     status: 2,
@@ -758,6 +761,7 @@ async function clientPlaceLauncher(ctx, base) {
   if (result.starting) return reply({ status: 0, message: 'Starting a server…' });
   if (result.error) return reply({ status: result.status === 409 ? 6 : 4, message: result.error });
   cookie = result.cookie;
+  await ctx.oldGone;
   const { game, identity } = result;
   const match = /^\[?([^\]\s]+?)\]?:(\d{1,5})$/.exec(publicnet.publicAddress(ctx, String(game.address || '')));
   const ip = match && (net.isIP(match[1]) !== 0 ? match[1] : await publicnet.ipv4Of(match[1]));
@@ -2419,7 +2423,9 @@ function badgeRoute(ctx, match) {
 const studio = require('./studio')({ send, sendUtf8, sendFile, sendJson, jsonBody, sign, assetBytes });
 const launcher = require('./launcherapi')({ send, sendJson, sendFile, jsonBody, assetBytes });
 // The Android app (lib/mobile.js).
-const mobile = require('./mobile')({ send, sendUtf8, sendJson, launcher, sessionCookie: studio.sessionCookie });
+// A join waits for the player's old connection to go (launcher.clientJoin).
+const sendWhenGone = (ctx, ...answer) => (ctx.oldGone ? ctx.oldGone.then(() => send(ctx, ...answer)) : send(ctx, ...answer));
+const mobile = require('./mobile')({ send: sendWhenGone, sendUtf8, sendJson, launcher, sessionCookie: studio.sessionCookie });
 // The Xbox One app, rebuilt for Windows (lib/xbox.js).
 const xbox = require('./xbox')({ send, sendUtf8, sendJson, launcher, sessionCookie: studio.sessionCookie });
 // Studio's Toolbox: free models from before 2018 and the player's inventory (lib/toolbox.js).

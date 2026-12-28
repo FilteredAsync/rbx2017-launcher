@@ -2,9 +2,10 @@
 
 // Checks how game servers are started (lib/hosting.js): the job ID, and what
 // runs before the game's own scripts. A small stand-in answers for RCC and
-// keeps what it is sent. Then a game's settings on /manage (chat, anti-cheat)
-// and the old "player data" (Player:LoadNumber and so on) on a real server on
-// a port of its own; both in folders of their own.
+// keeps what it is sent. Then a game's settings on /manage (chat, anti-cheat),
+// the old "player data" (Player:LoadNumber and so on) and joins of a player whose
+// old connection is still open, on a real server on a port of its own; both in
+// folders of their own.
 //   node tools/hosting-tests.js
 
 const { spawn } = require('child_process');
@@ -43,10 +44,14 @@ function makeRoot() {
 
 // --- starting a game server ---------------------------------------------------------------------
 
-// Answers SOAP calls like RCC: only for a job it has opened.
-function fakeRcc() {
-  const jobs = new Set();
+// Answers SOAP calls like RCC: only for a job it has opened. here: the user IDs in
+// its game, who go STAY ms after their connection was closed; takenOut: who was
+// asked for, by job. silent: it hangs.
+const STAY = 700;
+function fakeRcc(...open) {
+  const jobs = new Set(open);
   const calls = [];
+  const rcc = { calls, here: new Set(), takenOut: [], silent: false };
   const unescape = (text) => text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
   const server = http.createServer((request, response) => {
     const chunks = [];
@@ -57,12 +62,21 @@ function fakeRcc() {
       const job = opened || (/<ns1:jobID>([^<]*)</.exec(text) || [])[1];
       const script = unescape((/<ns1:script>([^<]*)<\/ns1:script>/.exec(text) || [])[1] || '');
       calls.push({ job, opened: Boolean(opened), script });
+      if (rcc.silent) return;
       if (opened) jobs.add(opened);
       if (!jobs.has(job)) { response.writeHead(500); response.end(`<faultstring>JobItem ${job} not found</faultstring>`); return; }
+      if (/:CloseConnection\(\)/.test(script)) {
+        const userId = Number(/\.userId == (-?\d+) then n = n \+ 1/.exec(script)[1]);
+        rcc.takenOut.push([job, userId]);
+        const { here } = rcc;
+        if (here.has(userId)) setTimeout(() => here.delete(userId), STAY);
+        response.end(`<ns1:value>${rcc.here.has(userId) ? 1 : 0}</ns1:value>`);
+        return;
+      }
       response.end(/GetPlayers/.test(script) && !/start\(/.test(script) ? '<ns1:value>Ann&#xA;Ben</ns1:value>' : '<ns1:value>1</ns1:value>');
     });
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ port: server.address().port, calls, close: () => server.close() })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(Object.assign(rcc, { port: server.address().port, close: () => { server.close(); server.closeAllConnections(); } }))));
 }
 
 async function starting(root) {
@@ -108,7 +122,39 @@ async function starting(root) {
 
   const team = await start('fedcba9876543210', { saveUrl: 'http://localhost./save' });
   check('Team Create runs no game scripts', [team.includes('ProcessReceipt'), team.includes('randomseed'), team.includes('SizeFromContents'), team.includes('start(2001')], [false, false, false, true]);
+
+  // --- a player's old connection ---
+  const takeOut = async (userId, limit = 3000, job = '0123456789abcdef') => { const from = Date.now(); const took = await hosting.takeOutPlayer(rcc.port, job, userId, limit); return [took !== null, Date.now() - from]; };
+  const nobody = await takeOut(5);
+  check('not in the game', [nobody[0], nobody[1] < 500, rcc.takenOut.length], [false, true, 1]);
+  rcc.here = new Set([5, 6]);
+  const gone = await takeOut(5);
+  check('taken out, and waited for', [gone[0], gone[1] >= STAY - 20, gone[1] < 2500, [...rcc.here]], [true, true, true, [6]]);
+  const lua = rcc.calls[rcc.calls.length - 1].script;
+  check('that connection only', [/r:GetPlayer\(\)\.userId == 5 then r:CloseConnection\(\)/.test(lua), /:Kick\(/.test(lua)], [true, false]);
+  // Run by a busy RCC after the answer went out, it would hit the player's new window.
+  const latest = Number(/^if os\.time\(\) >= (\d+) then return 0 end/.exec(lua)[1]) * 1000;
+  check('nothing once it is too late', [latest <= Date.now() + 3000, latest > Date.now() - 3000], [true, true]);
+  rcc.here = new Set([5]);
+  const limited = await takeOut(5, 300);
+  check('no longer than the limit', [limited[0], limited[1] >= 250, limited[1] < STAY], [true, true, true]);
+  check('no such job', (await takeOut(5, 3000, 'ffffffffffffffff'))[0], false);
+  rcc.silent = true;
+  const hung = await takeOut(5, 600);
+  check('no answer', [hung[0], hung[1] >= 550, hung[1] < 1500], [false, true, true]);
   rcc.close();
+  const closed = await takeOut(5);
+  check('not running', [closed[0], closed[1] < 2900], [false, true]);
+
+  // Told by the game server itself, and only one on this PC.
+  const games = require(path.join(NODE, 'lib', 'games.js'));
+  const listed = (given, remote) => games.register({ address: '127.0.0.1:53640', placeId: 2001, jobId: 'c1'.repeat(8), name: 'x', rcc: given }, remote).game.rcc;
+  const at = { port: 64989, jobId: 'c1'.repeat(8) };
+  check('where its RCC is', [listed(at, '127.0.0.1'), listed(at, '::ffff:127.0.0.1'), listed(at, '::1')], [at, at, at]);
+  check('not from another PC', [listed(at, '10.0.0.5'), listed(at, '::ffff:100.64.0.7'), listed(at, '')], [null, null, null]);
+  check('nor nonsense', [undefined, 'x', { port: 0, jobId: at.jobId }, { port: 70000, jobId: at.jobId }, { port: 'x', jobId: at.jobId }, { port: 64989 }, { port: 64989, jobId: 'x<y>' }].map((given) => listed(given, '127.0.0.1')), Array(7).fill(null));
+  listed(at, '127.0.0.1');
+  check('never listed', [games.list(), games.listAll()].map((list) => [list.length, /rcc|64989/.test(JSON.stringify(list))]), [[1, false], [1, false]]);
 
   // --- a game's settings ---
   const places = require(path.join(NODE, 'lib', 'places.js'));
@@ -195,12 +241,101 @@ async function foreignLetters() {
   check('foreign letters in a DataStore', answer.data && answer.data.data[0].Value, text);
 }
 
+// --- joining while the old connection is still open ------------------------------------------------
+
+const LOBBY = 'a1'.repeat(8); // place 2001
+const ISLAND = 'a2'.repeat(8); // place 2002
+
+// http.request: fetch may not name another Host.
+function ask(route, { cookie, host, accept } = {}) {
+  return new Promise((resolve, reject) => {
+    const from = Date.now();
+    http.get(BASE + route, { headers: Object.assign({}, cookie ? { Cookie: cookie } : {}, host ? { Host: host } : {}, accept ? { Accept: accept } : {}) }, (response) => {
+      let text = '';
+      response.on('data', (chunk) => { text += chunk; });
+      response.on('end', () => resolve({ status: JSON.parse(text).status, text, ms: Date.now() - from, cookie: String(response.headers['set-cookie'] || '').split(';')[0] }));
+    }).on('error', reject);
+  });
+}
+
+async function register(rcc) {
+  const add = (jobId, placeId, joinKey) => call('POST', '/api/games/register', { headers: { 'X-Host-Key': KEY }, json: { address: '127.0.0.1:53640', placeId, jobId, joinKey, name: 'x', maxPlayers: 12, rcc: { port: rcc.port, jobId } } });
+  await add(LOBBY, 2001, 'd1'.repeat(16));
+  await add(ISLAND, 2002, 'd2'.repeat(16));
+}
+
+async function oldConnections() {
+  const rcc = await fakeRcc(LOBBY, ISLAND);
+  await register(rcc);
+  const signUp = async (name) => { const { data } = await call('POST', '/api/launcher/login', { json: { name, password: 'test-password', mode: 'signup' } }); return { token: data.token, userId: data.account.userId }; };
+  const [ann, ben] = [await signUp('AnnHosting'), await signUp('BenHosting')];
+  const ticket = async (player) => (await call('POST', '/api/launcher/join', { headers: player ? { Authorization: `Bearer ${player.token}` } : {}, json: Object.assign({ gameId: LOBBY }, player ? {} : { guest: true }) })).data.ticket;
+  const enter = (text) => ask(`/Game/PlaceLauncher.ashx?gameId=${LOBBY}${text ? `&ticket=${text}` : ''}`);
+  // -> [its answer, who was still in the game then, who RCC was asked for]
+  const seen = async (joining) => { rcc.takenOut = []; const got = await joining(); return [got.status, [...rcc.here], [...new Set(rcc.takenOut.map(String))]]; };
+  const asked = (jobId, player) => `${jobId},${player.userId}`;
+
+  rcc.here = new Set([ann.userId, ben.userId]);
+  const pass = await ticket(ann);
+  check('not when the launcher asks: the window comes later', [rcc.takenOut.length, rcc.here.size], [0, 2]);
+  let annIn = null;
+  check('the old one goes first, nobody else', await seen(async () => { annIn = await enter(pass); return annIn; }), [2, [ben.userId], [asked(LOBBY, ann)]]);
+  const alone = await enter(await ticket(ann));
+  check('no wait without one', [alone.status, alone.ms < STAY + 200], [2, true]);
+  rcc.here = new Set([ann.userId, ben.userId]);
+  const all = [ann.userId, ben.userId];
+  check('guests take nobody out', [await seen(async () => enter(await ticket(null))), await seen(() => enter(null)), await seen(() => enter('x'.repeat(32)))], Array(3).fill([2, all, []]));
+  check('nor a typed ID', await seen(() => ask(`/Game/PlaceLauncher.ashx?gameId=${LOBBY}&id=${ann.userId}&user=AnnHosting`)), [2, all, []]);
+
+  // Teleports: asked while the player is still in the game they leave.
+  const arrive = (key, player) => call('GET', `/game/join-check?key=${key.repeat(16)}&userId=${player.userId}`);
+  const teleport = (placeId, options) => ask(`/Game/PlaceLauncher.ashx?request=RequestGame&placeId=${placeId}&isTeleport=true`, options);
+  const cookie = annIn.cookie;
+  check('no game server said where they are', await seen(() => teleport(2001, { cookie })), [2, all, []]);
+  await arrive('d1', ann);
+  check('to the server they are in', await seen(() => teleport(2001, { cookie })), [2, all, []]);
+  check('to another place', await seen(() => teleport(2002, { cookie })), [2, [ben.userId], [asked(ISLAND, ann)]]);
+  rcc.here = new Set(all);
+  await arrive('d1', ann);
+  // Without the cookie the player is only guessed from the address: others may live there too.
+  check('a guessed player', await seen(() => teleport(2002)), [2, all, []]);
+  // Phones, and the PC client that uses the public name (lib/mobile.js).
+  const host = 'assetgame.example.com';
+  check('by the public name', [await seen(() => ask('/Game/PlaceLauncher.ashx?request=RequestGame&placeId=2001', { cookie, host }))], [[2, [ben.userId], [asked(LOBBY, ann)]]]);
+  rcc.here = new Set(all);
+  check('nor a link opened in a browser', await seen(() => ask('/Game/PlaceLauncher.ashx?request=RequestGame&placeId=2001', { cookie, host, accept: 'text/html,application/xhtml+xml,*/*;q=0.8' })), [2, all, []]);
+  check('a guest by the public name', await seen(() => ask('/Game/PlaceLauncher.ashx?request=RequestGame&placeId=2001', { host })), [2, all, []]);
+
+  const lists = await Promise.all(['/api/games', '/api/launcher/games', '/api/places', `/api/launcher/games/${LOBBY}`].map((route) => call('GET', route)));
+  lists.push(await call('GET', '/api/places', { headers: { 'X-Host-Key': KEY } }), await call('GET', '/api/games', { headers: { 'X-Host-Key': KEY } }));
+  check('on no list', lists.map((got) => got.text.includes('"rcc"') || got.text.includes(String(rcc.port))), lists.map(() => false));
+
+  // A game server that hangs must not keep the player waiting for long.
+  rcc.silent = true;
+  const slow = await enter(await ticket(ann));
+  check('RCC hangs', [slow.status, slow.ms >= 2900, slow.ms < 4500], [2, true, true]);
+  rcc.close();
+  const none = await enter(await ticket(ann));
+  check('RCC is gone', [none.status, none.ms < 2900], [2, true]);
+}
+
+// "allowNamedJoins" (config/assets.json): anyone may type any name and ID.
+async function typedNames() {
+  const rcc = await fakeRcc(LOBBY, ISLAND);
+  await register(rcc);
+  rcc.here = new Set([5]);
+  const got = await ask(`/Game/PlaceLauncher.ashx?gameId=${LOBBY}&id=5&user=Somebody`);
+  check('typed names take nobody out', [got.status, /[?&]id=5&user=Somebody&/.test(JSON.parse(got.text).joinScriptUrl), rcc.takenOut.length, rcc.here.size], [2, true, 0, 1]);
+  rcc.close();
+}
+
 (async () => {
   const roots = [makeRoot(), makeRoot()];
   try {
     await starting(roots[0]);
-    await withServer(roots[1], async () => { await settings(); await playerData(); await foreignLetters(); await wait(1500); });
-    await withServer(roots[1], async () => check('after a restart', (await player(2001, 5)).text, saved(13)));
+    await withServer(roots[1], async () => { await settings(); await playerData(); await foreignLetters(); await oldConnections(); await wait(1500); });
+    fs.writeFileSync(path.join(roots[1], 'config', 'assets.json'), JSON.stringify({ allowNamedJoins: true }));
+    await withServer(roots[1], async () => { check('after a restart', (await player(2001, 5)).text, saved(13)); await typedNames(); });
   } finally {
     for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
   }

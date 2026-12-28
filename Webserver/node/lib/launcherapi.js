@@ -335,6 +335,15 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     noteJoin(chosen.game.id, identity.name);
     // The game server lets this player in for the next few minutes (games.checkJoin).
     games.allowJoin(chosen.game.id, identity.userId);
+    // Their old connection to it goes first (games.takeOut); the answer waits
+    // for ctx.oldGone (lib/routes.js). A teleport asks while its player is still
+    // in a game: the server they are in is left alone. Nor does a browser that
+    // opened a link to this address end its owner's game (it accepts text/html).
+    const byLink = /text\/html/i.test(String(ctx.req.headers.accept || ''));
+    const inGame = teleport ? games.joinedGame(identity.userId) : null;
+    if (!byLink && (who || (kept && kept.via === 'cookie')) && (!teleport || (inGame !== null && inGame !== chosen.game.id))) {
+      ctx.oldGone = games.takeOut(chosen.game.id, identity.userId);
+    }
     // Phones and the Xbox app have no launcher to protect them; a teleport stays what it was.
     const device = teleport ? null : /xbox|android|iphone|ipad/i.exec(String(ctx.req.headers['user-agent'] || ''));
     if (device) playguard.exempt(identity.userId, device[0].toLowerCase());
