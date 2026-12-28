@@ -20,6 +20,11 @@
 // uploaded, so what it writes may be Luau; the converter still lowers it.
 //
 //   apply(xml, rules, { samples }) -> { output, results: [{ id, name, hits, error, samples }] }
+//
+// The converter's own fixes for single games (lib/gamefixes/) are such rules
+// too, with two fields a host's rule cannot have: "at", the full path of the
+// object the rule's one is in, and "xml" (with "add"), any <Item>s to put
+// there. "unless": not added when the file has this text.
 
 const fs = require('fs');
 const path = require('path');
@@ -305,6 +310,7 @@ function propsEnd(text, from, next) {
 }
 
 function scriptItem(rule) {
+  if (rule.xml) return toBytes(rule.xml);
   return `<Item class="${rule.scriptClass}" referent="RBXRULE${rule.id || 0}"><Properties>${rule.scriptClass === 'ModuleScript' ? '' : '<bool name="Disabled">false</bool>'}`
     + `<string name="Name">${escapeXml(toBytes(rule.scriptName))}</string><ProtectedString name="Source">${cdata(toBytes(rule.source))}</ProtectedString></Properties></Item>`;
 }
@@ -323,7 +329,10 @@ function apply(input, rules, { samples = 0 } = {}) {
   const adding = work.filter((entry) => entry.rule.kind === 'add');
   if (adding.length) {
     const there = placefile.scriptsOf(input);
-    for (const entry of adding) entry.done = there.some((script) => script.path.endsWith(`${entry.rule.parent}.${toBytes(entry.rule.scriptName)}`) && script.source.trim() === toBytes(entry.rule.source).trim());
+    for (const entry of adding) {
+      if (entry.rule.xml) entry.done = Boolean(entry.rule.unless) && input.includes(Buffer.from(entry.rule.unless, 'utf8'));
+      else entry.done = there.some((script) => script.path.endsWith(`${toBytes(entry.rule.at || entry.rule.parent)}.${toBytes(entry.rule.scriptName)}`) && script.source.trim() === toBytes(entry.rule.source).trim());
+    }
   }
   const edits = work.filter((entry) => entry.rule.kind !== 'add');
   const stack = []; // { className, name } of the open items
@@ -332,6 +341,8 @@ function apply(input, rules, { samples = 0 } = {}) {
     entry.hits += count;
     if (entry.samples.length < samples) entry.samples.push(Object.assign({ path: fromBytes([...stack.map((item) => item.name || item.className), name || className].join('.')).slice(-200), className }, detail));
   };
+  // The path of the innermost open item, for rules with "at".
+  const pathNow = () => stack.map((item) => item.name || item.className).join('.');
   const output = [];
   for (const piece of placefile.pieces(input)) {
     const text = piece.toString('latin1');
@@ -349,7 +360,7 @@ function apply(input, rules, { samples = 0 } = {}) {
       }
       if (match[0] === '</roblox>') {
         // Services the file leaves out are made for the scripts that go in them.
-        const late = adding.filter((entry) => !entry.done && !NESTED.has(entry.rule.parent));
+        const late = adding.filter((entry) => !entry.done && !entry.rule.at && !NESTED.has(entry.rule.parent));
         if (!late.length) continue;
         out.push(text.slice(from, match.index));
         for (const service of new Set(late.map((entry) => entry.rule.parent))) {
@@ -377,6 +388,7 @@ function apply(input, rules, { samples = 0 } = {}) {
       for (const entry of edits) {
         const { rule } = entry;
         if (entry.error || !entry.classFits(className) || !entry.nameFits(shown)) continue;
+        if (rule.at !== undefined && toBytes(rule.at) !== pathNow()) continue;
         // The services themselves stay; only what is in them goes or changes class.
         if ((rule.kind === 'remove' || rule.kind === 'class') && stack.length === 0) continue;
         try {
@@ -422,19 +434,20 @@ function apply(input, rules, { samples = 0 } = {}) {
       if (end >= 0) TOKEN.lastIndex = end + '</Properties>'.length;
       stack.push({ className, name });
       for (const entry of adding) {
-        if (entry.done || entry.rule.parent !== className || (NESTED.has(className) ? stack.length !== 2 : stack.length !== 1)) continue;
+        if (entry.done) continue;
+        if (entry.rule.at ? toBytes(entry.rule.at) !== pathNow() : entry.rule.parent !== className || (NESTED.has(className) ? stack.length !== 2 : stack.length !== 1)) continue;
         out.push(text.slice(from, TOKEN.lastIndex), scriptItem(entry.rule));
         from = TOKEN.lastIndex;
         entry.done = true;
         stack.pop();
-        hit(entry, 1, entry.rule.scriptClass, `${name || className}.${toBytes(entry.rule.scriptName)}`, {});
+        hit(entry, 1, entry.rule.scriptClass || 'Item', `${name || className}.${toBytes(entry.rule.scriptName || '')}`, {});
         stack.push({ className, name });
       }
     }
     if (skipping === 0) out.push(text.slice(from));
     output.push(Buffer.from(out.join(''), 'latin1'));
   }
-  for (const entry of adding) if (!entry.done) entry.error = `the file has no ${entry.rule.parent}`;
+  for (const entry of adding) if (!entry.done) entry.error = `the file has no ${entry.rule.at || entry.rule.parent}`;
   return { output: output.length === 1 ? output[0] : Buffer.concat(output), results: results() };
 }
 

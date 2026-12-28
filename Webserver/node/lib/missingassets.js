@@ -225,6 +225,7 @@ function saveReplacement(id, bytes) {
   if (bytes.length > MAX_BYTES) return { error: 'the file is larger than 20 MB' };
   const kind = KINDS.find((candidate) => candidate.test(bytes));
   if (!kind) return { error: 'use an OGG, MP3 or WAV sound, a PNG or JPG image, or a .rbxm/.rbxmx model (e.g. an animation exported from Studio)' };
+  if (kind.ext === 'rbxm') bytes = assets.normalizeAsset(bytes).bytes; // from a newer Studio
   removeReplacement(id);
   fs.mkdirSync(OVERRIDES, { recursive: true });
   const file = path.join(OVERRIDES, `${id}.${kind.ext}`);

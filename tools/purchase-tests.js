@@ -37,6 +37,11 @@ function makeRoot() {
   fs.writeFileSync(path.join(root, 'Server', 'content', 'places', '2001.rbxlx'), '<roblox version="4"></roblox>');
   fs.writeFileSync(path.join(data, 'places.json'), JSON.stringify({ nextPlaceId: 3000, places: { 2001: { name: 'Shop Game', file: 'places/2001.rbxlx', enabled: true, version: 1, createdAt: at, updatedAt: at } } }));
   fs.writeFileSync(path.join(data, 'creator-items.json'), JSON.stringify({ nextId: DEAR + 1, items: { [PASS]: item('pass', 'Fast Car', 40), [PRODUCT]: item('product', '500 Coins', 15), [DEAR]: item('pass', 'Castle', 5000) } }));
+  // Items of Roblox, already looked up: [name, type, R$ (null: none), for sale, public domain].
+  const known = { 3101: ['Hat', 8, 12, true, false], 3102: ['Free Song', 3, null, false, true], 3103: ['Old Hat', 8, null, false, false], 3104: ["Somebody's Place", 9, 25, true, false] };
+  fs.writeFileSync(path.join(data, 'product-info.json'), JSON.stringify(Object.fromEntries(Object.entries(known).map(([id, [name, type, price, forSale, free]]) => [`asset:${id}`, { at: Date.now(), info: {
+    TargetId: Number(id), ProductType: 'User Product', AssetId: Number(id), ProductId: Number(id) + 6000, Name: name, Description: '', AssetTypeId: type, IconImageAssetId: 0, Created: at, Updated: at,
+    PriceInRobux: price, IsForSale: forSale, IsPublicDomain: free, Creator: { Id: 1, Name: 'ROBLOX', CreatorType: 'User', CreatorTargetId: 1 } } }]))));
   fs.writeFileSync(path.join(data, 'runner-status.json'), JSON.stringify({ updatedAt: new Date().toISOString(), servers: { [JOB]: { placeId: '2001', state: 'running', players: [] } } }));
   return root;
 }
@@ -96,6 +101,13 @@ async function run() {
     check('paid', [await real(ann), await balance(annsClient)], [start - 40, start - 40]);
     check('again', [await buyPass(annsClient, PASS, 40), await real(ann)], [[true, 'AlreadyOwned'], start - 40]);
     check('too dear', [await buyPass(annsClient, DEAR, 5000), await owns(ann, DEAR)], [[false, 'InsufficientFunds'], false]);
+
+    // Roblox's items: at their price or free; not without a price, and never a place.
+    const said = async (id) => { const { data } = await call('GET', `/marketplace/productinfo?assetId=${id}`); return [data.PriceInRobux, data.IsForSale, data.IsPublicDomain]; };
+    check('what the prompt is told', [await said(3101), await said(3102), await said(3103), await said(3104)], [[12, true, false], [0, true, true], [0, false, false], [25, false, false]]);
+    const before = await real(ann);
+    check('what it can buy', [await buyPass(annsClient, 9102, 0), await buyPass(annsClient, 9103, 0), await buyPass(annsClient, 9104, 25)], [[true, 'Bought'], [false, 'NotForSale'], [false, 'NotForSale']]);
+    check('and owns', [await owns(ann, 3102), await owns(ann, 3103), await owns(ann, 3104), await real(ann)], [true, false, false, before]);
 
     // Someone else in the house joins after her, from the same address.
     const bensClient = await enter(ben);

@@ -166,6 +166,21 @@ function sortedValues(query) {
   return { data: { Entries: page, ExclusiveStartKey: next } };
 }
 
+// "Player data" (Player:LoadNumber/SaveNumber and so on), what games used
+// before DataStores: one text per player and place, which only RCC reads.
+// text: what to save; without it, returns what was saved, or an empty table.
+const PLAYER_DATA_LIMIT = 1024 * 1024;
+
+function playerData(placeId, userId, text) {
+  const place = load(placeId);
+  const id = entryId('playerdata', String(placeId).replace(/[^0-9]/g, ''), '', String(userId));
+  if (text === undefined) return place.values[id] || '<Table></Table>';
+  if (text === '' || text.length > PLAYER_DATA_LIMIT) return null;
+  place.values[id] = text;
+  scheduleWrite(place);
+  return text;
+}
+
 const HANDLERS = { getv2: getV2, set, increment, remove, getsortedvalues: sortedValues };
 
 function handle(action, query, form) {
@@ -173,4 +188,4 @@ function handle(action, query, form) {
   return handler ? handler(query, form) : null;
 }
 
-module.exports = { handle, flushAll, DATA_DIR };
+module.exports = { handle, playerData, PLAYER_DATA_LIMIT, flushAll, DATA_DIR };

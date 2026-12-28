@@ -8,7 +8,9 @@
 //     ("start" in data/control.json). A server nobody has played on for
 //     idleStopMinutes stops again. A game with "keep running" always has one.
 //   - Each server has its own job ID; private servers (lib/privateservers.js)
-//     are servers of their own, started the same way.
+//     are servers of their own, started the same way. So are the ones a game
+//     reserves (lib/reservedservers.js): they stop after two empty minutes,
+//     and whatever ends one ends it for good.
 //   - Turning a game off on the management page stops its servers (players
 //     are saved first); uploading a new version restarts them.
 //   - A game whose RCC stops by itself is started again; one that stops
@@ -39,6 +41,7 @@ const hosting = require('./lib/hosting');
 const places = require('./lib/places');
 const platform = require('./lib/platform');
 const privateservers = require('./lib/privateservers');
+const reservedservers = require('./lib/reservedservers');
 const updates = require('./lib/updates');
 
 const CONFIG_FILE = core.rootPath('config', 'dedicated.json');
@@ -227,14 +230,17 @@ function convertFor2017(placeId, config) {
 
 class GameSlot {
   // index: which port pair this server uses while it runs. jobId: its own ID
-  // (the game list's game ID); privateId: the private server it runs.
-  constructor(placeId, index, config, onChange, { jobId, privateId = null } = {}) {
+  // (the game list's game ID); privateId: the private server it runs, or the
+  // reserved one, then opened by that player.
+  constructor(placeId, index, config, onChange, { jobId, privateId = null, openedBy = null } = {}) {
     this.placeId = placeId;
     this.index = index;
     this.config = config;
     this.onChange = onChange;
     this.jobId = jobId || crypto.randomBytes(8).toString('hex');
     this.privateId = privateId;
+    this.reserved = reservedservers.isId(privateId);
+    this.openedBy = openedBy;
     this.converting = false;
     this.scope = `place ${placeId} ${this.tag()}`;
     this.session = null;
@@ -288,6 +294,7 @@ class GameSlot {
       hostKey: this.config.hostKey,
       jobId: this.jobId,
       privateId: this.privateId,
+      reservedId: this.reserved ? this.privateId : null,
       maxPlayers: this.maxPlayers,
     };
   }
@@ -340,6 +347,11 @@ class GameSlot {
         this.players = null;
         this.memoryMB = null;
         if (this.shuttingDown) break;
+        if (this.reserved) { // its players are gone, and have to be sent again anyway
+          log(this.scope, 'a reserved server is not started again');
+          this.shuttingDown = true;
+          break;
+        }
         this.restarts++;
         const delay = result && result.crashed ? 10 : 3;
         this.setState('restarting');
@@ -348,6 +360,14 @@ class GameSlot {
       } catch (error) {
         this.session = null;
         if (this.shuttingDown) break;
+        if (this.reserved) {
+          // Kept for a moment, so the players on their way hear of it.
+          this.setState('error', error.message);
+          log(this.scope, `could not start: ${error.message}`);
+          await this.pause(15 * 1000);
+          this.shuttingDown = true;
+          break;
+        }
         this.failures++;
         const delay = Math.min(300, 15 * 2 ** Math.min(this.failures - 1, 5));
         this.setState('error', error.message);
@@ -424,6 +444,7 @@ class GameSlot {
       placeId: this.placeId,
       jobId: this.jobId,
       privateId: this.privateId,
+      openedBy: this.openedBy,
       converting: this.converting,
       maxPlayers: this.maxPlayers,
       idleSince: this.idleFor() > 0 ? new Date(this.idleSince).toISOString() : null,
@@ -712,15 +733,22 @@ async function main() {
   const serversOf = (placeId, privateId = null) => live().filter((slot) => slot.placeId === placeId && slot.privateId === privateId);
 
   // -> { slot } or { error } (the text players see).
-  const startServer = (placeId, privateId, entries, why) => {
+  const startServer = (placeId, privateId, entries, why, openedBy = null) => {
     if (live().length >= config.maxGames) {
       return { error: `The server already runs ${config.maxGames} game server${config.maxGames === 1 ? '' : 's'}, as many as it may. Try again in a few minutes.` };
+    }
+    const refused = reservedservers.isId(privateId) ? reservedservers.refusal(live().map((slot) => slot.report()), config.maxGames, openedBy) : null;
+    if (refused) return { error: refused };
+    if (reservedservers.isId(privateId) && openedBy !== null) {
+      const mine = live().filter((slot) => reservedservers.isId(slot.privateId) && slot.openedBy === openedBy);
+      const empty = mine.filter((slot) => reservedservers.leftBehind(slot.report()));
+      for (const slot of empty.slice(0, Math.max(0, mine.length + 1 - reservedservers.PER_PLAYER))) stopServer(slot, null, 'its player opened another one');
     }
     const used = usedIndexes();
     let index = 0;
     while (used.has(index)) index++;
     if (index >= config.gamePortCount) return { error: 'The server has no free game port for another game server. Try again in a few minutes.' };
-    const slot = new GameSlot(placeId, index, config, statusSoon, { privateId });
+    const slot = new GameSlot(placeId, index, config, statusSoon, { privateId, openedBy });
     slots.set(slot.jobId, slot);
     log(`place ${placeId}`, `starting ${privateId ? 'a private' : 'a'} server ${slot.tag()} of "${entries[placeId].name}" (${why}; game port ${slot.gamePort})`);
     slot.run().catch((error) => log(slot.scope, `stopped: ${error.message}`)).finally(() => {
@@ -743,8 +771,8 @@ async function main() {
   };
 
   // Servers nobody has played on for idleStopMinutes stop, except the one a
-  // "keep running" game keeps. A server that keeps failing to start stops
-  // too, unless it is that one.
+  // "keep running" game keeps, reserved ones much sooner. A server that keeps
+  // failing to start stops too, unless it is the kept one.
   const stopIdle = () => {
     const entries = places.load().places;
     const idleMs = config.idleStopMinutes * 60 * 1000;
@@ -753,7 +781,9 @@ async function main() {
       const kept = place && place.enabled && place.keepRunning === true && !slot.privateId
         && serversOf(slot.placeId).filter((other) => other !== slot).length === 0;
       if (kept) continue;
-      if (idleMs > 0 && slot.idleFor() > idleMs) stopServer(slot, null, `nobody has played for ${config.idleStopMinutes} minutes`);
+      if (slot.reserved) {
+        if (slot.idleFor() > reservedservers.EMPTY_STOP_MS) stopServer(slot, null, 'everybody left this reserved server');
+      } else if (idleMs > 0 && slot.idleFor() > idleMs) stopServer(slot, null, `nobody has played for ${config.idleStopMinutes} minutes`);
       else if (slot.state === 'error' && slot.failures >= 3) stopServer(slot, null, `it failed to start ${slot.failures} times`);
     }
   };
@@ -797,7 +827,7 @@ async function main() {
         const place = entries[slot.placeId];
         if (!place || !place.enabled) {
           stopServer(slot, MESSAGES.off, place ? 'turned off on the management page' : 'removed from the library');
-        } else if (slot.privateId && (!privates[slot.privateId] || privates[slot.privateId].placeId !== slot.placeId)) {
+        } else if (slot.privateId && !slot.reserved && (!privates[slot.privateId] || privates[slot.privateId].placeId !== slot.placeId)) {
           stopServer(slot, MESSAGES.privateGone, 'its private server was deleted');
         }
       }
@@ -857,11 +887,13 @@ async function main() {
           // that is starting already will do.
           const privateId = request.privateId ? String(request.privateId) : null;
           if (!entries[id] || !entries[id].enabled) { failStart(request, 'This game is not online right now.'); continue; }
-          if (privateId && (!privates[privateId] || privates[privateId].placeId !== id)) { failStart(request, 'That private server no longer exists.'); continue; }
+          const reserved = reservedservers.isId(privateId);
+          if (privateId && !reserved && (!privates[privateId] || privates[privateId].placeId !== id)) { failStart(request, 'That private server no longer exists.'); continue; }
           const existing = serversOf(id, privateId);
+          if (reserved) for (const slot of existing) slot.idleSince = Date.now(); // someone is on their way
           if (privateId ? existing.length > 0 : existing.some((slot) => slot.state === 'starting' || slot.restarting)) continue;
-          const why = privateId ? `private server "${privates[privateId].name}"` : 'a player is joining';
-          const started = startServer(id, privateId, entries, why);
+          const why = reserved ? 'the game reserved it' : privateId ? `private server "${privates[privateId].name}"` : 'a player is joining';
+          const started = startServer(id, privateId, entries, why, reserved ? Number(request.openedBy) || null : null);
           if (started.error) failStart(request, started.error);
           continue;
         }

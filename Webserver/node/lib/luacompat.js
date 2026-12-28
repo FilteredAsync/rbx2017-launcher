@@ -62,6 +62,8 @@ const ENUM_NEAREST = new Map([
   ['AnimationPriority', { Action2: 'Action', Action3: 'Action', Action4: 'Action' }],
   // GetUserCFrame(Enum.UserCFrame.Floor) (Cube Cavern): a string can't be passed; without VR both give CFrame.new()
   ['UserCFrame', { Floor: 'Head' }],
+  // GetUserThumbnailAsync takes no string either
+  ['ThumbnailSize', { Size60x60: 'Size48x48', Size100x100: 'Size180x180', Size150x150: 'Size180x180', Size352x352: 'Size420x420' }],
 ]);
 
 // Members of PlayerGui (and Instance): x.PlayerGui.<anything else> is a
@@ -79,9 +81,9 @@ function classKnownTo2017(name, api = API) {
 // engine lacks them.
 const NEWER_PROPERTIES = { RobloxLocaleId: '"en-us"', PlaceholderText: '""', Massless: 'false',
   // game.PrivateServerId/OwnerId (2017: VIPServerId), GuiService.TopbarInset (2023),
-  // Camera.NearPlaneZ, ParticleEmitter.Squash (2023): what a plain server, an
-  // ordinary topbar, the usual near plane and no squash read as.
-  PrivateServerId: '""', PrivateServerOwnerId: '0', TopbarInset: 'Rect.new(0, 0, 0, 36)', NearPlaneZ: '-0.5', Squash: 'NumberSequence.new(0)' };
+  // Camera.NearPlaneZ, ParticleEmitter.Squash (2023): what an ordinary topbar,
+  // the usual near plane and no squash read as.
+  PrivateServerId: 'game.VIPServerId', PrivateServerOwnerId: 'game.VIPServerOwnerId', TopbarInset: 'Rect.new(0, 0, 0, 36)', NearPlaneZ: '-0.5', Squash: 'NumberSequence.new(0)' };
 // Newer properties scripts set (x.AutoLocalize = false); on 2017 such a line
 // stops the script, so the setting is skipped when the engine lacks it.
 // Sound's RollOff distances fall back to their 2017 names (in the Set helper).
@@ -257,9 +259,24 @@ function simpleExpressionEnd(tokens, at) {
   }
 }
 
+// Is the object before the '.' at tokens[i] the Workspace (workspace,
+// game.Workspace, game:GetService("Workspace"))?
+function workspaceBefore(text, tokens, i) {
+  const last = tokens[i - 1];
+  return last.type === 'name' ? /^workspace$/i.test(last.value) : isSymbol(last, ')') && /^["']Workspace["']$/.test(text.slice(tokens[i - 2].start, tokens[i - 2].end));
+}
+
 // Is the expression ending before tokens[k] one of several assignment
 // targets (a.G, b.F = 1, 2)? Then a read rule must leave it.
 function assignmentTarget(tokens, k) {
+  // Only a statement starts with a target: in a table, a call or an
+  // expression ({size = part.ExtentsSize, part = part}) it is a value.
+  let first = prefixStart(tokens, k - 2);
+  while (first > 0 && isSymbol(tokens[first - 1], ',')) first = prefixStart(tokens, first - 1);
+  if (first < 0) return false;
+  const before = tokens[first - 1];
+  if (before && ((before.type === 'symbol' && ![';', ')', ']', '}'].includes(before.value))
+    || (before.type === 'keyword' && ['and', 'or', 'not', 'return', 'in', 'local', 'for'].includes(before.value)))) return false;
   let j = k;
   while (isSymbol(tokens[j], ',')) {
     j++;
@@ -329,6 +346,27 @@ function argumentCount(tokens, openParen, closeParen) {
   return count;
 }
 
+// X.Method, X as arguments of a call (pcall(X.GetPivot, X)), the '.' at
+// tokens[i]: how many arguments follow X, as { count, open } (open: the last
+// one is ..., so there may be more), or null.
+function methodValue(text, tokens, i, start) {
+  const word = (k) => text.slice(tokens[k].start, tokens[k].end);
+  if (start < 1 || !(isSymbol(tokens[start - 1], '(') || isSymbol(tokens[start - 1], ','))) return null;
+  const length = i - start;
+  const from = i + 3;
+  for (let k = 0; k < length; k++) if (!tokens[from + k] || word(from + k) !== word(start + k)) return null;
+  const last = from + length - 1;
+  let close = last + 1;
+  while (tokens[close] && !isSymbol(tokens[close], ')')) {
+    if (tokens[close].type === 'symbol' && ['}', ']'].includes(tokens[close].value)) return null;
+    if (tokens[close].type === 'symbol' && CLOSE[tokens[close].value]) close = matchForward(tokens, close);
+    if (close < 0) return null;
+    close++;
+  }
+  if (!tokens[close] || !(close === last + 1 || isSymbol(tokens[last + 1], ','))) return null;
+  return { count: close === last + 1 ? 0 : argumentCount(tokens, last, close) - 1, open: isSymbol(tokens[close - 1], '...') };
+}
+
 // Method -> argument counts of the newer form (the 2017 CollectionService
 // form of HasTag/AddTag/RemoveTag/GetTags takes one more and is left alone).
 const METHODS = {
@@ -354,38 +392,67 @@ const METHODS = {
   // RunService:BindToRenderStep: 2017 calls the function without the frame time.
   BindToRenderStep: [3],
   BindToMessage: [2], BindToMessageParallel: [2], SendMessage: [1, 2, 3, 4, 5, 6, 7, 8],
+  // The key info (2021) that data stores give as a second value, only in scripts that read it.
+  GetAsync: [1, 2, 3], UpdateAsync: [2],
 };
+const KEY_INFO = /,\s*key_?info\b|\b(?:GetUserIds|GetMetadata)\b/i;
 
 // A game's own object (a table) with a method of that name keeps its method.
 const own = (name, args) => `if type(o) == "table" and o.${name} then return o:${name}(${args}) end`;
 
-// Tags on 2017 clients. The 2017 client has no CollectionService tags (the
-// server does), so a game whose client scripts look up tagged things
-// (Jailbreak: doors, hatches, triggers) stopped there. Every AddTag also
-// records the instance in ReplicatedStorage.__2017Tags.<tag> (ObjectValues,
-// made by the server, so they reach every client); where the engine's own
-// tag functions fail, these helpers read that instead. The real API is
-// called as cs.Name(cs, ...), so these helpers never match the rewrites.
-const TAG_REGISTRY = 'local function reg(t, make) local rs = game:GetService("ReplicatedStorage") local root = rs:FindFirstChild("__2017Tags") '
-  + 'if not root and make then root = Instance.new("Folder") root.Name = "__2017Tags" root.Parent = rs end local f = root and root:FindFirstChild(t) '
+// Once and Wait for a stand-in signal s that has Connect.
+const SIGNAL_EXTRAS = 'function s:Once(fn) local c c = s:Connect(function(...) if c then c:Disconnect() end fn(...) end) return c end '
+  + 'function s:Wait() local e = Instance.new("BindableEvent") local r local c = s:Connect(function(...) r = {...} e:Fire() end) e.Event:wait() c:Disconnect() e:Destroy() return unpack(r) end '
+  + 's.wait = s.Wait s.once = s.Once';
+
+// Tags on 2017 clients. The client gets only the tags an object had when it
+// was sent: one a server script adds or removes later never arrives (Jailbreak:
+// nobody could be arrested after respawning; older clients have no tags at
+// all). So the server also keeps what scripts tag in ReplicatedStorage as
+// ObjectValues, __2017Tags.<tag> for tags added and __2017Untagged.<tag> for
+// tags taken off, and on clients these helpers answer from both. The real API
+// is called as cs.Name(cs, ...), so these helpers never match the rewrites.
+const ON_SERVER = 'game:GetService("RunService"):IsServer()';
+// reg(tag, make, off) -> the tag's folder; find(folder) -> the entry of object o; mark(folder) adds it.
+const TAG_REGISTRY = 'local function reg(t, make, off) local rs, n = game:GetService("ReplicatedStorage"), off and "__2017Untagged" or "__2017Tags" local root = rs:FindFirstChild(n) '
+  + 'if not root and make then root = Instance.new("Folder") root.Name = n root.Parent = rs end local f = root and root:FindFirstChild(t) '
   + 'if not f and root and make then f = Instance.new("Folder") f.Name = t f.Parent = root end return f end';
-const TAG_SIGNAL = (event) => `${TAG_REGISTRY} local s = {} function s:connect(fn) local live = true `
-  + `local function hook(f) f.${event}:connect(function(v) if not live then return end local n = 0 while not v.Value and n < 50 do wait(0.1) n = n + 1 end if live and v.Value then fn(v.Value) end end) end `
-  + 'local f = reg(t) if f then hook(f) else spawn(function() local g = reg(t) while not g and live do wait(1) g = reg(t) end if g and live then hook(g) end end) end '
-  + 'local c = {connected = true} function c:disconnect() live = false c.connected = false end c.Disconnect = c.disconnect return c end s.Connect = s.connect '
-  + `function s:wait() local f = reg(t) while not f do wait(1) f = reg(t) end local v = f.${event}:wait() while not v.Value do wait(0.1) end return v.Value end s.Wait = s.wait return s`;
+const TAG_FIND = `${TAG_REGISTRY} local function find(f) if f then for _, v in ipairs(f:GetChildren()) do if v.Value == o then return v end end end end`;
+const TAG_MARK = 'local function mark(f) local v = Instance.new("ObjectValue") v.Name = "Tagged" v.Value = o v.Parent = f '
+  + 'local c = o.AncestryChanged:connect(function() if not o:IsDescendantOf(game) then v:Destroy() end end) '
+  + 'v.AncestryChanged:connect(function() if not v.Parent then c:disconnect() end end) end';
+// The added (or removed) signal on a client: on[o] is whether o has the tag as
+// far as this connection knows, so an object that both the engine and the
+// record tell about counts once. A folder that comes later is read too.
+const TAG_SIGNAL = (added) => `${TAG_REGISTRY} local s = {} function s:connect(fn) local live, on, of, cons = true, {}, {}, {} `
+  + `local function set(o, v) if live and o and (on[o] or false) ~= v then on[o] = v or nil if v == ${added} then fn(o) end end end `
+  + 'local function entry(f, v, add) local n = 0 while not v.Value and n < 50 do wait(0.1) n = n + 1 end if v.Value and v.Parent == f then of[v] = v.Value set(v.Value, add) end end '
+  + 'local function watch(f, add, late) cons[#cons + 1] = f.ChildAdded:connect(function(v) entry(f, v, add) end) '
+  + 'if add then cons[#cons + 1] = f.ChildRemoved:connect(function(v) local o = of[v] or v.Value of[v] = nil set(o, false) end) end '
+  + 'for _, v in ipairs(f:GetChildren()) do if late or not v.Value then spawn(function() entry(f, v, add) end) else of[v] = v.Value on[v.Value] = add or nil end end end '
+  + 'pcall(function() for _, v in ipairs(cs.GetTagged(cs, t)) do on[v] = true end end) '
+  + 'for _, add in ipairs({true, false}) do local f = reg(t, false, not add) if f then watch(f, add) else spawn(function() while live and not f do wait(1) f = reg(t, false, not add) end if live then watch(f, add, true) end end) end end '
+  + 'pcall(function() cons[#cons + 1] = cs.GetInstanceAddedSignal(cs, t):connect(function(o) set(o, true) end) cons[#cons + 1] = cs.GetInstanceRemovedSignal(cs, t):connect(function(o) set(o, false) end) end) '
+  + 'local c = {connected = true, Connected = true} function c:disconnect() live = false c.connected = false c.Connected = false for _, x in ipairs(cons) do x:disconnect() end end c.Disconnect = c.disconnect return c end '
+  + `s.Connect = s.connect ${SIGNAL_EXTRAS} return s`;
 const TAG_BODIES = {
-  HasTag: `local ok, r = pcall(function() return cs.HasTag(cs, o, t) end) if ok then return r end ${TAG_REGISTRY} local f = reg(t) `
-    + 'if f then for _, v in ipairs(f:GetChildren()) do if v.Value == o then return true end end end return false',
-  AddTag: `pcall(function() cs.AddTag(cs, o, t) end) ${TAG_REGISTRY} pcall(function() local f = reg(t, true) for _, v in ipairs(f:GetChildren()) do if v.Value == o then return end end `
-    + 'local v = Instance.new("ObjectValue") v.Name = "Tagged" v.Value = o v.Parent = f o.AncestryChanged:connect(function() if not o:IsDescendantOf(game) then v:Destroy() end end) end)',
-  RemoveTag: `pcall(function() cs.RemoveTag(cs, o, t) end) ${TAG_REGISTRY} local f = reg(t) if f then for _, v in ipairs(f:GetChildren()) do if v.Value == o then v:Destroy() end end end`,
-  GetTags: 'local ok, r = pcall(function() return cs.GetTags(cs, o) end) if ok then return r end local list = {} local root = game:GetService("ReplicatedStorage"):FindFirstChild("__2017Tags") '
-    + 'if root then for _, f in ipairs(root:GetChildren()) do for _, v in ipairs(f:GetChildren()) do if v.Value == o then list[#list + 1] = f.Name break end end end end return list',
-  GetTagged: `local ok, r = pcall(function() return cs.GetTagged(cs, t) end) if ok then return r end ${TAG_REGISTRY} local list = {} local f = reg(t) `
-    + 'if f then for _, v in ipairs(f:GetChildren()) do if v.Value then list[#list + 1] = v.Value end end end return list',
-  GetInstanceAddedSignal: `local ok, r = pcall(function() return cs.GetInstanceAddedSignal(cs, t) end) if ok and r then return r end ${TAG_SIGNAL('ChildAdded')}`,
-  GetInstanceRemovedSignal: `local ok, r = pcall(function() return cs.GetInstanceRemovedSignal(cs, t) end) if ok and r then return r end ${TAG_SIGNAL('ChildRemoved')}`,
+  HasTag: `local ok, r = pcall(function() return cs.HasTag(cs, o, t) end) if ok and ${ON_SERVER} then return r end ${TAG_FIND} `
+    + 'if ok and r then return not find(reg(t, false, true)) end return find(reg(t)) ~= nil',
+  AddTag: `local here, ok = ${ON_SERVER}, pcall(function() cs.AddTag(cs, o, t) end) ${TAG_FIND} ${TAG_MARK} `
+    + 'pcall(function() local off = find(reg(t, false, true)) if off then off:Destroy() end if here or not ok then local f = reg(t, true) if not find(f) then mark(f) end end end)',
+  RemoveTag: `local here, had = ${ON_SERVER}, false pcall(function() had = cs.HasTag(cs, o, t) cs.RemoveTag(cs, o, t) end) ${TAG_FIND} ${TAG_MARK} `
+    + 'local v = find(reg(t)) if v then v:Destroy() end if here and had and o:IsDescendantOf(game) then mark(reg(t, true, true)) end',
+  GetTags: `local ok, r = pcall(function() return cs.GetTags(cs, o) end) if ok and ${ON_SERVER} then return r end local list, seen = {}, {} `
+    + 'local function each(n, fn) local root = game:GetService("ReplicatedStorage"):FindFirstChild(n) if root then for _, f in ipairs(root:GetChildren()) do '
+    + 'for _, v in ipairs(f:GetChildren()) do if v.Value == o then fn(f.Name) break end end end end end '
+    + 'local function add(n) if not seen[n] then seen[n] = true list[#list + 1] = n end end each("__2017Untagged", function(n) seen[n] = true end) '
+    + 'for _, n in ipairs(ok and r or {}) do add(n) end each("__2017Tags", add) return list',
+  GetTagged: `local ok, r = pcall(function() return cs.GetTagged(cs, t) end) if ok and ${ON_SERVER} then return r end ${TAG_REGISTRY} local list, seen = {}, {} `
+    + 'local off, f = reg(t, false, true), reg(t) if off then for _, v in ipairs(off:GetChildren()) do if v.Value then seen[v.Value] = true end end end '
+    + 'local function add(o) if o and not seen[o] and o:IsDescendantOf(game) then seen[o] = true list[#list + 1] = o end end '
+    + 'for _, o in ipairs(ok and r or {}) do add(o) end if f then for _, v in ipairs(f:GetChildren()) do add(v.Value) end end return list',
+  GetInstanceAddedSignal: `local ok, r = pcall(function() return cs.GetInstanceAddedSignal(cs, t) end) if ok and r and ${ON_SERVER} then return r end ${TAG_SIGNAL(true)}`,
+  GetInstanceRemovedSignal: `local ok, r = pcall(function() return cs.GetInstanceRemovedSignal(cs, t) end) if ok and r and ${ON_SERVER} then return r end ${TAG_SIGNAL(false)}`,
 };
 // Newer methods with stand-ins: name -> the argument counts they take.
 // (Raycast and PreloadAsync: workspace:Raycast(origin, direction, params),
@@ -423,6 +490,27 @@ function cframeGroup(tokens, close, names) {
   return false;
 }
 
+// Is this one-line expression a product whose last factor is CFrame.new(...)
+// (or .Angles...), as in center:Inverse() * CFrame.new(hit)?
+function endsInCFrameProduct(expression) {
+  const at = expression.search(/\*\s*CFrame\.\w+\s*\([^*]*\)$/);
+  if (at < 0) return false;
+  const balanced = (part) => {
+    let depth = 0;
+    for (const c of part) if (c === '(') depth++; else if (c === ')' && --depth < 0) return false;
+    return depth === 0;
+  };
+  return balanced(expression.slice(0, at)) && balanced(expression.slice(at)) && !/[,{]|\b(?:and|or|not|function)\b/.test(expression.slice(0, at));
+}
+
+// Is the name before tokens[i] a mouse's Hit (mouse.Hit, player:GetMouse().Hit)?
+function mouseHit(tokens, i) {
+  if (!tokens[i - 3] || tokens[i - 1].value !== 'Hit' || !isSymbol(tokens[i - 2], '.')) return false;
+  const open = isSymbol(tokens[i - 3], ')') ? matchBackward(tokens, i - 3) : -1;
+  const object = open > 0 ? tokens[open - 1] : tokens[i - 3];
+  return object.type === 'name' && /mouse$/i.test(object.value);
+}
+
 // CollectionService:Name(...) with this many arguments -> __rbx2017.CSName(service, ...).
 const CS_METHODS = { HasTag: 2, AddTag: 2, RemoveTag: 2, GetTags: 1, GetTagged: 1, GetInstanceAddedSignal: 1, GetInstanceRemovedSignal: 1 };
 const CS_PARAMS = { HasTag: 'cs, o, t', AddTag: 'cs, o, t', RemoveTag: 'cs, o, t', GetTags: 'cs, o', GetTagged: 'cs, t', GetInstanceAddedSignal: 'cs, t', GetInstanceRemovedSignal: 'cs, t' };
@@ -433,6 +521,7 @@ const ATTR_DECODE = 'local function dec(v) local x = v.Value if v.ClassName ~= "
   + 'local k, d = x:match("^@@2017@@(%w+)@@(.*)$") if not k then return x end local n = {} for p in d:gmatch("[^,]+") do n[#n + 1] = tonumber(p) or p end '
   + 'if k == "UDim2" then return UDim2.new(n[1], n[2], n[3], n[4]) elseif k == "UDim" then return UDim.new(n[1], n[2]) elseif k == "Vector2" then return Vector2.new(n[1], n[2]) '
   + 'elseif k == "NumberRange" then return NumberRange.new(n[1], n[2]) elseif k == "Rect" then return Rect.new(n[1], n[2], n[3], n[4]) '
+  + 'elseif k == "Font" then return {Family = n[1], Weight = n[2], Style = n[3]} '
   + 'elseif k == "NumberSequence" then local kp = {} for i = 1, #n, 3 do kp[#kp + 1] = NumberSequenceKeypoint.new(n[i], n[i + 1], n[i + 2]) end return NumberSequence.new(kp) '
   + 'elseif k == "ColorSequence" then local kp = {} for i = 1, #n, 4 do kp[#kp + 1] = ColorSequenceKeypoint.new(n[i], Color3.new(n[i + 1], n[i + 2], n[i + 3])) end return ColorSequence.new(kp) '
   + 'elseif k == "EnumItem" then local ok, e = pcall(function() return Enum[n[1]][n[2]] end) if ok and e then return e end return n[2] '
@@ -467,11 +556,6 @@ const ACTOR_ENTRY = 'local R = _G.__rbx2017Actors if not R then R = setmetatable
 const ACTOR_BIND = `${ACTOR_ENTRY} e.h[topic] = fn local q = e.q[topic] if q then e.q[topic] = nil for _, args in ipairs(q) do spawn(function() fn(unpack(args, 1, args.n)) end) end end `
   + 'local c = {Connected = true} function c:Disconnect() if e.h[topic] == fn then e.h[topic] = nil end c.Connected = false end c.disconnect = c.Disconnect return c end';
 
-// Once and Wait for a stand-in signal s that has Connect.
-const SIGNAL_EXTRAS = 'function s:Once(fn) local c c = s:Connect(function(...) if c then c:Disconnect() end fn(...) end) return c end '
-  + 'function s:Wait() local e = Instance.new("BindableEvent") local r local c = s:Connect(function(...) r = {...} e:Fire() end) e.Event:wait() c:Disconnect() e:Destroy() return unpack(r) end '
-  + 's.wait = s.Wait s.once = s.Once';
-
 // The TweenService stand-in (2016): Create(o, info, goal) -> a tween that
 // moves numbers, Vector3, CFrame, UDim2 and Color3 values on wait().
 const TWEEN_SERVICE = 'local styles = {Linear = function(a) return a end, Sine = function(a) return 1 - math.cos(a * math.pi / 2) end, '
@@ -499,16 +583,29 @@ const TWEEN_SERVICE = 'local styles = {Linear = function(a) return a end, Sine =
   + 'function tw:Destroy() run = run + 1 end tw.play = tw.Play tw.cancel = tw.Cancel tw.pause = tw.Pause return tw end '
   + 'function TS:GetValue(a, style, dir) return ease({EasingStyle = style, EasingDirection = dir}, a) end return TS';
 
+const NO_KEY_INFO = '{CreatedTime = 0, UpdatedTime = 0, Version = "0", GetUserIds = function() return {} end, GetMetadata = function() return {} end}';
+
 const HELPERS = {
   GetDescendants: `function(o) ${own('GetDescendants', '')} local r = {} local function w(x) for _, c in ipairs(x:GetChildren()) do if c.Name ~= "__2017Attributes" then r[#r + 1] = c w(c) end end end w(o) return r end`,
   HasTag: `function(o, t) ${own('HasTag', 't')} local cs = game:GetService("CollectionService") ${TAG_BODIES.HasTag} end`,
   AddTag: `function(o, t) ${own('AddTag', 't')} local cs = game:GetService("CollectionService") ${TAG_BODIES.AddTag} end`,
   RemoveTag: `function(o, t) ${own('RemoveTag', 't')} local cs = game:GetService("CollectionService") ${TAG_BODIES.RemoveTag} end`,
   GetTags: `function(o) ${own('GetTags', '')} local cs = game:GetService("CollectionService") ${TAG_BODIES.GetTags} end`,
-  ...Object.fromEntries(Object.keys(CS_METHODS).map((name) => [`CS${name}`, `function(${CS_PARAMS[name]}) ${TAG_BODIES[name]} end`])),
-  // Game passes are assets to the 2017 engine (the site keeps what each player bought).
-  UserOwnsGamePassAsync: `function(o, u, p) ${own('UserOwnsGamePassAsync', 'u, p')} local ok, r = pcall(function() `
-    + 'local pl = game:GetService("Players"):GetPlayerByUserId(u) return pl ~= nil and o:PlayerOwnsAsset(pl, p) end) return ok and r == true end',
+  ...Object.fromEntries(Object.keys(CS_METHODS).map((name) => [`CS${name}`,
+    `function(${CS_PARAMS[name]}) if type(cs) == "table" then return cs:${name}(${CS_PARAMS[name].slice(4)}) end ${TAG_BODIES[name]} end`])),
+  // Game passes are assets to the 2017 engine (the site keeps what each player
+  // bought). The engine asks the site at every call and newer games call this
+  // all the time, so all scripts share the answers: owned stays, not owned
+  // counts for 10 s, scripts asking at once wait for one answer. A finished
+  // purchase drops it. (Engine signals call the newest handler first: ours is
+  // connected again with every "not owned", so it runs before the game's.)
+  UserOwnsGamePassAsync: `function(o, u, p) ${own('UserOwnsGamePassAsync', 'u, p')} local M = _G.__rbx2017Passes if not M then M = {keys = {}} _G.__rbx2017Passes = M end `
+    + 'local k = tostring(u) .. ":" .. tostring(p) local e = M.keys[k] '
+    + 'if e then while e.busy and tick() - e.t < 10 do wait() end if not e.busy and (e.own or tick() - e.t < 10) then return e.own end end '
+    + 'e = {busy = true, own = false, t = tick()} M.keys[k] = e local pl '
+    + 'local ok, r = pcall(function() pl = game:GetService("Players"):GetPlayerByUserId(u) return pl ~= nil and o:PlayerOwnsAsset(pl, p) end) '
+    + 'e.busy, e.own, e.t = false, ok and r == true, tick() if M.keys[k] == e and not e.own then if not (ok and pl) then M.keys[k] = nil else pcall(function() if M.c then M.c:disconnect() end '
+    + 'M.c = game:GetService("MarketplaceService").PromptPurchaseFinished:connect(function(b, id) if b then M.keys[tostring(b.UserId) .. ":" .. tostring(id)] = nil end end) end) end end return e.own end',
   PromptGamePassPurchase: `function(o, u, p) ${own('PromptGamePassPurchase', 'u, p')} pcall(function() o:PromptPurchase(u, p) end) end`,
   // BadgeService:UserHasBadgeAsync (2018) is UserHasBadge in 2017 (Jailbreak's garage stopped on it).
   UserHasBadgeAsync: `function(o, u, b) ${own('UserHasBadgeAsync', 'u, b')} local ok, r = pcall(function() return o:UserHasBadge(u, b) end) return ok and r == true end`,
@@ -519,8 +616,13 @@ const HELPERS = {
   GetRegisteredCollisionGroups: `function(o) ${own('GetRegisteredCollisionGroups', '')} return o:GetCollisionGroups() end`,
   SetCollisionGroup: 'function(p, n) pcall(function() game:GetService("PhysicsService"):SetPartCollisionGroup(p, n) end) end',
   // A newer event: the real one, else the 2017 one it became, else a stand-in that never fires.
+  // Destroying (2021): once, when the object has lost its parent.
   Event: 'function(o, n) local ok, e = pcall(function() return o[n] end) if ok and e ~= nil then return e end '
     + 'local a = ({PromptGamePassPurchaseFinished = "PromptPurchaseFinished", PreRender = "RenderStepped", PostSimulation = "Heartbeat"})[n] if a then ok, e = pcall(function() return o[a] end) if ok and e ~= nil then return e end end '
+    + 'if n == "Destroying" and typeof(o) == "Instance" then local s = {} function s:Connect(fn) local k local c = {connected = true, Connected = true} '
+    + 'function c:Disconnect() c.connected = false c.Connected = false k:disconnect() end c.disconnect = c.Disconnect '
+    + 'k = o.AncestryChanged:connect(function() if c.Connected and o.Parent == nil then c:Disconnect() fn() end end) return c end '
+    + `s.connect = s.Connect s.ConnectParallel = s.Connect ${SIGNAL_EXTRAS} return s end `
     + 'local s = {} local c = {connected = false, Connected = false} function c:disconnect() end c.Disconnect = c.disconnect function s:connect() return c end s.Connect = s.connect s.Once = s.connect s.ConnectParallel = s.connect function s:wait() while true do wait(3600) end end s.Wait = s.wait return s end',
   Service: 'function(o, n) local ok, s = pcall(function() return o:GetService(n) end) if ok and s then return s end local x x = setmetatable({}, {__index = function() return x end, __call = function() return nil end}) return x end',
   Prop: 'function(o, n, d) local ok, v = pcall(function() return o[n] end) if ok and v ~= nil then return v end return d end',
@@ -582,7 +684,9 @@ const HELPERS = {
   // Humanoid.RootPart (2018): the character's HumanoidRootPart (or Torso).
   RootPart: 'function(h) local ok, v = pcall(function() return h.RootPart end) if ok then return v end '
     + 'local c = h.Parent return c and (c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("Torso")) end',
-  DisplayName: 'function(p) local ok, v = pcall(function() return p.DisplayName end) if ok then return v end return p.Name end',
+  // (a Humanoid's is its character's name)
+  DisplayName: 'function(p) local ok, v = pcall(function() return p.DisplayName end) if ok then return v end '
+    + 'if typeof(p) == "Instance" and p:IsA("Humanoid") and p.Parent then return p.Parent.Name end return p.Name end',
   // workspace:Raycast and RaycastParams (2020) on FindPartOnRay. The filter
   // list is flattened and keeps only instances: 2017's ignore lists refuse a
   // table inside the table (Jailbreak's punch passes {blacklist}).
@@ -619,9 +723,17 @@ const HELPERS = {
     + 'local strings = {} local folder = game:GetService("ReplicatedStorage"):FindFirstChild("LocalizationTables (2017)") local m = folder and n and folder:FindFirstChild(n) '
     + 'if m then local ok3, r = pcall(require, m) if ok3 and type(r) == "table" then strings = r end end local tr = {LocaleId = l or "en-us"} '
     + 'function tr:FormatByKey(key, args) local s = strings[key] if s == nil then error("Translator: no text for key " .. tostring(key), 2) end '
-    + 'if type(args) == "table" then s = s:gsub("{([%w_]+)}", function(k) local v = args[k] if v == nil then v = args[tonumber(k)] end if v ~= nil then return tostring(v) end end) end return s end '
+    + 'if type(args) == "table" then s = s:gsub("{([%w_]+):?([%w_%.]*)}", function(k, how) local v = args[k] if v == nil then v = args[tonumber(k)] end '
+    + 'if how == "int" and type(v) == "number" then return string.format("%.0f", v) end if v ~= nil then return tostring(v) end end) end return s end '
     + 'function tr:Translate(context, text) return text end tr.formatByKey = tr.FormatByKey return tr end',
   split: 'function(s, sep) if type(s) ~= "string" then return s:split(sep) end sep = sep or "," local r = {} if sep == "" then for i = 1, #s do r[i] = s:sub(i, i) end return r end local i = 1 while true do local a, b = s:find(sep, i, true) if not a then r[#r + 1] = s:sub(i) return r end r[#r + 1] = s:sub(i, a - 1) i = b + 1 end end',
+  // DataStoreKeyInfo (2021) as the second value; 2017's data stores keep none, so it is empty.
+  GetAsync: `function(o, k, ...) ${own('GetAsync', 'k, ...')} local v = o:GetAsync(k, ...) if v ~= nil and o:IsA("GlobalDataStore") then return v, ${NO_KEY_INFO} end return v end`,
+  UpdateAsync: `function(o, k, f) ${own('UpdateAsync', 'k, f')} local v = o:UpdateAsync(k, function(old) return f(old, old ~= nil and ${NO_KEY_INFO} or nil) end) if v ~= nil then return v, ${NO_KEY_INFO} end return v end`,
+  // xpcall: 2017's passes f no arguments and f can't wait in it; its pcall does both.
+  XpCall: 'function(f, h, ...) local function done(ok, ...) if ok then return true, ... end return false, h((...)) end return done(pcall(f, ...)) end',
+  // A member of the script's own library table, else the stand-in.
+  Either: 'function(a, b) if a ~= nil then return a end return b end',
   // Generalized iteration (for k, v in t do, lib/luaulower.js): a table is
   // walked with next (or its __iter / __call); iterator functions pass through.
   Iter: 'function(t, ...) if type(t) ~= "table" then return t, ... end local m = getmetatable(t) '
@@ -787,6 +899,10 @@ const REFRESHED = {
 const CANCEL = 'local C = _G.__rbx2017Cancelled if not C then C = setmetatable({}, {__mode = "k"}) _G.__rbx2017Cancelled = C end C[co] = true';
 const RESUME_LATER = 'local C = _G.__rbx2017Cancelled if (C and C[co]) or coroutine.status(co) ~= "suspended" then return end '
   + 'local ok, e = coroutine.resume(co, unpack(a, 1, n)) if not ok then error(e, 0) end';
+// task.spawn/defer/delay(f): the thread co for f, which may also be an engine
+// function (MessagingService.PublishAsync) or a callable table: coroutine.create
+// takes only Lua functions.
+const NEW_THREAD = 'local co = f if type(f) ~= "thread" then if type(f) == "table" or (type(f) == "function" and not pcall(coroutine.create, f)) then local g = f f = function(...) return g(...) end end co = coroutine.create(f) end';
 const OUT_OF_BOUNDS = 'error("buffer access out of bounds", 2)';
 const bounds = (size) => `if o < 0 or o + ${size} > #b or o % 1 ~= 0 then ${OUT_OF_BOUNDS} end`;
 const WRITE32 = 'v = math.floor(v) % 4294967296 b[o + 1] = v % 256 b[o + 2] = math.floor(v / 256) % 256 b[o + 3] = math.floor(v / 65536) % 256 b[o + 4] = math.floor(v / 16777216)';
@@ -887,9 +1003,9 @@ const LIBRARY = {
   // thread; these run threads as coroutines (2017 resumes a coroutine that
   // waits). A cancelled thread stops at its next task.wait.
   task: {
-    spawn: 'function(f, ...) local co = type(f) == "thread" and f or coroutine.create(f) local ok, e = coroutine.resume(co, ...) if not ok then spawn(function() error(e, 0) end) end return co end',
-    defer: `function(f, ...) local co = type(f) == "thread" and f or coroutine.create(f) local n, a = select("#", ...), {...} spawn(function() ${RESUME_LATER} end) return co end`,
-    delay: `function(t, f, ...) local co = type(f) == "thread" and f or coroutine.create(f) local n, a = select("#", ...), {...} delay(t or 0, function() ${RESUME_LATER} end) return co end`,
+    spawn: `function(f, ...) ${NEW_THREAD} local ok, e = coroutine.resume(co, ...) if not ok then spawn(function() error(e, 0) end) end return co end`,
+    defer: `function(f, ...) ${NEW_THREAD} local n, a = select("#", ...), {...} spawn(function() ${RESUME_LATER} end) return co end`,
+    delay: `function(t, f, ...) ${NEW_THREAD} local n, a = select("#", ...), {...} delay(t or 0, function() ${RESUME_LATER} end) return co end`,
     wait: 'function(t) local co = coroutine.running() local r = wait(t) local C = _G.__rbx2017Cancelled if C and C[co] then Instance.new("BindableEvent").Event:wait() end return r end',
     cancel: `function(co) ${CANCEL} end`,
     synchronize: 'function() end',
@@ -1110,8 +1226,9 @@ function requireTarget(spec) {
 }
 
 // Is "name" assigned or declared as a local in this script (then it is the
-// script's own, not the library)?
-function declaresOwn(tokens, name, from = 0) {
+// script's own, not the library)? required = false: a local name = require(...)
+// does not count.
+function declaresOwn(tokens, name, from = 0, required = true) {
   for (let i = from; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.type !== 'name' || t.value !== name) continue;
@@ -1124,7 +1241,7 @@ function declaresOwn(tokens, name, from = 0) {
     // local Random = Random.new() / local math = math: the value is still the
     // library (it needs its stand-in first).
     if (before.type === 'keyword' && before.value === 'local' && j === i - 1 && isSymbol(tokens[i + 1], '=')
-      && tokens[i + 2] && tokens[i + 2].type === 'name' && tokens[i + 2].value === name) continue;
+      && tokens[i + 2] && tokens[i + 2].type === 'name' && (tokens[i + 2].value === name || (!required && tokens[i + 2].value === 'require' && isSymbol(tokens[i + 3], '(')))) continue;
     if (before.type === 'keyword' && (before.value === 'local' || before.value === 'for' || (before.value === 'function' && j === i - 1))) return true;
     if (isSymbol(before, '(')) {
       // function(math) / function a.b:c(math)
@@ -1354,6 +1471,8 @@ function convertWith(source, options) {
       library[name] = Object.assign(Object.create(null), LIBRARY[name] || {}, LIBRARY_2016[name] || {});
     }
   }
+  // Methods that need their helper in some scripts only.
+  const used = (name) => (name === 'GetChildren' ? Boolean(options.attributes) : name === 'GetAsync' || name === 'UpdateAsync' ? KEY_INFO.test(source) : true);
   const settable = (name) => NEWER_SETTABLE.has(name) || newerCommonProperty(name) || (older && (SETTABLE_2016.has(name) || name === 'TextSize'));
   const newerProperties = options.newerProperties || null;
   // A script converted before gets only the rewrites added since (newer
@@ -1370,6 +1489,10 @@ function convertWith(source, options) {
   for (const m of source.matchAll(/\.CFrame\s*=\s*([A-Za-z_]\w*)\s*(?:$|[\r\n;]|--)/gm)) cframeNames.add(m[1]);
   for (const m of source.matchAll(/\blocal\s+([A-Za-z_]\w*)\s*=\s*(?:CFrame\.\w+\s*\(|[\w.:[\]"]*(?:\.CFrame|:GetPivot\(\)|:GetModelCFrame\(\)|:GetPrimaryPartCFrame\(\)|:\w*CFrame\([^()\r\n]*\))\s*(?:$|[\r\n;*]|--))/gm)) cframeNames.add(m[1]);
   // (also local x = VRService:GetUserCFrame(...), Cube Cavern's VR hands)
+  // local pos = mouse.Hit, local rel = part.CFrame:Inverse(), local at = center * CFrame.new(...)
+  for (const m of source.matchAll(/\blocal\s+([A-Za-z_]\w*)\s*=\s*([^\r\n]*?)[ \t]*;?[ \t]*(?:--[^\r\n]*)?$/gm)) {
+    if (/^[\w.:()]*mouse(?:\(\))?\.Hit$/i.test(m[2]) || /^[\w.:]+:[Ii]nverse\(\)$/.test(m[2]) || endsInCFrameProduct(m[2])) cframeNames.add(m[1]);
+  }
   for (const name of ['self', 'script', 'game', 'workspace', 'Workspace']) cframeNames.delete(name);
   let text = source;
   const changes = new Set();
@@ -1420,6 +1543,21 @@ function convertWith(source, options) {
         return name === 'PreRender' ? '.RenderStepped' : '.Heartbeat';
       });
     }
+    // Lighting's Changed names TimeOfDay when the time moves, in 2017.
+    if (unknownTo2017('ClockTime')) {
+      text = text.replace(/(:GetPropertyChangedSignal\s*\(\s*(["']))ClockTime(\2\s*\))/g, (match, open, quote, close) => {
+        changes.add('GetPropertyChangedSignal("ClockTime")');
+        return `${open}TimeOfDay${close}`;
+      });
+    }
+    // ("rbxassetid://%d"):format(id): Lua 5.1's %d cuts today's ids off at 32
+    // bits. (Match patterns stay.)
+    text = text.replace(/(rbxassetid:\/\/|[?&]id=)%d(?![\w+*?-])/g, (match, address, at, all) => {
+      const before = all.slice(all.lastIndexOf('\n', at) + 1, at);
+      if (/\b(?:find|match|gmatch|gsub)\s*\(?\s*(?:[^"']*,\s*)?(["'])(?:(?!\1).)*$/.test(before)) return match;
+      changes.add('%d in asset ids');
+      return `${address}%.0f`;
+    });
     // alignOrientation.CFrame = x (OneAttachment mode, 2022): 2017's
     // AlignOrientation turns Attachment0 to Attachment1, so one is made to hold x.
     text = text.split('\n').map((line) => {
@@ -1477,6 +1615,14 @@ function convertWith(source, options) {
     });
   }
 
+  // Scripts written for the task library: threads that wait are resumed by hand.
+  // (Not a variable of the script's own that is called task, nor a comment: a
+  // bare yield there comes back by itself, and old scripts wait that way.)
+  const words = tokenize(source);
+  const threads = /\bcoroutine\.running\b/.test(source) || words.some((token, i) => token.type === 'name' && token.value === 'task'
+    && !isSymbol(words[i - 1], '.') && !isSymbol(words[i - 1], ':') && isSymbol(words[i + 1], '.')
+    && words[i + 2] && ['spawn', 'defer', 'delay', 'wait', 'cancel'].includes(words[i + 2].value));
+
   // 1. object:Method(...) -> __rbx2017.Method(object, ...), one at a time
   //    (each rewrite moves text, so the tokens are read again).
   for (let guard = 0; standIns && guard < 5000; guard++) {
@@ -1505,6 +1651,49 @@ function convertWith(source, options) {
           text = `${text.slice(0, tokens[i].start)}__rbx2017.${name}${text.slice(tokens[i].end)}`;
           helpers.add(name);
           changes.add(`${tokens[i].value}(f, ...)`);
+          done = false;
+          break;
+        }
+      }
+      // coroutine.yield() in such a script -> a wait that only a resume ends: 2017
+      // resumes a thread of the engine that yields by itself, one step later.
+      // (Older scripts use that as a short wait and keep it.)
+      if (threads && tokens[i].type === 'name' && tokens[i].value === 'coroutine' && !isSymbol(tokens[i - 1], '.') && isSymbol(tokens[i + 1], '.')
+        && tokens[i + 2].value === 'yield' && isSymbol(tokens[i + 3], '(') && isSymbol(tokens[i + 4], ')')) {
+        text = `${text.slice(0, tokens[i].start)}Instance.new("BindableEvent").Event:wait()${text.slice(tokens[i + 4].end)}`;
+        changes.add('coroutine.yield()');
+        done = false;
+        break;
+      }
+      // xpcall(f, handler, a, ...), and every call in such a script or in a place
+      // saved by a newer Studio -> __rbx2017.XpCall. (The handler then runs after
+      // the error, so older games keep the real one.)
+      if (tokens[i].type === 'name' && tokens[i].value === 'xpcall' && isSymbol(tokens[i + 1], '(') && !isSymbol(tokens[i - 1], '.') && !isSymbol(tokens[i - 1], ':')
+        && !(tokens[i - 1].type === 'keyword' && tokens[i - 1].value === 'function') && !declaresOwn(tokens, 'xpcall')) {
+        const close = matchForward(tokens, i + 1);
+        const count = close >= 0 ? argumentCount(tokens, i + 1, close) : -1;
+        if (count > 2 || (count === 2 && (threads || (newerProperties !== null && newerProperties.size > 0)))) {
+          text = `${text.slice(0, tokens[i].start)}__rbx2017.XpCall${text.slice(tokens[i].end)}`;
+          helpers.add('XpCall');
+          changes.add('xpcall');
+          done = false;
+          break;
+        }
+      }
+      // pcall(x.GetPivot, x, ...) -> pcall(__rbx2017.GetPivot, x, ...): the method as a value.
+      if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && isSymbol(tokens[i + 2], ',')
+        && (methods[tokens[i + 1].value] || NEWER_METHODS[tokens[i + 1].value] || CS_METHODS[tokens[i + 1].value] !== undefined)) {
+        const name = tokens[i + 1].value;
+        const start = objectStart(tokens, i);
+        const value = tokens[start] && tokens[start].value !== '__rbx2017' && used(name) ? methodValue(text, tokens, i, start) : null;
+        const fits = (counts) => Array.isArray(counts) && (value.open ? counts.some((n) => n >= value.count - 1) : counts.includes(value.count));
+        let helper = null;
+        if (value && fits(methods[name] || NEWER_METHODS[name])) helper = name;
+        else if (value && CS_METHODS[name] !== undefined && fits([CS_METHODS[name]])) helper = `CS${name}`;
+        if (helper) {
+          text = `${text.slice(0, tokens[start].start)}__rbx2017.${helper}${text.slice(tokens[i + 1].end)}`;
+          helpers.add(helper);
+          changes.add(`.${name} as a value`);
           done = false;
           break;
         }
@@ -1670,6 +1859,8 @@ function convertWith(source, options) {
       // cf.LookVector / someCFrame.Position (read) -> __rbx2017.CFMember(cf, "LookVector").
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && !isSymbol(tokens[i + 2], '=') && !isSymbol(tokens[i + 2], '(') && !assignmentTarget(tokens, i + 2)
         && (CFRAME_MEMBERS.has(tokens[i + 1].value) || (CFRAME_NAMED_MEMBERS.has(tokens[i + 1].value) && tokens[i - 1] && tokens[i - 1].type === 'name' && CFRAME_NAME.test(tokens[i - 1].value))
+          // mouse.Hit.Position
+          || (CFRAME_NAMED_MEMBERS.has(tokens[i + 1].value) && mouseHit(tokens, i))
           // x:GetPivot().Position, resolveLinkCFrame().Position: calls that give a CFrame
           || (CFRAME_NAMED_MEMBERS.has(tokens[i + 1].value) && isSymbol(tokens[i - 1], ')') && cframeCall(tokens, i - 1))
           // (cf * CFrame.new(0, 1, 0)).Position
@@ -1702,7 +1893,9 @@ function convertWith(source, options) {
       // x.NewerProperty = value (one token) -> __rbx2017.Set(x, "NewerProperty", value).
       // The value may be simple operands (literals, a.b.c) joined by and/or/arithmetic.
       const valueEnd = isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && isSymbol(tokens[i + 2], '=')
-        && (settable(tokens[i + 1].value) || (newerProperties !== null && newerProperties.has(tokens[i + 1].value)))
+        && (settable(tokens[i + 1].value) || (newerProperties !== null && newerProperties.has(tokens[i + 1].value))
+          // viewport.CurrentCamera = camera: a ViewportFrame (2019) is a Frame here
+          || (tokens[i + 1].value === 'CurrentCamera' && !classKnownTo2017('ViewportFrame') && !workspaceBefore(text, tokens, i)))
         && (tokens[i + 1].value !== 'C0' || usesTransform)
         ? simpleExpressionEnd(tokens, i + 3) : -1;
       if (valueEnd > 0) {
@@ -1849,7 +2042,7 @@ function convertWith(source, options) {
       const name = tokens[i + 1];
       const paren = tokens[i + 2];
       if (name.type !== 'name' || !methods[name.value] || paren.type !== 'symbol' || paren.value !== '(') continue;
-      if (name.value === 'GetChildren' && !options.attributes) continue;
+      if (!used(name.value)) continue;
       const close = matchForward(tokens, i + 2);
       if (close < 0) continue;
       const count = argumentCount(tokens, i + 2, close);
@@ -1926,10 +2119,14 @@ function convertWith(source, options) {
   const libraryFields = [];
   const edits = fontEdits.slice();
   for (const [library, all] of Object.entries(needed)) {
-    if (declaresOwn(tokens, library, from)) continue;
+    // local table = require(script.Table), which passes on to the real table:
+    // the module's member where it has one, else the stand-in.
+    const own = declaresOwn(tokens, library, from);
+    if (own && declaresOwn(tokens, library, from, false)) continue;
     const members = [...all].filter((member) => !hasStandIn(existing, library, member));
     if (members.length === 0) continue;
-    const copied = new RegExp(String.raw`\bpairs\s*\(\s*${library}\s*\)`).test(text);
+    const copied = !own && new RegExp(String.raw`\bpairs\s*\(\s*${library}\s*\)`).test(text);
+    if (own) helpers.add('Either');
     const fields = members.map((member) => {
       changes.add(`${library}.${member}`);
       const value = libraryTables[library][member];
@@ -1938,7 +2135,10 @@ function convertWith(source, options) {
       if (!copied) {
         const field = helper || `L_${library}_${member}`;
         if (!helper && !existing.includes(`${field} = `)) libraryFields.push(`${field} = ${value}`);
-        for (const use of uses) if (use.library === library && use.member === member) edits.push([use.start, use.end, `__rbx2017.${field}`]);
+        for (const use of uses) {
+          if (own && /\bfunction\s+$/.test(text.slice(Math.max(0, use.start - 40), use.start))) continue; // function table.find(...): the script defines it
+          if (use.library === library && use.member === member) edits.push([use.start, use.end, own ? `__rbx2017.Either(${library}.${member}, __rbx2017.${field})` : `__rbx2017.${field}`]);
+        }
       }
       return helper ? `${member} = __rbx2017.${helper}` : `${member} = ${value}`;
     });
@@ -1950,7 +2150,7 @@ function convertWith(source, options) {
   edits.sort((a, b) => b[0] - a[0]);
   for (const [start, end, replacement] of edits) {
     text = text.slice(0, start) + replacement + text.slice(end);
-    if (!replacement.startsWith('__rbx2017.L_') && fontEdits.some((e) => e[0] === start)) {
+    if (!replacement.startsWith('__rbx2017.L_') && !replacement.startsWith('__rbx2017.Either(') && fontEdits.some((e) => e[0] === start)) {
       changes.add(/^[(_]|^Enum\./.test(replacement) ? 'newer Enum items' : 'Enum.Font');
     }
   }
@@ -2000,7 +2200,40 @@ function convertWith(source, options) {
     changes.add('typeof (2016)');
   }
   if (changes.size === 0) return { text: source, changes: [] };
+  if (prelude.length > 0) text = renameOwnGlobals(text);
   return { text: `${MARK} ${prelude.join(' ')} ${text}`, changes: [...changes] };
+}
+
+// Built-ins the helpers call. A script may use such a name for a global of its
+// own (type = "taunt", Flood Escape's shop); the helpers share its globals and
+// would call that. So the script's variable gets another name.
+const HELPER_BUILTINS = new Set(['type', 'pairs', 'ipairs', 'next', 'pcall', 'error', 'select', 'unpack', 'tostring', 'tonumber', 'setmetatable', 'rawget', 'rawset', 'table', 'math', 'string', 'coroutine', 'wait', 'spawn', 'delay', 'tick', 'typeof']);
+
+function renameOwnGlobals(text) {
+  const tokens = tokenize(text);
+  const open = []; // the brackets and blocks around a token
+  const uses = []; // names of HELPER_BUILTINS that are variables, not fields
+  const own = new Set();
+  tokens.forEach((t, i) => {
+    if (t.type === 'keyword') {
+      if (['function', 'if', 'do', 'repeat'].includes(t.value)) open.push(t.value);
+      else if (t.value === 'end' || t.value === 'until') open.pop();
+    } else if (t.type === 'symbol') {
+      if (['(', '{', '['].includes(t.value)) open.push(t.value);
+      else if ([')', '}', ']'].includes(t.value)) open.pop();
+    } else if (t.type === 'name' && HELPER_BUILTINS.has(t.value)) {
+      const [before, after] = [tokens[i - 1], tokens[i + 1]];
+      if (isSymbol(before, '.') || isSymbol(before, ':')) return;
+      const assigned = isSymbol(after, '=');
+      if (assigned && open[open.length - 1] === '{') return; // a key: {type = 1}
+      uses.push(t);
+      const declares = before && before.type === 'keyword' && (before.value === 'local' || before.value === 'for');
+      if ((assigned && !declares) || (before && before.type === 'keyword' && before.value === 'function' && !(tokens[i - 2] && tokens[i - 2].value === 'local'))) own.add(t.value);
+    }
+  });
+  if (own.size === 0) return text;
+  for (const t of uses.reverse()) if (own.has(t.value)) text = `${text.slice(0, t.start)}${t.value}_own${text.slice(t.end)}`;
+  return `${[...own].map((name) => `${name}_own = ${name};`).join(' ')} ${text}`;
 }
 
 // The global typeof where the engine has one, else the stand-in.

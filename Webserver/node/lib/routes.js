@@ -24,6 +24,7 @@ const datastore = require('./datastore');
 const games = require('./games');
 const gamethumbs = require('./gamethumbs');
 const placefile = require('./placefile');
+const points = require('./points');
 const rbxbinary = require('./rbxbinary');
 const marketplace = require('./marketplace');
 const mobileIds = require('./mobileids');
@@ -39,6 +40,7 @@ const playguard = require('./playguard');
 const privateservers = require('./privateservers');
 const rbxm = require('./rbxm');
 const reports = require('./reports');
+const reservedservers = require('./reservedservers');
 const publicnet = require('./publicnet');
 const restorevalues = require('./restorevalues');
 // Converting places for the 2017 engine, with a report per game (lib/placeconvert.js).
@@ -441,21 +443,11 @@ async function assetEndpoint(ctx) {
   let size = 0;
   try { size = fs.statSync(cachePath).size; } catch (error) { size = 0; }
   if (size > 0) {
-    // Old entries may still be gzip or a too-new mesh; a mesh that could not
-    // be converted is flagged so it is not retried on every request.
-    let metadata = core.readJsonFile(metadataPath);
-    if (assets.needsNormalizing(readHead(cachePath, 32)) && !(metadata && metadata.meshUnconverted !== undefined)) {
-      const { bytes, changes } = assets.normalizeAsset(fs.readFileSync(cachePath));
-      if (changes.includes('mesh-unconverted')) {
-        metadata = metadata && !Array.isArray(metadata) ? metadata : {};
-        metadata.meshUnconverted = assets.meshError();
-        fs.writeFileSync(metadataPath, JSON.stringify(metadata));
-      }
-      if (changes.some((change) => change !== 'mesh-unconverted')) {
-        core.writeFileAtomic(cachePath, bytes);
-        if (redirectToCopy(ctx, cachePath)) return;
-        return send(ctx, 200, cachedHeaders('HIT-REPAIRED', cachedContentType(metadataPath), fileEtag(cachePath)), bytes);
-      }
+    // Old entries may still be gzip, a too-new mesh or a too-new model file.
+    const repaired = assets.repairCached(cachePath, metadataPath, readHead(cachePath, 32));
+    if (repaired !== null) {
+      if (redirectToCopy(ctx, cachePath)) return;
+      return send(ctx, 200, cachedHeaders('HIT-REPAIRED', cachedContentType(metadataPath), fileEtag(cachePath)), repaired);
     }
     if (redirectToCopy(ctx, cachePath)) return;
     const headers = cachedHeaders('HIT', cachedContentType(metadataPath), fileEtag(cachePath));
@@ -638,6 +630,8 @@ async function characterAppearance(ctx) {
 
 // --- Joining -------------------------------------------------------------------------
 
+const JOIN_ANSWER_MS = 500;
+
 // www/game/placelauncher.ashx/index.php. With ?gameId=<id> (multiplayer,
 // from playGame.bat) the join goes to that registered game instead of the
 // local server-state.json game.
@@ -728,6 +722,11 @@ async function placeLauncher(ctx) {
     + `&user=${rawurlencode(username)}`
     + `&app=${rawurlencode(appearance)}`
     + `&sig=${launcher.joinSignature(userId, username, placeId)}`;
+  // The client asks this while its top bar and player list are still starting.
+  // An answer within about a tenth of a second can hit the moment between the
+  // two: both then read the player's name before the engine has set it, and
+  // say "Player" for the whole session.
+  await new Promise((resolve) => setTimeout(resolve, JOIN_ANSWER_MS));
   send(ctx, 200, Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, cookie ? { 'Set-Cookie': cookie } : {}), core.phpJson({
     jobId: state.jobId,
     status: 2,
@@ -741,7 +740,8 @@ async function placeLauncher(ctx) {
 // PlaceLauncher.ashx asked by the game client itself, on this server's
 // localhost. name (the public names go to lib/mobile.js): a teleport
 // (TeleportService:Teleport sends request=RequestGame&placeId=...&isTeleport=true,
-// TeleportToPlaceInstance RequestGameJob&gameId=). The server is chosen, or
+// TeleportToPlaceInstance RequestGameJob&gameId=, TeleportToPrivateServer
+// RequestPrivateGame&accessCode=, without isTeleport). The server is chosen, or
 // started while the client asks again every second (status 0), as for the
 // launcher's join, and the player stays who they were (launcher.clientJoin).
 // The client connects to the game server itself, as with connect=direct.
@@ -751,10 +751,10 @@ async function clientPlaceLauncher(ctx, base) {
   const reply = (fields) => send(ctx, 200, Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, cookie ? { 'Set-Cookie': cookie } : {}),
     core.phpJson(Object.assign({ jobId: '', status: 4, joinScriptUrl: null, authenticationUrl: null, authenticationTicket: null, message: null }, fields)));
   const request = String(q.request || '').toLowerCase();
-  if (request === 'requestprivategame') return reply({ message: 'Reserved servers are not supported here.' });
-  if (request !== 'requestgame' && request !== 'requestgamejob') return reply({ message: 'Unknown request.' });
+  const accessCode = request === 'requestprivategame' ? String(q.accesscode || '') : null;
+  if (accessCode === null && request !== 'requestgame' && request !== 'requestgamejob') return reply({ message: 'Unknown request.' });
   const body = request === 'requestgamejob' && q.gameid ? { gameId: String(q.gameid) } : { placeId: q.placeid };
-  const result = launcher.clientJoin(ctx, body, { teleport: String(q.isteleport || '').toLowerCase() === 'true' });
+  const result = launcher.clientJoin(ctx, body, { teleport: accessCode !== null || String(q.isteleport || '').toLowerCase() === 'true', accessCode });
   if (result.starting) return reply({ status: 0, message: 'Starting a server…' });
   if (result.error) return reply({ status: result.status === 409 ? 6 : 4, message: result.error });
   cookie = result.cookie;
@@ -830,6 +830,8 @@ function join(ctx) {
   const creator = places.exists() ? places.creatorOf(places.load().places[placeid]) : null;
   payload = payload.replace(/"CreatorId":\d+,"CreatorTypeEnum":"\w+"/,
     `"CreatorId":${creator ? creator.id : 0},"CreatorTypeEnum":"${creator ? creator.type : 'User'}"`);
+  // A game that draws its own chat bubbles (MeepCity) turns the engine's off.
+  if (places.exists()) payload = payload.replace('"ChatStyle":"ClassicAndBubble"', `"ChatStyle":"${places.chatStyleOf(places.load().places[placeid])}"`);
   payload = payload.replace(/[ \t\n\r\0\x0B]+$/, '');
   if (payload.endsWith('}')) {
     payload = payload.slice(0, -1)
@@ -864,6 +866,7 @@ function joinCheck(ctx) {
       `${core.gmdate()}  join check: user ${userId} joined ${where} without a join script from here; the server kicks them`, 5 * 1024 * 1024);
     return reply(result.answer);
   }
+  if (reservedservers.isId(result.game.privateId)) reservedservers.arrived(result.game.privateId, userId);
   // Anything but "ok" is also what the player reads (hosting.js).
   const problem = playguard.problem(userId);
   reply(problem ? `why ${problem}` : 'ok');
@@ -1155,7 +1158,19 @@ async function persistence(ctx, match) {
     }).replace(/\\\//g, '/');
     core.appendLog(core.rootPath('local-api-requests.log'), line, 5 * 1024 * 1024);
   }
-  send(ctx, 200, jsonNoStore, JSON.stringify(result));
+  sendUtf8(ctx, 200, jsonNoStore, JSON.stringify(result));
+}
+
+// persistence/player: the older "player data" (lib/datastore.js playerData),
+// loaded as a player joins and saved as they leave (lib/hosting.js).
+async function playerData(ctx) {
+  if (ctx.req.headers['x-launcher-proxy'] || !fromGameServer(ctx.remote)) { send(ctx, 403, jsonNoStore, '{"error":"game servers only"}'); return; }
+  const { placeId, userId } = ctx.query;
+  if (!core.decimal(String(placeId || '')) || !/^\d{1,19}$/.test(String(userId || ''))) { send(ctx, 400, jsonNoStore, '{"error":"placeId and userId needed"}'); return; }
+  const headers = { 'Content-Type': 'text/xml; charset=utf-8', 'Cache-Control': 'no-store' };
+  if (ctx.method !== 'POST') { sendUtf8(ctx, 200, headers, datastore.playerData(placeId, userId)); return; }
+  const text = unpacked(await ctx.body(datastore.PLAYER_DATA_LIMIT), datastore.PLAYER_DATA_LIMIT).toString('utf8');
+  send(ctx, datastore.playerData(placeId, userId, text) === null ? 400 : 200, headers, '');
 }
 
 // The game server's text filter (chat, and Chat/TextService:FilterStringAsync
@@ -1354,20 +1369,37 @@ async function socialRequest(ctx) {
   send(ctx, 200, { 'Content-Type': contentType, 'Cache-Control': 'no-store' }, body);
 }
 
+// The figure games show for a player without a picture: the guest look when a
+// launcher has drawn it here, else a plain one.
+function defaultFigure(ctx) {
+  const picture = avatarStore.imageFor('-1') || fs.readFileSync(path.join(__dirname, 'default-figure.png'));
+  send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' }, picture);
+}
+
 // Thumbnail images (see lib/thumbs.js). Query names vary by era.
-function thumbnailRoute(kind) {
+// figure: for games, which get the default figure where there is no picture of
+// a player. Not avatar-thumbnail/image: the launcher shows the first letter of
+// the name when that one answers 404.
+function thumbnailRoute(kind, { figure = false } = {}) {
   return async (ctx) => {
+    const noPicture = (message) => (figure ? defaultFigure(ctx) : fail(ctx, 404, message));
     const q = ctx.queryLower;
     const pick = (...names) => { for (const name of names) if (q[name] !== undefined && q[name] !== '') return String(q[name]); return undefined; };
     const names = kind === 'asset' ? ['aid', 'assetid', 'id'] : kind === 'bundle' ? ['bundleid', 'id'] : ['userid', 'id'];
-    const raw = pick(...names) || '';
+    let raw = pick(...names) || '';
+    // Old games ask by name (Thumbs/Avatar.ashx?username=).
+    if (raw === '' && (kind === 'avatar' || kind === 'headshot') && pick('username')) {
+      const account = accounts.byName(pick('username'));
+      if (!account) return noPicture('Nobody here has that name');
+      raw = String(account.userId);
+    }
     // Players of this server: their picture is the one the launcher saved
     // with their avatar (guests and new players get the default figure).
     if (kind === 'avatar' || kind === 'headshot') {
       const local = avatarStore.imageFor(raw);
       if (local) return send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' }, local);
       // An account here has no Roblox picture under its user ID.
-      if (avatarStore.isGuestId(raw) || accounts.byUserId(raw)) return fail(ctx, 404, 'No picture saved for this player yet');
+      if (avatarStore.isGuestId(raw) || accounts.byUserId(raw)) return noPicture('No picture saved for this player yet');
     }
     // The Xbox app's game tiles: a game's picture is asset -<placeId> (lib/xbox.js).
     if (kind === 'asset' && /^-\d{1,15}$/.test(raw.trim())) {
@@ -1388,7 +1420,7 @@ function thumbnailRoute(kind) {
     const width = parseInt(pick('wd', 'width', 'x', 'w') || '', 10) || 0;
     const height = parseInt(pick('ht', 'height', 'y', 'h') || '', 10) || width;
     const result = await thumbs.thumbnail(kind, id, width, height);
-    if (!result.ok) return fail(ctx, 404, result.message);
+    if (!result.ok) return noPicture(result.message);
     send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }, result.bytes);
   };
 }
@@ -1492,11 +1524,20 @@ function rccSettings(ctx) {
     // still has room for several joining at once.
     FIntMaxClusterKBPerSecond: 1000,
     DFIntMaxClusterKBPerSecond: 1000,
+    // DataStore values as big as on Roblox in 2017 (64 KB by default, which a
+    // park in Theme Park Tycoon 2 outgrows in minutes).
+    DFIntDataStoreMaxValueSize: 262144,
   };
   for (const name of FEATURE_FLAGS) {
     settings[`FFlag${name}`] = true;
     settings[`DFFlag${name}`] = true;
   }
+  // GUI sized by its contents is for screens. The 64-bit Android app does not
+  // know GuiObject.SizeFromContents and sends true for it on everything it
+  // makes. In a game without FilteringEnabled its touch controls then made
+  // each other grow here until the stack was full, and the server stood still.
+  settings.FFlagSizeFromContentsEnabled = false;
+  settings.DFFlagSizeFromContentsEnabled = false;
   // RCC reads each as FString (at startup) or DFString (live); send both.
   for (const [name, value] of Object.entries(RCC_STRINGS)) {
     settings[`FString${name}`] = value;
@@ -1637,10 +1678,11 @@ function placesWithStatus(isAdmin) {
   const runner = places.runnerStatus();
   const up = runner && !runner.stale;
   const running = up && runner.games ? runner.games : {};
-  const servers = up && runner.servers ? Object.values(runner.servers) : [];
+  // Servers a game reserved are for admins only.
+  const servers = (up && runner.servers ? Object.values(runner.servers) : []).filter((server) => isAdmin || !reservedservers.isId(server.privateId));
   const privates = isAdmin ? privateservers.list() : [];
   const ownerName = (userId) => { const found = accounts.byUserId(userId); return found ? found.name : `User ${userId}`; };
-  const privateName = (id) => { const found = privates.find((server) => server.id === id); return found ? `${found.name} (${ownerName(found.ownerId)})` : 'a private server'; };
+  const privateName = (id) => { if (reservedservers.isId(id)) return 'Private server'; const found = privates.find((server) => server.id === id); return found ? `${found.name} (${ownerName(found.ownerId)})` : 'a private server'; };
   creators.fillMissing();
   return {
     places: places.list().map((place) => Object.assign(forViewer(place, isAdmin), {
@@ -1851,7 +1893,7 @@ async function placesApi(ctx, match) {
     const place = places.update(placeId, {
       name: body.name, description: body.description, enabled: body.enabled, universeId: body.universeId,
       teamCreate: body.teamCreate, creator: body.creator, keepRunning: body.keepRunning, maxPlayers: body.maxPlayers,
-      avatarType: body.avatarType, allowGear: body.allowGear, converter: body.converter, anticheat: body.anticheat,
+      avatarType: body.avatarType, chatStyle: body.chatStyle, allowGear: body.allowGear, converter: body.converter, anticheat: body.anticheat,
       offByAdmin: body.enabled === undefined ? undefined : !body.enabled, access: body.access, price: body.price,
     });
     return sendJson(ctx, 200, { place });
@@ -2048,6 +2090,72 @@ function fromGameServer(remote) {
   if (address === '::1' || /^127\./.test(address)) return true;
   const own = Object.values(os.networkInterfaces()).some((list) => (list || []).some((item) => sameAddress(item.address, address)));
   return own || games.hostedFrom(address);
+}
+
+// points/*: the game servers' PointsService (lib/points.js).
+function pointsRoute(ctx, match) {
+  if (ctx.req.headers['x-launcher-proxy'] || !fromGameServer(ctx.remote)) return sendJson(ctx, 403, { success: false });
+  const number = (name) => (/^-?\d{1,15}$/.test(String(ctx.queryLower[name] || '')) ? Number(ctx.queryLower[name]) : null);
+  const userId = number('userid');
+  const placeId = number('placeid');
+  if (!(userId > 0)) return sendJson(ctx, 400, { success: false });
+  if (match[1].toLowerCase() === 'get-point-balance') return sendJson(ctx, 200, { pointBalance: points.balance(userId, placeId) });
+  const amount = number('amount');
+  if (ctx.method !== 'POST' || !(placeId > 0) || amount === null || Math.abs(amount) > 2147483647) return sendJson(ctx, 400, { success: false });
+  return sendJson(ctx, 200, points.award(userId, placeId, amount));
+}
+
+// The game server that asks: { id, placeId } by the Roblox-Game-Id RCC sends
+// (its job ID), or null.
+function askingServer(ctx) {
+  const id = String(ctx.req.headers['roblox-game-id'] || '').toLowerCase();
+  if (ctx.req.headers['x-launcher-proxy'] || !fromGameServer(ctx.remote) || !/^[0-9a-f]{16,32}$/.test(id)) return null;
+  // It is listed once its place has loaded; the place's scripts run before.
+  const found = games.get(id) || ((places.runnerStatus() || {}).servers || {})[id];
+  return found ? { id, placeId: String(found.placeId) } : null;
+}
+
+// reservedservers/*: TeleportService's reserved servers (lib/reservedservers.js).
+// RCC reads "ReservedServerAccessCode" from any answer with status 200, so
+// everything else has another status: ReserveServer then fails in the game's
+// script, and a teleport ends as TeleportState.Failed.
+async function reservedRoute(ctx, match) {
+  const asking = askingServer(ctx);
+  if (!asking) return sendJson(ctx, 403, { errors: [{ code: 0, message: 'Only game servers can do that.' }] });
+  const refuse = (status, message) => {
+    core.appendLog(core.rootPath('local-api-requests.log'), `${core.isoDate()} reserved server: ${match[1].toLowerCase()} refused: ${message}`);
+    return sendJson(ctx, status, { errors: [{ code: 0, message }] });
+  };
+  if (ctx.method !== 'POST') return refuse(405, 'use POST');
+  if (match[1].toLowerCase() === 'create') {
+    const placeId = places.placeKey(ctx.queryLower.placeid);
+    const place = placeId && places.get(placeId);
+    if (!place || !place.enabled) return refuse(404, `place ${ctx.queryLower.placeid} is not online here`);
+    if (!reservedservers.sameGame(placeId, asking.placeId)) return refuse(403, `place ${placeId} is not part of the game of place ${asking.placeId}`);
+    const full = launcher.reservedRefusal();
+    if (full) return refuse(409, full); // not 5xx: RCC would try those again for seconds
+    return sendJson(ctx, 200, { ReservedServerAccessCode: reservedservers.newCode(placeId) });
+  }
+  const server = reservedservers.read(ctx.queryLower.reservedserveraccesscode);
+  if (!server || !reservedservers.sameGame(server.placeId, asking.placeId)) return refuse(404, `server ${asking.id} has no such private server`);
+  const body = unpacked(await ctx.body(JSON_LIMIT), JSON_LIMIT).toString('utf8');
+  const userIds = [...body.matchAll(/(?:^|&)playerIds=(-?\d{1,15})(?=&|$)/gi)].map((found) => Number(found[1])).slice(0, 100);
+  if (!userIds.length) return refuse(400, 'which players?');
+  reservedservers.grant(server.id, userIds);
+  core.appendLog(core.rootPath('local-api-requests.log'), `${core.isoDate()} reserved server: ${asking.id} (place ${asking.placeId}) sends ${userIds.join(', ')} to ${server.id} (place ${server.placeId})`);
+  return sendJson(ctx, 200, {});
+}
+
+// GET universes/get-player-place-instance?currentPlaceId=&userId=:
+// TeleportService:GetPlayerPlaceInstanceAsync, for players in the same game.
+// Any error status means "not found" to the script; 200 needs both fields.
+// Private servers are left out, except for who is in the asking one.
+function playerPlaceInstance(ctx) {
+  const asking = askingServer(ctx);
+  if (!asking) return sendJson(ctx, 403, {});
+  const found = launcher.onlinePlayers().find((player) => String(player.userId) === String(ctx.queryLower.userid)
+    && reservedservers.sameGame(player.placeId, asking.placeId) && (!player.privateServer || player.gameId === asking.id));
+  return found ? sendJson(ctx, 200, { PlaceId: Number(found.placeId), GameId: found.gameId }) : sendJson(ctx, 404, {});
 }
 
 async function abuseReport(ctx) {
@@ -2343,6 +2451,9 @@ const ROUTES = [
   [/^api\/assets\/(?:missing|(\d{1,15})\/replacement)\/?$/i, assetsApi],
   [/^api\/announcements(?:\/([0-9a-f]{12}))?\/?$/i, announcementsApi],
   [/^api\/reports(?:\/([0-9a-f]{12})(?:\/(resolve))?)?\/?$/i, reportsApi],
+  [/^points\/(award-points|get-point-balance)\/?$/i, pointsRoute],
+  [/^reservedservers\/(create|grantaccess)\/?$/i, reservedRoute],
+  [/^universes\/get-player-place-instance\/?$/i, playerPlaceInstance],
   [/^abusereport\/ingamechathandler\.ashx\/?$/i, abuseReport],
   [/^api\/manage\/(token|whoami)\/?$/i, (ctx, match) => admin.route(ctx, match, sendJson)],
   [/^api\/server\/(status|update\/check|update\/install|update\/upload|update\/discard|restart|logs|moved|site-key)\/?$/i, serverApi],
@@ -2361,6 +2472,7 @@ const ROUTES = [
   [new RegExp(`^error/(?:dmp|grid)\\.ashx${opt}$`, 'i'), captureUpload],
   [/^error\/capture\.php$/i, captureUpload],
   [new RegExp(`^persistence/(getv2|set|increment|remove|getsortedvalues)${opt}$`, 'i'), persistence],
+  [new RegExp(`^persistence/player${opt}$`, 'i'), playerData],
   [new RegExp(`^moderation/v2/filtertext${opt}$`, 'i'), filterText],
   [/^marketplace\/productdetails(?:\.php)?$/i, productDetails],
   [/^marketplace\/productinfo(?:\.php)?$/i, productInfo],
@@ -2379,9 +2491,10 @@ const ROUTES = [
   [/^game\/luawebservice\/handlesocialrequest\.(?:ashx|php)$/i, socialRequest],
   [/^game\/tools\/thumbnailasset\.ashx$/i, thumbnailRoute('asset')],
   [/^(?:thumbs\/asset\.ashx|asset-thumbnail\/image)$/i, thumbnailRoute('asset')],
-  [/^(?:thumbs\/avatar\.ashx|avatar-thumbnail\/image)$/i, thumbnailRoute('avatar')],
+  [/^thumbs\/avatar\.ashx$/i, thumbnailRoute('avatar', { figure: true })],
+  [/^avatar-thumbnail\/image$/i, thumbnailRoute('avatar')],
   [/^bundle-thumbnail\/image$/i, thumbnailRoute('bundle')],
-  [/^(?:thumbs\/headshot\.ashx|headshot-thumbnail\/image)$/i, thumbnailRoute('headshot')],
+  [/^(?:thumbs\/headshot\.ashx|(?:headshot|bust)-thumbnail\/image)$/i, thumbnailRoute('headshot', { figure: true })],
   [new RegExp(`^setting/quietget/rccservicerccservice${opt}$`, 'i'), rccSettings],
   // RCC parses these as JSON and crashes on anything else ("Expect either an
   // object or array at root"), so every settings group answers JSON: RCC's

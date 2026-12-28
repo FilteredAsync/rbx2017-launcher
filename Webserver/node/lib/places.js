@@ -57,6 +57,14 @@ function avatarTypeOf(place) {
   return place && AVATAR_TYPES.includes(place.avatarType) ? place.avatarType : 'R6';
 }
 
+// The client's chat (/manage): the chat window, speech bubbles or both (the
+// default). For games that draw bubbles or a chat of their own. Sent with the
+// join script (lib/routes.js join); the client knows only these words.
+const CHAT_STYLES = ['ClassicAndBubble', 'Classic', 'Bubble'];
+function chatStyleOf(place) {
+  return place && CHAT_STYLES.includes(place.chatStyle) ? place.chatStyle : CHAT_STYLES[0];
+}
+
 // Games run on Roblox 2017. Until 2026-12 a game could be set to another year
 // ("engine" in its library entry), and its file was then converted for that
 // year: true when it still has to be converted for 2017 (lib/routes.js
@@ -255,6 +263,7 @@ function describe(placeId, place, library) {
     // Players' gear loads into this game's backpacks (lib/avatar.js).
     allowGear: place.allowGear === true,
     avatarType: avatarTypeOf(place),
+    chatStyle: chatStyleOf(place),
     maxPlayers: maxPlayersOf(place),
     file: place.file,
     fileSize: size,
@@ -472,6 +481,7 @@ function update(placeId, fields) {
   if (fields.keepRunning !== undefined && fields.keepRunning !== null) place.keepRunning = Boolean(fields.keepRunning);
   if (fields.allowGear !== undefined && fields.allowGear !== null) place.allowGear = Boolean(fields.allowGear);
   if (AVATAR_TYPES.includes(fields.avatarType)) place.avatarType = fields.avatarType;
+  if (CHAT_STYLES.includes(fields.chatStyle)) place.chatStyle = fields.chatStyle;
   if (fields.maxPlayers !== undefined && fields.maxPlayers !== null && fields.maxPlayers !== '') {
     const n = Math.round(Number(fields.maxPlayers));
     if (n >= 1 && n <= MAX_MAX_PLAYERS) place.maxPlayers = n;
@@ -654,8 +664,9 @@ function requestRestart(placeId, jobId = null) {
 
 // Asks dedicated.js for a new server of a place (or a private server's
 // server) -> the request's ID, which its status names if it cannot start one.
-function requestStart(placeId, privateId = null) {
-  return request('start', placeId, privateId ? { privateId: String(privateId) } : {});
+// openedBy: the user ID whose reserved server it is (lib/reservedservers.js).
+function requestStart(placeId, privateId = null, openedBy = null) {
+  return request('start', placeId, Object.assign(privateId ? { privateId: String(privateId) } : {}, openedBy === null ? {} : { openedBy }));
 }
 
 // Saves the players of one server and stops it.
@@ -696,7 +707,7 @@ module.exports = {
   load, exists, ensure, list, get, create, replaceFile, oldVersions, oldVersionBytes, removeOldVersion, update, setAccess, remove, filePath, placeKey,
   setParent, universeOf, rootIn, subplacesIn,
   priceOf, isPrice, MIN_PRICE, MAX_PRICE,
-  creatorOf, setLookedUpCreator, maxPlayersOf, MAX_MAX_PLAYERS, avatarTypeOf, needs2017, set2017, storeOriginal, originalFile, keepOriginal,
+  creatorOf, setLookedUpCreator, maxPlayersOf, MAX_MAX_PLAYERS, avatarTypeOf, chatStyleOf, needs2017, set2017, storeOriginal, originalFile, keepOriginal,
   requestRestart, requestStart, requestStopServer, requestCloudEdit, requestServer, readRequests, runnerStatus, writeRunnerStatus,
   LIBRARY, CONTROL, STATUS,
 };

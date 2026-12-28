@@ -305,7 +305,10 @@ Server-wide settings, config\dedicated.json (every field optional):
       "restartDaily": "05:00",     24-hour time, or "" for no daily restart
       "maxGames": 4,               game servers running at the same time
                                    (players get "try again in a few
-                                   minutes" past it)
+                                   minutes" past it); servers a game
+                                   reserves for a group of players, like
+                                   Cube Cavern's dungeons, get half of them
+                                   at most and stop after 2 empty minutes
       "idleStopMinutes": 15,       stop a server nobody has played on this
                                    long; 0 = never
       "memoryLimitMB": 3000,       per game; 0 = no limit (an RCC can use 4096)

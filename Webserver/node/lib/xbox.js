@@ -308,10 +308,18 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
     sendJson(ctx, 200, { Url: url, Final: true });
   }
 
+  // Also Players:GetUserThumbnailAsync, which reads only Final and asks the
+  // <kind>-thumbnail/image address itself.
   function avatarThumbnail(ctx) {
     const width = int(ctx, 'width', 420);
     const height = int(ctx, 'height', width);
     sendJson(ctx, 200, { Url: `${baseOf(ctx)}Thumbs/Avatar.ashx?userId=${encodeURIComponent(q(ctx, 'userId'))}&width=${width}&height=${height}`, Final: true });
+  }
+
+  function headThumbnail(ctx, match) {
+    const width = int(ctx, 'width', 420);
+    const height = int(ctx, 'height', width);
+    sendJson(ctx, 200, { Url: `${baseOf(ctx)}${match[1].toLowerCase()}-thumbnail/image?userId=${encodeURIComponent(q(ctx, 'userId'))}&width=${width}&height=${height}&format=png`, Final: true });
   }
 
   // --- people -----------------------------------------------------------------------------
@@ -535,6 +543,7 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
       [/^games\/getgameinstancesjson\/?$/i, instances],
       [/^asset-thumbnail\/json\/?$/i, assetThumbnail],
       [/^avatar-thumbnail\/json\/?$/i, avatarThumbnail],
+      [/^(headshot|bust)-thumbnail\/json\/?$/i, headThumbnail],
       [/^avatar-thumbnails\/?$/i, json({ Url: '', Final: true })],
       [/^friends\/json\/?$/i, friendsJson],
       [/^users\/inventory\/list-json\/?$/i, ownedPackages],

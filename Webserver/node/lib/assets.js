@@ -204,6 +204,33 @@ async function downloadAsset(kind, value) {
   return failures.find((failure) => failure.status === 403) || failures[failures.length - 1];
 }
 
+// --- Files in the cache --------------------------------------------------------
+
+// Raise it when rbxbinary.modelFor2017 learns more: each cached model file is
+// then checked once again.
+const MODEL_CHECK = 1;
+
+// Repairs a cached file that is not yet what the 2017 engine reads: gzip, a
+// too-new mesh, a model file of a newer Studio. Only once per file: a mesh
+// that cannot be converted and a checked model file (nothing at its start
+// tells them apart) are noted in the file's metadata. head: its first 32
+// bytes. -> the new bytes, or null when it stays as it is.
+function repairCached(cachePath, metadataPath, head) {
+  const model = head.toString('latin1', 0, 8) === '<roblox!';
+  if (!model && !mesh.needsNormalizing(head)) return null;
+  let metadata = core.readJsonFile(metadataPath);
+  if (!metadata || Array.isArray(metadata)) metadata = {};
+  if (model ? metadata.modelCheck === MODEL_CHECK : metadata.meshUnconverted !== undefined) return null;
+  const { bytes, changes } = mesh.normalizeAsset(fs.readFileSync(cachePath));
+  const unconverted = changes.includes('mesh-unconverted');
+  const changed = changes.length > (unconverted ? 1 : 0);
+  if (changed && !core.writeFileAtomic(cachePath, bytes)) return bytes;
+  if (model) metadata.modelCheck = MODEL_CHECK;
+  if (unconverted) metadata.meshUnconverted = mesh.meshError();
+  if (model || unconverted) fs.writeFileSync(metadataPath, JSON.stringify(metadata));
+  return changed ? bytes : null;
+}
+
 // --- Overrides ---------------------------------------------------------------
 
 const CONTENT_TYPES = {
@@ -244,5 +271,5 @@ module.exports = {
   apiKey, roblosecurity, credentialsMtime,
   httpRequest, httpGet, httpGetJson,
   downloadAsset, findOverride, contentTypeFor,
-  normalizeAsset: mesh.normalizeAsset, needsNormalizing: mesh.needsNormalizing, meshError: mesh.meshError,
+  normalizeAsset: mesh.normalizeAsset, needsNormalizing: mesh.needsNormalizing, meshError: mesh.meshError, repairCached,
 };

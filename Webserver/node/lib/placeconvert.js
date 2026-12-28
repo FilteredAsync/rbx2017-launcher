@@ -21,6 +21,7 @@ const unionshapes = require('./unionshapes');
 const convertreport = require('./convertreport');
 const convertcheck = require('./convertcheck');
 const convertsettings = require('./convertsettings');
+const gamepatches = require('./gamepatches');
 const converterrules = require('./converterrules');
 
 const CHECK_SECONDS = 15;
@@ -65,6 +66,10 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
     }
   }
 
+  // The fixes of the game this is (lib/gamefixes/), looked up in the file as it
+  // was uploaded: the host's own rules may change what it is recognised by.
+  const ownFixes = (xml, steps) => (steps && steps.gamePatches === false ? { place: [], scripts: [] } : gamepatches.forPlace(xml));
+
   // A place file (XML, or binary read into XML: lib/rbxbinary.js) through the
   // converter -> { bytes, notes, engine, counts, scripts }; bytes are what the
   // server stores (binary when it can). steps: which steps run
@@ -74,9 +79,12 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
   async function convert(bytes, { universeId = null, steps = null, placeId = null, ownRules = true } = {}) {
     const input = rbxbinary.placeXml(bytes);
     const rules = ownRules ? converterrules.forPlace(placeId) : [];
-    const before = converterrules.apply(input.xml, rules.filter((rule) => rule.when === 'before'));
+    const game = ownFixes(input.xml, steps);
+    const fixed = converterrules.apply(input.xml, game.place);
+    const fixNote = fixed.results.map((fix) => (fix.error ? `Fix not made: ${fix.name}: ${fix.error}` : fix.hits > 0 ? `Fixed: ${fix.name}` : `Fix not needed: ${fix.name}`));
+    const before = converterrules.apply(fixed.output, rules.filter((rule) => rule.when === 'before'));
     const shapes = steps && steps.unionShapes === false ? new Map() : await unionShapes(before.output);
-    const result = placefile.convertPlace(before.output, { universeId, engine: ENGINE, unionShapes: shapes, steps });
+    const result = placefile.convertPlace(before.output, { universeId, engine: ENGINE, unionShapes: shapes, steps, gameFixes: game.scripts });
     const after = converterrules.apply(result.output, rules.filter((rule) => rule.when === 'after'));
     result.output = after.output;
     result.counts.rules = [...before.results, ...after.results].map((entry) => Object.assign(entry, { own: rules.find((rule) => rule.id === entry.id).games.length > 0 }));
@@ -99,19 +107,21 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
         return Object.assign({ path: x.path, className: x.className, source: x.source }, original === undefined ? {} : original !== x.source ? { original } : { unchanged: true });
       });
     } catch (error) { /* no compile check then */ }
-    return { bytes: stored.bytes, notes: [...input.notes, ...result.summary, ...ruleNote, ...offNote, ...stored.notes], engine: ENGINE, counts: result.counts, scripts };
+    return { bytes: stored.bytes, notes: [...input.notes, ...fixNote, ...result.summary, ...ruleNote, ...offNote, ...stored.notes], engine: ENGINE, counts: result.counts, scripts };
   }
 
   // What one rule would change in a game's file (/manage, "Try it"), after
   // the rules that run before it -> { hits, error, samples }.
   function tryRule(bytes, rule, { steps = null, placeId = null, universeId = null } = {}) {
     let { xml } = rbxbinary.placeXml(bytes);
+    const game = ownFixes(xml, steps);
+    xml = converterrules.apply(xml, game.place).output;
     const rules = converterrules.forPlace(placeId);
     const at = rules.findIndex((other) => other.id === rule.id);
     const earlier = (at < 0 ? rules : rules.slice(0, at)).filter((other) => other.when === rule.when);
     if (rule.when === 'after') {
       xml = converterrules.apply(xml, rules.filter((other) => other.when === 'before' && other.id !== rule.id)).output;
-      xml = placefile.convertPlace(xml, { universeId, engine: ENGINE, steps }).output;
+      xml = placefile.convertPlace(xml, { universeId, engine: ENGINE, steps, gameFixes: game.scripts }).output;
     }
     const [result] = converterrules.apply(converterrules.apply(xml, earlier).output, [rule], { samples: 25 }).results;
     return { hits: result.hits, error: result.error, samples: result.samples };

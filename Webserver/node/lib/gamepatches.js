@@ -7,6 +7,26 @@
 // applied only when every edit's text is in the script exactly once and none
 // of its replacements is there yet, so other scripts are left alone and
 // converting again changes nothing.
+//
+// Newer fixes sit in lib/gamefixes/, one file per game, and only run on that
+// game: a file is a game's when it has every text of the fix's "marks".
+//
+//   module.exports = {
+//     game: 'Name',
+//     marks: ['plain text only this game\'s file has', ...],
+//     scripts: [{ name, pairs: [[find, replace], ...], all, unless }],   as edits() below
+//     place: [rule, ...],                      changes to objects, before the converter's steps
+//     passes: [id, ...],                       IDs the game sells as passes that Roblox has under another game
+//     offSale: [id, ...],                      passes and products this copy never hands over
+//     products: { id: [name, text, price, icon] },
+//   }
+//
+// A place rule is one of lib/converterrules.js's ({ name, kind, ... }) and may
+// have "at", the full path of the object it is in ('Workspace.Red.Bounds').
+// kind "add" then puts a script there, or any objects as "xml" (an <Item>).
+
+const fs = require('fs');
+const path = require('path');
 
 const count = (text, part) => text.split(part).length - 1;
 const lines = (...parts) => parts.join('\n');
@@ -625,11 +645,59 @@ const PATCHES = [
   DECOMPILED_MAGNITUDE,
 ];
 
+// Scripts are read as latin-1 (every byte stays), so a fix's text is too.
+const toBytes = (text) => Buffer.from(text, 'utf8').toString('latin1');
+
+const GAMES_DIR = path.join(__dirname, 'gamefixes');
+let games = null;
+function gameFixes() {
+  if (games) return games;
+  games = fs.readdirSync(GAMES_DIR).filter((name) => name.endsWith('.js')).sort().map((name) => {
+    let fix;
+    try {
+      fix = require(path.join(GAMES_DIR, name));
+      if (!fix.marks || !fix.marks.length) throw new Error('no marks');
+    } catch (error) {
+      console.error(`gamefixes/${name} left out: ${error.message}`); // the other games (and every purchase) go on
+      return null;
+    }
+    return {
+      game: fix.game,
+      marks: fix.marks.map((mark) => Buffer.from(mark, 'utf8')),
+      scripts: (fix.scripts || []).map(({ name: title, pairs, all, unless }) => edits(`${fix.game}: ${title}`, pairs.map((pair) => pair.map(toBytes)), { all, unless: unless && toBytes(unless) })),
+      place: (fix.place || []).map((rule, index) => Object.assign({ id: `FIX${index + 1}`, games: [], when: 'before' }, rule)),
+      passes: fix.passes || [],
+      offSale: fix.offSale || [],
+      products: fix.products || {},
+    };
+  }).filter(Boolean);
+  return games;
+}
+
+// The fixes of the game a place file (Buffer of an .rbxlx) is a copy of.
+function forPlace(input) {
+  const found = gameFixes().filter((fix) => fix.marks.every((mark) => input.includes(mark)));
+  return { games: found.map((fix) => fix.game), scripts: found.flatMap((fix) => fix.scripts), place: found.flatMap((fix) => fix.place) };
+}
+
+// What the games' passes and products need (lib/marketplace.js).
+function sales() {
+  const passes = new Set();
+  const offSale = new Set();
+  const products = new Map();
+  for (const fix of gameFixes()) {
+    fix.passes.forEach((id) => passes.add(Number(id)));
+    fix.offSale.forEach((id) => offSale.add(Number(id)));
+    for (const [id, entry] of Object.entries(fix.products)) products.set(Number(id), entry);
+  }
+  return { passes, offSale, products };
+}
+
 // source -> source with the patches that fit applied; their names are added
-// to `applied` (a Set).
-function apply(source, applied) {
+// to `applied` (a Set). more: the place's own (forPlace(...).scripts).
+function apply(source, applied, more = []) {
   let text = source;
-  for (const patch of PATCHES) {
+  for (const patch of [...PATCHES, ...more]) {
     if (!patch.applies(text)) continue;
     text = patch.fix(text);
     if (applied) applied.add(patch.name);
@@ -637,4 +705,4 @@ function apply(source, applied) {
   return text;
 }
 
-module.exports = { apply, PATCHES };
+module.exports = { apply, forPlace, sales, gameFixes, PATCHES };

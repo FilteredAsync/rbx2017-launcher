@@ -10,6 +10,7 @@
 // are Roblox's own lists and stay out of the repo).
 
 const assert = require('assert');
+const fs = require('fs');
 const path = require('path');
 
 const args = process.argv.slice(2);
@@ -150,6 +151,16 @@ test('a game\'s own method definitions are left alone', ['2017'], () => {
   assert.ok(!convert(source, '2016').includes('function __rbx2017'));
 });
 
+// (5 or x) and true or false is 5 to the 2017 compiler, not true.
+test('if-expressions: true after an "or" is not written with and/or', [], () => {
+  const lower = (source) => luaulower.lower(source).text;
+  assert.strictEqual(lower('x = if a then true else b'), 'x = ((a) and (true) or (b))');
+  assert.strictEqual(lower('x = if a or b then 1 else 2'), 'x = ((a or b) and (1) or (2))');
+  assert.strictEqual(lower('x = if a or b then true else false'), 'x = (((a or b) and {(true)} or {(false)})[1])');
+  assert.strictEqual(lower('x = if a then 1 elseif b or c then true else false'), 'x = (((a) and {(1)} or (b or c) and {(true)} or {(false)})[1])');
+  assert.ok(lower('x = if (if a then b else c) then true else false').endsWith('and {(true)} or {(false)})[1])'));
+});
+
 test('nested generalized loops are wrapped one inside the other', [], () => {
   const source = 'for _, s in f({ function() for _, v in g(x) do end end }) do end';
   const out = luaulower.lower(source).text;
@@ -160,6 +171,13 @@ test('targets of a multiple assignment are not read rewrites', ['2017'], () => {
   const out = convert('copy.G, copy.F = nil, nil\nlocal g = c.G');
   assert.ok(out.includes('copy.G, copy.F = nil, nil'), out);
   assert.ok(out.includes('__rbx2017.C3(c, "G")'), out);
+});
+
+test("a script's own global called type does not break the helpers", ['2017'], () => {
+  const out = convert('for _, v in pairs(x:GetDescendants()) do end\ntype = "a"\nif type == "a" then t = {type = 1, b.type} end');
+  assert.ok(out.includes('type_own = type; for _, v in pairs('), out);
+  assert.ok(out.includes('\ntype_own = "a"\nif type_own == "a" then t = {type = 1, b.type} end'), out);
+  assert.ok(!convert('local type = "a"\nx:GetDescendants()').includes('type_own'));
 });
 
 test('a guarded property set keeps a space before a following word', ['2017'], () => {
@@ -315,6 +333,118 @@ test('own rules: a file read in pieces', [], () => {
   assert.strictEqual(removed.output.toString('utf8'), ruled({ kind: 'remove', className: 'Model' }).text);
   const kept = converterrules.apply(big, [converterrules.clean({ kind: 'script', script: 'Main', find: 'print(', replace: 'print(' + ' ' }).rule]);
   assert.strictEqual(kept.output.length, big.length + 1);
+});
+
+test('a method taken as a value goes through its helper', ['2017'], () => {
+  const out = convert('local a = pcall(m.GetPivot, m)\nlocal b = pcall(S.HasTag, S, part, "x")\ntask.defer(w.SendMessage, w, "Go", 1, 2)\nlocal c = pcall(a.b().GetPivot, a.b())');
+  assert.ok(out.includes('pcall(__rbx2017.GetPivot, m)'), out);
+  assert.ok(out.includes('pcall(__rbx2017.CSHasTag, S, part, "x")'), out);
+  assert.ok(out.includes('(__rbx2017.SendMessage, w, "Go", 1, 2)'), out);
+  assert.ok(out.includes('pcall(__rbx2017.GetPivot, a.b())'), out);
+  for (const same of ['pcall(m.GetPivot, other)', 'pcall(m.GetPivot, m, 1)', 'local t = {m.GetPivot, m}', 'pcall(m.GetPivot, m.x)', 'f(m.GetChildren, m)']) assert.strictEqual(convert(same), same);
+});
+
+test('mouse.Hit and CFrame products read Position through the stand-in', ['2017'], () => {
+  const out = convert('local d = (mouse.Hit.Position - p).Unit\nlocal e = plr:GetMouse().Hit.Rotation\nlocal at = center:inverse() * CFrame.new(x, 1, f(2))\nlocal q = at.Position\nlocal hit = Mouse.Hit\nlocal z = hit.Position');
+  for (const part of ['CFMember(mouse.Hit, "Position")', 'CFMember(plr:GetMouse().Hit, "Rotation")', 'CFMember(at, "Position")', 'CFMember(hit, "Position")']) assert.ok(out.includes(part), out);
+  const same = 'local v = (a * CFrame.new(1, 2, 3)).p\nlocal w = v.Position\nlocal h = result.Hit.Position';
+  assert.strictEqual(convert(same), same);
+});
+
+test('properties in tables are values, not assignment targets', ['2017'], () => {
+  for (const [source, wanted] of [
+    ['local t = {size = p.ExtentsSize, part = p}', '{size = __rbx2017.ExtentsSize(p), part = p}'],
+    ['local t = {p.ExtentsSize, name = 1}', '{__rbx2017.ExtentsSize(p), name = 1}'],
+    ['local t = {a = 2 * l.ClockTime, b = 1}', '{a = 2 * __rbx2017.ClockTime(l), b = 1}'],
+    ['local t = {n = "x" .. p.DisplayName, b = 1}', '"x" .. __rbx2017.DisplayName(p), b = 1}'],
+    ['local t = {a = p and p.DisplayName, b = 1}', '{a = p and __rbx2017.DisplayName(p), b = 1}'],
+    ['local t = {a = not p.DisplayName, b = 1}', '{a = not __rbx2017.DisplayName(p), b = 1}'],
+  ]) assert.ok(convert(source).includes(wanted), convert(source));
+  const both = convert('x = 1 c.R, d.Name = 1, 2');
+  assert.ok(both.includes('c.R, d.Name = 1, 2'), both);
+  assert.ok(convert('a.Name, b.CanTouch = 1, 2').includes('do local __m2017_1, __m2017_2 = 1, 2'));
+});
+
+test('tags on clients: own tables, the engine and the record', ['2017'], () => {
+  const out = convert('S:GetInstanceAddedSignal("Door"):Connect(f)\nS:RemoveTag(door, "Door")');
+  assert.ok(out.includes('__rbx2017.CSGetInstanceAddedSignal(S, "Door")'), out);
+  assert.ok(out.includes('if type(cs) == "table" then return cs:GetInstanceAddedSignal(t) end'), out);
+  assert.ok(out.includes('if type(cs) == "table" then return cs:RemoveTag(o, t) end'), out);
+  assert.ok(out.includes('__2017Untagged'), out);
+});
+
+test('coroutine.yield() waits for a resume in scripts of the task library only', ['2017'], () => {
+  const old = 'local co = coroutine.wrap(function() coroutine.yield() end)';
+  assert.strictEqual(convert(old), old);
+  const out = convert('local co = coroutine.running()\ntask.spawn(co)\nreturn coroutine.yield(), coroutine.yield(1)');
+  assert.ok(out.endsWith('return Instance.new("BindableEvent").Event:wait(), coroutine.yield(1)'), out);
+});
+
+test('xpcall with arguments, or in scripts of the task library', ['2017'], () => {
+  const old = 'local ok = xpcall(function() return 1 end, debug.traceback)';
+  assert.strictEqual(convert(old), old);
+  assert.ok(convert('return xpcall(f, h, 1)').endsWith('return __rbx2017.XpCall(f, h, 1)'));
+  assert.ok(convert('task.wait()\nreturn xpcall(f, h)').endsWith('return __rbx2017.XpCall(f, h)'));
+  assert.ok(luacompat.convertSource(old, { engine: '2017', newerProperties: new Set(['CanQuery']) }).text.includes('__rbx2017.XpCall(function()'));
+  const own = 'local function xpcall(f, h, x) return f(x) end\nreturn xpcall(f, h, 1)';
+  assert.strictEqual(convert(own), own);
+});
+
+test('asset ids in formats, ClockTime\'s signal and thumbnail sizes', ['2017'], () => {
+  assert.strictEqual(convert('a = ("rbxassetid://%d"):format(id)\nb = ("?id=%d&v=1"):format(id)').split('\n').map((l) => l.includes('%.0f')).join(), 'true,true');
+  const same = 'local id = s:match("rbxassetid://%d+") or s:match("%?id=(%d+)") or ("%d"):format(5)';
+  assert.strictEqual(convert(same), same);
+  assert.ok(convert('L:GetPropertyChangedSignal("ClockTime"):Connect(f)').includes('L:GetPropertyChangedSignal("TimeOfDay"):Connect(f)'));
+  assert.ok(convert('P:GetUserThumbnailAsync(1, t, Enum.ThumbnailSize.Size100x100)').includes('Enum.ThumbnailSize.Size180x180'));
+});
+
+test('CurrentCamera is guarded on anything but the Workspace', ['2017'], () => {
+  assert.ok(convert('view.CurrentCamera = cam').includes('pcall(function() __o2017.CurrentCamera = __v2017 end)'));
+  for (const same of ['workspace.CurrentCamera = cam', 'game.Workspace.CurrentCamera = cam', 'game:GetService("Workspace").CurrentCamera = cam']) assert.strictEqual(convert(same), same);
+});
+
+test('data store key info only where a script reads it', ['2017'], () => {
+  const out = convert('local data, keyInfo = store:GetAsync(k)\nlocal new, info = store:UpdateAsync(k, f)');
+  assert.ok(out.includes('local data, keyInfo = __rbx2017.GetAsync(store, k)') && out.includes('__rbx2017.UpdateAsync(store, k, f)'), out);
+  const same = 'local keyInfo = "BP_"\ntable.insert(t, store:GetAsync(keyInfo .. id))';
+  assert.strictEqual(convert(same), same);
+});
+
+test('local table = require(...) keeps its members and gets the missing ones', ['2017'], () => {
+  const out = convert('local table = require(script.Table)\nreturn table.find(list, x), table.insert(list, x)');
+  assert.ok(out.endsWith('return __rbx2017.Either(table.find, __rbx2017.L_table_find)(list, x), table.insert(list, x)'), out);
+  const own = 'local table = {find = f}\nreturn table.find(list, x)';
+  assert.strictEqual(convert(own), own);
+});
+
+test('Destroying is a signal that fires, and a script\'s own typeof stays apart', ['2017'], () => {
+  const out = convert('typeof = "door"\npart.Destroying:Connect(f)\nprint(typeof)');
+  assert.ok(out.includes('n == "Destroying" and typeof(o) == "Instance"'), out);
+  assert.ok(out.includes('typeof_own = "door"') && out.includes('print(typeof_own)'), out);
+});
+
+test('what only looks like task, a pattern or a use of table stays', ['2017'], () => {
+  const yields = 'for _, task in pairs(tasks) do coroutine.yield() n = n + #task.name end -- task.wait()';
+  assert.strictEqual(convert(yields), yields);
+  const pattern = 'if id:match("rbxassetid://%d") or string.find(id, "?id=%d") then f() end';
+  assert.strictEqual(convert(pattern), pattern);
+  assert.ok(convert('local s = ("rbxassetid://%d"):format(id)').includes('rbxassetid://%.0f'));
+  const own = convert('local table = require(script.Table)\nfunction table.find(a, b) return 1 end');
+  assert.ok(/function table(?:_own)?\.find\(a, b\)/.test(own), own);
+});
+
+test('collision groups in a CDATA block', [], () => {
+  const group = (id, name) => [id, 4, 255, 255, 255, 255, name.length, ...Buffer.from(name)];
+  const data = Buffer.from([1, 2, ...group(0, 'Default'), ...group(1, 'Doors')]).toString('base64');
+  const place = (value) => Buffer.from(`<roblox version="4"><Item class="Workspace" referent="R1"><Properties><BinaryString name="CollisionGroupData">${value}</BinaryString><string name="Name">Workspace</string></Properties></Item></roblox>`);
+  const [plain, cdata] = [data, `<![CDATA[${data}]]>`].map((value) => String(placefile.convertPlace(place(value), {}).output));
+  assert.ok(plain.includes('<string name="CollisionGroups">Default^0^-1\\Doors^1^-1</string>'), plain);
+  assert.strictEqual(plain, cdata);
+});
+
+test('every file of the games\' own fixes loads', [], () => {
+  const gamepatches = require(path.join(lib, 'gamepatches.js'));
+  assert.strictEqual(gamepatches.gameFixes().length, fs.readdirSync(path.join(lib, 'gamefixes')).length);
 });
 
 console.log(`${passed} passed, ${failures.length} failed, ${skipped} skipped${skipped ? ' (no API dumps: --api-dumps <dir>)' : ''}`);

@@ -7,12 +7,14 @@
 // Purchases cost the player's Robux (lib/robux.js), at the Roblox price:
 // - Product info is the real Roblox info (games show names, prices and icons
 //   in their shops, and some use more: Lumber Tycoon 2 grants a money pack's
-//   Description), looked up once and kept in data/product-info.json, and
-//   always for sale. The prompt shows its price and the player's balance
-//   (currency/balance); an item with no Roblox price is offered "for FREE".
+//   Description), looked up once and kept in data/product-info.json, and for
+//   sale at that price. The prompt shows it and the player's balance
+//   (currency/balance). Something without a known price (off sale on Roblox,
+//   or Roblox did not answer) is not for sale: the prompt says so.
 //   Newer game passes have IDs of their own, which are also other assets'
 //   IDs: an ID that is one of the asking game's passes (its universe's, when
-//   the place has a universe ID) is answered as that pass.
+//   the place has a universe ID) is answered as that pass. So is one that
+//   lib/gamefixes/ names as a pass of another universe.
 // - Assets and game passes are owned once bought (lib/ownership.js): the
 //   client's prompt posts marketplace/purchase with the item's ProductId,
 //   and PlayerOwnsAsset, GamePassService:PlayerHasPass and
@@ -22,6 +24,8 @@
 //   server checks it (validatepurchase) and calls the game's ProcessReceipt,
 //   which grants the product. A receipt the game never grants is refunded
 //   after an hour.
+// - Passes and products a copy never hands over are off sale, and some
+//   products have the name and price their game expects (lib/gamefixes/).
 // - Passes and products players made for their games here (lib/creatorstore.js)
 //   have their own IDs, prices and "for sale", and their sales pay the game's owner.
 // The price charged is this server's own, never the one the client sends.
@@ -38,11 +42,13 @@ const ownership = require('./ownership');
 const robux = require('./robux');
 const analytics = require('./analytics');
 const creatorstore = require('./creatorstore');
+const gamepatches = require('./gamepatches');
 
 const FILE = core.rootPath('Webserver', 'node', 'data', 'product-info.json');
 const RECEIPTS_FILE = core.rootPath('Webserver', 'node', 'data', 'receipts.json');
 const FRESH_MS = 7 * 24 * 60 * 60 * 1000;
-const RETRY_MS = 10 * 60 * 1000;
+const RETRY_MS = 10 * 60 * 1000; // Roblox has nothing with that ID
+const RETRY_SOON_MS = 60 * 1000; // Roblox did not answer
 const WAIT_MS = 4000; // longest a game waits for a lookup; it still fills the cache
 const LOOKUP_TIMEOUT_MS = 10000;
 const PARALLEL = 4;
@@ -51,12 +57,15 @@ const RECEIPT_MS = 60 * 60 * 1000;
 const LOOKUP_URLS = {
   asset: (id) => `https://economy.roblox.com/v2/assets/${id}/details`,
   product: (id) => `https://apis.roblox.com/developer-products/v1/developer-products/${id}/details`,
+  // A game pass, whatever universe it is in.
+  pass: (id) => `https://apis.roblox.com/game-passes/v1/game-passes/${id}/product-info`,
   // A universe's game passes (the first 100).
   passes: (id) => `https://apis.roblox.com/game-passes/v1/universes/${id}/game-passes?passView=Full&pageSize=100`,
   // A universe's badges (the first 100; the launcher's game page).
   badges: (id) => `https://badges.roblox.com/v1/universes/${id}/badges?limit=100&sortOrder=Asc`,
 };
 const GAME_PASS_TYPE = 34; // the prompt says "Game Pass"
+const PLACE_TYPE = 9;
 
 // Lumber Tycoon 2 (place 1818, which comes with this server) grants a money
 // pack's Description, and Roblox's text filter has since hidden two of them
@@ -72,12 +81,12 @@ const KNOWN_PRODUCTS = {
 
 const ROBLOX_CREATOR = { Id: 1, Name: 'ROBLOX', CreatorType: 'User', CreatorTargetId: 1 };
 const KEPT_FIELDS = ['TargetId', 'ProductType', 'AssetId', 'ProductId', 'Name', 'Description', 'AssetTypeId',
-  'IconImageAssetId', 'Created', 'Updated', 'PriceInRobux'];
+  'IconImageAssetId', 'Created', 'Updated', 'PriceInRobux', 'IsForSale', 'IsPublicDomain'];
 
 // --- Product info --------------------------------------------------------------
 
-let cache = null; // "asset:<id>" | "product:<id>" | "passes:<universeId>" -> { at, info }
-const failedAt = new Map();
+let cache = null; // "asset:<id>" | "product:<id>" | "pass:<id>" | "passes:<universeId>" -> { at, info }
+const retryAt = new Map(); // what a lookup failed for -> when to ask again
 const inFlight = new Map();
 const queue = [];
 let running = 0;
@@ -115,7 +124,7 @@ function trimPasses(data) {
     const creator = pass.creator && typeof pass.creator === 'object' ? pass.creator : {};
     return {
       id: Number(pass.id), productId: Number(pass.productId) || 0, name: String(pass.displayName || pass.name || ''),
-      description: String(pass.displayDescription || ''), price: Number(pass.price) || 0, icon: Number(pass.displayIconImageAssetId) || 0,
+      description: String(pass.displayDescription || ''), price: Number(pass.price) || null, icon: Number(pass.displayIconImageAssetId) || 0,
       creator: { Id: Number(creator.creatorId) || 0, Name: String(creator.name || ''), CreatorType: creator.creatorType === 'Group' ? 'Group' : 'User', CreatorTargetId: Number(creator.creatorId) || 0 },
       created: pass.created || null, updated: pass.updated || null,
     };
@@ -139,40 +148,60 @@ function queuedLookup(kind, id) {
   });
 }
 
+// -> { data, unknown }: data null when there is no usable answer; unknown when
+// Roblox says there is no such thing.
+async function askRoblox(url) {
+  const response = await assets.httpRequest(url, { Accept: 'application/json' }, LOOKUP_TIMEOUT_MS);
+  let data = null;
+  try { data = response.status === 200 ? JSON.parse(response.body.toString('utf8')) : null; } catch (error) { /* not JSON */ }
+  return { data, unknown: response.status === 400 || response.status === 404 };
+}
+
 function pump() {
   while (running < PARALLEL && queue.length > 0) {
     const job = queue.shift();
     running++;
-    assets.httpGetJson(job.url, LOOKUP_TIMEOUT_MS).catch(() => null).then((data) => {
+    askRoblox(job.url).then((answer) => {
       running--;
-      job.resolve(data);
+      job.resolve(answer);
       pump();
     });
   }
 }
 
-// The Roblox info of an asset or developer product (or a universe's game
-// passes), or null when it is not known (yet). A game waits at most
+// Whether a lookup's answer is one of its kind.
+function isAnswer(kind, data) {
+  if (!data) return false;
+  if (kind === 'passes') return Array.isArray(data.gamePasses);
+  if (kind === 'badges') return Array.isArray(data.data);
+  return typeof data.Name === 'string' && (kind !== 'pass' || data.ProductType === 'Game Pass');
+}
+
+// Kept by earlier versions, which did not note whether something without a price is free.
+const isUnclear = (info) => Boolean(info) && !Array.isArray(info) && !(info.PriceInRobux > 0) && info.IsForSale === undefined;
+
+// The Roblox info of an asset, game pass or developer product (or a universe's
+// game passes), or null when it is not known (yet). A game waits at most
 // WAIT_MS; a slower lookup is kept for the next time.
 function lookUp(kind, id) {
   const key = `${kind}:${id}`;
   const cached = loadCache()[key] || null;
   const fallback = cached ? cached.info : null;
-  if (cached && Date.now() - cached.at < FRESH_MS) return Promise.resolve(fallback);
-  if (Date.now() - (failedAt.get(key) || 0) < RETRY_MS) return Promise.resolve(fallback);
+  if (cached && Date.now() - cached.at < FRESH_MS && !isUnclear(cached.info)) return Promise.resolve(fallback);
+  if (Date.now() < (retryAt.get(key) || 0)) return Promise.resolve(fallback);
   let pending = inFlight.get(key);
   if (!pending) {
-    pending = queuedLookup(kind, id).then((data) => {
+    pending = queuedLookup(kind, id).then(({ data, unknown }) => {
       inFlight.delete(key);
-      const valid = kind === 'passes' ? Array.isArray(data && data.gamePasses)
-        : kind === 'badges' ? Array.isArray(data && data.data) : Boolean(data) && typeof data.Name === 'string';
-      if (!valid) {
-        failedAt.set(key, Date.now());
+      if (!isAnswer(kind, data)) {
+        retryAt.set(key, Date.now() + (unknown ? RETRY_MS : RETRY_SOON_MS));
         return fallback;
       }
       const info = kind === 'passes' ? trimPasses(data) : kind === 'badges' ? trimBadges(data) : trimInfo(data);
+      // Bought by its ID (purchasedItem) and shown as a pass.
+      if (kind === 'pass') Object.assign(info, { TargetId: Number(id), AssetId: Number(id), AssetTypeId: GAME_PASS_TYPE });
       loadCache()[key] = { at: Date.now(), info };
-      failedAt.delete(key);
+      retryAt.delete(key);
       saveSoon();
       return info;
     });
@@ -181,19 +210,24 @@ function lookUp(kind, id) {
   return Promise.race([pending, new Promise((resolve) => setTimeout(() => resolve(fallback), WAIT_MS))]);
 }
 
-// The R$ price of product info (0: free).
+// The R$ price of product info (0: free, or not for sale).
 function priceOf(info) {
   const price = Math.floor(Number(info && info.PriceInRobux));
   return Number.isFinite(price) && price > 0 ? price : 0;
 }
 
-// For sale at its price, so the 2017 prompt never refuses it as not for
-// sale, limited or for Builders Club; with no price it is offered "for
-// FREE" (IsPublicDomain).
-function forSale(info) {
+// Free on Roblox: public domain (models, sounds), or for sale at R$ 0. No
+// price at all means it is off sale there.
+const isFree = (info) => info.IsPublicDomain === true || (info.IsForSale === true && info.PriceInRobux === 0);
+
+// For sale at its price, so the 2017 prompt never refuses it as limited or for
+// Builders Club; what is free is offered "for FREE" (IsPublicDomain). Without
+// a known price it is not for sale, nor is what is blocked.
+function forSale(info, blocked = false) {
   const price = priceOf(info);
+  const free = price === 0 && isFree(info) && !blocked;
   return Object.assign(info, {
-    PriceInRobux: price, PriceInTickets: null, Sales: 0, IsNew: false, IsForSale: true, IsPublicDomain: price === 0,
+    PriceInRobux: price, PriceInTickets: null, Sales: 0, IsNew: false, IsForSale: free || (price > 0 && !blocked), IsPublicDomain: free,
     IsLimited: false, IsLimitedUnique: false, Remaining: null, MinimumMembershipLevel: 0, ContentRatingTypeId: 0,
   });
 }
@@ -202,8 +236,7 @@ function forSale(info) {
 function ownInfo(id) {
   const info = creatorstore.info(id);
   if (!info) return null;
-  const { forSale: selling } = creatorstore.get(id);
-  return Object.assign(forSale(info), selling ? {} : { IsForSale: false, IsPublicDomain: false });
+  return forSale(info, !creatorstore.get(id).forSale);
 }
 
 // The ProductId each answer below gave -> the asset or pass ID it was for
@@ -227,26 +260,38 @@ async function gamePassInfo(id, universeIds) {
   return null;
 }
 
+// A pass that a game sells but Roblox has in another universe (whoever put up
+// the copy made it, or the game's own list leaves it out), or null.
+async function otherPassInfo(id) {
+  const pass = await lookUp('pass', id);
+  if (pass && Number(pass.IconImageAssetId) > 0) passIcons.set(id, String(pass.IconImageAssetId));
+  return pass;
+}
+
 // MarketplaceService:GetProductInfo(assetId): www/marketplace/productinfo.
 // universeIds: of the game(s) asking. One of their passes answers as that
 // pass: a newer pass ID is also some other asset's ID (Clone Tycoon 2's
-// 646230062 and 646477071 are places), and a game means its own pass.
+// 646230062 and 646477071 are places), and a game means its own pass. An ID
+// known to be a pass is never answered as that other asset. A place is no
+// purchase in a game.
 async function assetInfo(assetId, universeIds = []) {
   const id = Number(assetId);
   const own = ownInfo(id);
   if (own) return own;
-  const found = id > 0 ? (await gamePassInfo(id, universeIds)) || (await lookUp('asset', id)) : null;
+  const { passes, offSale } = gamepatches.sales();
+  const isPass = passes.has(id);
+  const found = id > 0 ? (await gamePassInfo(id, universeIds)) || (isPass ? await otherPassInfo(id) : await lookUp('asset', id)) : null;
   const info = found ? Object.assign({}, found) : {
-    TargetId: id, ProductType: 'User Product', AssetId: id, ProductId: 0,
-    Name: id === 1818 ? 'Lumber Tycoon 2' : `Local Asset ${id}`, Description: 'Served by the local game server.',
+    TargetId: id, ProductType: isPass ? 'Game Pass' : 'User Product', AssetId: id, ProductId: 0,
+    Name: id === 1818 ? 'Lumber Tycoon 2' : isPass ? `Game Pass ${id}` : `Local Asset ${id}`, Description: 'Served by the local game server.',
     AssetTypeId: 0, Creator: ROBLOX_CREATOR, IconImageAssetId: 0,
-    Created: '2015-01-01T00:00:00Z', Updated: '2017-01-01T00:00:00Z', PriceInRobux: 0,
+    Created: '2015-01-01T00:00:00Z', Updated: '2017-01-01T00:00:00Z', PriceInRobux: null,
   };
   // Roblox now gives passes (old ones too) type 0; 2017 called them type 34.
   if (info.ProductType === 'Game Pass') info.AssetTypeId = GAME_PASS_TYPE;
   if (!(Number(info.ProductId) > 0)) info.ProductId = id;
   if (id > 0) productTargets.set(Number(info.ProductId), id);
-  return forSale(info);
+  return forSale(info, offSale.has(id) || info.AssetTypeId === PLACE_TYPE);
 }
 
 // The icon of an ID answered as a game pass (the prompt shows the asset
@@ -261,15 +306,16 @@ async function productInfo(productId) {
   const id = Number(productId);
   const own = ownInfo(id);
   if (own) return own;
-  const known = KNOWN_PRODUCTS[id];
+  const { products, offSale } = gamepatches.sales();
+  const known = products.get(id) || KNOWN_PRODUCTS[id];
   const found = known || !(id > 0) ? null : await lookUp('product', id);
   const info = found ? Object.assign({}, found) : {
     TargetId: id, ProductType: 'Developer Product', AssetId: 0, ProductId: id,
     Name: known ? known[0] : `Product ${id}`, Description: known ? known[1] : '',
-    AssetTypeId: 0, Creator: ROBLOX_CREATOR, IconImageAssetId: known ? known[3] : 0,
-    Created: '2015-01-01T00:00:00Z', Updated: '2017-01-01T00:00:00Z', PriceInRobux: known ? known[2] : 0,
+    AssetTypeId: 0, Creator: ROBLOX_CREATOR, IconImageAssetId: (known && known[3]) || 0,
+    Created: '2015-01-01T00:00:00Z', Updated: '2017-01-01T00:00:00Z', PriceInRobux: known ? known[2] : null, IsForSale: Boolean(known),
   };
-  return forSale(info);
+  return forSale(info, offSale.has(id));
 }
 
 // --- Purchases -------------------------------------------------------------------
@@ -370,7 +416,7 @@ function purchasedItem(productId) {
   if (productTargets.has(productId)) return productTargets.get(productId);
   for (const [key, entry] of Object.entries(loadCache())) {
     const info = entry && entry.info;
-    if (key.startsWith('asset:') && info && Number(info.ProductId) === productId) return Number(key.slice(6));
+    if (/^(?:asset|pass):/.test(key) && info && Number(info.ProductId) === productId) return Number(key.slice(key.indexOf(':') + 1));
     const pass = key.startsWith('passes:') && Array.isArray(info) ? info.find((p) => p.productId === productId) : null;
     if (pass) return pass.id;
   }

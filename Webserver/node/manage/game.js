@@ -5,6 +5,7 @@
 
 const TABS = ['overview', 'servers', 'report', 'log', 'settings', 'files'];
 const AVATARS = { R6: 'R6', R15: 'R15', choice: 'Player choice' }; // lib/places.js AVATAR_TYPES
+const CHAT_STYLES = { ClassicAndBubble: 'Window and bubbles', Classic: 'Window only', Bubble: 'Bubbles only' }; // lib/places.js CHAT_STYLES
 const game = {
   id: null,
   tab: 'overview',
@@ -247,7 +248,8 @@ function serversPane(place) {
         h('code', { text: `#${short}`, title: `Job ${server.jobId}${server.address ? `, ${server.address}` : ''}` }),
         h('span', { class: `state ${running ? 'live' : server.state === 'error' ? 'error' : 'busy'}`, text: running ? 'Running' : capital(server.state) }),
         h('span', { class: 'grow' }),
-        btn('Restart', 'small', () => act(() => change('POST', `${base}/restart`, '{}'), `Restarting #${short}`, `#${short} is restarting`)),
+        // One a game reserved only ever stops (lib/reservedservers.js).
+        !/^r/.test(server.privateId || '') && btn('Restart', 'small', () => act(() => change('POST', `${base}/restart`, '{}'), `Restarting #${short}`, `#${short} is restarting`)),
         btn('Stop', 'small', async () => {
           if (players && players.length && !await ask(`Stop #${short}?`, `${plural(players.length, 'player')} will be saved and sent back to the launcher.`, 'Stop', true)) return;
           act(() => change('POST', `${base}/stop`, '{}'), `Stopping #${short}`, `#${short} stopped`);
@@ -294,6 +296,8 @@ function settingsForm(place) {
   const maxPlayers = input({ type: 'number', min: 1, max: 50, value: String(place.maxPlayers) });
   const avatar = h('select', {}, Object.entries(AVATARS).map(([value, text]) => h('option', { value, text })));
   avatar.value = AVATARS[place.avatarType] ? place.avatarType : 'R6';
+  const chat = h('select', {}, Object.entries(CHAT_STYLES).map(([value, text]) => h('option', { value, text })));
+  chat.value = CHAT_STYLES[place.chatStyle] ? place.chatStyle : 'ClassicAndBubble';
   const keepRunning = input({ type: 'checkbox', class: 'switch', checked: place.keepRunning });
   const allowGear = input({ type: 'checkbox', class: 'switch', checked: place.allowGear });
   const teamCreate = input({ type: 'checkbox', class: 'switch', checked: place.teamCreate });
@@ -340,6 +344,7 @@ function settingsForm(place) {
     field('Game', parentPick, hasPlaces ? 'It has subplaces of its own.' : 'Subplaces share their game\'s saves.'),
     place.parentId ? [] : h('div', { class: 'pair' }, field('Who can play', access, 'Private: its owner, editors and admins.'), field('Price in R$', price, '25 to 1,000, paid once.')),
     h('div', { class: 'pair' }, field('Players per server', maxPlayers), field('Avatars', avatar, 'Changes when players next spawn.')),
+    h('div', { class: 'pair' }, field('Chat', chat, 'For games with a chat of their own. Joins after saving.')),
     h('div', { class: 'switches' },
       toggle('Keep a server running', 'Otherwise one starts on join and stops when empty.', keepRunning),
       toggle('Team Create', 'The owner and editors build it together in Studio.', teamCreate),
@@ -356,6 +361,7 @@ function settingsForm(place) {
       const fields = {
         name: name.value, description: description.value, universeId: universe.value.trim(), teamCreate: teamCreate.checked,
         keepRunning: keepRunning.checked, maxPlayers: Number(maxPlayers.value) || undefined, avatarType: avatar.value,
+        chatStyle: chat.value,
         allowGear: allowGear.checked,
       };
       if (!place.parentId) Object.assign(fields, { access: access.value, price: Number(price.value) || 0 });

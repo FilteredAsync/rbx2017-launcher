@@ -4,7 +4,7 @@
 // Lua 5.1 (lib/luacompat.js runs this after removing type annotations):
 //   - `interpolated {strings}`     -> ("interpolated " .. tostring(strings))
 //   - if c then a else b (an expression) -> ((c) and {(a)} or {(b)})[1]
-//     (or (c) and (a) or (b) when every then-value is a literal)
+//     (or (c) and (a) or (b) when every then-value is a literal, see plainAndOr)
 //   - continue                     -> the loop body inside repeat ... until true;
 //     continue -> break, and the loop's own break -> a flag and break
 //   - a // b                       -> math.floor(a / b)
@@ -423,6 +423,14 @@ function alwaysTruthy(tokens, a, b) {
   return false;
 }
 
+// Can "if cond then value" be written "(cond) and (value)"? The 2017 compiler
+// makes 5 of (5 or x) and true or false, so not with true after an "or" (an
+// if-expression in the condition becomes one).
+function plainAndOr(tokens, { cond, value }) {
+  if (!alwaysTruthy(tokens, value[0], value[1])) return false;
+  return !isKw(tokens[value[0]], 'true') || !tokens.slice(cond[0], cond[1]).some((t) => isKw(t, 'or') || isKw(t, 'if'));
+}
+
 function lowerIfExpressions(text, changes) {
   for (let round = 0; round < 200; round++) {
     const tokens = tokenize(text);
@@ -434,7 +442,7 @@ function lowerIfExpressions(text, changes) {
     for (const node of parser.ifs) {
       const start = tokens[node.start].start;
       const end = tokens[node.end - 1].end;
-      const simple = node.branches.every((b) => alwaysTruthy(tokens, b.value[0], b.value[1]));
+      const simple = node.branches.every((b) => plainAndOr(tokens, b));
       let out;
       if (simple) out = `(${node.branches.map((b) => `(${src(b.cond)}) and (${src(b.value)})`).join(' or ')} or (${src(node.otherwise)}))`;
       else out = `((${node.branches.map((b) => `(${src(b.cond)}) and {(${src(b.value)})}`).join(' or ')} or {(${src(node.otherwise)})})[1])`;
@@ -651,7 +659,8 @@ function guardMultipleAssignments(text, guard) {
     if (targets.length < 2) continue;
     const first = targets[0][0];
     const before = tokens[first - 1];
-    if (isKw(before, 'local') || isKw(before, 'for') || (before && before.type === 'symbol' && !isSym(before, ';') && !isSym(before, ')') && !isSym(before, ']'))) continue;
+    // {a = p and p.DisplayName, b = 1}: a field's value, not a target
+    if (['local', 'for', 'and', 'or', 'not', 'return'].some((word) => isKw(before, word)) || (before && before.type === 'symbol' && !isSym(before, ';') && !isSym(before, ')') && !isSym(before, ']'))) continue;
     const guarded = targets.map(([s, e]) => isSym(tokens[e - 1], '.') && tokens[e].type === 'name' && guard(tokens[e].value));
     if (!guarded.some(Boolean)) continue;
     // the values: expressions separated by commas

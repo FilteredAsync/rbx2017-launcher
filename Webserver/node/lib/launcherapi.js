@@ -84,6 +84,7 @@ const blocks = require('./blocks');
 const presence = require('./presence');
 const places = require('./places');
 const privateservers = require('./privateservers');
+const reservedservers = require('./reservedservers');
 const gamethumbs = require('./gamethumbs');
 const creators = require('./creators');
 const limiteds = require('./limiteds');
@@ -173,6 +174,8 @@ const CLASSIC_IDS = new Set([...CLASSIC.faces, ...CLASSIC.heads].map(([id]) => S
 const FORM_LIMIT = 64 * 1024;
 const AVATAR_IMAGE_LIMIT = 2 * 1024 * 1024;
 const OUTFIT_JSON_LIMIT = 3 * 1024 * 1024;
+
+const SENT_ONLY = 'That is a private server. Only the game itself can send you there.';
 
 // What an item costs here: its price, or nothing for those faces and heads.
 function priceHere(info) {
@@ -275,28 +278,30 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   // game now (the client asks before it leaves its server).
   const PLAY_COOKIE = 'rbxplay';
   const PLAY_MS = 24 * 60 * 60 * 1000;
-  const playTokens = new Map(); // token -> { name, userId, guest, at }, oldest first
-  const PLAY_TOKENS_MAX = 20000;
+  // Signed, not kept in a list: players in a game when this server restarts
+  // must still be known at their next teleport.
+  const playText = (at, guest, userId, name) => `play.${at}.${guest}.${userId}.${name}`;
 
   // The Set-Cookie value that names this player for their teleports. A
   // public name shares it with the domain: the client starts on m.<domain>
   // and teleports through assetgame.<domain>.
   function playCookie(ctx, identity) {
-    const now = Date.now();
-    for (const [key, entry] of playTokens) if (now - entry.at > PLAY_MS || playTokens.size > PLAY_TOKENS_MAX) playTokens.delete(key);
-    const token = crypto.randomBytes(16).toString('hex');
-    playTokens.set(token, { name: identity.name, userId: identity.userId, guest: Boolean(identity.guest), at: now });
-    const host = String(ctx.publicHost || ctx.req.headers.host || '').replace(/:\d+$/, '').replace(/\.$/, '').toLowerCase();
+    const parts = [Date.now(), identity.guest ? 1 : 0, identity.userId, encodeURIComponent(identity.name)];
+    const token = `${parts.join('.')}.${accounts.mac(playText(...parts))}`;
+    // Behind the launcher's proxy the client only knows localhost. names: a
+    // cookie for the public name would be dropped there.
+    const asked = String(ctx.req.headers['x-forwarded-host'] || '');
+    const local = /^(?:[a-z0-9-]+\.)*localhost\.?(?::\d+)?$/i.test(asked);
+    const host = String((local && asked) || ctx.publicHost || ctx.req.headers.host || '').replace(/:\d+$/, '').replace(/\.$/, '').toLowerCase();
     const publicName = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) && !/(^|\.)localhost$/.test(host) && net.isIP(host) === 0;
     const domain = publicName ? `; Domain=.${host.split('.').slice(-2).join('.')}` : '';
     return `${PLAY_COOKIE}=${token}; Path=/; Max-Age=${PLAY_MS / 1000}; HttpOnly${domain}`;
   }
 
   function playTokenIdentity(ctx) {
-    const match = new RegExp(`(?:^|;\\s*)${PLAY_COOKIE}=([0-9a-f]{32})(?:;|$)`).exec(String(ctx.req.headers.cookie || ''));
-    const entry = match ? playTokens.get(match[1]) : null;
-    if (!entry || Date.now() - entry.at > PLAY_MS) return null;
-    return { name: entry.name, userId: entry.userId, guest: entry.guest, via: 'cookie' };
+    const match = new RegExp(`(?:^|;\\s*)${PLAY_COOKIE}=(\\d{13})\\.([01])\\.(-?\\d{1,15})\\.([\\w%-]{1,120})\\.([\\w-]{32})(?:;|$)`).exec(String(ctx.req.headers.cookie || ''));
+    if (!match || Date.now() - Number(match[1]) > PLAY_MS || !accounts.checkMac(playText(match[1], match[2], match[3], match[4]), match[5])) return null;
+    return { name: decodeURIComponent(match[4]), userId: Number(match[3]), guest: match[2] === '1', via: 'cookie' };
   }
 
   // The player who last joined from this address, while they are in a game
@@ -311,15 +316,18 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
 
   // A join asked by the game client itself (the Android app's, or the PC
   // client's TeleportService): body { placeId } or { gameId }; teleport: the
-  // client is in a game and moves to another place.
+  // client is in a game and moves to another place. accessCode: to that
+  // reserved server (lib/reservedservers.js), for players the game sent there.
   // -> { game, identity, cookie } (cookie: Set-Cookie value), { starting: true } or { status, error }.
   // The account comes from its sign-in cookie; a teleport keeps the player
   // it is for (playTokenIdentity, addressIdentity); anyone else is a guest.
-  function clientJoin(ctx, body, { teleport = false } = {}) {
+  function clientJoin(ctx, body, { teleport = false, accessCode = null } = {}) {
     const who = account(ctx);
     const kept = who ? null : playTokenIdentity(ctx) || (teleport ? addressIdentity(ctx.remote) : null);
     const signedIn = who || (kept && !kept.guest && kept.userId > 0 ? accounts.byUserId(kept.userId) : null);
-    const chosen = chooseServer(body, signedIn);
+    const reserved = accessCode === null ? null : reservedservers.admit(accessCode, (who || kept || {}).userId);
+    if (accessCode !== null && !reserved) return { status: 403, error: SENT_ONLY };
+    const chosen = chooseServer(body, signedIn, reserved);
     if (chosen.error || chosen.starting) return chosen;
     const target = gameFor(chosen.game);
     const identity = who ? { name: who.name, userId: who.userId, guest: false }
@@ -542,12 +550,20 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   const START_WAIT_MS = 120 * 1000;
   const startKey = (placeId, privateId) => (privateId ? `${placeId}/${privateId}` : String(placeId));
 
-  function serverComing(placeId, privateId) {
+  // Why no other reserved server could start now (for that player), or null.
+  function reservedRefusal(userId = null) {
+    const status = runner();
+    if (!status) return 'the always-on server is not running';
+    return reservedservers.refusal(Object.values(runnerServers(status)).filter((server) => server.state !== 'stopping'), status.maxGames, userId);
+  }
+
+  function serverComing(placeId, privateId, openedBy = null) {
     const status = runner();
     if (!status) return { status: 503, error: 'The game server PC is not running its games right now. Try again later.' };
     const key = startKey(placeId, privateId);
     const pending = pendingStarts.get(key);
-    if (pending && Date.now() - pending.at > START_WAIT_MS) pendingStarts.delete(key);
+    // All of them: a reserved server's key never comes up again once it is gone.
+    for (const [other, entry] of pendingStarts) if (Date.now() - entry.at > START_WAIT_MS) pendingStarts.delete(other);
     const failed = pending && (status.startFailures || []).find((entry) => entry.id === pending.requestId);
     if (failed) {
       pendingStarts.delete(key);
@@ -558,28 +574,36 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     if (mine.some((server) => server.converting)) return { starting: true, message: 'Getting the game ready…' };
     if (mine.some((server) => server.state === 'starting' || server.state === 'restarting')) return { starting: true };
     const broken = mine.find((server) => server.state === 'error');
-    if (broken) return { status: 503, error: `The game's server could not start (${broken.lastError || 'unknown error'}). Try again in a few minutes.` };
+    if (broken) {
+      pendingStarts.delete(key); // that start is over: a later join asks again
+      return { status: 503, error: `The game's server could not start (${broken.lastError || 'unknown error'}). Try again in a few minutes.` };
+    }
     // Started, but not on the game list yet (it registers as it starts).
     if (mine.some((server) => server.state === 'running' && !games.get(server.jobId))) return { starting: true };
-    if (!pendingStarts.has(key)) pendingStarts.set(key, { requestId: places.requestStart(placeId, privateId), at: Date.now() });
+    const refused = !pendingStarts.has(key) && reservedservers.isId(privateId) ? reservedRefusal(openedBy) : null;
+    if (refused) return { status: 503, error: refused };
+    if (!pendingStarts.has(key)) pendingStarts.set(key, { requestId: places.requestStart(placeId, privateId, openedBy), at: Date.now() });
     return { starting: true };
   }
 
   // -> { game } (a server to join), { starting: true } or { status, error }.
-  function chooseServer(body, who) {
+  // reserved: { id, placeId, userId }, the reserved server the game sent this
+  // player to. Only clientJoin checks that, so it is never taken from the body.
+  function chooseServer(body, who, reserved = null) {
     const ban = who && moderation.activeBan(who.userId);
     if (ban) return { status: 403, error: moderation.banText(ban), banned: true };
     const library = libraryPlaces();
     // Off, private, or not bought yet (lib/gameaccess.js).
     const closed = (id) => gameaccess.check(id, who);
     const privateCheck = (privateId) => {
+      if (reservedservers.isId(privateId)) return { status: 403, error: SENT_ONLY };
       const server = privateservers.get(privateId);
       if (!server) return { status: 404, error: 'That private server no longer exists.' };
       if (!who) return { status: 401, error: 'Sign in to join private servers.' };
       if (!privateservers.canJoin(server, who.userId)) return { status: 403, error: 'That is a private server. Ask its owner for an invite code.' };
       return { server };
     };
-    if (body.gameId) {
+    if (body.gameId && !reserved) {
       const game = games.get(String(body.gameId));
       if (!game) return { status: 404, error: 'That server is no longer running. Press Play to join another one.' };
       if (game.privateId) {
@@ -595,7 +619,10 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     }
     let placeId;
     let privateId = null;
-    if (body.privateId) {
+    if (reserved) {
+      placeId = reserved.placeId;
+      privateId = reserved.id;
+    } else if (body.privateId) {
       const check = privateCheck(String(body.privateId));
       if (check.error) return check;
       placeId = check.server.placeId;
@@ -611,14 +638,20 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     if (open.length) {
       // A start asked for earlier has done its job: the next full server asks again.
       pendingStarts.delete(startKey(placeId, privateId));
+      // An empty one may be about to stop: asking for it again keeps it.
+      if (reserved && open[0].count === 0) places.requestStart(placeId, privateId, reserved.userId);
       return { game: open[0].game };
+    }
+    // There is only ever one: it runs, so it is full.
+    if (reserved && games.listAll().some((game) => game.privateId === privateId && (runnerServers()[game.id] || {}).state === 'running')) {
+      return { status: 409, error: 'That server is full.' };
     }
     if (!place) {
       // Not in this server's library: hosted from another PC (hostGame.bat).
       const any = !privateId && games.list().some((game) => String(game.placeId) === placeId);
       return any ? { status: 409, error: 'Every server of this game is full right now.' } : { status: 404, error: 'This game is not online right now.' };
     }
-    return serverComing(placeId, privateId);
+    return serverComing(placeId, privateId, reserved && reserved.userId);
   }
 
   // --- the game list ------------------------------------------------------------------------
@@ -1807,6 +1840,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     mobileJoin,
     knownType,
     clientJoin,
+    onlinePlayers,
+    reservedRefusal,
     playCookie,
     gameList,
     buyGame: gameaccess.buy,

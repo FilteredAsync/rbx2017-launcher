@@ -11,6 +11,7 @@
 
 const zlib = require('zlib');
 const { assetLog } = require('./core');
+const rbxbinary = require('./rbxbinary');
 
 class DracoError extends Error {}
 
@@ -607,8 +608,9 @@ function meshToV2(buf) {
   return Buffer.concat([Buffer.from('version 2.00\n', 'latin1'), header, vertices, faces]);
 }
 
-// Undoes gzip and downgrades too-new meshes. changes lists what was done,
-// plus "mesh-unconverted" when a mesh could not be converted.
+// Undoes gzip and makes too-new meshes and model files ones the 2017 engine
+// reads. changes lists what was done, plus "mesh-unconverted" when a mesh
+// could not be converted.
 function normalizeAsset(bytes) {
   const changes = [];
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
@@ -632,9 +634,22 @@ function normalizeAsset(bytes) {
       assetLog(`mesh not converted (${bytes.toString('latin1', 0, 12).trim()}): ${lastMeshError}`);
     }
   }
+  if (rbxbinary.isBinary(bytes)) {
+    try {
+      const model = rbxbinary.modelFor2017(bytes);
+      if (model !== bytes) {
+        bytes = model;
+        changes.push('model');
+      }
+    } catch (error) {
+      assetLog(`model file not checked: ${error.message}`);
+    }
+  }
   return { bytes, changes };
 }
 
+// Whether a file starting with `head` is a mesh or gzip normalizeAsset would
+// change. A model file does not show it here (assets.repairCached).
 function needsNormalizing(head) {
   if (head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b) return true;
   const text = head.toString('latin1');

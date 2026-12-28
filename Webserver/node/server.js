@@ -18,6 +18,7 @@ const path = require('path');
 const core = require('./lib/core');
 const datastore = require('./lib/datastore');
 const games = require('./lib/games');
+const points = require('./lib/points');
 const publicnet = require('./lib/publicnet');
 const sitekey = require('./lib/sitekey');
 const routes = require('./lib/routes');
@@ -59,8 +60,9 @@ function log(message) {
 function loggedUrl(url) {
   // password: the Xbox app signs in with ?username=&password= (lib/xbox.js).
   // key: a game server's own key for /game/join-check (lib/hosting.js).
+  // accessCode, reservedServerAccessCode: lib/reservedservers.js.
   // filepath, filename: Studio's recent files, on its start page's address.
-  return String(url).replace(/([?&](?:t|suggest|ticket|password|key|code|state|filepath|filename)=)[^&#]*/gi, '$1…');
+  return String(url).replace(/([?&](?:t|suggest|ticket|password|key|code|accesscode|reservedserveraccesscode|state|filepath|filename)=)[^&#]*/gi, '$1…');
 }
 
 function accessLog(ctx, status, bytes, started) {
@@ -321,6 +323,7 @@ async function main() {
   const shutdown = () => {
     log('stopping');
     datastore.flushAll();
+    points.flushAll();
     try {
       if (fs.readFileSync(PID_FILE, 'utf8').trim() === String(process.pid)) fs.unlinkSync(PID_FILE);
     } catch (error) { /* already gone */ }

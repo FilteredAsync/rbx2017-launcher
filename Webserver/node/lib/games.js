@@ -6,7 +6,8 @@
 // in memory only: hosts simply register again after a web server restart.
 // Each entry is one game server. The always-on server (dedicated.js) gives
 // each of its servers a job ID, kept when it registers again, and says which
-// are private servers (lib/privateservers.js): those are not listed publicly.
+// are private servers (lib/privateservers.js, or reserved by a game,
+// lib/reservedservers.js): those are not listed publicly.
 
 const crypto = require('crypto');
 const dns = require('dns').promises;
@@ -87,7 +88,7 @@ function register(fields, remote) {
   if (placeId === null || placeId.length > 15) return { error: 'placeId must be a number' };
   const jobId = /^[0-9a-f]{16,32}$/.test(String(fields.jobId || '')) ? String(fields.jobId) : null;
   const id = jobId || crypto.randomBytes(8).toString('hex');
-  const privateId = /^[0-9a-f]{12}$/.test(String(fields.privateId || '')) ? String(fields.privateId) : null;
+  const privateId = /^r?[0-9a-f]{12}$/.test(String(fields.privateId || '')) ? String(fields.privateId) : null;
   const maxPlayers = Math.round(Number(fields.maxPlayers));
   const now = Date.now();
   const before = games.get(id);

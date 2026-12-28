@@ -201,10 +201,11 @@ module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessio
     const reply = (fields) => send(ctx, 200, Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, cookie ? { 'Set-Cookie': cookie } : {}),
       core.phpJson(Object.assign({ jobId: '', status: 4, joinScriptUrl: null, authenticationUrl: null, authenticationTicket: null, message: null }, fields)));
     const request = String(q.request || '').toLowerCase();
-    if (request === 'requestprivategame') return reply({ message: 'Reserved servers are not supported here.' });
+    // To a reserved server: always a teleport, though it comes without isTeleport.
+    const accessCode = request === 'requestprivategame' ? String(q.accesscode || '') : null;
     const body = request === 'requestgamejob' && q.gameid ? { gameId: String(q.gameid) } : { placeId: q.placeid };
-    const teleport = String(q.isteleport || '').toLowerCase() === 'true';
-    const result = launcher.clientJoin(ctx, body, { teleport });
+    const teleport = accessCode !== null || String(q.isteleport || '').toLowerCase() === 'true';
+    const result = launcher.clientJoin(ctx, body, { teleport, accessCode });
     // Status 0: waiting for a server (the engine asks again); 6: full; 4: an error.
     if (result.starting) return reply({ status: 0, message: 'Starting a server…' });
     if (result.error) return reply({ status: result.status === 409 ? 6 : 4, message: result.error });

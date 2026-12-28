@@ -911,6 +911,12 @@ const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 // XML character data -> text with one char per byte (UTF-8 kept as bytes).
 function decodeText(text) {
   if (text.indexOf('&') < 0) return text;
+  // Old Studio wrote each byte of UTF-8 text as an escape of its own
+  // (&#226;&#150;&#178; is one triangle), not each character.
+  text = text.replace(/(?:&#(?:12[89]|1[3-9]\d|2[0-4]\d|25[0-5]);){2,}/g, (run) => {
+    const bytes = Buffer.from(run.slice(2, -1).split(';&#').map(Number));
+    return bytes.equals(Buffer.from(bytes.toString('utf8'), 'utf8')) ? bytes.toString('latin1') : run;
+  });
   return text.replace(/&(?:(lt|gt|amp|quot|apos)|#(\d+)|#x([0-9a-fA-F]+));/g, (match, named, dec, hex) => {
     if (named) return ENTITIES[named];
     const code = dec !== undefined ? Number(dec) : parseInt(hex, 16);
@@ -1532,6 +1538,116 @@ function fromXml(bytes) {
   };
 }
 
+// --- Model files (assets) -----------------------------------------------------------------
+
+// A binary model as the 2017 engine can load it. Files from newer Studios hold
+// values 2017 refuses, and one of them loses the whole file: 64-bit numbers in
+// IntValues and CharacterMeshes, CollectionService tags as shared strings, and
+// a newer flag with a sixth number in CustomPhysicalProperties. An animation's
+// event (KeyframeMarker, 2018) becomes the name of its keyframe, when that has
+// none of its own: 2017's KeyframeReached reports that name.
+// -> `bytes` itself when nothing has to change (only changed chunks are new).
+const INT_IN_2017 = new Set(['IntValue', 'IntConstrainedValue', 'CharacterMesh']);
+const INT64_ENDS = new Set([-(2n ** 63n), 2n ** 63n - 1n]);
+
+// What a 64-bit number is for 2017: the nearest that fits. 0 for a mesh ID
+// that does not (another number would be another mesh) and for the largest and
+// smallest number there is (left behind by an overflow).
+function intFor2017(value, className) {
+  const small = value < -2147483648n ? -2147483648n : value > 2147483647n ? 2147483647n : value;
+  return small !== value && (className === 'CharacterMesh' || INT64_ENDS.has(value)) ? 0 : Number(small);
+}
+
+function modelFor2017(bytes) {
+  header(bytes);
+  const shared = [];
+  const classes = [];
+  const parentOf = new Map();
+  const names = new Map(); // of keyframes and their markers, by referent
+  let keyframeNames = null;
+  const changed = new Map(); // chunk -> its new data
+  for (const part of chunkList(bytes)) {
+    if (part.name === 'PRNT' && classes.some((cls) => cls && cls.name === 'KeyframeMarker')) {
+      const d = chunkData(bytes, part);
+      const count = d.readUInt32LE(1);
+      const children = refs(d, 5, count);
+      const parents = refs(d, 5 + 4 * count, count);
+      children.forEach((child, i) => parentOf.set(child, parents[i]));
+    }
+    if (!['SSTR', 'INST', 'PROP'].includes(part.name)) continue;
+    const d = chunkData(bytes, part);
+    if (part.name === 'SSTR') {
+      for (let i = 0, p = 8; i < d.readUInt32LE(4); i++) {
+        const [start, length] = lengthString(d, p + 16);
+        shared.push(d.subarray(start, start + length));
+        p = start + length;
+      }
+      continue;
+    }
+    const [nameAt, nameLength] = lengthString(d, 4);
+    const name = d.toString('latin1', nameAt, nameAt + nameLength);
+    let p = nameAt + nameLength;
+    if (part.name === 'INST') {
+      const count = d.readUInt32LE(p + 1);
+      classes[d.readUInt32LE(0)] = { name, count, refs: refs(d, p + 5, count) };
+      continue;
+    }
+    const cls = classes[d.readUInt32LE(0)];
+    const type = d[p++];
+    if (!cls) continue;
+    // The chunk again, with type `as` and the values write(w, old values) writes.
+    const rewrite = (as, write) => {
+      const w = new Writer();
+      w.bytes(d.subarray(0, p - 1));
+      w.u8(as);
+      write(w, readValues(type, d, p, cls.count).col.v);
+      const data = w.finish();
+      if (!data.equals(d)) changed.set(part, data);
+    };
+    if (type === T.Int64 && INT_IN_2017.has(cls.name) && name !== 'SourceAssetId') {
+      rewrite(T.Int32, (w, v) => w.ints(cls.count, (i) => intFor2017(v[i], cls.name)));
+    } else if (type === T.SharedString && name === 'Tags') {
+      rewrite(T.String, (w, v) => { for (const key of v) w.string(shared[key] || ''); });
+    } else if (type === T.PhysicalProperties) {
+      rewrite(type, (w, v) => {
+        for (const value of v) {
+          w.u8(value ? 1 : 0);
+          for (let k = 0; value && k < 5; k++) w.f32le(value.values[k]);
+        }
+      });
+    } else if (name === 'Name' && type === T.String && (cls.name === 'Keyframe' || cls.name === 'KeyframeMarker')) {
+      const { col } = readValues(type, d, p, cls.count);
+      cls.refs.forEach((ref, i) => names.set(ref, d.subarray(col.starts[i], col.starts[i] + col.lengths[i])));
+      if (cls.name === 'Keyframe') keyframeNames = { part, cls, start: d.subarray(0, p) };
+    }
+  }
+  const markers = classes.find((cls) => cls && cls.name === 'KeyframeMarker');
+  if (markers && keyframeNames) {
+    let renamed = 0;
+    for (const marker of markers.refs) {
+      const keyframe = names.get(parentOf.get(marker));
+      if (!keyframe || !names.has(marker) || keyframe.toString('latin1') !== 'Keyframe') continue;
+      names.set(parentOf.get(marker), names.get(marker));
+      renamed++;
+    }
+    if (renamed > 0) {
+      const w = new Writer();
+      w.bytes(keyframeNames.start);
+      for (const ref of keyframeNames.cls.refs) w.string(names.get(ref));
+      changed.set(keyframeNames.part, w.finish());
+    }
+  }
+  if (changed.size === 0) return bytes;
+  const out = [];
+  let done = 0;
+  for (const [old, data] of [...changed].sort((a, b) => a[0].start - b[0].start)) {
+    out.push(bytes.subarray(done, old.start - 16));
+    chunk(out, old.name, data, true);
+    done = old.end;
+  }
+  return Buffer.concat([...out, bytes.subarray(done)]);
+}
+
 // --- For the upload paths ---------------------------------------------------------------
 
 // Any place file -> { xml, notes }: XML as it is, binary read into XML.
@@ -1559,7 +1675,7 @@ function placeToStore(xml) {
 }
 
 module.exports = {
-  isBinary, read, toXml, fromXml, parseXml, placeXml, placeToStore, lz4Compress, lz4Decompress, decodeText, apiType, ROTATIONS, T, typeName,
+  isBinary, read, toXml, fromXml, modelFor2017, parseXml, placeXml, placeToStore, lz4Compress, lz4Decompress, decodeText, apiType, ROTATIONS, T, typeName,
   // for a quick look through a file without reading all of it (lib/assetobjects.js)
   reader: { chunks: chunkList, chunkData, refs, readValues },
 };

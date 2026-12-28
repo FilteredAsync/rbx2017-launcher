@@ -50,6 +50,10 @@ const MEMORY_PATCHES = [
 // Each game's RCC listens for SOAP on its own port ("soapPort"; the first
 // game uses RCC's default). Several games can run on one PC side by side.
 const SOAP_PORT = 64989;
+// The name start-server.ps1 gives its job. Servers started here have a job ID
+// of their own (startHosting), which game.JobId shows; RCC only answers calls
+// that name it.
+const STOCK_JOB = 'GameServer';
 // The always-on server (dedicated.js) writes this while it runs.
 const DEDICATED_PID = path.join(__dirname, '..', 'dedicated.pid');
 
@@ -186,16 +190,16 @@ function soap(action, envelope, timeoutMs, port = SOAP_PORT) {
   });
 }
 
-function executeEnvelope(name, script) {
+function executeEnvelope(jobId, name, script) {
   return '<?xml version="1.0" encoding="UTF-8"?>\n'
     + '<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ns1="http://localhost./">'
-    + `<SOAP-ENV:Body><ns1:Execute><ns1:jobID>GameServer</ns1:jobID><ns1:script><ns1:name>${name}</ns1:name>`
+    + `<SOAP-ENV:Body><ns1:Execute><ns1:jobID>${jobId}</ns1:jobID><ns1:script><ns1:name>${name}</ns1:name>`
     + `<ns1:script>${xmlEscape(script)}</ns1:script><ns1:arguments /></ns1:script></ns1:Execute></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
 }
 
-function openJobEnvelope(name, script) {
+function openJobEnvelope(jobId, name, script) {
   return '<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ns1="http://localhost./">'
-    + '<SOAP-ENV:Body><ns1:OpenJob><ns1:job><ns1:id>GameServer</ns1:id><ns1:expirationInSeconds>360000</ns1:expirationInSeconds>'
+    + `<SOAP-ENV:Body><ns1:OpenJob><ns1:job><ns1:id>${jobId}</ns1:id><ns1:expirationInSeconds>360000</ns1:expirationInSeconds>`
     + `<ns1:category>0</ns1:category><ns1:cores>4</ns1:cores></ns1:job><ns1:script><ns1:name>${name}</ns1:name>`
     + `<ns1:script>${xmlEscape(script)}</ns1:script><ns1:arguments /></ns1:script></ns1:OpenJob></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
 }
@@ -292,6 +296,29 @@ function gamePassCall(domain) {
   return `pcall(function() game:GetService("GamePassService"):SetPlayerHasPassUrl(${JSON.stringify(url)}) end)\r\n`;
 }
 
+// Developer products in a game that never sets MarketplaceService.ProcessReceipt:
+// the engine approves every receipt itself, and the player has paid for
+// nothing. This answer leaves the receipt open, and lib/marketplace.js gives
+// the Robux back after an hour. It runs before start(): the game's own
+// handler, whenever it is set, takes its place. After start() the scripts may
+// have set theirs already, and this would undo it.
+const RECEIPT_CALL = [
+  'pcall(function()',
+  '  game:GetService("MarketplaceService").ProcessReceipt = function(receipt)',
+  '    print("[host] product " .. tostring(receipt.ProductId) .. " bought by " .. tostring(receipt.PlayerId) .. ": no script handles purchases yet, the receipt stays open")',
+  '    return Enum.ProductPurchaseDecision.NotProcessedYet',
+  '  end',
+  'end)',
+  '',
+].join('\r\n');
+
+// math.random is the C library's rand(), which starts at the same place in
+// every process: a game that never calls math.randomseed got the same
+// "random" map after each server start. The numbers belong to the thread that
+// asks, and game scripts run on RCC's scheduler thread, not on the one that
+// begins this script; wait() moves it there.
+const randomCall = () => `wait() math.randomseed(${crypto.randomInt(1, 2 ** 31 - 1)})\r\n`;
+
 // BadgeService's addresses (answered by lib/badges.js via routes.js).
 // gameserver.lua sets them only "if access ~= nil" (start() gets no access
 // key here) and empties IsBadgeLegal's, so UserHasBadge and AwardBadge failed
@@ -304,6 +331,37 @@ function badgeCall(domain) {
     + ` b:SetAwardBadgeUrl(${url('AwardBadge', 'UserID=%d&BadgeID=%d&PlaceID=%d')})`
     + ` b:SetIsBadgeDisabledUrl(${url('IsBadgeDisabled', 'BadgeID=%d&PlaceID=%d')})`
     + ` b:SetIsBadgeLegalUrl(${url('IsBadgeLegal', 'BadgeID=%d')}) end)\r\n`;
+}
+
+// "Player data" (Player:LoadNumber/SaveNumber, before DataStores): the engine
+// loads and saves it only when the server's start script says where. Without
+// this, Player:WaitForDataReady() never returns and games that wait for it
+// hang (Flood Escape's points, Natural Disaster Survival's records).
+// An answer that fails counts as "no data" for the engine, and the save on
+// leaving would then wipe the real one: LoadData waits until the web server
+// answers. Runs before start(): the engine calls the handler connected last
+// first, so what a game saves in its own PlayerRemoving is still sent.
+function playerDataCall(placeId, domain) {
+  if (domain === null) return '';
+  const url = JSON.stringify(`http://${domain}/persistence/player?placeId=${encodeURIComponent(placeId)}&userId=%d`);
+  return [
+    'pcall(function()',
+    '  local players = game:GetService("Players")',
+    `  players:SetLoadDataUrl(${url})`,
+    `  players:SetSaveDataUrl(${url})`,
+    `  local url = ${url}`,
+    '  local function load(p)',
+    '    while p.Parent do',
+    '      if pcall(function() game:HttpGet(string.format(url, p.userId), true) end) then pcall(function() p:LoadData() end) return end',
+    '      wait(2)',
+    '    end',
+    '  end',
+    '  players.PlayerAdded:connect(load)',
+    '  players.PlayerRemoving:connect(function(p) pcall(function() p:SaveData() end) end)',
+    '  for _, p in pairs(players:GetPlayers()) do load(p) end',
+    'end)',
+    '',
+  ].join('\r\n');
 }
 
 // Newer games (2018 on) put their menus in PlayerGui before the player has a
@@ -374,6 +432,13 @@ function creatorCall(placeId) {
   return `pcall(function() game:SetCreatorID(${Math.floor(creator.id)}, Enum.CreatorType.${creator.type === 'Group' ? 'Group' : 'User'}) end)\r\n`;
 }
 
+// game.VIPServerId for a reserved server (lib/reservedservers.js), before the
+// place's own scripts run. Its owner is 0: that is how games tell it from a
+// player's private server.
+function reservedCall(id) {
+  return id ? `pcall(function() game:SetVIPServerId(${JSON.stringify(String(id))}) game:SetVIPServerOwnerId(0) end)\r\n` : '';
+}
+
 // Runs after start(). RCC dresses characters itself: it asks avatar-fetch
 // (lib/routes.js) for each player's R6 or R15 body and what they wear, makes
 // the character and fires Player.CharacterAppearanceLoaded. This
@@ -383,14 +448,17 @@ function creatorCall(placeId) {
 //   - dresses a character RCC left bare after 12 s, the way older servers did:
 //     the legacy appearance list (game/characterappearance.ashx) applied with
 //     LoadCharacterAppearance. That happens where RCC cannot reach
-//     avatar-fetch ("Trust check failed");
+//     avatar-fetch ("Trust check failed"). Not in games that turn avatars off,
+//     for good or only while they spawn a character, so it looks both when the
+//     character appears and at the end;
 //   - renames a player to "Name_" and back once: with the place-auth patch a
 //     joining client gets its player object before RCC names it, and would go
 //     on showing "Player". Both in the same moment, or the chat takes the
 //     player in as "Name_" and loses what they type; and before any game
 //     script runs on their client, as some anti-cheats kick for a new name.
-//     (About one join in ten still shows "Player" at the top: the client's
-//     top bar reads the name once, sometimes before it is there.)
+//     (The client's own top bar can still say "Player": it reads the name
+//     once, sometimes before the engine has set it. See JOIN_ANSWER_MS in
+//     lib/routes.js; after a teleport it nearly always does.)
 const APPEARANCE_HOOK = `pcall(function()
 local usable = {
 	Accessory = true, Hat = true, Shirt = true, Pants = true, ShirtGraphic = true,
@@ -429,14 +497,20 @@ local function bare(c)
 	end
 	return true
 end
-local function came(player, c)
+-- False in games that turn Roblox avatars off.
+local function wanted(player)
+	local on = true
+	pcall(function() on = game:GetService("StarterPlayer").LoadCharacterAppearance and player.CanLoadCharacterAppearance end)
+	return on
+end
+local function came(player, c, dressed)
 	local t = 0
 	while t < 12 do
 		if c:FindFirstChild("__2017Dressed") then return end
 		t = t + wait(0.25)
 		if player.Character ~= c or not c.Parent then return end
 	end
-	if bare(c) then dress(player, c) end
+	if dressed and wanted(player) and bare(c) then dress(player, c) end
 	mark(c)
 end
 local function refreshName(player)
@@ -452,23 +526,51 @@ local function refreshName(player)
 end
 local function watch(player)
 	player.CharacterAppearanceLoaded:connect(mark)
-	player.CharacterAdded:connect(function(c) spawn(function() came(player, c) end) end)
-	if player.Character then local c = player.Character spawn(function() came(player, c) end) end
+	local function watchCharacter(c)
+		local dressed = wanted(player)
+		spawn(function() came(player, c, dressed) end)
+	end
+	player.CharacterAdded:connect(watchCharacter)
+	if player.Character then watchCharacter(player.Character) end
 	spawn(function() refreshName(player) end)
 end
 game:GetService("Players").PlayerAdded:connect(watch)
 for _, player in pairs(game:GetService("Players"):GetPlayers()) do watch(player) end
 end)`;
 
-// Same job as start-server.ps1: open "GameServer", then run gameserver.lua,
+// The 64-bit Android app does not know GuiObject.SizeFromContents and sends
+// true for it on every GUI object it makes. Without FilteringEnabled what its
+// player's scripts put into the world (signs above the head) reaches everyone,
+// and a PC client then sizes it by its contents: at best a wrong picture, at
+// worst the client stands still. The server takes it back before it goes on.
+// (The server itself does no such sizing: rccSettings in lib/routes.js.)
+const GUI_SIZE_HOOK = `pcall(function()
+	if workspace.FilteringEnabled then return end
+	workspace.DescendantAdded:connect(function(o)
+		if o:IsA("GuiObject") and o.SizeFromContents then o.SizeFromContents = false end
+	end)
+end)`;
+
+// All scripts of a place start in one step. When that takes longer than the
+// script timeout, RCC drops every script still waiting, its own chat script
+// among them (a slow PC, a big place). So the start may take a minute, and the
+// limit comes 5 seconds after it.
+const START_TIMEOUT = 60;
+function scriptTimeoutCall(scriptTimeout) {
+  if (!(scriptTimeout > 0 && scriptTimeout < START_TIMEOUT)) return '';
+  return `delay(5, function() pcall(function() game:GetService("ScriptContext"):SetTimeout(${scriptTimeout}) end) end)\r\n`;
+}
+
+// Same job as start-server.ps1: open it (jobId: its name), then run gameserver.lua,
 // which loads rbxasset://place.rbxlx (Server/content/place.rbxlx) unless the
 // game names another place file.
 // cloudEdit: { saveUrl } for a Team Create server (saveUrl: where RCC posts
 // the place; it carries the place ID and the token the web server checks).
 // maxPlayers: RCC turns away players past it.
 // joinKey: the key the server checks its players with (joinCheckCall).
-async function startGameJob(placeId, port, domain, scriptTimeout, log, soapPort = SOAP_PORT, placeFile = 'place.rbxlx', cloudEdit = null, maxPlayers = null, joinKey = null) {
-  const open = await soap('OpenJob', openJobEnvelope('Bootstrap', 'return true'), 15000, soapPort);
+// reservedId: its id, when a game reserved this server.
+async function startGameJob(jobId, placeId, port, domain, scriptTimeout, log, soapPort = SOAP_PORT, placeFile = 'place.rbxlx', cloudEdit = null, maxPlayers = null, joinKey = null, reservedId = null) {
+  const open = await soap('OpenJob', openJobEnvelope(jobId, 'Bootstrap', 'return true'), 15000, soapPort);
   if (open.status < 200 || open.status >= 300) throw new Error(`RCC rejected OpenJob (HTTP ${open.status})`);
 
   let source = fs.readFileSync(core.rootPath('Server', 'gameserver.lua'), 'latin1');
@@ -485,17 +587,17 @@ async function startGameJob(placeId, port, domain, scriptTimeout, log, soapPort 
   // before and after the place loads, in case the place file has its own) is not.
   const limit = !cloudEdit && Number(maxPlayers) >= 1
     ? `pcall(function() game:GetService("Players").MaxPlayersInternal = ${Math.round(Number(maxPlayers))} end)\r\n` : '';
-  const script = `${source}\r\n${NETWORK_SETTINGS}${creatorCall(placeId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain)}${limit}${startCall(placeId, port, domain, scriptTimeout, Boolean(cloudEdit))}\r\n${limit}${cloudEdit ? '' : `${badgeCall(domain)}${APPEARANCE_HOOK}\r\n${PLAYERGUI_HOOK}\r\n${joinCheckCall(domain, joinKey)}\r\n${watched ? chatWatchCall(domain, joinKey) : ''}\r\n${adminConsoleCall(placeId)}\r\n${watched ? antiCheatCall(placeId, domain, joinKey) : ''}`}\r\n`;
-  soap('Execute', executeEnvelope('GameServer', script), 0, soapPort).then((result) => {
+  const script = `${source}\r\n${NETWORK_SETTINGS}${creatorCall(placeId)}${reservedCall(reservedId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain) + RECEIPT_CALL + randomCall() + playerDataCall(placeId, domain)}${limit}${startCall(placeId, port, domain, scriptTimeout > 0 ? Math.max(scriptTimeout, START_TIMEOUT) : scriptTimeout, Boolean(cloudEdit))}\r\n${scriptTimeoutCall(scriptTimeout)}${limit}${cloudEdit ? '' : `${badgeCall(domain)}${APPEARANCE_HOOK}\r\n${PLAYERGUI_HOOK}\r\n${GUI_SIZE_HOOK}\r\n${joinCheckCall(domain, joinKey)}\r\n${watched ? chatWatchCall(domain, joinKey) : ''}\r\n${adminConsoleCall(placeId)}\r\n${watched ? antiCheatCall(placeId, domain, joinKey) : ''}`}\r\n`;
+  soap('Execute', executeEnvelope(jobId, 'GameServer', script), 0, soapPort).then((result) => {
     if (result.status < 200 || result.status >= 300) log(`RCC answered the game job with HTTP ${result.status}`);
   }, (error) => log(`game job connection ended: ${error.code || error.message}`));
 }
 
 // Names of the players in the game, or null when RCC does not answer.
-async function rccPlayers(soapPort = SOAP_PORT) {
+async function rccPlayers(soapPort = SOAP_PORT, jobId = STOCK_JOB) {
   const lua = 'local n = {} for _, x in pairs(game:GetService("Players"):GetPlayers()) do table.insert(n, x.Name) end return table.concat(n, "\\n")';
   try {
-    const result = await soap('Execute', executeEnvelope('Players', lua), 8000, soapPort);
+    const result = await soap('Execute', executeEnvelope(jobId, 'Players', lua), 8000, soapPort);
     const match = /<ns1:value>([\s\S]*?)<\/ns1:value>/.exec(result.body);
     if (!match) return result.status === 200 ? [] : null;
     // SOAP escapes the newlines between names as &#xA;.
@@ -539,6 +641,9 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   // The game server's key for checking its players (joinCheckCall); none on a
   // Team Create server, which only Studio joins.
   const joinKey = config.cloudEdit ? null : crypto.randomBytes(16).toString('hex');
+  // game.JobId: the always-on server's own ID for this server (also its ID in
+  // the game list), so saves locked by one server are not taken by another.
+  const jobId = /^[0-9a-f]{16,32}$/.test(String(config.jobId || '')) ? config.jobId : crypto.randomBytes(8).toString('hex');
   let localProxy = null;
   let rcc = null;
   const cleanup = () => {
@@ -621,7 +726,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       }
       const domain = fixedDomain(config);
       const scriptTimeout = config.scriptTimeout === undefined ? 10 : Number(config.scriptTimeout) || 0;
-      await startGameJob(placeId, gamePort, domain, scriptTimeout, log, soapPort, placeFile, config.cloudEdit || null, config.maxPlayers || null, joinKey);
+      await startGameJob(jobId, placeId, gamePort, domain, scriptTimeout, log, soapPort, placeFile, config.cloudEdit || null, config.maxPlayers || null, joinKey, config.reservedId || null);
       log(`game job submitted on UDP port ${gamePort} (RCC web address ${domain === null ? 'not set' : `http://${domain}/`}, script timeout ${scriptTimeout ? `${scriptTimeout} s` : 'off'})`);
       // gameserver.lua loads the place first (game:Load) and only then takes
       // players (NetworkServer:Start on the game port): a big place takes a
@@ -692,7 +797,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     const lua = `local n = 0 for _, p in pairs(game:GetService("Players"):GetPlayers()) do n = n + 1 pcall(function() p:Kick(${JSON.stringify(String(message))}) end) end return n`;
     let kicked = 0;
     try {
-      const result = await soap('Execute', executeEnvelope('Kick', lua), 10000, soapPort);
+      const result = await soap('Execute', executeEnvelope(jobId, 'Kick', lua), 10000, soapPort);
       kicked = Number((/<ns1:value>(\d+)<\/ns1:value>/.exec(result.body) || [])[1]) || 0;
     } catch (error) {
       return; // RCC not answering: nothing more to save
@@ -700,7 +805,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     if (kicked === 0) return;
     log(`saving ${kicked} player${kicked === 1 ? '' : 's'} before stopping...`);
     for (let i = 0; i < 20; i++) {
-      const left = await rccPlayers(soapPort);
+      const left = await rccPlayers(soapPort, jobId);
       if (left === null || left.length === 0) break;
       await sleep(1000);
     }
@@ -735,7 +840,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   // True when RCC answers a trivial script within the time limit.
   const ping = async (timeoutMs = 15000) => {
     try {
-      const result = await soap('Execute', executeEnvelope('Ping', 'return 1'), timeoutMs, soapPort);
+      const result = await soap('Execute', executeEnvelope(jobId, 'Ping', 'return 1'), timeoutMs, soapPort);
       return result.status === 200;
     } catch (error) {
       return false;
@@ -746,7 +851,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   // address); true when RCC ran it.
   const saveNow = async (timeoutMs = 60000) => {
     try {
-      const result = await soap('Execute', executeEnvelope('Save', 'game:ServerSave() return 1'), timeoutMs, soapPort);
+      const result = await soap('Execute', executeEnvelope(jobId, 'Save', 'game:ServerSave() return 1'), timeoutMs, soapPort);
       return result.status === 200;
     } catch (error) {
       return false;
@@ -761,7 +866,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     soapPort,
     gamePort,
     pid: rcc ? rcc.pid : null,
-    players: () => rccPlayers(soapPort),
+    players: () => rccPlayers(soapPort, jobId),
     memoryMB: () => (rcc ? processMemoryMB(rcc.pid) : null),
     ping,
     stop,
@@ -770,6 +875,6 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
 }
 
 module.exports = {
-  startHosting, loadConfig, saveConfig, localHostKey, lanAddress, rccPlayers, rccOnPort, processAlive,
+  startHosting, startGameJob, loadConfig, saveConfig, localHostKey, lanAddress, rccPlayers, rccOnPort, processAlive,
   dedicatedServerPid, CONFIG, SOAP_PORT, DEDICATED_PID,
 };

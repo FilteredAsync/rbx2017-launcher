@@ -77,13 +77,13 @@ const esc = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').
   .replace(/[\x00-\x08\x0b\x0c\x0d\x0e-\x1f]/g, (c) => `&#${c.charCodeAt(0)};`);
 const num = (v) => (Number.isFinite(v) ? String(v) : v > 0 ? 'INF' : v < 0 ? '-INF' : 'NAN');
 
-// Lua reads these back (luacompat AttrDecode): numbers joined by commas.
+// Lua reads these back (luacompat ATTR_DECODE): "@@2017@@Type@@numbers".
 function encoded(entry) {
   const v = entry.value;
   switch (entry.type) {
-    case 'EnumItem': return `${MARK}EnumValue${MARK}${v[0]},${v[1]}`;
-    case 'Font': return `${MARK}Font${MARK}${v[0]},${v[1]},${v[2]}`;
-    default: return `${MARK}${entry.type}${MARK}${v.map((x) => String(x)).join(',')}`;
+    case 'EnumItem': return `${MARK}EnumValue@@${v[0]},${v[1]}`;
+    case 'Font': return `${MARK}Font@@${v[0]},${v[1]},${v[2]}`;
+    default: return `${MARK}${entry.type}@@${v.map((x) => String(x)).join(',')}`;
   }
 }
 

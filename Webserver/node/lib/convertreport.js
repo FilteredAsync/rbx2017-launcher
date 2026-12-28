@@ -27,7 +27,9 @@ let version = null;
 function converterVersion() {
   if (version === null) {
     const hash = crypto.createHash('sha1');
-    for (const name of CONVERTER_FILES) {
+    let fixes = [];
+    try { fixes = fs.readdirSync(path.join(__dirname, 'gamefixes')).sort().map((name) => path.join('gamefixes', name)); } catch (error) { /* none */ }
+    for (const name of [...CONVERTER_FILES, ...fixes]) {
       try { hash.update(fs.readFileSync(path.join(__dirname, name))); } catch (error) { hash.update(`no ${name}`); }
     }
     version = hash.digest('hex').slice(0, 12);
@@ -49,6 +51,8 @@ function conversionIssues(counts) {
   for (const [name, n] of unknown.sort((a, b) => b[1] - a[1])) {
     add('warning', 'class', name, `${name} x${n}: no such class in ${counts.engine || '2017'}, skipped`);
   }
+  for (const { path: where, note } of counts.bigNumbers || []) add('warning', 'number', where, note);
+  for (const { path: where } of counts.guiScripts || []) add('warning', 'script', where, 'A server Script in StarterGui: with FilteringEnabled on it never runs');
   if (counts.newCsg > 0) add('warning', 'union', '', `${counts.newCsg} unions in the newer format won't show`);
   const names = counts.gameAssetNames instanceof Set ? [...counts.gameAssetNames] : counts.gameAssetNames || [];
   if (names.length > 0 && !counts.gameAssets) add('warning', 'assets', '', `${names.length} rbxgameasset:// images need the game's universe ID`);

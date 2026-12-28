@@ -81,7 +81,7 @@ def collect(move=False):
         'Webserver/node/data/avatars.json', 'Webserver/node/data/avatar-images', 'Webserver/node/data/friends.json',
         # What players did here: warnings and bans, numbers, their passes and sales, ads.
         'Webserver/node/data/moderation.json', 'Webserver/node/data/analytics', 'Webserver/node/data/creator-items.json',
-        'Webserver/node/data/creator-sales.json', 'Webserver/node/data/creator-icons', 'Webserver/node/data/ads.json', 'Webserver/node/data/ads']
+        'Webserver/node/data/creator-sales.json', 'Webserver/node/data/points.json', 'Webserver/node/data/creator-icons', 'Webserver/node/data/ads.json', 'Webserver/node/data/ads']
     add_tree('Webserver/node/data', exclude=[
         'Webserver/node/data/control.json', 'Webserver/node/data/runner-status.json', *personal_data])
     add_tree('Webserver/www', exclude=['Webserver/www/v1/dump', 'Webserver/www/Error/captures'])

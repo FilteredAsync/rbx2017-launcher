@@ -14,7 +14,8 @@
 //     ImageContent fill MeshId/TextureID/Image when those are missing, and
 //     SharedString, UniqueId, SecurityCapabilities, OptionalCoordinateFrame,
 //     int64, NetAssetRef and attributes are removed (IntValue values,
-//     int64 in newer files, become the 2017 int instead)
+//     int64 in newer files, become the 2017 int instead, tags and body
+//     colors what 2017 stores)
 //   - scripts: simple compound assignments (x += 1) are written out here;
 //     the rest of Luau's syntax by lib/luaulower.js, and newer functions
 //     (task, buffer, attributes...) get stand-ins from lib/luacompat.js
@@ -65,9 +66,26 @@ function thumbParams(url) {
   return params;
 }
 
+// The addresses a place's scripts compare a property with (Texture ==
+// "http://www.roblox.com/asset/?id=1"): rewritten in the file, they never
+// match again. The engine loads this form too, so they stay (convertUrl).
+const OLD_LINK = Buffer.from('http://www.roblox.com/asset/?id=', 'latin1');
+function comparedLinks(input) {
+  const links = new Set();
+  for (let at = input.indexOf(OLD_LINK); at >= 0; at = input.indexOf(OLD_LINK, at + OLD_LINK.length)) {
+    const link = /^([^"'&<\s]+\d)(?:"|'|&quot;|&apos;)(\s*[=~]=)?/.exec(input.toString('latin1', at, at + 80));
+    if (link && (link[2] || /[=~]=\s*(?:"|'|&quot;|&apos;)$/.test(input.toString('latin1', Math.max(0, at - 24), at)))) links.add(link[1]);
+  }
+  return links;
+}
+
 // The address the 2017 engine can load for `url`, or null to leave it.
 function convertUrl(url, options, counts) {
   const trimmed = url.trim();
+  if (options.comparedLinks && options.comparedLinks.has(trimmed)) {
+    counts.keptLinks++;
+    return null;
+  }
   let match = /^https?:\/\/(?:www\.|web\.)?roblox\.com\/+asset\/?\?(?:[^#]*?&)?id=(\d+)/i.exec(trimmed)
     || /^https?:\/\/assetdelivery\.roblox\.com\/v1\/asset\/?\?(?:[^#]*?&)?id=(\d+)/i.exec(trimmed);
   if (match) {
@@ -237,7 +255,7 @@ function expandCompound(line) {
 
 function convertScript(source, counts, scriptName, api, options) {
   // Fixes for single games' own scripts (lib/gamepatches.js).
-  let text = stepOn(options, 'gamePatches') ? gamepatches.apply(source, counts.gamePatches) : source;
+  let text = stepOn(options, 'gamePatches') ? gamepatches.apply(source, counts.gamePatches, options.gameFixes) : source;
   let changed = text !== source;
   const luau = stepOn(options, 'luau');
   // (task.wait/spawn/delay/defer/cancel get stand-ins in lib/luacompat.js:
@@ -317,9 +335,33 @@ const OTHER_NAMES = { MeshContent: 'MeshId', TextureContent: 'TextureID', ImageC
 // IntValue values are int64 in newer files and <int> in 2017. Dropped with
 // the other int64 values, every IntValue started at 0: Clone Tycoon 2's walk
 // speed (16) and health (100) became 0, so a player who closed the Build menu
-// (WalkSpeed = CloneStats.Speed.Value) could not move again. Out-of-range
-// numbers become the nearest the 2017 int can hold.
-const INT_VALUE_CLASSES = new Set(['IntValue', 'IntConstrainedValue']);
+// (WalkSpeed = CloneStats.Speed.Value) could not move again.
+const INT_VALUE_CLASSES = { IntValue: 'NumberValue', IntConstrainedValue: 'DoubleConstrainedValue' };
+const INT32_MIN = -2147483648n;
+const INT32_MAX = 2147483647n;
+const INT64_ENDS = new Set(['-9223372036854775808', '9223372036854775807']);
+
+// A number the 2017 int cannot hold (the engine would cap it at 2147483647):
+// the object becomes the number class of the same name, so a picture's ID
+// stays right. The largest and smallest 64-bit numbers are no real values but
+// what an overflow left behind (a tycoon's cash to collect): 0. Limits of an
+// IntConstrainedValue become the nearest that fits.
+// -> { className, props, note } or null when everything fits.
+function wideInt(className, props) {
+  const ints = /<(int64|int)\s+name="(Value|value|MinValue|MaxValue)">\s*(-?\d+)\s*<\/\1>/g;
+  const fits = (text) => BigInt(text) >= INT32_MIN && BigInt(text) <= INT32_MAX;
+  const value = ([...props.matchAll(ints)].find((match) => match[2].toLowerCase() === 'value') || [])[3];
+  const wide = value !== undefined && !fits(value) && !INT64_ENDS.has(value);
+  const notes = wide ? [`${value} is too big for a 2017 ${className}: now a ${INT_VALUE_CLASSES[className]}`] : [];
+  const out = props.replace(ints, (match, type, name, text) => {
+    if (wide) return `<double name="${name}">${text}</double>`;
+    if (fits(text)) return match;
+    const nearest = name.toLowerCase() === 'value' ? 0n : BigInt(text) > 0n ? INT32_MAX : INT32_MIN;
+    notes.push(`${name} ${text} is too big for 2017: now ${nearest}`);
+    return `<int name="${name}">${nearest}</int>`;
+  });
+  return notes.length > 0 ? { className: wide ? INT_VALUE_CLASSES[className] : className, props: out, note: notes.join('; ') } : null;
+}
 
 // CharacterMesh IDs are plain numbers in 2017 (<int>); newer files use int64
 // (dropped below) or Content for the textures.
@@ -342,6 +384,78 @@ function material2017(value, api) {
   return MATERIAL_MAP[n] !== undefined && materials.has(MATERIAL_MAP[n]) ? MATERIAL_MAP[n] : 256;
 }
 const SCRIPT_CLASSES = new Set(['Script', 'LocalScript', 'ModuleScript']);
+
+// Body colours. Newer files hold them as Color3 values (HeadColor3...), and
+// 2017 reads only BrickColor numbers (HeadColor...), so every figure of such a
+// file got the engine's own yellow, green and blue. They become the nearest
+// BrickColor. The list: every BrickColor of the 2017 server, number:color.
+const BRICK_COLORS = `
+  1:f2f3f3 2:a1a5a2 3:f9e999 5:d7c59a 6:c2dab8 9:e8bac8 11:80bbdb 12:cb8442 18:cc8e69 21:c4281c 22:c470a0 23:0d69ac
+  24:f5cd30 25:624732 26:1b2a35 27:6d6e6c 28:287f47 29:a1c48c 36:f3cf9b 37:4b974b 38:a05f35 39:c1cade 40:ececec
+  41:cd544b 42:c1dff0 43:7bb6e8 44:f7f18d 45:b4d2e4 47:d9856c 48:84b68d 49:f8f184 50:ece8de 100:eec4b6 101:da867a
+  102:6e99ca 103:c7c1b7 104:6b327c 105:e29b40 106:da8541 107:008f9c 108:685c43 110:435493 111:bfb7b1 112:6874ac
+  113:e4adc8 115:c7d23c 116:55a5af 118:b7d7d5 119:a4bd47 120:d9e4a7 121:e7ac58 123:d36f4c 124:923978 125:eab892
+  126:a5a5cb 127:dcbc81 128:ae7a59 131:9ca3a8 133:d5733d 134:d8dd56 135:74869d 136:877c90 137:e09864 138:958a73
+  140:203a56 141:27462d 143:cfe2f7 145:7988a1 146:958ea3 147:938767 148:575857 149:161d32 150:abadac 151:789082
+  153:957977 154:7b2e2f 157:fff67b 158:e1a4c2 168:756c62 176:97695b 178:b48455 179:898788 180:d7a94b 190:f9d62e
+  191:e8ab2d 192:694028 193:cf6024 194:a3a2a5 195:4667a4 196:23478b 198:8e4285 199:635f62 200:828a5d 208:e5e4df
+  209:b08e44 210:709578 211:79b5b5 212:9fc3e9 213:6c81b7 216:8f4c2a 217:7c5c46 218:96709f 219:6b629b 220:a7a9ce
+  221:cd6298 222:e4adc8 223:dc9095 224:f0d5a0 225:ebb87f 226:fdea8d 232:7dbbdd 268:342b75 301:506d54 302:5b5d69
+  303:0010b0 304:2c651d 305:527cae 306:335882 307:102adc 308:3d1585 309:348e40 310:5b9a4c 311:9fa1ac 312:592259
+  313:1f801d 314:9fadc0 315:0989cf 316:7b007b 317:7c9c6b 318:8aab85 319:b9c4b1 320:cacbd1 321:a75e9b 322:7b2f7b
+  323:94be81 324:a8bd99 325:dfdfde 327:970000 328:b1e5a6 329:98c2db 330:ff98dc 331:ff5959 332:750000 333:efb838
+  334:f8d96d 335:e7e7ec 336:c7d4e4 337:ff9494 338:be6862 339:562424 340:f1e7c7 341:fef3bb 342:e0b2d0 343:d490bd
+  344:965555 345:8f4c2a 346:d3be96 347:e2dcbc 348:edeaea 349:e9dada 350:883e3e 351:bc9b5d 352:c7ac78 353:cabfa3
+  354:bbb3b2 355:6c584b 356:a0844f 357:958988 358:aba89e 359:af9483 360:966766 361:564236 362:7e683f 363:69665c
+  364:5a4c42 365:6a3909 1001:f8f8f8 1002:cdcdcd 1003:111111 1004:ff0000 1005:ffaf00 1006:b480ff 1007:a34b4b
+  1008:c1be42 1009:ffff00 1010:0000ff 1011:002060 1012:2154b9 1013:04afec 1014:aa5500 1015:aa00aa 1016:ff66cc
+  1017:ffaf00 1018:12eed4 1019:00ffff 1020:00ff00 1021:3a7d15 1022:7f8e64 1023:8c5b9f 1024:afddff 1025:ffc9c9
+  1026:b1a7ff 1027:9ff3e9 1028:ccffcc 1029:ffffcc 1030:ffcc99 1031:6225d1 1032:ff00bf
+`.trim().split(/\s+/).map((entry) => {
+    const [number, hex] = entry.split(':');
+    return [Number(number), parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4), 16)];
+  });
+const BODY_COLOR = /<Color3\s+name="((?:Head|Torso|LeftArm|RightArm|LeftLeg|RightLeg)Color)3">\s*<R>([^<]*)<\/R>\s*<G>([^<]*)<\/G>\s*<B>([^<]*)<\/B>\s*<\/Color3>/g;
+
+function nearestBrickColor(rgb) {
+  let best = 194;
+  let distance = Infinity;
+  for (const [number, ...brick] of BRICK_COLORS) {
+    const d = brick.reduce((sum, part, k) => sum + Math.abs(part - rgb[k] * 255), 0);
+    if (d < distance) { best = number; distance = d; }
+  }
+  return best;
+}
+
+function brickBodyColors(props, counts) {
+  return props.replace(BODY_COLOR, (match, name, ...rest) => {
+    const rgb = rest.slice(0, 3).map(Number);
+    if (props.includes(`name="${name}"`) || rgb.some(Number.isNaN)) return match;
+    counts.bodyColors++;
+    return `<int name="${name}">${nearestBrickColor(rgb)}</int>`;
+  });
+}
+
+// Collision groups. Newer files keep the place's groups in Workspace's
+// CollisionGroupData: version 1, their number, then per group its ID, the
+// size of its mask (4), the mask (which groups it collides with) and its name
+// after a length byte. 2017 has the same groups as text, CollisionGroups:
+// "name^id^mask" joined by "\\". Without them every part is in "Default".
+// -> the text, or null (only "Default", or not readable).
+function collisionGroupsText(data) {
+  const groups = [];
+  let p = 2;
+  if (data.length < 2 || data[0] !== 1) return null;
+  for (let i = 0; i < data[1]; i++) {
+    const end = p + 7 + (p + 6 < data.length ? data[p + 6] : 0);
+    if (data[p + 1] !== 4 || end > data.length) return null;
+    const name = data.toString('latin1', p + 7, end);
+    if (/[\\^]/.test(name)) return null;
+    groups.push(`${name}^${data[p]}^${data.readInt32LE(p + 2)}`);
+    p = end;
+  }
+  return groups.length > 1 ? groups.join('\\') : null;
+}
 
 function convertProperties(className, props, options, counts) {
   let out = props;
@@ -409,6 +523,15 @@ function convertProperties(className, props, options, counts) {
     counts.streaming++;
   }
 
+  if (className === 'Workspace' && !/<string\s+name="CollisionGroups">/.test(out)) {
+    out = out.replace(/<BinaryString\s+name="CollisionGroupData">\s*(?:<!\[CDATA\[)?([^<\]]+)(?:\]\]>)?\s*<\/BinaryString>/, (match, body) => {
+      const text = collisionGroupsText(Buffer.from(body.replace(/\s+/g, ''), 'base64'));
+      if (text === null) return match;
+      counts.collisionGroups = text.split('\\').length;
+      return `<string name="CollisionGroups">${xmlEscape(text)}</string>`;
+    });
+  }
+
   // ContentId (2024) is the old Content type renamed.
   out = out.replace(/<ContentId(\s[^>]*)>([\s\S]*?)<\/ContentId>/g, (match, attrs, body) => {
     counts.contentIds++;
@@ -450,13 +573,14 @@ function convertProperties(className, props, options, counts) {
       return /^\d{1,10}$/.test(String(id || '')) && Number(id) <= 2147483647 ? `<int name="${to}">${id}</int>` : '';
     });
   }
-  if (INT_VALUE_CLASSES.has(className)) {
+  if (INT_VALUE_CLASSES[className]) {
     out = out.replace(/<int64\s+name="(\w+)">\s*(-?\d+)\s*<\/int64>/g, (match, name, value) => {
       if (name === 'SourceAssetId') return match;
       counts.intValues++;
-      return `<int name="${name}">${Math.max(-2147483648, Math.min(2147483647, Number(value)))}</int>`;
+      return `<int name="${name}">${value}</int>`;
     });
   }
+  if (className === 'BodyColors') out = brickBodyColors(out, counts);
   out = out.replace(/<token\s+name="Material">(\d+)<\/token>/, (match, value) => {
     const mapped = material2017(value, api);
     if (mapped === Number(value)) return match;
@@ -477,6 +601,13 @@ function convertProperties(className, props, options, counts) {
     return `${lead || ''}<token name="Font">${fontEnum(body, api)}</token>`;
   });
 
+  if (options.sharedTags && options.sharedTags.size > 0) {
+    out = out.replace(/<SharedString\s+name="Tags">\s*([^<]*?)\s*<\/SharedString>/, (match, key) => {
+      if (!options.sharedTags.has(key)) return match;
+      counts.tags++;
+      return `<BinaryString name="Tags">${options.sharedTags.get(key)}</BinaryString>`;
+    });
+  }
   out = out.replace(DROPPED_PROPERTY, () => {
     counts.droppedProperties++;
     return '';
@@ -582,8 +713,9 @@ function partClassesOf(api) {
 // scripts still find it; its children stay in it.
 // Newer classes 2017 would skip with everything inside, as the nearest class
 // it has: an Actor (parallel Luau, 2021) is a Model holding scripts that games
-// find by name (Defenders Legacy's zone workers).
-const CLASS_STANDINS = new Map([['Actor', 'Model'], ['WorldModel', 'Model']]);
+// find by name (Defenders Legacy's zone workers); a ViewportFrame a Frame
+// without its picture, which menus still reach into.
+const CLASS_STANDINS = new Map([['Actor', 'Model'], ['WorldModel', 'Model'], ['ViewportFrame', 'Frame']]);
 
 // Wrapping lists: 2017's UIListLayout has no Wraps, so its items ran on in
 // one line. They become UIGridLayouts whose cells take the size of the first
@@ -793,6 +925,46 @@ function playerModuleItems() {
   return module('PlayerModule', PLAYER_MODULE, module('ControlModule', CONTROL_MODULE) + module('CameraModule', 'return {}\n'));
 }
 
+// The place's own walk speed and jump power (StarterPlayer, 2018). 2017 has
+// neither, and gave everybody 16 and 50. A server script sets them on each
+// new character. A speed the game's own scripts set stays, and so does a model
+// a script makes somebody's character (that one is in the world already when
+// CharacterAdded fires, a new character is not).
+// -> { walk, jump } or null when they are 2017's own.
+function starterMovement(input) {
+  const at = input.indexOf('<Item class="StarterPlayer"', 0, 'latin1');
+  if (at < 0) return null;
+  const props = input.toString('latin1', at, input.indexOf('</Properties>', at, 'latin1'));
+  const read = (name, normal) => {
+    const match = new RegExp(`<float\\s+name="${name}">([^<]*)</float>`).exec(props);
+    return match && Number.isFinite(Number(match[1])) ? Number(match[1]) : normal;
+  };
+  const walk = read('CharacterWalkSpeed', 16);
+  // Off: the place goes by CharacterJumpHeight instead.
+  const jump = /<bool\s+name="CharacterUseJumpPower">false</.test(props) ? 50 : read('CharacterJumpPower', 50);
+  return walk === 16 && jump === 50 ? null : { walk, jump };
+}
+
+function movementScriptItem({ walk, jump }) {
+  const source = `-- This place's walk speed and jump power (added by the 2017 converter).
+local function set(character)
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return end
+	if humanoid.WalkSpeed == 16 then humanoid.WalkSpeed = ${walk} end
+	if humanoid.JumpPower == 50 then humanoid.JumpPower = ${jump} end
+end
+local function watch(player)
+	player.CharacterAdded:connect(function(character) if not character.Parent then set(character) end end)
+	if player.Character then set(player.Character) end
+end
+local Players = game:GetService("Players")
+Players.PlayerAdded:connect(watch)
+for _, player in ipairs(Players:GetPlayers()) do watch(player) end
+`;
+  return '<Item class="Script" referent="RBX2017MOVEMENT"><Properties><bool name="Disabled">false</bool><string name="Name">__2017Movement</string>'
+    + `<ProtectedString name="Source"><![CDATA[${source}]]></ProtectedString></Properties></Item>`;
+}
+
 const SET_ASIDE = ' (newer, unused)';
 function setAside(props) {
   let out = props.replace(/(<string\s+name="Name">)([^<]*)(<\/string>)/, (match, open, name, close) => `${open}${unsetAside(name)}${SET_ASIDE}${close}`);
@@ -830,6 +1002,7 @@ function convertPlace(input, options) {
     attributes: 0, attributeSets: 0, attributeValues: 0, attributesInUse: false, wrappingLists: 0, sharedStrings: 0, newCsg: 0, compoundAssignments: 0, materials: 0, unionCollision: 0, unionBoxes: 0, unionShapes: 0, filteringEnabled: 0, aspectRatios: 0, pgsSolver: 0, streaming: 0, oldGui: 0, terrainCells: 0, gamePatches: new Set(),
     compatScripts: 0, compatChanges: new Map(), madeFolders: new Map(), standIns: new Map(), chatSetAside: 0, coreGuiSetAside: 0, localizationTables: 0, playerModule: false,
     gameAssetNames: new Set(), unsupportedThumbnails: new Set(), luauScripts: [], unknownClasses: new Map(),
+    keptLinks: 0, bigNumbers: [], bodyColors: 0, collisionGroups: 0, tags: 0, movement: null, guiScripts: [],
   };
   counts.engine = engine;
   counts.apiDumpMissing = !api || api.fallback;
@@ -837,6 +1010,9 @@ function convertPlace(input, options) {
   // The file's shared strings that hold a union's box collision (they are
   // dropped below, so read them first).
   if (options.boxCollisionKeys === undefined) options.boxCollisionKeys = boxCollisionKeys(input);
+  if (stepOn(options, 'gamePatches')) options.gameFixes = options.gameFixes || gamepatches.forPlace(input).scripts;
+  if (stepOn(options, 'assetLinks')) options.comparedLinks = comparedLinks(input);
+  options.sharedTags = sharedTags(input);
   const output = [];
   // Classes of the open <Item>s (as written out), across pieces; a model's
   // top-level items have no parent and are left as they are.
@@ -856,6 +1032,11 @@ function convertPlace(input, options) {
   // Newer properties the file has: scripts setting them are guarded.
   counts.newerProperties = new Set();
   const standIns = stepOn(options, 'standIns');
+  const movement = standIns && !(api && api.member('StarterPlayer', 'CharacterWalkSpeed')) ? starterMovement(input) : null;
+  // Server scripts in StarterGui, for the report (by referent); a tool's
+  // scripts there run once a player holds the tool.
+  const guiScripts = new Set();
+  let filtering = false;
   if (standIns) for (const piece of pieces(input)) luacompat.newerPropertyNames(piece.toString('latin1'), counts.newerProperties, { api });
   for (const piece of pieces(dropSharedStrings(input, counts))) {
     // Latin-1 keeps every byte as it was; only ASCII markup is touched.
@@ -888,10 +1069,18 @@ function convertPlace(input, options) {
           return `<Item class="Folder"${rest}>`;
         }
       }
+      if (className === 'Script' && openItems.includes('StarterGui') && !openItems.includes('Tool')) guiScripts.add((/referent="([^"]+)"/.exec(rest) || [])[1]);
       openItems.push(className);
       return match;
     });
     text = text.replace(/(<Item\s+class="([^"]+)"[^>]*>\s*<Properties>)([\s\S]*?)(<\/Properties>)/g, (match, open, className, props, close) => {
+      const wide = INT_VALUE_CLASSES[className] ? wideInt(className, props) : null;
+      if (wide !== null) {
+        counts.bigNumbers.push({ referent: (/referent="([^"]+)"/.exec(open) || [])[1], note: wide.note });
+        open = open.replace(`class="${className}"`, `class="${wide.className}"`);
+        className = wide.className;
+        props = wide.props;
+      }
       if (known !== null && !known.has(className)) counts.unknownClasses.set(className, (counts.unknownClasses.get(className) || 0) + 1);
       // Attributes -> Value objects in a __2017Attributes child (lib/attributes.js).
       let attributeItems = '';
@@ -910,16 +1099,15 @@ function convertPlace(input, options) {
       }
       let converted = convertProperties(className, props, options, counts);
       // A UIListLayout that wraps (Wraps, 2023) -> a UIGridLayout of the same name.
-      if (className === 'UIListLayout' && stepOn(options, 'wrapLists') && /<bool\s+name="Wraps">\s*true\s*<\/bool>/.test(props) && !attributeItems) {
+      if (className === 'UIListLayout' && stepOn(options, 'wrapLists') && /<bool\s+name="Wraps">\s*true\s*<\/bool>/.test(props)) {
         const pad = /<UDim\s+name="Padding">\s*<S>([^<]*)<\/S>\s*<O>([^<]*)<\/O>\s*<\/UDim>/.exec(props);
         const [s, o] = pad ? [pad[1], pad[2]] : ['0', '0'];
         counts.wrappingLists++;
         return open.replace(/class="UIListLayout"/, 'class="UIGridLayout"') + converted
           + `<UDim2 name="CellPadding"><XS>${s}</XS><XO>${o}</XO><YS>${s}</YS><YO>${o}</YO></UDim2><UDim2 name="CellSize"><XS>0</XS><XO>100</XO><YS>0</YS><YO>100</YO></UDim2>`
-          + close + wrapScriptItem(counts.wrappingLists);
+          + close + attributeItems + wrapScriptItem(counts.wrappingLists);
       }
-      if (attributeItems) return open + converted + close + attributeItems;
-      const referent = setAsideRefs.size > 0 || coreGuiRefs.size > 0 ? /referent="([^"]+)"/.exec(open) : null;
+      const referent = setAsideRefs.size > 0 || coreGuiRefs.size > 0 || guiScripts.size > 0 ? /referent="([^"]+)"/.exec(open) : null;
       if (referent && setAsideRefs.has(referent[1])) {
         converted = setAside(converted);
         counts.chatSetAside++;
@@ -933,20 +1121,49 @@ function convertPlace(input, options) {
         else converted = converted.replace(/<bool\s+name="Disabled">false<\/bool>/, '<bool name="Disabled">true</bool>');
         counts.coreGuiSetAside++;
       }
-      // The localization tables' text, as ReplicatedStorage's first child.
+      if (className === 'Workspace') filtering = /<bool\s+name="FilteringEnabled">true<\/bool>/.test(converted);
+      if (referent && guiScripts.has(referent[1]) && !/<bool\s+name="Disabled">true<\/bool>/.test(converted)) counts.guiScripts.push({ referent: referent[1] });
+      // What goes in as the item's first children.
+      let children = attributeItems;
+      // The localization tables' text.
       if (className === 'ReplicatedStorage' && translations.size > 0 && counts.localizationTables === 0) {
         counts.localizationTables = translations.size;
-        return open + converted + close + localizationFolder(translations);
+        children += localizationFolder(translations);
       }
       if (className === 'StarterPlayerScripts' && playerModule && !counts.playerModule) {
         counts.playerModule = true;
-        return open + converted + close + playerModuleItems();
+        children += playerModuleItems();
       }
-      return converted === props ? match : open + converted + close;
+      if (className === 'ServerScriptService' && movement && !counts.movement) {
+        counts.movement = movement;
+        children += movementScriptItem(movement);
+      }
+      return converted === props && children === '' && wide === null ? match : open + converted + close + children;
     });
     output.push(Buffer.from(text, 'latin1'));
   }
+  if (!filtering) counts.guiScripts = []; // they run then
+  nameObjects(output, [...counts.bigNumbers, ...counts.guiScripts]);
   return { output: output.length === 1 ? output[0] : Buffer.concat(output), counts, summary: summarize(counts, options) };
+}
+
+// Gives each entry { referent } its object's path (Workspace.Model.Value),
+// from the converted file's pieces.
+function nameObjects(parts, entries) {
+  if (entries.length === 0) return;
+  const wanted = new Map(entries.map((entry) => [entry.referent, entry]));
+  const stack = [];
+  for (const part of parts) {
+    for (const match of part.toString('latin1').matchAll(/<!\[CDATA\[[\s\S]*?\]\]>|<Item\s+class="([^"]+)"([^>]*)>|<\/Item>|<string\s+name="Name">([^<]*)<\/string>/g)) {
+      const top = stack[stack.length - 1];
+      if (match[1] !== undefined) stack.push({ name: null, className: match[1], referent: (/referent="([^"]+)"/.exec(match[2]) || [])[1] });
+      else if (match[0] === '</Item>') stack.pop();
+      else if (match[3] !== undefined && top && top.name === null) {
+        top.name = xmlUnescape(match[3]);
+        if (wanted.has(top.referent)) wanted.get(top.referent).path = Buffer.from(stack.map((item) => item.name || item.className).join('.'), 'latin1').toString('utf8');
+      }
+    }
+  }
 }
 
 // The unions of a place (Buffer of an .rbxlx) that get a shape made from
@@ -1014,6 +1231,27 @@ function cdataAround(input, from, at) {
   }
 }
 
+// CollectionService tags. Newer files store them as shared strings, which are
+// dropped below; 2017 keeps them in the object. -> Map(key -> tags as base64)
+// of the shared strings a Tags property names.
+function sharedTags(input) {
+  const property = Buffer.from('<SharedString name="Tags">', 'latin1');
+  const entry = Buffer.from('<SharedString md5="', 'latin1');
+  const keys = new Set();
+  for (let at = input.indexOf(property); at >= 0; at = input.indexOf(property, at + property.length)) {
+    keys.add(input.toString('latin1', at + property.length, input.indexOf(0x3c, at + property.length)).trim());
+  }
+  const tags = new Map();
+  for (let at = keys.size > 0 ? input.indexOf(entry) : -1; at >= 0; at = input.indexOf(entry, at + entry.length)) {
+    const key = input.toString('latin1', at + entry.length, input.indexOf(0x22, at + entry.length));
+    if (!keys.has(key)) continue;
+    const start = input.indexOf(0x3e, at) + 1;
+    const value = input.toString('latin1', start, input.indexOf(0x3c, start)).replace(/\s+/g, '');
+    if (value !== '') tags.set(key, value);
+  }
+  return tags;
+}
+
 // <SharedStrings> sections (newer places; the 2017 engine has none), with
 // the line break before them, removed from the bytes.
 function dropSharedStrings(input, counts) {
@@ -1047,11 +1285,15 @@ function summarize(counts, options) {
   const changed = (n, what) => { if (n > 0) lines.push(`  ${n} ${what}`); };
   lines.push(year === '2017' ? 'Changed:' : `Changed (for Roblox ${year}):`);
   changed(counts.robloxLinks, 'roblox.com asset links -> rbxassetid://');
+  changed(counts.keptLinks, 'roblox.com asset links left as they are (a script compares them)');
   changed(counts.thumbnails, 'rbxthumb:// thumbnails -> local thumbnail addresses');
   changed(counts.gameAssets, `rbxgameasset:// names -> universe ${options.universeId} lookups`);
   changed(counts.contentIds, 'newer Content values (ContentId, <uri>, MeshContent...) rewritten');
   changed(counts.fonts, 'FontFace values -> the old Font list');
   changed(counts.intValues, 'IntValue values int64 -> int (2017 would read them as 0)');
+  changed(counts.bigNumbers.length, 'IntValues with a number too big for 2017 -> NumberValue, or 0 for junk (listed in the report)');
+  changed(counts.bodyColors, 'body colors (HeadColor3...) -> the nearest BrickColor');
+  changed(counts.tags, 'objects with CollectionService tags stored the newer way -> 2017\'s');
   changed(counts.droppedProperties, `values of types the ${year} engine cannot read removed`);
   changed(counts.attributeValues, 'attributes kept as Value objects (in a __2017Attributes child; scripts read them through stand-ins)');
   changed(counts.attributes - counts.attributeSets, 'attribute sets removed (unreadable)');
@@ -1067,6 +1309,8 @@ function summarize(counts, options) {
   if (counts.coreGuiSetAside > 0) lines.push('  a copy of Roblox\'s own UI scripts saved into StarterGui (RobloxGui) set aside; players get the 2017 topbar, backpack and player list');
   if (counts.playerModule) lines.push('  a stand-in PlayerModule (move input) added to StarterPlayerScripts, which the game\'s scripts look for');
   if (counts.localizationTables > 0) lines.push(`  ${counts.localizationTables} localization table${counts.localizationTables === 1 ? '' : 's'} given to clients as ModuleScripts (ReplicatedStorage.${LOCALIZATION_FOLDER}) for the GetTranslator stand-in`);
+  if (counts.collisionGroups > 0) lines.push(`  the place's ${counts.collisionGroups} collision groups written the ${year} way`);
+  if (counts.movement) lines.push(`  a server script (ServerScriptService.__2017Movement) gives players the place's walk speed ${counts.movement.walk} and jump power ${counts.movement.jump}`);
   changed(counts.wrappingLists, 'wrapping lists (UIListLayout.Wraps) -> grids of the same name');
   if (counts.standIns.size > 0) lines.push(`  newer classes as the nearest 2017 one: ${[...counts.standIns].map(([from, to]) => `${from} -> ${to}`).join(", ")}`);
   if (counts.madeFolders.size > 0) {
