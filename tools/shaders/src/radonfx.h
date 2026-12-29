@@ -15,10 +15,11 @@
 
 enum Level { Off, Low, Medium, High, Rays };
 extern const char* const kLevels[5]; // their names in the settings file
+extern const char* const kNames[5];  // and for players
 
 // What the game draws with a shader (kinds.txt knows them by checksum).
 enum Kind : uint8_t {
-  Other, Sky, Water, Sign, Shade, Blob,       // pixel shaders: Shade is the game's own corner shade, Blob its shadows under players
+  Other, Sky, Water, Sign, Interface, Shade, Blob, // pixel shaders: Shade is the game's own corner shade, Blob its shadows under players
   Neon, Mirror, Metal, Polished, Plastic,     // surfaces that glow or shine
   Still, Moving, Ground,                      // vertex shaders: parts that stand still, parts with their own places, terrain
 };
@@ -66,6 +67,7 @@ void signsDone();
 bool effectSight(); // before the first one of a frame
 void runEffect(ID3D11ComputeShader* code, Tex& in, Tex& out);
 ID3D11Buffer* effectFacts(); // all an effect gets to know besides the pictures
+void card(ID3D11ShaderResourceView* picture, int width, int height, float left, float up); // onto what the game draws on now, that far from its bottom right corner
 void freePictures();
 void forgetDevice(); // the game made itself a new one
 
@@ -92,6 +94,12 @@ void effectsFree();
 struct EffectWish { std::string file; float sliders[8]; };
 void effectsSet(const std::vector<EffectWish>& wishes); // from the settings file
 void effectsStatus(std::string& out);
+
+// --- toast.cpp: a word when the level changes
+void toast(const std::string& text);
+void toastDraw(); // the game is about to draw its interface
+void toastNewFrame();
+void toastFree();
 
 // --- settings.cpp
 extern int gLevel;

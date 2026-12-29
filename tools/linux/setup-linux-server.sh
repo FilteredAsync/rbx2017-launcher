@@ -312,6 +312,14 @@ elif [ -n "$DEV" ] && command -v nft >/dev/null 2>&1 && grep -q 'hook input.*pol
   echo "Note: nftables drops incoming traffic here. Allow TCP 80 and UDP ${PORTS/:/-} from $RELAY on $DEV."
 fi
 
+# Players far away, or on a line that drops packets, get files several times
+# faster with BBR than with the usual way of sending.
+if modprobe tcp_bbr 2>/dev/null; then
+  echo tcp_bbr > /etc/modules-load.d/rbx2017.conf
+  printf 'net.core.default_qdisc = fq\nnet.ipv4.tcp_congestion_control = bbr\nnet.ipv4.tcp_slow_start_after_idle = 0\n' > /etc/sysctl.d/98-rbx2017.conf
+  sysctl -q -p /etc/sysctl.d/98-rbx2017.conf || true
+fi
+
 echo "== Service $SERVICE"
 sed -e "s#@DIR@#$DIR#g" -e "s#@HOME@#$HOME_DIR#g" -e "s#@USER@#$USER_NAME#g" -e "s#@TUNNEL@#${DEV:-$WG}#g" "$DIR/tools/linux/rbx2017.service" > "/etc/systemd/system/$SERVICE.service"
 systemctl daemon-reload

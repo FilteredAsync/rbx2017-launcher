@@ -337,6 +337,8 @@ async function assetEndpoint(ctx) {
   const query = ctx.queryLower;
   // Studio's Toolbox inserting an item, converted for 2017 (lib/toolbox.js).
   if (query.toolbox !== undefined) return toolbox.insert(ctx);
+  // Radon's Studio plugin (tools/studio-plugin).
+  if (query.radon !== undefined) return studio.specialAsset(ctx);
   const decimalParameter = (name) => {
     if (query[name] === undefined) return undefined;
     const value = core.decimal(String(query[name]));
@@ -1334,7 +1336,7 @@ function robuxPage(ctx) {
   sendUtf8(ctx, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Get R$</title>
 <style>body{margin:0;background:#f2f2f2;color:#191919;font-family:"Source Sans Pro",Arial,sans-serif}
-.box{max-width:460px;margin:40px auto;background:#fff;border-radius:4px;padding:24px 28px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.box{max-width:460px;margin:40px auto;background:#fff;padding:24px 28px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 h1{margin:0 0 8px;font-size:26px;font-weight:400}p{font-size:16px;line-height:1.4}.bal{font-size:18px}
 ul{padding-left:20px;font-size:16px;line-height:1.6}.note{color:#757575;font-size:14px}</style></head>
 <body><div class="box"><h1>Get R$</h1>${balanceLine}
@@ -1417,14 +1419,15 @@ function thumbnailRoute(kind, { figure = false } = {}) {
     // with their avatar (guests and new players get the default figure).
     // &head=1: their head in the same place, for the launcher's small pictures.
     if (kind === 'avatar' || kind === 'headshot') {
-      const local = kind === 'headshot' || q.head === '1' ? avatarStore.headFor(raw, parseInt(pick('width', 'x', 'w') || '', 10) || 0) : avatarStore.imageFor(raw);
+      const size = parseInt(pick('width', 'x', 'w') || '', 10) || 0;
+      const local = kind === 'headshot' || q.head === '1' ? avatarStore.headFor(raw, size) : avatarStore.imageFor(raw, size);
       if (local) return send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' }, local);
       // An account here has no Roblox picture under its user ID.
       if (avatarStore.isGuestId(raw) || accounts.byUserId(raw)) return noPicture('No picture saved for this player yet');
     }
     // The Xbox app's game tiles: a game's picture is asset -<placeId> (lib/xbox.js).
     if (kind === 'asset' && /^-\d{1,15}$/.test(raw.trim())) {
-      const found = gamethumbs.get(raw.trim().slice(1));
+      const found = await gamethumbs.copy(raw.trim().slice(1), 512);
       if (!found) return fail(ctx, 404, 'This game has no picture');
       return sendFile(ctx, found.file, { 'Content-Type': found.type, 'Cache-Control': 'no-cache' });
     }
@@ -1614,8 +1617,17 @@ async function gameStartInfo(ctx) {
 function sendJson(ctx, status, value) {
   // Players coming through the VPS relay get its name in game addresses (lib/publicnet.js).
   if (ctx.publicHost) value = publicnet.rewriteAddresses(ctx, value);
-  sendUtf8(ctx, status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, JSON.stringify(value));
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  const text = JSON.stringify(value);
+  // Launchers ask for the same lists every few seconds (Launcher/account.js):
+  // one that hasn't changed isn't sent again.
+  if (status === 200 && ctx.method === 'GET' && text.length >= SAME_FROM) {
+    headers.ETag = `"${crypto.createHash('md5').update(text).digest('base64url')}"`;
+    if (ctx.req.headers['if-none-match'] === headers.ETag) return send(ctx, 304, headers, '');
+  }
+  sendUtf8(ctx, status, headers, text);
 }
+const SAME_FROM = 600;
 
 // Game servers (RCC) pack what they send with gzip from some 100 bytes on.
 function unpacked(bytes, limit) {
@@ -1940,7 +1952,7 @@ async function placesApi(ctx, match) {
     const place = places.update(placeId, {
       name: body.name, description: body.description, enabled: body.enabled, universeId: body.universeId,
       teamCreate: body.teamCreate, creator: body.creator, keepRunning: body.keepRunning, maxPlayers: body.maxPlayers,
-      avatarType: body.avatarType, chatStyle: body.chatStyle, allowGear: body.allowGear, converter: body.converter, anticheat: body.anticheat,
+      avatarType: body.avatarType, chatStyle: body.chatStyle, allowGear: body.allowGear, luau: body.luau, converter: body.converter, anticheat: body.anticheat,
       offByAdmin: body.enabled === undefined ? undefined : !body.enabled, access: body.access, price: body.price,
     });
     return sendJson(ctx, 200, { place });
@@ -2426,9 +2438,13 @@ async function thumbnailsApi(ctx, match) {
     // The picture of a private game, or one that is off, is only for those who
     // were told its version: its owner and /manage. Place IDs can be counted up.
     const place = places.get(placeId);
-    const hidden = Boolean(place) && !gameaccess.isPublic(placeId) && String(ctx.queryLower.v || '') !== String(gamethumbs.version(placeId));
-    if (!found || hidden) return sendJson(ctx, 404, { error: 'this place has no thumbnail' });
-    return sendFile(ctx, found.file, { 'Content-Type': found.type, 'Cache-Control': 'no-cache' });
+    const isPublic = !place || gameaccess.isPublic(placeId);
+    const current = Boolean(found) && String(ctx.queryLower.v || '') === String(found.version);
+    if (!found || (!isPublic && !current)) return sendJson(ctx, 404, { error: 'this place has no thumbnail' });
+    // A new picture gets a new version, so this one can be kept.
+    const keep = current ? `${isPublic ? 'public' : 'private'}, max-age=31536000, immutable` : 'no-cache';
+    const picture = await gamethumbs.copy(placeId, Number(ctx.queryLower.size) || 512) || found;
+    return sendFile(ctx, picture.file, { 'Content-Type': picture.type, 'Cache-Control': keep });
   }
   if (ctx.method !== 'POST' && ctx.method !== 'DELETE') return sendJson(ctx, 405, { error: 'use GET, POST or DELETE' });
   if (!admin.allowed(ctx)) return sendJson(ctx, 403, admin.DENIED);

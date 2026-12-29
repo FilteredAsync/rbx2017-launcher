@@ -18,6 +18,7 @@ const path = require('path');
 const core = require('./lib/core');
 const datastore = require('./lib/datastore');
 const games = require('./lib/games');
+const gamethumbs = require('./lib/gamethumbs');
 const points = require('./lib/points');
 const publicnet = require('./lib/publicnet');
 const sitekey = require('./lib/sitekey');
@@ -321,6 +322,7 @@ async function main() {
     log(`multiplayer: could not create config/host-key.txt (${error.message}); hosting is disabled`);
   }
   painter.start({ port: config.port, typeOf: routes.typeOf });
+  setTimeout(() => { gamethumbs.prepare().catch(() => {}); }, 5000).unref();
 
   const shutdown = () => {
     log('stopping');

@@ -45,7 +45,24 @@ RWTexture2D<float4> Out : register(u0);
 #if Q == 2
     float4 mirror = Mirror.SampleLevel(Linear, uv, 0);
 #else
-    float4 mirror = Mirror[id];
+    // Half size too: from pixels of the same surface.
+    float4 mirror = 0;
+    if (mark > 0.05 && (mark < 0.7 || mark > 0.93)) {
+      float2 q = uv * Size.xy / 2 - 0.5;
+      int2 corner = int2(floor(q)), end = int2(Size.xy) / 2 - 1;
+      float2 part = q - corner;
+      float3 n = Normal[id].xyz * 2 - 1, p = worldAt(uv, w);
+      float sum = 1e-5;
+      [unroll] for (int i = 0; i < 4; i++) {
+        int2 o = int2(i & 1, i >> 1), at = clamp(corner + o, 0, end);
+        float3 away = worldAt((at * 2 + 0.5) * Size.zw, Depth[at * 2]) - p;
+        float k = ((o.x ? part.x : 1 - part.x) * (o.y ? part.y : 1 - part.y) + 0.01) * exp(-abs(dot(away, n)) / (0.03 + 0.003 * w)) * (dot(n, Normal[at * 2].xyz * 2 - 1) > 0.9 ? 1 : 0.001);
+        float4 m = Mirror[at];
+        mirror += float4(m.rgb * m.a, m.a) * k;
+        sum += k;
+      }
+      mirror = float4(mirror.rgb / max(mirror.a, 1e-5), mirror.a / sum);
+    }
 #endif
     c = lerp(c, mirror.rgb, mirror.a * clear);
   }

@@ -39,6 +39,7 @@ filesBar.max = 1;
 add(filesPart, add(el('div', 'button-row'), filesButton, statusLine('files-status')), filesBar);
 let filesWanted = false; // Setup found newer ones on the server
 let downloadingFiles = false;
+let filesAgain = null; // the next try by itself
 
 // Only while there is something to download.
 function showFiles() {
@@ -50,18 +51,41 @@ function showFiles() {
   filesLead.textContent = needed ? 'The game files are about 75 MB.' : 'Your server has a newer version of the game files.';
 }
 
+// The first run: the game files come by themselves, whatever page is open, and
+// go on when a Play that was getting them was cancelled (app.js).
+function getFirstFiles() {
+  const address = state && state.needsFiles && state.clientConfig && state.clientConfig.centralUrl;
+  if (!address) return false;
+  filesServer.value = address;
+  downloadFiles();
+  return true;
+}
+
 async function downloadFiles() {
   if (downloadingFiles) return;
   const address = filesServer.value.trim();
+  const first = Boolean(state && state.needsFiles);
+  clearTimeout(filesAgain);
+  filesAgain = null;
   downloadingFiles = true;
+  if (first) task('files', 'Getting the game…', { progress: null });
   filesButton.disabled = true;
   filesBar.classList.remove('hidden');
   filesBar.removeAttribute('value');
   const got = await ask(api.downloadFiles(address));
   filesBar.classList.add('hidden');
   filesButton.disabled = false;
-  if (!got.ok) { downloadingFiles = false; setStatus('files-status', got.error, 'error'); return; }
+  if (!got.ok) {
+    downloadingFiles = false;
+    setStatus('files-status', got.error, 'error');
+    if (first) {
+      task('files', `The game did not download. ${got.error}`, { bad: true, action: ['Try Again', downloadFiles] });
+      filesAgain = setTimeout(getFirstFiles, 30000);
+    }
+    return;
+  }
   setStatus('files-status', 'The game files are ready.', 'good');
+  if (first) task('files', 'The game is ready.', { done: true });
   $('play-server').value = address;
   await api.setServer(address).catch(() => {});
   await refreshState();
@@ -70,15 +94,18 @@ async function downloadFiles() {
     filesWanted = false;
     setStatus('files-status', '');
     showFiles();
-    if (!me && !guest) openSignIn('signup'); // the first run: on to an account
+    if (screen === 'shell' && !me && !guest) openSignIn('signup'); // the first run: on to an account
   }, 1500);
 }
 
-// Also while a game is starting: its loading screen says the same.
+// Also while a game is starting: its loading screen says the same. The first
+// download shows on every page (also one that Play started).
 api.onFilesProgress((info) => {
   const starting = playStarting && loading;
+  const first = Boolean(state && state.needsFiles);
   const say = (text, onLoading, fraction) => {
     setStatus('files-status', text);
+    if (first) task('files', fraction === undefined ? `Getting the game: ${text}` : `Getting the game, ${text}`, { progress: fraction === undefined ? null : fraction });
     if (fraction === undefined) filesBar.removeAttribute('value');
     else filesBar.value = fraction;
     if (!starting) return;
@@ -90,6 +117,7 @@ api.onFilesProgress((info) => {
   if (info.phase === 'download') say(`${done} of ${total} MB`, `Updating the game files, ${done} of ${total} MB`, info.total ? info.received / info.total : 0);
   if (info.phase === 'retry') say(`The connection dropped. Continuing from ${done} MB (try ${info.attempt})…`, `The connection dropped. Continuing the update from ${done} MB…`);
   if (info.phase === 'unpack') say('Unpacking…', 'Installing the game files update…');
+  if (info.phase === 'done' && first) { task('files', 'The game is ready.', { done: true }); refreshState(); }
   if (info.phase === 'done' && starting) setLoadingStatus('Game files updated. Joining the server…');
 });
 

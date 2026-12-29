@@ -38,6 +38,7 @@ const net = require('net');
 const path = require('path');
 const readline = require('readline');
 const accounts = require('./lib/accounts');
+const convertchild = require('./lib/convertchild');
 const core = require('./lib/core');
 const emptyservers = require('./lib/emptyservers');
 const hosting = require('./lib/hosting');
@@ -46,6 +47,7 @@ const places = require('./lib/places');
 const platform = require('./lib/platform');
 const privateservers = require('./lib/privateservers');
 const reservedservers = require('./lib/reservedservers');
+const scriptmodes = require('./lib/scriptmodes');
 const updates = require('./lib/updates');
 
 const CONFIG_FILE = core.rootPath('config', 'dedicated.json');
@@ -231,6 +233,27 @@ function convertFor2017(placeId, config) {
   return converting.get(placeId);
 }
 
+// The file a server of this place runs: the place's own (null), or its copy
+// with the scripts that asked for Luau or newer functions translated
+// (lib/scriptmodes.js). Made once per version; when that fails the place's own
+// file runs.
+const runningCopy = convertchild({ assetBytes: async () => null }).runningCopy;
+async function runningFile(placeId, say) {
+  const place = places.get(placeId);
+  if (!place) return null;
+  const started = Date.now();
+  try {
+    const made = scriptmodes.current(placeId, place);
+    const info = made || await scriptmodes.running(placeId, place, places.filePath(place), runningCopy);
+    if (!made && info.file) say(`translated ${info.scripts} script${info.scripts === 1 ? '' : 's'} for 2017 in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    for (const problem of made ? [] : info.problems) say(`not translated: ${problem}`);
+    return info.file;
+  } catch (error) {
+    say(`could not translate its scripts (${error.message}); using the file it has`);
+    return null;
+  }
+}
+
 // --- one game server ---------------------------------------------------------------------
 
 class GameSlot {
@@ -323,7 +346,9 @@ class GameSlot {
         this.onChange();
       }
     }
-    return this.hostConfig();
+    const config = this.hostConfig();
+    config.placeFile = await runningFile(this.placeId, (line) => log(this.scope, line)) || config.placeFile;
+    return config;
   }
 
   // Waits, unless shutdown or a restart request cuts it short.

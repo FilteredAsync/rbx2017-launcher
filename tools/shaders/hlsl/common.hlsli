@@ -39,6 +39,9 @@ float bayer(uint2 p) {
   return (m[(p.y & 3) * 4 + (p.x & 3)] + 0.5) / 16;
 }
 
+// How bright the day is, to carry the sky's color over to another hour (skyline.hlsl).
+float daylight() { return dot(Ambient.rgb + Sun.rgb * saturate(-SunDirection.y + 0.2), float3(0.299, 0.587, 0.114)) + 0.02; }
+
 float fogAt(float w) { return saturate((Fog.z - w) * Fog.w); } // 1: none
 
 // The game's coarse light around the camera: rgb lamps, a: how much sun gets there.

@@ -62,20 +62,19 @@ local function count(c)
 	return "hats=" .. n.hats .. " clothes=" .. n.clothes .. " parts=" .. n.parts
 end
 
--- From the shoulders to the top of the hat; a tall hat gets at most twice the
--- usual room.
+-- Head and shoulders, with room around them; a tall hat gets some more.
 local function headCamera(c, head)
-	local low, top = head.Position.y - 1, head.Position.y + 0.85
+	local low, top = head.Position.y - 1.75, head.Position.y + 1.15
 	for _, x in pairs(c:GetChildren()) do
 		local h = x:IsA("Accoutrement") and x:FindFirstChild("Handle")
 		if h and (h.Position - head.Position).magnitude < 3 and h.Size.magnitude < 7 then
-			top = math.max(top, h.Position.y + h.Size.y / 2 + 0.1)
+			top = math.max(top, h.Position.y + h.Size.y / 2 + 0.35)
 		end
 	end
-	local tall = math.min((top - low) * 1.06, 3.4)
+	local tall = math.min(top - low, 3.9)
 	local at = Vector3.new(head.Position.x, low + tall / 2, head.Position.z)
-	local from = (CFrame.Angles(0, math.rad(14), 0) * Vector3.new(0, 0, -1) + Vector3.new(0, 0.1, 0)).unit
-	camera(c, at + from * 6, at, math.deg(2 * math.atan(tall / 2 / 6)))
+	local from = (CFrame.Angles(0, math.rad(20), 0) * Vector3.new(0, 0, -1) + Vector3.new(0, 0.18, 0)).unit
+	camera(c, at + from * 12, at, math.deg(2 * math.atan(tall / 2 / 12)))
 end
 
 -- job: { look = address of the avatar, gear = asset ID or nil,

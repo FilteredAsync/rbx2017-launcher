@@ -133,14 +133,16 @@
     return String(name || '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'game';
   }
 
+  function sharp() { return window.devicePixelRatio > 1.6; }
   function gameUrl(game) { return '/games/' + game.placeId + '/' + slug(game.name); }
   function profileUrl(userId) { return '/users/' + userId + '/profile'; }
   function loginUrl() { return '/login?next=' + encodeURIComponent(location.pathname + location.search); }
 
-  function thumbUrl(game) {
+  // small: for a card, where 256 pixels are plenty.
+  function thumbUrl(game, small) {
     if (game.private) return game.picture;
     return game.thumbnail !== null && game.thumbnail !== undefined && game.thumbnail !== '' && game.thumbnail !== false
-      ? '/api/thumb/' + game.placeId + '?v=' + encodeURIComponent(game.thumbnail) : null;
+      ? '/api/thumb/' + game.placeId + '?v=' + encodeURIComponent(game.thumbnail) + (small === true && !sharp() ? '&s=256' : '') : null;
   }
 
   // Name without a leading "[UPDATE]"-style tag, for A-Z order and covers.
@@ -511,7 +513,7 @@
   // A game's square picture, or its name on a color when it has none.
   function gameThumb(game, className) {
     var thumb = el('span', className || 'game-card-thumb');
-    var src = thumbUrl(game);
+    var src = thumbUrl(game, true);
     if (!src) { thumb.appendChild(coverFor(game)); return thumb; }
     var img = el('img');
     img.alt = '';
@@ -886,14 +888,15 @@
 
   // Your picture as you last redrew it (js/avatar.js): browsers and the edge
   // keep the old one for up to 5 minutes, so it gets a new address.
-  // head: the head alone, '150' or '420' px.
+  // head: the head alone, '150' or '420' px; '': the whole avatar, 'whole': small.
   function avatarUrl(userId, head) {
     var drawn = null;
     try { drawn = JSON.parse(sessionStorage.getItem('avatar-drawn')); } catch (error) { drawn = null; }
-    return (head ? '/api/headshot/' : '/api/avatar/') + userId + (head === '420' ? '/420' : '') + (drawn && String(drawn.userId) === String(userId) ? '?v=' + Number(drawn.at) : '');
+    var whole = !head || head === 'whole';
+    return (whole ? '/api/avatar/' : '/api/headshot/') + userId + (head === '420' ? '/420' : head === 'whole' ? '/150' : '') + (drawn && String(drawn.userId) === String(userId) ? '?v=' + Number(drawn.at) : '');
   }
   function newAvatar(userId) {
-    var kinds = ['', '150', '420'];
+    var kinds = ['', 'whole', '150', '420'];
     var old = kinds.map(function (head) { return avatarUrl(userId, head); });
     try { sessionStorage.setItem('avatar-drawn', JSON.stringify({ userId: String(userId), at: Date.now() })); } catch (error) { return; }
     document.querySelectorAll('img').forEach(function (img) {
@@ -911,7 +914,7 @@
     img.decoding = 'async';
     img.addEventListener('load', function () { box.classList.add('has-picture'); });
     img.addEventListener('error', function () { img.remove(); });
-    img.src = avatarUrl(userId, whole ? '' : className === 'huge' ? '420' : '150');
+    img.src = avatarUrl(userId, whole ? (sharp() ? '' : 'whole') : className === 'huge' ? '420' : '150');
     box.appendChild(img);
     return box;
   }

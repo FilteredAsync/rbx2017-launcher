@@ -274,6 +274,7 @@
             <button type="button" data-filter="away">Away 30 days</button>
           </div>
           <select id="players-sort" aria-label="Sort">
+            <option value="played">Last played</option>
             <option value="login">Last login</option>
             <option value="name">Name</option>
             <option value="robux">Robux</option>
@@ -284,7 +285,7 @@
         </div>
         <div class="table-wrap">
           <table class="table players">
-            <thead><tr><th>Name</th><th class="hide-sm">Last login</th><th class="hide-sm">Joined</th><th class="num">Robux</th><th class="num hide-sm">To decide</th><th class="hide-sm">2-step</th><th class="right">Admin</th></tr></thead>
+            <thead><tr><th>Name</th><th class="hide-sm">Last played</th><th class="hide-sm">Joined</th><th class="num">Robux</th><th class="num hide-sm">To decide</th><th class="hide-sm">2-step</th><th class="right">Admin</th></tr></thead>
             <tbody id="account-rows"></tbody>
           </table>
         </div>

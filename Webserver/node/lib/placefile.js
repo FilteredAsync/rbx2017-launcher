@@ -1540,4 +1540,7 @@ async function universeForPlace(placeId) {
   }
 }
 
-module.exports = { convertPlace, unionsNeedingShapes, universeForPlace, convertUrl, expandCompound, fontEnum, scriptsOf, pieces, ENGINE_TARGETS, CONTENT_NAMES, CHARACTER_MESH_IDS, CLASS_STANDINS };
+module.exports = {
+  convertPlace, unionsNeedingShapes, universeForPlace, convertUrl, expandCompound, fontEnum, scriptsOf, pieces, replaceItems, xmlEscape, xmlUnescape,
+  SCRIPT_CLASSES, ENGINE_TARGETS, CONTENT_NAMES, CHARACTER_MESH_IDS, CLASS_STANDINS,
+};

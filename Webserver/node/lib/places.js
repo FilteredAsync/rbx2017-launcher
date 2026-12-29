@@ -33,6 +33,7 @@ const path = require('path');
 const core = require('./core');
 const anticheat = require('./anticheat');
 const convertsettings = require('./convertsettings');
+const scriptmodes = () => require('./scriptmodes'); // which asks this file for places
 
 const DATA = core.rootPath('Webserver', 'node', 'data');
 const LIBRARY = path.join(DATA, 'places.json');
@@ -288,6 +289,8 @@ function describe(placeId, place, library) {
     versionSource: place.versionSource || 'upload',
     // Converter steps this game turns on or off ({ key: bool }), or null.
     converter: convertsettings.clean(place.converter),
+    // Every script of the game is Luau (lib/scriptmodes.js); a subplace follows its game.
+    luau: game.luau === true,
     anticheat: anticheat.settingsFor(place),
   };
 }
@@ -480,6 +483,9 @@ function update(placeId, fields) {
   }
   if (fields.keepRunning !== undefined && fields.keepRunning !== null) place.keepRunning = Boolean(fields.keepRunning);
   if (fields.allowGear !== undefined && fields.allowGear !== null) place.allowGear = Boolean(fields.allowGear);
+  const wasLuau = place.luau === true;
+  if (isGame && fields.luau === true) place.luau = true;
+  else if (isGame && fields.luau === false) delete place.luau;
   if (AVATAR_TYPES.includes(fields.avatarType)) place.avatarType = fields.avatarType;
   if (CHAT_STYLES.includes(fields.chatStyle)) place.chatStyle = fields.chatStyle;
   if (fields.maxPlayers !== undefined && fields.maxPlayers !== null && fields.maxPlayers !== '') {
@@ -509,7 +515,14 @@ function update(placeId, fields) {
   }
   place.updatedAt = now();
   save(library);
+  if (wasLuau !== (place.luau === true)) for (const one of [id, ...subplacesIn(library, id)]) scriptmodes().soon(one);
   return describe(id, place, library);
+}
+
+// A subplace that becomes a game of its own: its scripts go on as they did.
+function keepLuau(place, game) {
+  if (game.luau === true) place.luau = true;
+  else delete place.luau;
 }
 
 // Makes a place a subplace of the game parentId, or its own game again
@@ -526,6 +539,7 @@ function setParent(placeId, parentId) {
     const game = library.places[place.parentId];
     if (game && game.private) place.private = true;
     if (game && game.offByAdmin) place.offByAdmin = true;
+    if (game) keepLuau(place, game);
     delete place.parentId;
   } else {
     if (String(place.parentId || '') === parentKey) return { place: describe(id, place, library) };
@@ -587,6 +601,7 @@ function remove(placeId) {
   const place = id === null ? null : library.places[id];
   if (!place) return false;
   for (const sub of subplacesIn(library, id)) {
+    keepLuau(library.places[sub], place);
     delete library.places[sub].parentId;
     library.places[sub].enabled = false;
   }
@@ -597,6 +612,7 @@ function remove(placeId) {
   }
   delete library.places[id];
   save(library);
+  scriptmodes().forget(id);
   return true;
 }
 

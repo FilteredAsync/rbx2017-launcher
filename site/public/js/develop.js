@@ -974,6 +974,7 @@
     price.max = 1000;
     price.inputMode = 'numeric';
     var profile = toggle('Show on your profile', game.onProfile, function () { changed(); });
+    var luau = toggle('Luau', game.luau, function () { changed(); });
     var error = el('p', 'form-error hidden');
     error.setAttribute('role', 'alert');
     var switchLine = function (label, node, words) {
@@ -984,13 +985,15 @@
     var players = R.field('Players per server', most, '1 to 50');
     players.classList.add('c-short');
     var whoLine = switchLine('Who can play', access, 'Everyone');
+    var luauLine = switchLine('Luau', luau, 'For every script in the game. ');
+    luauLine.querySelector('.field-note').appendChild(R.a('/develop/scripting', null, 'More'));
     var priceField = R.field('Price in R$', price, '25 to 1,000, paid once' + (game.buyers ? '. ' + R.plural(game.buyers, 'player', 'players') + ' bought it' : ''));
     priceField.classList.add('c-short');
     var bar = el('div', 'c-savebar hidden');
     var yes = R.button('Save', 'btn-primary btn-sm', save);
     add(bar, el('span', null, 'Not saved yet'), R.button('Discard', 'btn-secondary btn-sm', function () { guard = null; show(); }), yes);
     add(form, R.field('Name', name), R.field('Description', about), players,
-      whoLine, priceField, switchLine('Show on your profile', profile, null), error);
+      whoLine, priceField, switchLine('Show on your profile', profile, null), luauLine, error);
     add(main, viewHead('Settings'), game.enabled ? null : el('div', 'alert', 'An admin turned this game off. Nobody can play it.'), form, bar);
     paintAccess();
 
@@ -1007,6 +1010,7 @@
       if (access.value !== game.access) out.access = access.value;
       if (Number(price.value) !== game.price) out.price = Number(price.value);
       if (profile.on !== game.onProfile) out.onProfile = profile.on;
+      if (typeof game.luau === 'boolean' && luau.on !== game.luau) out.luau = luau.on;
       return out;
     }
     function changed() {

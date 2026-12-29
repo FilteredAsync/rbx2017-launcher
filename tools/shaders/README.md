@@ -40,7 +40,15 @@ shadows switched off gets none (`hlsl/sunny.hlsl` looks at the client's own ligh
 | Ray tracing | and light that surfaces give each other, stronger mirrors |
 
 Ray tracing follows rays through what is on the screen. What is behind something
-or outside the picture is not there for it.
+or outside the picture is not there for it. A smooth part whose mirrored ray
+leaves the picture gets the sky's color of that height instead
+(`hlsl/skyline.hlsl` remembers it), or its shine would end in the middle of a
+floor. Reflections are made at half size and get softer the further away the
+mirrored thing is (`hlsl/mirrorblur.hlsl`); `hlsl/final.hlsl` puts them back onto
+full size without going over edges.
+
+When the level changes, the game says so at the bottom right for two seconds, the
+way it does for its own graphics quality (`src/toast.cpp`).
 
 Cards without Direct3D 11 (feature level 11_0) and Windows' software drawing are
 left alone. When the card has no room for a level it goes down to the next one;

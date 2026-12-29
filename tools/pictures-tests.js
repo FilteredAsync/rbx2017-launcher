@@ -44,7 +44,7 @@ if (process.argv[2] === '--engine') {
       const views = [...job.matchAll(/kind="(\w+)"/g)].map((match) => match[1]);
       // Something wide reaches the edge of the first view, something huge that
       // of the second one too.
-      const wide = (now === 'wide' && views.length > 1) || (now === 'huge' && /far=7\b/.test(job));
+      const wide = (now === 'wide' && views.length > 1) || (now === 'huge' && /far=(14|24)\b/.test(job));
       const box = (kind) => (kind === 'full' && wide ? [0, 60, 200, 120] : [70, 50, 130, 150]);
       const values = [now === 'less' ? 'hats=0 clothes=0 parts=0' : 'hats=9 clothes=9 parts=9', ...views.map((kind) => drawing(200, 200, box(kind)).toString('base64'))];
       setTimeout(() => {
@@ -118,6 +118,36 @@ async function cutting() {
   const box = pictures.used(pictures.decode(tall));
   check('a tall hat is not cut off', [box.y0 > 0, box.y1 < 420], [true, true]);
   check('nothing drawn', await picturework.finish(drawing(100, 100, [0, 0, 0, 0]), [50], view), null);
+
+  // Copies of game pictures: in the picture's own shape, as JPEG unless something shows through.
+  const noise = (width, height, alpha = 255) => {
+    const data = require('crypto').randomBytes(width * height * 4);
+    for (let i = 3; i < data.length; i += 4) data[i] = alpha;
+    return pictures.encode({ width, height, data });
+  };
+  const shape = (bytes) => { const read = pictures.read(bytes); return read && [read.type, read.width, read.height]; };
+  check('copies of a wide picture', (await picturework.copies(noise(800, 450), [256, 512])).map(shape), [['jpg', 256, 144], ['jpg', 512, 288]]);
+  check('a small picture is not made bigger', (await picturework.copies(noise(100, 300), [256, 512])).map(shape), [['jpg', 85, 256], ['jpg', 100, 300]]);
+  check('a see-through one stays a PNG', (await picturework.copies(noise(600, 600, 100), [256])).map(shape), [['png', 256, 256]]);
+  const gamethumbs = lib('gamethumbs.js');
+  const big = noise(700, 700);
+  const first = gamethumbs.save('77', big).version;
+  const [little, large2, twice] = await Promise.all([gamethumbs.copy('77', 256), gamethumbs.copy('77', 5000), gamethumbs.copy('77', 200)]);
+  const weight = (one) => fs.statSync(one.file).size;
+  check('the copy a game card gets', [little.type, weight(little) < big.length / 4, twice.file === little.file, shape(fs.readFileSync(large2.file))], ['image/jpeg', true, true, ['jpg', 512, 512]]);
+  fs.utimesSync(gamethumbs.get('77').file, new Date(), new Date(first + 5000));
+  const newer = await gamethumbs.copy('77', 256);
+  check('a new picture gets new copies', [newer.version > first, newer.file !== little.file, fs.readdirSync(path.dirname(newer.file)).filter((name) => name.startsWith('77-')).length <= 4], [true, true, true]);
+  gamethumbs.save('78', drawing(50, 50, [0, 0, 50, 50]));
+  check('a small file is sent as it is', (await gamethumbs.copy('78', 256)).file, gamethumbs.get('78').file);
+  check('no picture, no copy', await gamethumbs.copy('79', 256), null);
+
+  // The whole avatar, small: made after it was first asked for.
+  const avatars = lib('avatarstore.js');
+  avatars.saveImage('88', drawing(420, 420, [100, 20, 300, 400]));
+  const before = shape(avatars.imageFor('88', 60));
+  for (let i = 0; i < 60 && shape(avatars.imageFor('88', 60))[1] === 420; i++) await new Promise((done) => setTimeout(done, 50));
+  check('a small avatar', [before, shape(avatars.imageFor('88', 60)), shape(avatars.imageFor('88', 420)), shape(avatars.imageFor('88'))], [['png', 420, 420], ['png', 150, 150], ['png', 420, 420], ['png', 420, 420]]);
 }
 
 // --- item pictures -------------------------------------------------------------------------------
@@ -372,7 +402,7 @@ async function drawingThem() {
   const more = count('job');
   avatarStore.set('606', LOOK);
   await until(() => painter.current('606'));
-  check('and a third one from further away', [count('job') - more, /far=24\b/.test(lines().pop())], [3, true]);
+  check('and a third one from further away', [count('job') - more, /far=40\b/.test(lines().pop())], [3, true]);
 
   // Something did not come: what the launcher drew stays for now.
   setMode('less');

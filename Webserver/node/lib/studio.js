@@ -27,11 +27,15 @@ const zlib = require('zlib');
 const core = require('./core');
 const accounts = require('./accounts');
 const admin = require('./admin');
+const analytics = require('./analytics');
 const games = require('./games');
 const gamethumbs = require('./gamethumbs');
 const places = require('./places');
+const { xmlEscape } = require('./placefile');
 const publicnet = require('./publicnet');
 const robux = require('./robux');
+const scriptmodes = require('./scriptmodes');
+const specialservice = require('./specialservice');
 
 const PAGES = path.join(__dirname, '..', 'studio');
 const PAGE_FILES = {
@@ -50,6 +54,7 @@ const STUDIO_VERSION_NAME = 'version-963a1dfb081b4bff';
 const STUDIO_FILE_VERSION = '0, 299, 0, 136981';
 
 module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jsonBody, sign, assetBytes }) {
+  const converter = require('./convertchild')({ assetBytes });
   const templates = require('./studiotemplates')({ assetBytes, httpGet: require('./assets').httpGet, log: logStudio });
 
   // --- helpers ------------------------------------------------------------------------
@@ -602,7 +607,64 @@ pcall(function() history:SetEnabled(true) end)
       pendingAccess.delete(key);
     }
     logStudio(`${allowed.account.name} published ${place.name} (place ${key}, version ${place.version}, ${bytes.length} bytes)`);
+    scriptmodes.soon(key, logStudio);
     send(ctx, 200, headers, String(place.version));
+  }
+
+  // --- Luau and newer functions (lib/scriptmodes.js) -------------------------------------
+
+  // Studio's Radon plugin (tools/studio-plugin), which translates a game's
+  // scripts for Play Solo as the server does for its players. No login: it
+  // gives back what it was sent, and SpecialService is the same for everyone.
+  //   GET  asset/?radon=special&placeId=[&all=1]   an rbxmx (Studio only fetches objects from an asset's address): the
+  //                               game's Luau switch and SpecialService's version, with all=1 also its two scripts
+  //   POST studio/api/translate   { placeId, scripts: [text, ...] } -> { scripts: [{ text (none: runs as it is), service, problems }] }
+  const MAX_SCRIPTS_BYTES = 4 * 1024 * 1024;
+  function specialAsset(ctx) {
+    const place = places.get(ctx.queryLower.placeid);
+    const item = (type, props, kids = '') => `<Item class="${type}"><Properties>${props}</Properties>${kids}</Item>`;
+    const code = (type, name, text) => item(type, `<string name="Name">${name}</string><ProtectedString name="Source">${xmlEscape(text)}</ProtectedString>`);
+    const parts = [
+      item('BoolValue', `<string name="Name">Luau</string><bool name="Value">${Boolean(place && place.luau)}</bool>`),
+      item('StringValue', `<string name="Name">Version</string><string name="Value">${scriptmodes.VERSION}-${specialservice.version()}</string>`),
+    ];
+    if (ctx.queryLower.all) parts.push(code('ModuleScript', specialservice.NAME, specialservice.source()), code('LocalScript', `${specialservice.NAME}Client`, specialservice.CLIENT));
+    return send(ctx, 200, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'no-store' }, `<roblox version="4">${item('Model', '<string name="Name">Radon</string>', parts.join(''))}</roblox>`);
+  }
+
+  // One Studio asks at most once a second, and one request at a time.
+  const asking = new Map(); // address -> { since, count, busy }
+  function mayAsk(address) {
+    const now = Date.now();
+    if (asking.size > 1000) for (const [key, one] of asking) if (!one.busy && now - one.since > 60000) asking.delete(key);
+    let one = asking.get(address);
+    if (!one || (now - one.since > 60000 && !one.busy)) asking.set(address, one = { since: now, count: 0, busy: 0 });
+    if (one.count >= 90 || one.busy >= 3) return null;
+    one.count++;
+    return one;
+  }
+  async function scriptsApi(ctx) {
+    if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
+    const asker = mayAsk(ctx.remote);
+    if (!asker) return sendJson(ctx, 429, { error: 'Too many scripts at once. Wait a minute.' });
+    asker.busy++;
+    try { return await translateScripts(ctx); } finally { asker.busy--; }
+  }
+  async function translateScripts(ctx) {
+    let body;
+    try { body = JSON.parse((await ctx.body(MAX_SCRIPTS_BYTES)).toString('utf8')); } catch (error) { return sendJson(ctx, 400, { error: 'That could not be read.' }); }
+    const texts = (Array.isArray(body && body.scripts) ? body.scripts : []).slice(0, 2000).map((text) => Buffer.from(String(text), 'utf8').toString('latin1'));
+    const place = places.get(body && body.placeId);
+    const whole = Boolean(place && place.luau);
+    if (texts.length === 0) return sendJson(ctx, 200, { scripts: [] });
+    try {
+      const done = await converter.scripts(texts, { whole });
+      return sendJson(ctx, 200, { scripts: done.map((script) => ({
+        text: script.changed ? Buffer.from(script.text, 'latin1').toString('utf8') : undefined, service: script.service, problems: script.problems,
+      })) });
+    } catch (error) {
+      return sendJson(ctx, 503, { error: `The scripts could not be translated: ${error.message}` });
+    }
   }
 
   // --- Team Create ----------------------------------------------------------------------
@@ -843,6 +905,7 @@ pcall(function() history:SetEnabled(true) end)
       return send(ctx, 409, headers, 'place file in use');
     }
     logStudio(`Team Create saved ${place.name} (place ${place.placeId}, version ${updated.version}, ${bytes.length} bytes)`);
+    scriptmodes.soon(place.placeId, logStudio);
     send(ctx, 200, headers, String(updated.version));
   }
 
@@ -862,7 +925,16 @@ pcall(function() history:SetEnabled(true) end)
       // Accounts that never looked at their balance have the starting amount waiting.
       const balances = robux.balances();
       const start = robux.rules().start;
-      return sendJson(ctx, 200, { accounts: accounts.list().map((account) => Object.assign(account, { robux: balances[account.userId] ?? start })) });
+      const { since, players } = analytics.lastPlayed();
+      return sendJson(ctx, 200, { playedSince: since, accounts: accounts.list().map((account) => {
+        const [at, placeId] = players.get(String(account.userId)) || [];
+        const place = placeId && places.get(placeId);
+        return Object.assign(account, {
+          robux: balances[account.userId] ?? start,
+          lastPlayedAt: at ? new Date(at * 1000).toISOString() : null,
+          lastPlayed: place ? { placeId: place.placeId, name: place.name } : null,
+        });
+      }) });
     }
     if (match[2]) {
       if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
@@ -944,6 +1016,7 @@ pcall(function() history:SetEnabled(true) end)
     [/^ide\/(?:publishas|publishgameas|upload\.aspx)\/?$/i, page('publish.html')],
     [/^studio\/(start\.html|publish\.html|studio\.css|studio\.js|baseplate\.png)$/i, pageAsset],
     [/^studio\/api\/(me|login|logout|games|templates|open|publish|editors)\/?$/i, api],
+    [/^studio\/api\/translate\/?$/i, scriptsApi],
     [/^studio\/place\/(\d{1,15})\/?$/i, placeDownload],
     [/^game\/edit\.ashx\/?$/i, editScript],
     [/^game\/getcurrentuser\.ashx\/?$/i, getCurrentUser],
@@ -986,5 +1059,5 @@ pcall(function() history:SetEnabled(true) end)
     [/^(?:game\/report-stats|analytics\/measurement\.ashx|game\/report-event)\/?$/i, (ctx) => send(ctx, 200, { 'Content-Type': 'text/plain' }, '')],
   ];
 
-  return { routes, placeAsset, mayHavePlaceFile, cloudEditLaunch, openedPlace, sessionCookie, uploadPlace: upload };
+  return { routes, placeAsset, specialAsset, mayHavePlaceFile, cloudEditLaunch, openedPlace, sessionCookie, uploadPlace: upload };
 };

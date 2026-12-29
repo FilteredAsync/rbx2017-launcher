@@ -221,6 +221,7 @@ static void STDMETHODCALLTYPE onClearDepth(ID3D11DeviceContext* c, ID3D11DepthSt
   if (!gInside) {
     gInside = true;
     settingsLook();
+    toastNewFrame();
     gInside = false;
     if (!gLevel) gWorld = false; // switched off: from here on nobody looks at what the game draws on
     if (gWorld && view == gDepthView) {
@@ -264,7 +265,13 @@ static HRESULT STDMETHODCALLTYPE onMap(ID3D11DeviceContext* c, ID3D11Resource* r
 
 // Before one of the game's draws: false when it should not happen.
 static bool before() {
-  if (gInside || !gLevel) return true;
+  if (gInside) return true;
+  if (gSurface == Interface) {
+    gInside = true;
+    toastDraw();
+    gInside = false;
+  }
+  if (!gLevel) return true;
   // The soft spots under players: the real shadows are in their place.
   if (gSurface == Blob) return gLevel < Medium || gBroken || !sunShines();
   if (!gWorld) return true;

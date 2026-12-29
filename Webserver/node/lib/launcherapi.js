@@ -1538,9 +1538,9 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     // a made-up ID costs a file lookup, never a Roblox one).
     const picture = /^picture\/(\d{1,15})$/.exec(action);
     if (picture && method === 'GET') {
-      // ?head=1: the head alone, 150 px (&size=420: large).
+      // ?head=1: the head alone, 150 px (&size=420: large). The whole one is large (&size=150: small).
       const { head, size } = ctx.queryLower;
-      const image = accounts.byUserId(picture[1]) ? (head === '1' ? avatarStore.headFor(picture[1], size === '420' ? 420 : 150) : avatarStore.imageFor(picture[1])) : null;
+      const image = accounts.byUserId(picture[1]) ? (head === '1' ? avatarStore.headFor(picture[1], size === '420' ? 420 : 150) : avatarStore.imageFor(picture[1], size === '150' ? 150 : 0)) : null;
       if (!image) return sendJson(ctx, 404, { error: 'No picture saved for this player yet.' });
       return send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': `public, max-age=${painter.soon(picture[1]) ? 5 : 300}` }, image);
     }

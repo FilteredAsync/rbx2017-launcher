@@ -348,7 +348,7 @@
         vars['--font'] = font.value;
         vars['--r'] = radius.value + 'px';
         vars['--r-btn'] = radius.value + 'px';
-        vars['--r-btn-big'] = Math.max(Number(radius.value), 5) + 'px';
+        vars['--r-btn-big'] = radius.value + 'px';
         vars['--accent-hover'] = lighter(inputs['--accent'].value);
         vars['--play-hover'] = lighter(inputs['--play'].value);
         vars['--side-on-icon'] = inputs['--side-on-line'].value;

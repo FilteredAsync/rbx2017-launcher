@@ -380,6 +380,71 @@ test('coroutine.yield() waits for a resume in scripts of the task library only',
   assert.ok(out.endsWith('return Instance.new("BindableEvent").Event:wait(), coroutine.yield(1)'), out);
 });
 
+test('a huge script with thousands of rewrites takes seconds, and all of them are made', ['2017'], () => {
+  const count = 6000;
+  const line = 'local name = player.DisplayName or model:GetDescendants()[1] print("ordinary code", name)\n';
+  const started = Date.now();
+  const out = convert(line.repeat(count / 2));
+  const seconds = (Date.now() - started) / 1000;
+  assert.strictEqual(out.split('__rbx2017.DisplayName(player)').length - 1, count / 2);
+  assert.strictEqual(out.split('__rbx2017.GetDescendants(model)').length - 1, count / 2);
+  assert.ok(seconds < 20, `${seconds} s`); // (well under 1 s; it was minutes)
+});
+
+test('a rewrite makes an earlier line convertible that was not before', ['2017'], () => {
+  // The value is simple only once its end is a call: f"x".RootPart is no plain operand.
+  const out = convert('part.CanTouch = a.b.c.d.e.f and workspace.Some.Model.Deep.Inside:FindFirstChild"Humanoid".RootPart\nreturn 1');
+  assert.ok(out.includes('do local __o2017, __v2017 = part, a.b.c.d.e.f and __rbx2017.RootPart(workspace.Some.Model.Deep.Inside:FindFirstChild"Humanoid") pcall('), out);
+});
+
+test('a huge script inside one spawn, and a huge flat list, take seconds too', ['2017'], () => {
+  const line = 'local name = player.DisplayName or model:GetDescendants()[1] print("ordinary code", name)\n';
+  let started = Date.now();
+  const out = convert(`local x = 1\nspawn(function()\n${line.repeat(3000)}end)`);
+  assert.strictEqual(out.split('__rbx2017.DisplayName(player)').length - 1, 3000);
+  assert.ok(Date.now() - started < 20000, `spawn: ${Date.now() - started} ms`);
+  started = Date.now();
+  const list = `return {${'Enum.Material.Grass, Enum.Material.Sand, '.repeat(20000)}}`;
+  assert.strictEqual(convert(list), list);
+  assert.ok(Date.now() - started < 20000, `list: ${Date.now() - started} ms`);
+});
+
+test('spawn with arguments: only code can declare a spawn of its own', ['2017'], () => {
+  assert.ok(convert('x = 1 -- no local spawn here\nspawn(f, 1)').endsWith('__rbx2017.Spawn(f, 1)'));
+  const own = 'local function spawn(f, x) f(x) end\nspawn(f, 1)';
+  assert.ok(!convert(own).includes('__rbx2017.Spawn'));
+});
+
+test('GetTranslator keeps its line breaks, so a comment does not take its bracket', ['2017'], () => {
+  const source = 'local t = tbl:GetTranslator(\n\tloc -- the locale\n)\nreturn t';
+  const out = convert(source);
+  assert.ok(out.includes('loc -- the locale\n)'), out);
+  assert.strictEqual(lines(out), lines(source));
+  assert.ok(convert('return tbl:GetTranslator(--[[ all ]])').endsWith('nil, nil)'));
+});
+
+test('an attribute goes as a whole, also with an escape or 1_000 in it', [], () => {
+  for (const inside of ['reason = "use \\x41"', 'reason = "\\u{41}"', 'n = 1_000']) {
+    const out = convert(`@[deprecated{${inside}}]\nlocal function f() return 1 end\nreturn f`);
+    assert.ok(out.endsWith('\nlocal function f() return 1 end\nreturn f') && !out.includes('@') && !out.includes('deprecated'), out);
+  }
+});
+
+test('a type that never ends stops nothing, and a variable called type is no type', [], () => {
+  for (const source of ['local a: Map<string', 'type A = Map<string, {x: number}', 'function f<T', 'local t: Array<number>= {}']) assert.ok(convert(source).includes(source), source);
+  const plain = 'local type\nsmall = a < b\nbig = a > b';
+  assert.strictEqual(convert(plain), plain);
+});
+
+test('words stay apart where a rewrite puts one next to another', ['2017'], () => {
+  assert.ok(convert('return(cf).LookVector').endsWith('return __rbx2017.CFMember((cf), "LookVector")'));
+  assert.ok(convert('if x then part.CanTouch = v[1]end').includes('__o2017.CanTouch = __v2017 end) end end'));
+});
+
+test('a type with a cast in it goes as a whole', [], () => {
+  assert.strictEqual(convert('local x: typeof(y :: number) = 1\nreturn x').replace(/^--\[\[2017\]\]\s*/, ''), 'local x = 1\nreturn x');
+});
+
 test('xpcall with arguments, or in scripts of the task library', ['2017'], () => {
   const old = 'local ok = xpcall(function() return 1 end, debug.traceback)';
   assert.strictEqual(convert(old), old);

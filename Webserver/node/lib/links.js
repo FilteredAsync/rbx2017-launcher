@@ -156,7 +156,7 @@ const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.char
 function page(title, text, form = '') {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><style>
 :root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 "Source Sans Pro",system-ui,sans-serif;background:light-dark(#e3e3e3,#1b1d1f);color:light-dark(#191919,#f2f4f5)}
-main{box-sizing:border-box;width:min(420px,calc(100vw - 32px));padding:28px;border-radius:4px;background:light-dark(#fff,#2b2d30);box-shadow:0 1px 4px #0003}
+main{box-sizing:border-box;width:min(420px,calc(100vw - 32px));padding:28px;background:light-dark(#fff,#2b2d30);box-shadow:0 1px 4px #0003}
 h1{margin:0 0 8px;font-size:22px;font-weight:600}p{margin:0}form{display:flex;gap:10px;margin-top:22px}
 button{flex:1;padding:10px;border:1px solid light-dark(#b8b8b8,#5a5d61);border-radius:3px;background:none;color:inherit;font:inherit;cursor:pointer}
 button.yes{border-color:#02b757;background:#02b757;color:#fff}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>${form}</main></body></html>`;

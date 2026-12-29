@@ -116,7 +116,7 @@ function takeOff(assetId, userId = null) {
 
 // Everything drawn of one avatar: <id>.png and what lies beside it.
 function dropPictures(userId) {
-  const own = new RegExp(`^${String(userId).replace(/[^\d-]/g, '')}(\\.png|\\.json|-[a-z][a-z0-9-]*\\.png)$`);
+  const own = new RegExp(`^${String(userId).replace(/[^\d-]/g, '')}(\\.png|\\.json|-[a-z0-9][a-z0-9-]*\\.png)$`);
   let names = [];
   try { names = fs.readdirSync(IMAGES).filter((name) => own.test(name)); } catch (error) { /* no pictures yet */ }
   for (const name of names) fs.rmSync(path.join(IMAGES, name), { force: true });
@@ -173,24 +173,46 @@ function readImage(file) {
   }
 }
 
-// The saved picture for a player of this server, or null.
-function imageFor(userId) {
+// The saved picture for a player of this server, or null. size: how many
+// pixels are shown; the small copy is made when it is first asked for, and
+// until then the large one is sent.
+const SMALL = 150;
+const shrinking = new Set();
+function imageFor(userId, size = 0) {
   const name = imageName(userId);
-  return name && readImage(beside(name, '.png'));
+  if (!name) return null;
+  if (size > 0 && size <= SMALL) {
+    const stamp = core.mtimeMs(beside(name, '.png'));
+    if (stamp > 0 && core.mtimeMs(beside(name, '-150.png')) >= stamp) return readImage(beside(name, '-150.png'));
+    if (stamp > 0) shrinkLater(name, stamp);
+  }
+  return readImage(beside(name, '.png'));
+}
+async function shrinkLater(name, stamp) {
+  if (shrinking.has(name)) return;
+  shrinking.add(name);
+  try {
+    const [small] = (await require('./picturework').small(readImage(beside(name, '.png')), [SMALL])) || [];
+    // A newer picture may have come in meanwhile.
+    if (small && core.mtimeMs(beside(name, '.png')) === stamp) core.writeFileAtomic(beside(name, '-150.png'), small);
+  } catch (error) {
+    /* the large one stays in use */
+  } finally {
+    shrinking.delete(name);
+  }
 }
 
 // The picture of the head, or the whole one when there is none of this look:
 // launchers before 2.4.0 send only that. size: how many pixels are shown.
-const HEAD_SMALL = 150;
 function hasHead(userId) {
   const name = imageName(userId);
   const head = name ? core.mtimeMs(beside(name, '-head.png')) : 0;
   return head > 0 && head >= core.mtimeMs(beside(name, '.png')) - 60000;
 }
 function headFor(userId, size = 0) {
-  if (!hasHead(userId)) return imageFor(userId);
+  if (!hasHead(userId)) return imageFor(userId, size);
   const name = imageName(userId);
-  return (size > 0 && size <= HEAD_SMALL && readImage(beside(name, '-head-150.png'))) || readImage(beside(name, '-head.png'));
+  return (size > 0 && size <= SMALL && readImage(beside(name, '-head-150.png'))) || readImage(beside(name, '-head.png'));
 }
 
 // Whether that picture shows what the player wears now: a change made where
@@ -223,7 +245,7 @@ async function saveHead(userId, bytes, small = null) {
   if (!isPicture(bytes)) return { error: 'the picture must be a PNG under 2 MB' };
   const name = imageName(userId);
   if (!name) return { error: 'bad user ID' };
-  const [large, less] = small ? [bytes, small] : (await require('./picturework').small(bytes, [420, HEAD_SMALL])) || [];
+  const [large, less] = small ? [bytes, small] : (await require('./picturework').small(bytes, [420, SMALL])) || [];
   if (!less) return { error: 'this PNG could not be read' };
   fs.mkdirSync(IMAGES, { recursive: true });
   if (!core.writeFileAtomic(beside(name, '-head-150.png'), less) || !core.writeFileAtomic(beside(name, '-head.png'), large)) return { error: 'could not save the picture' };

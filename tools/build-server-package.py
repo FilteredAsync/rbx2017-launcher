@@ -74,7 +74,7 @@ def collect(move=False):
         'Server/wine-RCCService.exe*', # a Linux server makes it itself (lib/rccpatch.js)
         'Server/Regshot-1.9.0', 'Server/battest.bat', 'Server/roblox-auto-patcher.exe', 'Server/gameserver - Copy.lua',
         'Server/content/place.before-localhost.rbxlx', 'Server/content/place.rbxlx.orig', 'Server/content/*.bak',
-        'Server/content/places/old', 'Server/content/places/deleted', *library])
+        'Server/content/places/old', 'Server/content/places/deleted', 'Server/content/places/running', *library])
     dirs.add(PREFIX + 'Server/content/places/')
     add_tree('Webserver/node', exclude=['Webserver/node/logs', 'Webserver/node/data', 'Webserver/node/node_modules'])
     dirs.add(PREFIX + 'Webserver/node/logs/')

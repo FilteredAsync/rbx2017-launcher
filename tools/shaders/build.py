@@ -21,21 +21,22 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TARGET = HERE.parent.parent / 'Webserver' / 'node' / 'shaders' / 'radonfx.dll'
-SOURCES = ['main', 'calls', 'passes', 'sun', 'effects', 'settings']
+SOURCES = ['main', 'calls', 'passes', 'sun', 'effects', 'settings', 'toast']
 
 
 def jobs(tests):
     """Every shader: the name in the C++, its file, its kind and what is defined for it."""
     plain = [('Normal', 'normal'), ('ShadeBlur', 'shadeblur'), ('ShadowBlur', 'shadowblur'), ('AirBlur', 'airblur'), ('Bounce', 'bounce'),
-             ('GlowDown', 'glowdown'), ('GlowUp', 'glowup'), ('Edges', 'edges'), ('Depth', 'depth'), ('Round', 'round'), ('Sunny', 'sunny'), ('Hide', 'hide')]
+             ('GlowDown', 'glowdown'), ('GlowUp', 'glowup'), ('Edges', 'edges'), ('Depth', 'depth'), ('Round', 'round'), ('Sunny', 'sunny'), ('Hide', 'hide'),
+             ('Skyline', 'skyline'), ('MirrorBlur', 'mirrorblur')]
     out = [(name, file, 'cs', {}) for name, file in plain]
-    out.append(('DepthSamples', 'depth', 'cs', {'SAMPLES': 1}))
+    out += [('DepthSamples', 'depth', 'cs', {'SAMPLES': 1}), ('MirrorBlurAgain', 'mirrorblur', 'cs', {'AGAIN': 1})]
     for name, file, levels in [('Shade', 'shade', (1, 2, 3)), ('Shadow', 'shadow', (2, 3)), ('Air', 'air', (2, 3)), ('Light', 'light', (1, 2, 3, 4)),
                                ('Mirror', 'mirror', (2, 3, 4)), ('GlowIn', 'glowin', (1, 2)), ('Final', 'final', (1, 2, 3, 4))]:
         out += [(f'{name}{q}', file, 'cs', {'Q': q}) for q in levels]
     out += [(f'Smooth{wide}', 'smooth', 'cs', {'WIDE': wide}) for wide in (1, 2, 4)]
     out += [(f'Mark{name}', 'mark', 'ps', {'VALUE': value}) for name, value in [('Mirror', 0.6), ('Metal', 0.4), ('Polished', 0.25), ('Plastic', 0.1)]]
-    out += [('FullVS', 'fullvs', 'vs', {}), ('FullPS', 'fullps', 'ps', {}), ('Sign', 'sign', 'ps', {})]
+    out += [('FullVS', 'fullvs', 'vs', {}), ('FullPS', 'fullps', 'ps', {}), ('Sign', 'sign', 'ps', {}), ('CardVS', 'card', 'vs', {'VS': 1}), ('CardPS', 'card', 'ps', {})]
     if tests:
         out.append(('Show', 'show', 'cs', {}))
     return out
@@ -146,7 +147,7 @@ def main():
             flags.append('/DRADONFX_TESTS')
         made = work / 'radonfx.dll'
         done = subprocess.run(['cl'] + flags + [f'{name}.cpp' for name in sources] + [f'/Fe{made}', f'/Fo{work}\\', '/link', '/DEF:radonfx.def', '/Brepro', '/OPT:REF', '/OPT:ICF', '/DYNAMICBASE', '/NXCOMPAT',
-                                                                                    'dxguid.lib', 'user32.lib', 'dxgi.lib'],
+                                                                                    'dxguid.lib', 'user32.lib', 'gdi32.lib', 'dxgi.lib'],
                               cwd=HERE / 'src', env=env, shell=True, capture_output=True, text=True)
         if done.returncode:
             print(done.stdout, done.stderr, file=sys.stderr)

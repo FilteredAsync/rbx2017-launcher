@@ -123,9 +123,10 @@ definePage('home', {
     drawPart(this.friends, [Boolean(me), friendData && friendData.friends.slice(0, 18).map((f) => [f.userId, f.name, UI.presenceOf(f), UI.presenceWord(f)])], (box) => { if (me) homeFriends(box); });
 
     const played = recentList();
-    drawPart(this.recent, [state && state.needsFiles, played.map((entry) => [entry.placeId, entry.thumbnail, Boolean(onlineMatch(entry)), gamesLoaded])], (box) => {
-      if (state && state.needsFiles) {
-        box.append(add(el('div', 'alert'), 'The game files aren’t on this PC yet. ', button('Download', 'btn-secondary btn-sm', () => go('settings', { panel: 'storage' }))));
+    const noFiles = Boolean(state && state.needsFiles && !downloadingFiles);
+    drawPart(this.recent, [noFiles, played.map((entry) => [entry.placeId, entry.thumbnail, Boolean(onlineMatch(entry)), gamesLoaded])], (box) => {
+      if (noFiles) {
+        box.append(add(el('div', 'alert'), 'The game files aren’t on this PC yet. ', button('Download', 'btn-secondary btn-sm', () => { if (!getFirstFiles()) go('settings', { panel: 'storage' }); })));
       }
       if (played.length) {
         box.append(add(el('section', 'section'), UI.sectionHead('Continue Playing'), UI.scroller(played.map((entry) => {

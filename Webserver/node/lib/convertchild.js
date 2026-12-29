@@ -9,6 +9,8 @@
 //   await convertModel(bytes)          a model: the answer of modelconvert.convert
 //   await tryRule(bytes, rule, options)   placeconvert.tryRule (/manage, "Try it")
 //   await restoreValues(bytes, original)   restorevalues.restoreValues
+//   await runningCopy(bytes, { whole })    scriptmodes.translatePlace
+//   await scripts(list, { whole })         scriptmodes.translate for each text
 //
 // bytes: the file's, or its path, which saves the web server a copy or two of
 // a big one. One place and one model at a time, whoever asks; what comes
@@ -24,8 +26,9 @@ const os = require('os');
 const LIMITS = {
   place: { memory: 6144, seconds: 30 * 60, waiting: 100 },
   model: { memory: 2048, seconds: 60, assets: 35, waiting: 8 },
+  scripts: { memory: 512, seconds: 20, waiting: 20 },
 };
-const queues = { place: { last: Promise.resolve(), length: 0 }, model: { last: Promise.resolve(), length: 0 } };
+const queues = Object.fromEntries(Object.keys(LIMITS).map((line) => [line, { last: Promise.resolve(), length: 0 }]));
 const running = new Set();
 const stopAll = () => { for (const child of running) child.kill('SIGKILL'); };
 
@@ -34,6 +37,8 @@ const WORK = {
   model: (bytes, options, assetBytes) => require('./modelconvert').convert(bytes, (xml) => require('./placeconvert')({ assetBytes }).unionShapes(xml)),
   rule: (bytes, options, assetBytes) => require('./placeconvert')({ assetBytes }).tryRule(bytes, options.rule, options),
   values: (bytes, options) => require('./restorevalues').restoreValues(bytes, Buffer.from(options.original)),
+  running: (bytes, options) => require('./scriptmodes').translatePlace(bytes, options),
+  scripts: (bytes, options) => JSON.parse(bytes.toString('latin1')).map((text) => require('./scriptmodes').translate(text, options)),
 };
 const work = (kind, bytes, options, assetBytes) => WORK[kind](typeof bytes === 'string' ? fs.readFileSync(bytes) : Buffer.from(bytes), options, assetBytes);
 
@@ -102,6 +107,8 @@ module.exports = function convertchild({ assetBytes, file = __filename }) {
     convertModel: (bytes) => inTurn('model', 'model', bytes, {}).then(back),
     tryRule: (bytes, rule, options) => inTurn('place', 'rule', bytes, Object.assign({}, options, { rule })),
     restoreValues: (bytes, original) => inTurn('place', 'values', bytes, { original }).then(back),
+    runningCopy: (bytes, options) => inTurn('place', 'running', bytes, options).then(back),
+    scripts: (list, options) => inTurn('scripts', 'scripts', Buffer.from(JSON.stringify(list), 'latin1'), options),
   };
 };
 

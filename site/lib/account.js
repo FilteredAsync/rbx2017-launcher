@@ -18,7 +18,7 @@
 //   GET  /api/inventory/<userId>?category=, GET /api/bundle/<id>   a player's items, a package's parts
 //   POST /api/play    {placeId, server? | private?}  -> {ticket, game, name} (202 {starting} while a server starts; {ticket: null} signed out)
 //   GET  /api/friends   -> {friends: [{userId, name, presence, placeId, gameName, gameId}], requests}
-//   GET  /api/avatar/<userId>   an account's avatar picture (cached 5 minutes), and
+//   GET  /api/avatar/<userId>   an account's avatar picture (cached 5 minutes; /150: small), and
 //        /api/headshot/<userId> the head alone (150 px, /420: large)
 //   POST /api/my/avatar/image   PNG the avatar page drew of you, your new picture
 //   GET  /api/look/<item|asset>/<id>, /api/look/client/<file>   what the 3D avatar is drawn with
@@ -834,12 +834,12 @@ export async function accountRoute(context, route) {
     const path = kind === 'asset' ? `asset-thumbnail/image?assetId=${id}&width=420&height=420` : `bundle-thumbnail/image?bundleId=${id}&width=420&height=420`;
     return cached(context, `/${kind}-thumb2/${id}`, () => image(`${gameServer(context.env)}/${path}`, 7 * 24 * 3600, true));
   }
-  const match = /^avatar\/(\d{1,15})$/.exec(route) || /^headshot\/(\d{1,15})(\/420)?$/.exec(route);
+  const match = /^avatar\/(\d{1,15})(\/150)?$/.exec(route) || /^headshot\/(\d{1,15})(\/420)?$/.exec(route);
   if (match) {
     if (context.request.method !== 'GET' && context.request.method !== 'HEAD') return json({ error: 'Use GET.' }, 405);
     // Only for signed-in pages, so crawlers don't walk made-up IDs.
     if (!sessionOf(context.request)) return json({ error: 'Sign in first.' }, 401);
-    const head = route.startsWith('headshot/') ? `?head=1${match[2] ? '&size=420' : ''}` : '';
+    const head = route.startsWith('headshot/') ? `?head=1${match[2] ? '&size=420' : ''}` : match[2] ? '?size=150' : '';
     return cached(context, `/${route}`, () => image(`${gameServer(context.env)}/api/launcher/picture/${match[1]}${head}`, 300, true));
   }
   return null;

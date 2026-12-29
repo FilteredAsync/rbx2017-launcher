@@ -1,6 +1,7 @@
-"""Make Studio's own files fit the Studio we have (RobloxStudioBeta.exe 0.299).
+"""Make Studio's own files fit the Studio we have (RobloxStudioBeta.exe 0.299),
+and add Radon's plugin (tools/studio-plugin).
 
-Two things in Studio/ come from another build than the exe:
+Some things in Studio/ come from another build than the exe:
 
   - RobloxStudioRibbon.xml is of a later one. Buttons the exe has no action for
     stay grey for good and have no picture (Game Settings, Team Test, Exit
@@ -11,6 +12,8 @@ Two things in Studio/ come from another build than the exe:
   - Four material textures are missing (brick, concrete, diamondplate,
     plastic: "File not found" in the Output of every place). The game client
     has them, so they are copied from Client/.
+  - So are the R15 body and its animations under the names this exe asks for.
+    Without them Studio crashes on Play for everyone with an R15 avatar.
 
     python tools/patch-2017-studio-files.py                    (Studio/ and Client/)
     python tools/patch-2017-studio-files.py <Studio> <Client>  (other folders)
@@ -28,6 +31,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DEAD = ['gameSettingsAction', 'startTeamTestAction', 'cleanupTeamTestAction', 'Beam', 'simulationDiabolicalModeAction']
 OLD_TERRAIN = '!StudioEnableHomeTerrainButtons'
 TEXTURES = 'PlatformContent/pc/textures'
+R15 = ['content/fonts/characterR15.rbxm', 'content/fonts/humanoidAnimateR15_4.rbxm']
+PLUGIN = Path(__file__).resolve().parent / 'studio-plugin'
 
 ACTION = re.compile(r'[ \t]*<addaction\b[^>]*?/>[ \t]*\r?\n?')
 EMPTY_GROUP = re.compile(r'[ \t]*<Group\b[^>]*>(?:\s|<addseparator\b[^>]*/>)*</Group>[ \t]*\r?\n?')
@@ -53,15 +58,34 @@ def ribbon(text):
     return (EMPTY_GROUP.sub('', text) if removed else text), removed
 
 
-def missing_textures(studio, client):
-    return [file.relative_to(client) for file in sorted((client / TEXTURES).rglob('*.dds'))
+def missing_files(studio, client):
+    return [file.relative_to(client) for file in [*sorted((client / TEXTURES).rglob('*.dds')), *(client / name for name in R15)]
             if not (studio / file.relative_to(client)).exists()]
+
+
+def plugin_files():
+    """What goes into Studio for Radon's plugin: path in Studio/ -> bytes."""
+    source = (PLUGIN / 'Radon.lua').read_bytes().decode('utf-8')
+    if ']]>' in source:
+        raise SystemExit("tools/studio-plugin/Radon.lua: ]]> would end the plugin's text early")
+    model = ('<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" version="4">\n\t<Item class="Model" referent="RADON0">\n'
+             '\t\t<Properties><string name="Name">Radon</string></Properties>\n\t\t<Item class="Script" referent="RADON1">\n'
+             '\t\t\t<Properties><bool name="Disabled">false</bool><string name="Name">Radon</string>'
+             f'<ProtectedString name="Source"><![CDATA[{source}]]></ProtectedString></Properties>\n\t\t</Item>\n\t</Item>\n</roblox>\n')
+    files = {'BuiltInPlugins/Radon.rbxmx': model.encode('utf-8')}
+    for picture in sorted(PLUGIN.glob('*.png')):
+        files[f'content/textures/Radon/{picture.name}'] = picture.read_bytes()
+    return files
+
+
+def old_plugin_files(studio):
+    return [name for name, content in plugin_files().items() if not (studio / name).is_file() or (studio / name).read_bytes() != content]
 
 
 def left_to_do(studio, client):
     """What a run would still change, for tools/build-client-files.py."""
     _, buttons = ribbon((studio / 'RobloxStudioRibbon.xml').read_bytes().decode('utf-8'))
-    return buttons + [str(file) for file in missing_textures(studio, client)]
+    return buttons + [str(file) for file in missing_files(studio, client)] + old_plugin_files(studio)
 
 
 def main():
@@ -74,11 +98,16 @@ def main():
             shutil.copy2(file, backup)
         file.write_bytes(result.encode('utf-8'))
     print('ribbon:', f'removed {", ".join(removed)}' if removed else 'already done')
-    textures = missing_textures(studio, client)
-    for name in textures:
+    files = missing_files(studio, client)
+    for name in files:
         (studio / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(client / name, studio / name)
-    print('textures:', f'copied {", ".join("/".join(name.parts[-2:]) for name in textures)}' if textures else 'already done')
+    print('missing files:', f'copied {", ".join("/".join(name.parts[-2:]) for name in files)}' if files else 'already done')
+    ours = old_plugin_files(studio)
+    for name in ours:
+        (studio / name).parent.mkdir(parents=True, exist_ok=True)
+        (studio / name).write_bytes(plugin_files()[name])
+    print("Radon's plugin:", f'wrote {", ".join(ours)}' if ours else 'already done')
 
 
 if __name__ == '__main__':

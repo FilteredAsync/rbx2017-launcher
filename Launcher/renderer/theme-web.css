@@ -31,7 +31,7 @@
   --card-line: transparent;
   --card-shadow: 0 1px 4px 0 rgba(25, 25, 25, .3);
   --card-hover: 0 1px 6px 0 rgba(25, 25, 25, .75);
-  --r: 3px;
+  --r: 0px;
   --soft: #f2f2f2;    /* rows, hovers */
   --pale: #e5f5ff;    /* chosen */
   /* Header */
@@ -59,7 +59,7 @@
   --nav-w: 0px;
   /* Controls */
   --r-btn: 3px;
-  --r-btn-big: 5px;
+  --r-btn-big: 3px;
   --accent: #00a2ff;
   --accent-hover: #32b5ff;
   --accent-text: #fff;

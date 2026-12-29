@@ -1,5 +1,19 @@
 [
   {
+    "version": "2.5.0",
+    "date": "2026-12-29",
+    "title": "Luau",
+    "items": [
+      "Scripts can be written in Luau: put --!luau on the first line, or turn it on for a whole game on Develop.",
+      "SpecialService gives any script newer functions and objects, like GetDescendants, Raycast, ProximityPrompt and Highlight. See Develop > Scripting on the website.",
+      "Studio no longer crashes on Play when your avatar is R15.",
+      "Ray tracing: shiny surfaces look right from every angle, and F8 shows which graphics level you picked.",
+      "The launcher and the website look more like 2017, and so do the pictures of avatars.",
+      "On a new PC the game files start downloading by themselves.",
+      "Pictures and pages load faster, and games with huge scripts are ready much sooner after an upload."
+    ]
+  },
+  {
     "version": "2.4.0",
     "date": "2026-12-29",
     "title": "Make your own",

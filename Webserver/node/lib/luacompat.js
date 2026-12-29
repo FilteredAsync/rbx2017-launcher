@@ -202,6 +202,10 @@ function tokenize(src) {
 const OPEN = { ')': '(', ']': '[', '}': '{' };
 const CLOSE = { '(': ')', '[': ']', '{': '}' };
 
+// The furthest token the functions below looked at, for Code.rewriteAll.
+let furthest = -1;
+const lookedAt = (index) => { if (index > furthest) furthest = index; };
+
 function matchBackward(tokens, index) {
   const close = tokens[index].value;
   const open = OPEN[close];
@@ -221,8 +225,9 @@ function matchForward(tokens, index) {
   for (let i = index; i < tokens.length; i++) {
     if (tokens[i].type !== 'symbol') continue;
     if (tokens[i].value === open) depth++;
-    else if (tokens[i].value === close && --depth === 0) return i;
+    else if (tokens[i].value === close && --depth === 0) { lookedAt(i); return i; }
   }
+  lookedAt(Infinity);
   return -1;
 }
 
@@ -237,6 +242,7 @@ function simpleExpressionEnd(tokens, at) {
   const OPERATORS = new Set(['+', '-', '*', '/', '%', '^', '..']);
   let i = at;
   for (;;) {
+    lookedAt(i + 3);
     const t = tokens[i];
     if (!t) return -1;
     if ((t.type === 'keyword' && t.value === 'not') || isSymbol(t, '-')) { i++; continue; }
@@ -245,6 +251,7 @@ function simpleExpressionEnd(tokens, at) {
     if (isSymbol(t, '(')) { i = matchForward(tokens, i); if (i < 0) return -1; }
     if (!literal) {
       for (;;) {
+        lookedAt(i + 3);
         const n = tokens[i + 1];
         if (isSymbol(n, '.') && tokens[i + 2] && tokens[i + 2].type === 'name') i += 2;
         else if (isSymbol(n, '(') || isSymbol(n, '[')) { i = matchForward(tokens, i + 1); if (i < 0) return -1; }
@@ -261,34 +268,37 @@ function simpleExpressionEnd(tokens, at) {
 
 // Is the object before the '.' at tokens[i] the Workspace (workspace,
 // game.Workspace, game:GetService("Workspace"))?
-function workspaceBefore(text, tokens, i) {
+function workspaceBefore(tokens, i) {
   const last = tokens[i - 1];
-  return last.type === 'name' ? /^workspace$/i.test(last.value) : isSymbol(last, ')') && /^["']Workspace["']$/.test(text.slice(tokens[i - 2].start, tokens[i - 2].end));
+  return last.type === 'name' ? /^workspace$/i.test(last.value) : isSymbol(last, ')') && /^["']Workspace["']$/.test(tokens[i - 2].text);
 }
 
 // Is the expression ending before tokens[k] one of several assignment
 // targets (a.G, b.F = 1, 2)? Then a read rule must leave it.
 function assignmentTarget(tokens, k) {
+  let j = k;
+  for (let targets = 1; isSymbol(tokens[j], ','); targets++) {
+    if (targets > 250) return false; // (a long list: Lua has no more targets than that)
+    j++;
+    lookedAt(j);
+    if (!tokens[j] || tokens[j].type !== 'name') return false;
+    j++;
+    for (;;) {
+      lookedAt(j + 1);
+      if ((isSymbol(tokens[j], '.') || isSymbol(tokens[j], ':')) && tokens[j + 1] && tokens[j + 1].type === 'name') j += 2;
+      else if (isSymbol(tokens[j], '[') || isSymbol(tokens[j], '(')) { const close = matchForward(tokens, j); if (close < 0) return false; j = close + 1; }
+      else break;
+    }
+  }
+  if (j === k || !isSymbol(tokens[j], '=')) return false;
   // Only a statement starts with a target: in a table, a call or an
   // expression ({size = part.ExtentsSize, part = part}) it is a value.
   let first = prefixStart(tokens, k - 2);
   while (first > 0 && isSymbol(tokens[first - 1], ',')) first = prefixStart(tokens, first - 1);
   if (first < 0) return false;
   const before = tokens[first - 1];
-  if (before && ((before.type === 'symbol' && ![';', ')', ']', '}'].includes(before.value))
-    || (before.type === 'keyword' && ['and', 'or', 'not', 'return', 'in', 'local', 'for'].includes(before.value)))) return false;
-  let j = k;
-  while (isSymbol(tokens[j], ',')) {
-    j++;
-    if (!tokens[j] || tokens[j].type !== 'name') return false;
-    j++;
-    for (;;) {
-      if ((isSymbol(tokens[j], '.') || isSymbol(tokens[j], ':')) && tokens[j + 1] && tokens[j + 1].type === 'name') j += 2;
-      else if (isSymbol(tokens[j], '[') || isSymbol(tokens[j], '(')) { const close = matchForward(tokens, j); if (close < 0) return false; j = close + 1; }
-      else break;
-    }
-  }
-  return j > k && isSymbol(tokens[j], '=');
+  return !(before && ((before.type === 'symbol' && ![';', ')', ']', '}'].includes(before.value))
+    || (before.type === 'keyword' && ['and', 'or', 'not', 'return', 'in', 'local', 'for'].includes(before.value))));
 }
 
 // prefixStart, but -1 for a name being defined (function a.b:Connect() ...):
@@ -349,19 +359,23 @@ function argumentCount(tokens, openParen, closeParen) {
 // X.Method, X as arguments of a call (pcall(X.GetPivot, X)), the '.' at
 // tokens[i]: how many arguments follow X, as { count, open } (open: the last
 // one is ..., so there may be more), or null.
-function methodValue(text, tokens, i, start) {
-  const word = (k) => text.slice(tokens[k].start, tokens[k].end);
+function methodValue(tokens, i, start) {
   if (start < 1 || !(isSymbol(tokens[start - 1], '(') || isSymbol(tokens[start - 1], ','))) return null;
   const length = i - start;
   const from = i + 3;
-  for (let k = 0; k < length; k++) if (!tokens[from + k] || word(from + k) !== word(start + k)) return null;
+  for (let k = 0; k < length; k++) {
+    lookedAt(from + k);
+    if (!tokens[from + k] || tokens[from + k].text !== tokens[start + k].text) return null;
+  }
   const last = from + length - 1;
   let close = last + 1;
+  lookedAt(close);
   while (tokens[close] && !isSymbol(tokens[close], ')')) {
     if (tokens[close].type === 'symbol' && ['}', ']'].includes(tokens[close].value)) return null;
     if (tokens[close].type === 'symbol' && CLOSE[tokens[close].value]) close = matchForward(tokens, close);
     if (close < 0) return null;
     close++;
+    lookedAt(close);
   }
   if (!tokens[close] || !(close === last + 1 || isSymbol(tokens[last + 1], ','))) return null;
   return { count: close === last + 1 ? 0 : argumentCount(tokens, last, close) - 1, open: isSymbol(tokens[close - 1], '...') };
@@ -1330,6 +1344,7 @@ function skipType(tokens, i) {
           if (isSymbol(tokens[i], '<')) depth++;
           else if (isSymbol(tokens[i], '>') && --depth === 0) break;
         }
+        if (i >= tokens.length) return -1; // never closed: no type
         i++;
       }
       // a generic type pack: T...
@@ -1396,6 +1411,7 @@ function stripTypes(text) {
       if (isSymbol(tokens[j], '<')) {
         const start = j;
         while (tokens[j] && !isSymbol(tokens[j], '>')) j++;
+        if (!tokens[j]) continue;
         cut(start, j + 1);
         j++;
       }
@@ -1425,7 +1441,8 @@ function stripTypes(text) {
     // [export] type Name<T> = T (a statement: not after . or :)
     if (t.type === 'name' && (t.value === 'type' || (t.value === 'export' && tokens[i + 1] && tokens[i + 1].value === 'type'))) {
       const before = tokens[i - 1];
-      if (before && (isSymbol(before, '.') || isSymbol(before, ':') || isSymbol(before, '=') || isSymbol(before, '(') || isSymbol(before, ','))) continue;
+      if (before && (isSymbol(before, '.') || isSymbol(before, ':') || isSymbol(before, '=') || isSymbol(before, '(') || isSymbol(before, ',')
+        || (before.type === 'keyword' && before.value === 'local'))) continue; // (local type, a variable)
       const k = t.value === 'export' ? i + 1 : i;
       const name = tokens[k + 1];
       if (!name || name.type !== 'name') continue;
@@ -1439,11 +1456,108 @@ function stripTypes(text) {
     }
   }
   if (cuts.length === 0) return text;
-  cuts.sort((a, b) => b[0] - a[0]);
-  let out = text;
-  // The line breaks of a cut stay, so error line numbers match the source.
-  for (const [start, end] of cuts) out = out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, '') + out.slice(end);
-  return out;
+  cuts.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const edits = [];
+  let last = 0;
+  for (const [start, end] of cuts) {
+    if (start < last) continue; // gone with the one around it: x: typeof(y :: T)
+    // The line breaks of a cut stay, so error line numbers match the source.
+    edits.push([start, end, text.slice(start, end).replace(/[^\n]/g, '')]);
+    last = end;
+  }
+  return luaulower.applyEdits(text, edits);
+}
+
+// A script as tokens that carry their own text, so one place can be rewritten
+// without reading the rest again (one rewrite used to mean one more reading:
+// minutes for a script with thousands of them).
+//   token.text   the token itself
+//   token.gap    the spaces and comments before it
+// The last token is an end marker, so patterns see the script's last tokens too.
+class Code {
+  constructor(text) { this.tokens = Code.read(text); }
+
+  static read(text) {
+    const tokens = tokenize(text);
+    tokens.push({ type: 'eof', value: '', start: text.length, end: text.length });
+    let at = 0;
+    for (const token of tokens) {
+      token.gap = text.slice(at, token.start);
+      token.text = text.slice(token.start, token.end);
+      at = token.end;
+    }
+    return tokens;
+  }
+
+  // The text from the start of token `from` to the start of token `to`.
+  textBefore(from, to) {
+    let text = '';
+    for (let k = from; k < to; k++) text += this.tokens[k].text + this.tokens[k + 1].gap;
+    return text;
+  }
+
+  toString() { return this.tokens[0].gap + this.textBefore(0, this.tokens.length - 1); }
+
+  // Puts `text` in the place of the tokens from `from` to `to`.
+  replace(from, to, text) {
+    const { tokens } = this;
+    const fresh = Code.read(text);
+    const end = fresh.pop();
+    fresh[0].gap = tokens[from].gap + fresh[0].gap;
+    tokens[to + 1].gap = end.gap + tokens[to + 1].gap;
+    // (a space where two words would meet: return(cf).p, x.P = v[1]end)
+    const meet = (a, b) => a && !b.gap && /\w$/.test(a.text) && /^\w/.test(b.text);
+    if (meet(tokens[from - 1], fresh[0])) fresh[0].gap = ' ';
+    if (meet(fresh[fresh.length - 1], tokens[to + 1])) tokens[to + 1].gap = ' ';
+    const parts = 10000; // (more arguments than that can be too many for a call)
+    tokens.splice(from, to - from + 1, ...fresh.slice(0, parts));
+    for (let k = parts; k < fresh.length; k += parts) tokens.splice(from + k, 0, ...fresh.slice(k, k + parts));
+  }
+
+  // Applies rule(i) -> [from, to, text] or null to the script, always to the
+  // first token that has something to rewrite, as if it started over after
+  // each rewrite. Only what a rewrite could have changed is looked at again:
+  // the tokens from there on, those NEAR before it (rules look at the next few
+  // tokens directly), and earlier ones whose rule looked further than that
+  // (lookedAt). start() -> the first token rules may rewrite.
+  rewriteAll(rule, start) {
+    const NEAR = 8;
+    const { tokens } = this;
+    let far = []; // [token, the furthest token its rule looked at]
+    let first = Math.max(1, start());
+    // (a rule that never ends would be a mistake in it)
+    let left = 5000 + tokens.length;
+    const ask = (i) => {
+      furthest = i;
+      const edit = left > 0 ? rule(i) : null;
+      if (edit) { this.replace(...edit); left--; }
+      return edit;
+    };
+    let i = first;
+    while (i + 2 < tokens.length) {
+      let edit = ask(i);
+      if (!edit) {
+        if (furthest > i + NEAR) far.push([i, furthest]);
+        i++;
+      }
+      while (edit) {
+        const [from] = edit;
+        if (from < first + NEAR) first = Math.max(1, start());
+        i = Math.max(first, from - NEAR);
+        edit = null;
+        const before = far;
+        far = [];
+        for (const entry of before) {
+          if (entry[0] >= i) break;
+          if (!edit && entry[1] >= from) {
+            edit = ask(entry[0]);
+            entry[1] = furthest;
+          }
+          far.push(entry);
+        }
+      }
+    }
+  }
 }
 
 // options: attributes (the place has attributes: GetChildren leaves out their
@@ -1607,7 +1721,8 @@ function convertWith(source, options) {
     });
     // Instance.new("NewerClass") -> a stand-in (UnreliableRemoteEvent -> RemoteEvent;
     // others take any property and method and do nothing).
-    text = text.replace(/\bInstance\.new\s*\(\s*(["'])(\w+)\1/g, (match, quote, className) => {
+    // Not the Instance.new of something else (SpecialService.Instance.new).
+    text = text.replace(/(?<![\w.:])Instance\.new\s*\(\s*(["'])(\w+)\1/g, (match, quote, className) => {
       if (classKnownTo2017(className)) return match;
       helpers.add('New');
       changes.add(`Instance.new("${className}")`);
@@ -1623,36 +1738,44 @@ function convertWith(source, options) {
     && !isSymbol(words[i - 1], '.') && !isSymbol(words[i - 1], ':') && isSymbol(words[i + 1], '.')
     && words[i + 2] && ['spawn', 'defer', 'delay', 'wait', 'cancel'].includes(words[i + 2].value));
 
-  // 1. object:Method(...) -> __rbx2017.Method(object, ...), one at a time
-  //    (each rewrite moves text, so the tokens are read again).
-  for (let guard = 0; standIns && guard < 5000; guard++) {
-    const tokens = tokenize(text);
-    // An end marker, so the patterns see the last tokens of the script too.
-    tokens.push({ type: 'eof', value: '', start: text.length, end: text.length });
-    // A script converted before: its helper table and library stand-ins are
-    // left as they are (every rule below leaves code it rewrote unmatched,
-    // so the rest of such a script gets the rules it is missing).
-    let helpersEnd = 0;
-    if (marked) {
-      const end = preludeEnd(tokens);
-      helpersEnd = end > 0 ? tokens[end - 1].end : 0;
-    }
-    let done = true;
-    for (let i = 1; i + 2 < tokens.length; i++) {
-      if (tokens[i].start < helpersEnd) continue;
+  // 1. object:Method(...) -> __rbx2017.Method(object, ...), one at a time from
+  //    the start of the script (Code, above).
+  if (standIns) {
+    const code = new Code(text);
+    const { tokens } = code;
+    const objectText = (from, to) => code.textBefore(from, to);
+    // Does the script have a spawn, delay or xpcall of its own? (Asked once,
+    // before the first rewrite that needs it.)
+    const answers = {};
+    const declared = (name) => {
+      if (answers[name] === undefined) {
+        answers[name] = name === 'xpcall' ? declaresOwn(tokens, name) : tokens.some((t, k) => t.type === 'name' && t.value === name
+          && k > 0 && tokens[k - 1].type === 'keyword' && (tokens[k - 1].value === 'local' || tokens[k - 1].value === 'function'));
+      }
+      return answers[name];
+    };
+    // The number of arguments of the call at token i (-1: never closed). No
+    // rewrite in them changes it, so token i need not be asked again after each
+    // one (lookedAt): a whole script can be in one spawn(function() ... end).
+    const callArguments = (i) => {
+      const seen = furthest;
+      const close = matchForward(tokens, i + 1);
+      const count = close >= 0 ? argumentCount(tokens, i + 1, close) : -1;
+      furthest = seen;
+      return count;
+    };
+    // What token i needs: [first token, last token, the code for them], or null.
+    const rewriteAt = (i) => {
       // spawn(f, a, ...) / delay(t, f, a, ...) -> __rbx2017.Spawn / __rbx2017.Delay
       // (2017's give f the elapsed time instead of a, ...).
       if (tokens[i].type === 'name' && (tokens[i].value === 'spawn' || tokens[i].value === 'delay') && isSymbol(tokens[i + 1], '(')
         && !isSymbol(tokens[i - 1], '.') && !isSymbol(tokens[i - 1], ':') && !(tokens[i - 1].type === 'keyword' && tokens[i - 1].value === 'function')
-        && !new RegExp(`\\b(local|function)\\s+(function\\s+)?${tokens[i].value}\\b`).test(text)) {
-        const close = matchForward(tokens, i + 1);
-        if (close >= 0 && argumentCount(tokens, i + 1, close) >= (tokens[i].value === 'spawn' ? 2 : 3)) {
+        && !declared(tokens[i].value)) {
+        if (callArguments(i) >= (tokens[i].value === 'spawn' ? 2 : 3)) {
           const name = tokens[i].value === 'spawn' ? 'Spawn' : 'Delay';
-          text = `${text.slice(0, tokens[i].start)}__rbx2017.${name}${text.slice(tokens[i].end)}`;
           helpers.add(name);
           changes.add(`${tokens[i].value}(f, ...)`);
-          done = false;
-          break;
+          return [i, i, `__rbx2017.${name}`];
         }
       }
       // coroutine.yield() in such a script -> a wait that only a resume ends: 2017
@@ -1660,24 +1783,19 @@ function convertWith(source, options) {
       // (Older scripts use that as a short wait and keep it.)
       if (threads && tokens[i].type === 'name' && tokens[i].value === 'coroutine' && !isSymbol(tokens[i - 1], '.') && isSymbol(tokens[i + 1], '.')
         && tokens[i + 2].value === 'yield' && isSymbol(tokens[i + 3], '(') && isSymbol(tokens[i + 4], ')')) {
-        text = `${text.slice(0, tokens[i].start)}Instance.new("BindableEvent").Event:wait()${text.slice(tokens[i + 4].end)}`;
         changes.add('coroutine.yield()');
-        done = false;
-        break;
+        return [i, i + 4, `Instance.new("BindableEvent").Event:wait()`];
       }
       // xpcall(f, handler, a, ...), and every call in such a script or in a place
       // saved by a newer Studio -> __rbx2017.XpCall. (The handler then runs after
       // the error, so older games keep the real one.)
       if (tokens[i].type === 'name' && tokens[i].value === 'xpcall' && isSymbol(tokens[i + 1], '(') && !isSymbol(tokens[i - 1], '.') && !isSymbol(tokens[i - 1], ':')
-        && !(tokens[i - 1].type === 'keyword' && tokens[i - 1].value === 'function') && !declaresOwn(tokens, 'xpcall')) {
-        const close = matchForward(tokens, i + 1);
-        const count = close >= 0 ? argumentCount(tokens, i + 1, close) : -1;
+        && !(tokens[i - 1].type === 'keyword' && tokens[i - 1].value === 'function') && !declared('xpcall')) {
+        const count = callArguments(i);
         if (count > 2 || (count === 2 && (threads || (newerProperties !== null && newerProperties.size > 0)))) {
-          text = `${text.slice(0, tokens[i].start)}__rbx2017.XpCall${text.slice(tokens[i].end)}`;
           helpers.add('XpCall');
           changes.add('xpcall');
-          done = false;
-          break;
+          return [i, i, `__rbx2017.XpCall`];
         }
       }
       // pcall(x.GetPivot, x, ...) -> pcall(__rbx2017.GetPivot, x, ...): the method as a value.
@@ -1685,69 +1803,59 @@ function convertWith(source, options) {
         && (methods[tokens[i + 1].value] || NEWER_METHODS[tokens[i + 1].value] || CS_METHODS[tokens[i + 1].value] !== undefined)) {
         const name = tokens[i + 1].value;
         const start = objectStart(tokens, i);
-        const value = tokens[start] && tokens[start].value !== '__rbx2017' && used(name) ? methodValue(text, tokens, i, start) : null;
+        const value = tokens[start] && tokens[start].value !== '__rbx2017' && used(name) ? methodValue(tokens, i, start) : null;
         const fits = (counts) => Array.isArray(counts) && (value.open ? counts.some((n) => n >= value.count - 1) : counts.includes(value.count));
         let helper = null;
         if (value && fits(methods[name] || NEWER_METHODS[name])) helper = name;
         else if (value && CS_METHODS[name] !== undefined && fits([CS_METHODS[name]])) helper = `CS${name}`;
         if (helper) {
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.${helper}${text.slice(tokens[i + 1].end)}`;
           helpers.add(helper);
           changes.add(`.${name} as a value`);
-          done = false;
-          break;
+          return [start, i + 1, `__rbx2017.${helper}`];
         }
       }
       // CollectionService:HasTag(o, t) etc. -> __rbx2017.CSHasTag(service, o, t): tags on 2017 clients.
       if (isSymbol(tokens[i], ':') && tokens[i + 1].type === 'name' && CS_METHODS[tokens[i + 1].value] !== undefined && isSymbol(tokens[i + 2], '(')) {
         const close = matchForward(tokens, i + 2);
         const start = close >= 0 && argumentCount(tokens, i + 2, close) === CS_METHODS[tokens[i + 1].value] ? objectStart(tokens, i) : -1;
-        if (start >= 0 && text.slice(tokens[start].start, tokens[i].start) !== '__rbx2017') {
-          const object = text.slice(tokens[start].start, tokens[i].start);
+        if (start >= 0 && objectText(start, i) !== '__rbx2017') {
+          const object = objectText(start, i);
           const name = tokens[i + 1].value;
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.CS${name}(${object}, ${text.slice(tokens[i + 2].end)}`;
           helpers.add(`CS${name}`);
           changes.add(`CollectionService:${name}`);
-          done = false;
-          break;
+          return [start, i + 2, `__rbx2017.CS${name}(${object}, `];
         }
       }
       // x:GetService("NewerService") -> __rbx2017.Service(x, "NewerService").
       if (isSymbol(tokens[i], ':') && tokens[i + 1].type === 'name' && tokens[i + 1].value === 'GetService' && isSymbol(tokens[i + 2], '(')
         && tokens[i + 3] && tokens[i + 3].type === 'string' && isSymbol(tokens[i + 4], ')')) {
-        const literal = /^(["'])(\w+)\1$/.exec(text.slice(tokens[i + 3].start, tokens[i + 3].end));
+        const literal = /^(["'])(\w+)\1$/.exec(tokens[i + 3].text);
         // 2016 has a TweenService without Create: a working stand-in.
         if (literal && literal[2] === 'TweenService' && older && API && !API.member('TweenService', 'Create')) {
           const at = objectStart(tokens, i);
           if (at >= 0) {
-            text = `${text.slice(0, tokens[at].start)}__rbx2017.TweenService(${text.slice(tokens[at].start, tokens[i].start)})${text.slice(tokens[i + 4].end)}`;
             helpers.add('TweenService');
             changes.add('TweenService (2016)');
-            done = false;
-            break;
+            return [at, i + 4, `__rbx2017.TweenService(${objectText(at, i)})`];
           }
         }
         const start = literal && !classKnownTo2017(literal[2]) ? objectStart(tokens, i) : -1;
         if (start >= 0) {
-          const object = text.slice(tokens[start].start, tokens[i].start);
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.Service(${object}, "${literal[2]}")${text.slice(tokens[i + 4].end)}`;
+          const object = objectText(start, i);
           helpers.add('Service');
           changes.add(`GetService("${literal[2]}")`);
-          done = false;
-          break;
+          return [start, i + 4, `__rbx2017.Service(${object}, "${literal[2]}")`];
         }
       }
       // x.NewerProperty (read) -> __rbx2017.Prop(x, "NewerProperty", value).
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && NEWER_PROPERTIES[tokens[i + 1].value] !== undefined && !isSymbol(tokens[i + 2], '=') && !assignmentTarget(tokens, i + 2)) {
         const start = objectStart(tokens, i);
         if (start >= 0) {
-          const object = text.slice(tokens[start].start, tokens[i].start);
+          const object = objectText(start, i);
           const name = tokens[i + 1].value;
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.Prop(${object}, "${name}", ${NEWER_PROPERTIES[name]})${text.slice(tokens[i + 1].end)}`;
           helpers.add('Prop');
           changes.add(`.${name}`);
-          done = false;
-          break;
+          return [start, i + 1, `__rbx2017.Prop(${object}, "${name}", ${NEWER_PROPERTIES[name]})`];
         }
       }
       // model:PivotTo(cf) / model:GetPivot() -> __rbx2017.PivotTo(model, cf) / __rbx2017.GetPivot(model).
@@ -1755,27 +1863,23 @@ function convertWith(source, options) {
         const close = matchForward(tokens, i + 2);
         const count = close >= 0 ? argumentCount(tokens, i + 2, close) : -1;
         const start = NEWER_METHODS[tokens[i + 1].value].includes(count) ? objectStart(tokens, i) : -1;
-        if (start >= 0 && text.slice(tokens[start].start, tokens[i].start) !== '__rbx2017') {
-          const object = text.slice(tokens[start].start, tokens[i].start);
+        if (start >= 0 && objectText(start, i) !== '__rbx2017') {
+          const object = objectText(start, i);
           const name = tokens[i + 1].value;
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.${name}(${object}${count > 0 ? ', ' : ''}${text.slice(tokens[i + 2].end)}`;
           helpers.add(name);
           changes.add(`:${name}`);
-          done = false;
-          break;
+          return [start, i + 2, `__rbx2017.${name}(${object}${count > 0 ? ', ' : ''}`];
         }
       }
       // cf:Inverse() / cf:PointToObjectSpace(v) -> __rbx2017.CFCall(cf, "Inverse") / (cf, "PointToObjectSpace", v).
       if (isSymbol(tokens[i], ':') && tokens[i + 1].type === 'name' && CFRAME_METHODS.has(tokens[i + 1].value) && isSymbol(tokens[i + 2], '(')) {
         const start = objectStart(tokens, i);
-        if (start >= 0 && text.slice(tokens[start].start, tokens[i].start) !== '__rbx2017') {
-          const object = text.slice(tokens[start].start, tokens[i].start);
+        if (start >= 0 && objectText(start, i) !== '__rbx2017') {
+          const object = objectText(start, i);
           const name = tokens[i + 1].value;
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.CFCall(${object}, "${name}"${isSymbol(tokens[i + 3], ')') ? '' : ', '}${text.slice(tokens[i + 2].end)}`;
           helpers.add('CFCall');
           changes.add(`CFrame:${name}`);
-          done = false;
-          break;
+          return [start, i + 2, `__rbx2017.CFCall(${object}, "${name}"${isSymbol(tokens[i + 3], ')') ? '' : ', '}`];
         }
       }
       // humanoid.RootPart (read; 2018) -> __rbx2017.RootPart(humanoid); player.DisplayName (2020; on
@@ -1783,81 +1887,67 @@ function convertWith(source, options) {
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && readHelpers[tokens[i + 1].value] !== undefined && !isSymbol(tokens[i + 2], '=') && !isSymbol(tokens[i + 2], '(') && !assignmentTarget(tokens, i + 2)
         && (tokens[i + 1].value !== 'C0' || usesTransform)) {
         const start = objectStart(tokens, i);
-        if (start >= 0 && text.slice(tokens[start].start, tokens[i].start) !== '__rbx2017') {
-          const object = text.slice(tokens[start].start, tokens[i].start);
+        if (start >= 0 && objectText(start, i) !== '__rbx2017') {
+          const object = objectText(start, i);
           const name = tokens[i + 1].value;
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.${readHelpers[name]}(${object})${text.slice(tokens[i + 1].end)}`;
           helpers.add(readHelpers[name]);
           changes.add(name === 'RootPart' ? 'Humanoid.RootPart' : `.${name}`);
-          done = false;
-          break;
+          return [start, i + 1, `__rbx2017.${readHelpers[name]}(${object})`];
         }
       }
       // x:Create(obj, info, {ClockTime = ...}) -> __rbx2017.TweenCreate(x, obj, info, {...}).
       if (isSymbol(tokens[i], ':') && tokens[i + 1].type === 'name' && tokens[i + 1].value === 'Create' && isSymbol(tokens[i + 2], '(')) {
         const close = matchForward(tokens, i + 2);
-        const args = close >= 0 ? text.slice(tokens[i + 2].end, tokens[close].start) : '';
+        const args = close >= 0 ? tokens[i + 3].gap + objectText(i + 3, close) : '';
         const start = close >= 0 && argumentCount(tokens, i + 2, close) === 3 && /\bClockTime\s*=/.test(args) ? objectStart(tokens, i) : -1;
-        if (start >= 0 && text.slice(tokens[start].start, tokens[i].start) !== '__rbx2017') {
-          const object = text.slice(tokens[start].start, tokens[i].start);
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.TweenCreate(${object}, ${text.slice(tokens[i + 2].end)}`;
+        if (start >= 0 && objectText(start, i) !== '__rbx2017') {
+          const object = objectText(start, i);
           helpers.add('TweenCreate');
           changes.add('TweenService:Create ClockTime');
-          done = false;
-          break;
+          return [start, i + 2, `__rbx2017.TweenCreate(${object}, `];
         }
       }
       // color.R / .G / .B (read) -> __rbx2017.C3(color, "R"); not on Enum items (Enum.KeyCode.R).
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && /^[RGB]$/.test(tokens[i + 1].value) && !isSymbol(tokens[i + 2], '=') && !isSymbol(tokens[i + 2], '(') && !assignmentTarget(tokens, i + 2)
         && !isSymbol(tokens[i + 2], '.') && !isSymbol(tokens[i + 2], ':') && !isSymbol(tokens[i + 2], '[')) {
         const start = objectStart(tokens, i);
-        const object = start >= 0 ? text.slice(tokens[start].start, tokens[i].start) : '';
+        const object = start >= 0 ? objectText(start, i) : '';
         if (start >= 0 && object !== '__rbx2017' && !/^Enum\b/.test(object)) {
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.C3(${object}, "${tokens[i + 1].value}")${text.slice(tokens[i + 1].end)}`;
           helpers.add('C3');
           changes.add('Color3.R/G/B');
-          done = false;
-          break;
+          return [start, i + 1, `__rbx2017.C3(${object}, "${tokens[i + 1].value}")`];
         }
       }
       // player.CharacterAppearanceLoaded:Connect(...) -> __rbx2017.AppearanceLoaded(player):Connect(...).
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && tokens[i + 1].value === 'CharacterAppearanceLoaded' && isSymbol(tokens[i + 2], ':')) {
         const start = objectStart(tokens, i);
-        if (start >= 0 && text.slice(tokens[start].start, tokens[i].start) !== '__rbx2017') {
-          const object = text.slice(tokens[start].start, tokens[i].start);
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.AppearanceLoaded(${object})${text.slice(tokens[i + 1].end)}`;
+        if (start >= 0 && objectText(start, i) !== '__rbx2017') {
+          const object = objectText(start, i);
           helpers.add('AppearanceLoaded');
           changes.add('.CharacterAppearanceLoaded');
-          done = false;
-          break;
+          return [start, i + 1, `__rbx2017.AppearanceLoaded(${object})`];
         }
       }
       // RaycastParams.new() -> __rbx2017.RaycastParams(); Enum.RaycastFilterType.Exclude -> "Exclude".
       if (tokens[i].type === 'name' && tokens[i].value === 'RaycastParams' && !isSymbol(tokens[i - 1], '.') && !isSymbol(tokens[i - 1], ':')
         && isSymbol(tokens[i + 1], '.') && tokens[i + 2].value === 'new' && isSymbol(tokens[i + 3], '(') && isSymbol(tokens[i + 4], ')')) {
-        text = `${text.slice(0, tokens[i].start)}__rbx2017.RaycastParams()${text.slice(tokens[i + 4].end)}`;
         helpers.add('RaycastParams');
         changes.add('RaycastParams.new');
-        done = false;
-        break;
+        return [i, i + 4, `__rbx2017.RaycastParams()`];
       }
       if (tokens[i].type === 'name' && tokens[i].value === 'Enum' && !isSymbol(tokens[i - 1], '.') && isSymbol(tokens[i + 1], '.') && tokens[i + 2].value === 'RaycastFilterType'
         && isSymbol(tokens[i + 3], '.') && tokens[i + 4] && tokens[i + 4].type === 'name') {
-        text = `${text.slice(0, tokens[i].start)}"${tokens[i + 4].value}"${text.slice(tokens[i + 4].end)}`;
         changes.add('Enum.RaycastFilterType');
-        done = false;
-        break;
+        return [i, i + 4, `"${tokens[i + 4].value}"`];
       }
       // Enum.InfoType.GamePass (2017 has Asset and Product) -> Enum.InfoType.Asset.
       if (tokens[i].type === 'name' && tokens[i].value === 'Enum' && !isSymbol(tokens[i - 1], '.') && isSymbol(tokens[i + 1], '.') && tokens[i + 2].value === 'InfoType'
         && isSymbol(tokens[i + 3], '.') && tokens[i + 4] && tokens[i + 4].value === 'GamePass') {
-        text = `${text.slice(0, tokens[i + 4].start)}Asset${text.slice(tokens[i + 4].end)}`;
         changes.add('Enum.InfoType.GamePass');
-        done = false;
-        break;
+        return [i + 4, i + 4, `Asset`];
       }
       // cf.LookVector / someCFrame.Position (read) -> __rbx2017.CFMember(cf, "LookVector").
-      if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && !isSymbol(tokens[i + 2], '=') && !isSymbol(tokens[i + 2], '(') && !assignmentTarget(tokens, i + 2)
+      if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && !isSymbol(tokens[i + 2], '=') && !isSymbol(tokens[i + 2], '(')
         && (CFRAME_MEMBERS.has(tokens[i + 1].value) || (CFRAME_NAMED_MEMBERS.has(tokens[i + 1].value) && tokens[i - 1] && tokens[i - 1].type === 'name' && CFRAME_NAME.test(tokens[i - 1].value))
           // mouse.Hit.Position
           || (CFRAME_NAMED_MEMBERS.has(tokens[i + 1].value) && mouseHit(tokens, i))
@@ -1867,27 +1957,24 @@ function convertWith(source, options) {
           || (CFRAME_NAMED_MEMBERS.has(tokens[i + 1].value) && isSymbol(tokens[i - 1], ')') && cframeGroup(tokens, i - 1, cframeNames))
           // pos.Position where pos is a plain variable the script uses as a CFrame
           || (CFRAME_NAMED_MEMBERS.has(tokens[i + 1].value) && tokens[i - 1] && tokens[i - 1].type === 'name' && cframeNames.has(tokens[i - 1].value)
-            && !isSymbol(tokens[i - 2], '.') && !isSymbol(tokens[i - 2], ':')))) {
+            && !isSymbol(tokens[i - 2], '.') && !isSymbol(tokens[i - 2], ':')))
+        && !assignmentTarget(tokens, i + 2)) {
         const start = objectStart(tokens, i);
-        if (start >= 0 && text.slice(tokens[start].start, tokens[i].start) !== '__rbx2017') {
-          const object = text.slice(tokens[start].start, tokens[i].start);
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.CFMember(${object}, "${tokens[i + 1].value}")${text.slice(tokens[i + 1].end)}`;
+        if (start >= 0 && objectText(start, i) !== '__rbx2017') {
+          const object = objectText(start, i);
           helpers.add('CFMember');
           changes.add(`CFrame.${tokens[i + 1].value}`);
-          done = false;
-          break;
+          return [start, i + 1, `__rbx2017.CFMember(${object}, "${tokens[i + 1].value}")`];
         }
       }
       // attachment.WorldCFrame (read) -> __rbx2017.WorldCF(attachment).
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && tokens[i + 1].value === 'WorldCFrame' && !isSymbol(tokens[i + 2], '=') && !assignmentTarget(tokens, i + 2)) {
         const start = objectStart(tokens, i);
-        if (start >= 0 && text.slice(tokens[start].start, tokens[i].start) !== '__rbx2017') {
-          const object = text.slice(tokens[start].start, tokens[i].start);
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.WorldCF(${object})${text.slice(tokens[i + 1].end)}`;
+        if (start >= 0 && objectText(start, i) !== '__rbx2017') {
+          const object = objectText(start, i);
           helpers.add('WorldCF');
           changes.add('.WorldCFrame');
-          done = false;
-          break;
+          return [start, i + 1, `__rbx2017.WorldCF(${object})`];
         }
       }
       // x.NewerProperty = value (one token) -> __rbx2017.Set(x, "NewerProperty", value).
@@ -1895,31 +1982,26 @@ function convertWith(source, options) {
       const valueEnd = isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && isSymbol(tokens[i + 2], '=')
         && (settable(tokens[i + 1].value) || (newerProperties !== null && newerProperties.has(tokens[i + 1].value))
           // viewport.CurrentCamera = camera: a ViewportFrame (2019) is a Frame here
-          || (tokens[i + 1].value === 'CurrentCamera' && !classKnownTo2017('ViewportFrame') && !workspaceBefore(text, tokens, i)))
+          || (tokens[i + 1].value === 'CurrentCamera' && !classKnownTo2017('ViewportFrame') && !workspaceBefore(tokens, i)))
         && (tokens[i + 1].value !== 'C0' || usesTransform)
         ? simpleExpressionEnd(tokens, i + 3) : -1;
       if (valueEnd > 0) {
         const next = tokens[valueEnd + 1];
         const ends = !next || next.type === 'eof' || (next.type === 'keyword' && next.value !== 'and' && next.value !== 'or') || next.type === 'name' || isSymbol(next, ';');
         const start = ends ? objectStart(tokens, i) : -1;
-        const object = start >= 0 ? text.slice(tokens[start].start, tokens[i].start) : '';
+        const object = start >= 0 ? objectText(start, i) : '';
         if (start >= 0 && object !== GUARD_OBJECT) {
-          const value = text.slice(tokens[i + 3].start, tokens[valueEnd].end);
+          const value = objectText(i + 3, valueEnd) + tokens[valueEnd].text;
           const name = tokens[i + 1].value;
           const setter = SETTERS[name] || (ALIASED.has(name) ? 'Set' : null) || (older && name === 'TextSize' ? 'SetTextSize' : null);
+          changes.add(`.${name} =`);
           if (setter) {
-            text = `${text.slice(0, tokens[start].start)}__rbx2017.${setter}(${object}, "${name}", ${value})${text.slice(tokens[valueEnd].end)}`;
             helpers.add(setter);
-          } else {
-            // Inline, so the enclosing function gains no upvalue (Lua 5.1
-            // allows 60; Phantom Forces' Framework has a function at the limit).
-            // (a space after the closing end when a word follows at once: x.P = v[1]end)
-            const rest = text.slice(tokens[valueEnd].end);
-            text = `${text.slice(0, tokens[start].start)}do local ${GUARD_OBJECT}, __v2017 = ${object}, ${value} pcall(function() ${GUARD_OBJECT}.${name} = __v2017 end) end${/^\w/.test(rest) ? ' ' : ''}${rest}`;
+            return [start, valueEnd, `__rbx2017.${setter}(${object}, "${name}", ${value})`];
           }
-          changes.add(`.${tokens[i + 1].value} =`);
-          done = false;
-          break;
+          // Inline, so the enclosing function gains no upvalue (Lua 5.1
+          // allows 60; Phantom Forces' Framework has a function at the limit).
+          return [start, valueEnd, `do local ${GUARD_OBJECT}, __v2017 = ${object}, ${value} pcall(function() ${GUARD_OBJECT}.${name} = __v2017 end) end`];
         }
       }
       // table:GetTranslator(locale) (2018) -> __rbx2017.GetTranslator(function() return table end,
@@ -1931,15 +2013,14 @@ function convertWith(source, options) {
         if (start >= 0) {
           let name = 'nil';
           const last = tokens[i - 1];
-          if (isSymbol(last, ']') && tokens[i - 2] && tokens[i - 2].type === 'string' && isSymbol(tokens[i - 3], '[')) name = text.slice(tokens[i - 2].start, tokens[i - 2].end);
+          if (isSymbol(last, ']') && tokens[i - 2] && tokens[i - 2].type === 'string' && isSymbol(tokens[i - 3], '[')) name = tokens[i - 2].text;
           else if (last && last.type === 'name' && isSymbol(tokens[i - 2], '.')) name = `"${last.value}"`;
-          const object = text.slice(tokens[start].start, tokens[i].start);
-          const args = text.slice(tokens[i + 2].end, tokens[close].start).trim();
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.GetTranslator(function() return ${object} end, ${name}, ${args || 'nil'})${text.slice(tokens[close].end)}`;
+          const object = objectText(start, i);
+          // (The line breaks stay: one can end a comment.)
+          const args = close > i + 3 ? (tokens[i + 3].gap + objectText(i + 3, close)).replace(/^[ \t]+|[ \t]+$/g, '') : '';
           helpers.add('GetTranslator');
           changes.add(':GetTranslator');
-          done = false;
-          break;
+          return [start, close, `__rbx2017.GetTranslator(function() return ${object} end, ${name}, ${args || 'nil'})`];
         }
       }
       // button.Activated:Connect(...) -> __rbx2017.Activated(button):Connect(...)
@@ -1947,13 +2028,11 @@ function convertWith(source, options) {
       if (tokens[i].type === 'symbol' && tokens[i].value === '.' && tokens[i + 1].type === 'name' && tokens[i + 1].value === 'Activated'
         && tokens[i + 2].type === 'symbol' && tokens[i + 2].value === ':') {
         const start = objectStart(tokens, i);
-        if (start < 0) continue;
-        const object = text.slice(tokens[start].start, tokens[i].start);
-        text = `${text.slice(0, tokens[start].start)}__rbx2017.Activated(${object})${text.slice(tokens[i + 1].end)}`;
+        if (start < 0) return null;
+        const object = objectText(start, i);
         helpers.add('Activated');
         changes.add('.Activated');
-        done = false;
-        break;
+        return [start, i + 1, `__rbx2017.Activated(${object})`];
       }
       // player.PlayerGui.Child -> player.PlayerGui:WaitForChild("Child"): the 2017
       // client copies StarterGui into PlayerGui later than newer Roblox, so
@@ -1962,10 +2041,8 @@ function convertWith(source, options) {
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && tokens[i + 1].value === 'PlayerGui' && isSymbol(tokens[i + 2], '.')
         && tokens[i + 3] && tokens[i + 3].type === 'name' && !playerGuiMember(tokens[i + 3].value)
         && !isSymbol(tokens[i + 4], '=') && !isSymbol(tokens[i + 4], '(')) {
-        text = `${text.slice(0, tokens[i + 2].start)}:WaitForChild("${tokens[i + 3].value}")${text.slice(tokens[i + 3].end)}`;
         changes.add('PlayerGui children waited for');
-        done = false;
-        break;
+        return [i + 2, i + 3, `:WaitForChild("${tokens[i + 3].value}")`];
       }
       // player.PlayerGui -> player:WaitForChild("PlayerGui"): 2017 makes PlayerGui when the
       // character first spawns, after game:IsLoaded() (Flee the Facility's loading script).
@@ -1973,22 +2050,18 @@ function convertWith(source, options) {
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && tokens[i + 1].value === 'PlayerGui'
         && tokens[i - 1] && tokens[i - 1].type === 'name' && /(?:player|plr)$|^lp$/i.test(tokens[i - 1].value)
         && !isSymbol(tokens[i + 2], '=') && !isSymbol(tokens[i + 2], '(')) {
-        text = `${text.slice(0, tokens[i].start)}:WaitForChild("PlayerGui")${text.slice(tokens[i + 1].end)}`;
         changes.add('PlayerGui waited for');
-        done = false;
-        break;
+        return [i, i + 1, `:WaitForChild("PlayerGui")`];
       }
       // RunService.PreSimulation / PreAnimation (2023) -> Stepped without its first argument (the time).
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && (tokens[i + 1].value === 'PreSimulation' || tokens[i + 1].value === 'PreAnimation')
         && unknownTo2017(tokens[i + 1].value) && !isSymbol(tokens[i + 2], '=') && !isSymbol(tokens[i + 2], '(')) {
         const start = objectStart(tokens, i);
-        if (start >= 0 && text.slice(tokens[start].start, tokens[i].start) !== '__rbx2017') {
-          const object = text.slice(tokens[start].start, tokens[i].start);
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.SteppedDt(${object})${text.slice(tokens[i + 1].end)}`;
+        if (start >= 0 && objectText(start, i) !== '__rbx2017') {
+          const object = objectText(start, i);
           helpers.add('SteppedDt');
           changes.add(`RunService.${tokens[i + 1].value}`);
-          done = false;
-          break;
+          return [start, i + 1, `__rbx2017.SteppedDt(${object})`];
         }
       }
       // object.AttributeChanged -> __rbx2017.AttributeChanged(object) (attributes are Value objects here).
@@ -1996,12 +2069,10 @@ function convertWith(source, options) {
         && !isSymbol(tokens[i + 2], '(') && tokens[i - 1].value !== '__rbx2017') {
         const start = objectStart(tokens, i);
         if (start >= 0) {
-          const object = text.slice(tokens[start].start, tokens[i].start);
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.AttributeChanged(${object})${text.slice(tokens[i + 1].end)}`;
+          const object = objectText(start, i);
           helpers.add('AttributeChanged');
           changes.add('.AttributeChanged');
-          done = false;
-          break;
+          return [start, i + 1, `__rbx2017.AttributeChanged(${object})`];
         }
       }
       // object.NewerEvent:Connect(...) -> __rbx2017.Event(object, "NewerEvent"):Connect(...)
@@ -2011,12 +2082,10 @@ function convertWith(source, options) {
         && unknownTo2017(tokens[i + 1].value)) {
         const start = objectStart(tokens, i);
         if (start >= 0) {
-          const object = text.slice(tokens[start].start, tokens[i].start);
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.Event(${object}, "${tokens[i + 1].value}")${text.slice(tokens[i + 1].end)}`;
+          const object = objectText(start, i);
           helpers.add('Event');
           changes.add(`.${tokens[i + 1].value}`);
-          done = false;
-          break;
+          return [start, i + 1, `__rbx2017.Event(${object}, "${tokens[i + 1].value}")`];
         }
       }
       // part.CollisionGroup = "Name" (2021) -> PhysicsService:SetPartCollisionGroup,
@@ -2028,35 +2097,31 @@ function convertWith(source, options) {
           || (next.type === 'keyword' && (next.value === 'and' || next.value === 'or')));
         const start = continues ? -1 : objectStart(tokens, i);
         if (start >= 0) {
-          const object = text.slice(tokens[start].start, tokens[i].start);
-          const value = text.slice(tokens[i + 3].start, tokens[i + 3].end);
-          text = `${text.slice(0, tokens[start].start)}__rbx2017.SetCollisionGroup(${object}, ${value})${text.slice(tokens[i + 3].end)}`;
+          const object = objectText(start, i);
+          const value = tokens[i + 3].text;
           helpers.add('SetCollisionGroup');
           changes.add('.CollisionGroup');
-          done = false;
-          break;
+          return [start, i + 3, `__rbx2017.SetCollisionGroup(${object}, ${value})`];
         }
       }
-      const colon = tokens[i];
-      if (colon.type !== 'symbol' || colon.value !== ':') continue;
+      // object:Method(...)
       const name = tokens[i + 1];
-      const paren = tokens[i + 2];
-      if (name.type !== 'name' || !methods[name.value] || paren.type !== 'symbol' || paren.value !== '(') continue;
-      if (!used(name.value)) continue;
+      if (!isSymbol(tokens[i], ':') || name.type !== 'name' || !methods[name.value] || !isSymbol(tokens[i + 2], '(') || !used(name.value)) return null;
       const close = matchForward(tokens, i + 2);
-      if (close < 0) continue;
+      if (close < 0) return null;
       const count = argumentCount(tokens, i + 2, close);
-      if (!methods[name.value].includes(count)) continue;
+      if (!methods[name.value].includes(count)) return null;
       const start = objectStart(tokens, i);
-      if (start < 0) continue;
-      const object = text.slice(tokens[start].start, colon.start);
-      text = `${text.slice(0, tokens[start].start)}__rbx2017.${name.value}(${object}${count > 0 ? ', ' : ''}${text.slice(paren.end)}`;
+      if (start < 0) return null;
       helpers.add(name.value);
       changes.add(`:${name.value}`);
-      done = false;
-      break;
-    }
-    if (done) break;
+      return [start, i + 2, `__rbx2017.${name.value}(${objectText(start, i)}${count > 0 ? ', ' : ''}`];
+    };
+    // A script converted before: its helper table and library stand-ins are
+    // left as they are (every rule leaves code it rewrote unmatched, so the
+    // rest of such a script gets the rules it is missing).
+    code.rewriteAll(rewriteAt, marked ? () => preludeEnd(tokens) : () => 0);
+    text = code.toString();
   }
 
   // 2. Library members the 2017 engine lacks -> local stand-ins; 3. fonts.
@@ -2147,10 +2212,10 @@ function convertWith(source, options) {
     prelude.push(`for k, v in pairs(getmetatable(${library}).__index or {}) do if rawget(${library}, k) == nil then rawset(${library}, k, v) end end;`);
   }
   if (libraryFields.length > 0) helpers.add('__fields');
-  edits.sort((a, b) => b[0] - a[0]);
-  for (const [start, end, replacement] of edits) {
-    text = text.slice(0, start) + replacement + text.slice(end);
-    if (!replacement.startsWith('__rbx2017.L_') && !replacement.startsWith('__rbx2017.Either(') && fontEdits.some((e) => e[0] === start)) {
+  text = luaulower.applyEdits(text, edits);
+  const fontStarts = new Set(fontEdits.map((e) => e[0]));
+  for (const [start, , replacement] of edits) {
+    if (!replacement.startsWith('__rbx2017.L_') && !replacement.startsWith('__rbx2017.Either(') && fontStarts.has(start)) {
       changes.add(/^[(_]|^Enum\./.test(replacement) ? 'newer Enum items' : 'Enum.Font');
     }
   }
@@ -2232,8 +2297,8 @@ function renameOwnGlobals(text) {
     }
   });
   if (own.size === 0) return text;
-  for (const t of uses.reverse()) if (own.has(t.value)) text = `${text.slice(0, t.start)}${t.value}_own${text.slice(t.end)}`;
-  return `${[...own].map((name) => `${name}_own = ${name};`).join(' ')} ${text}`;
+  const renamed = luaulower.applyEdits(text, uses.filter((t) => own.has(t.value)).map((t) => [t.start, t.end, `${t.value}_own`]));
+  return `${[...own].map((name) => `${name}_own = ${name};`).join(' ')} ${renamed}`;
 }
 
 // The global typeof where the engine has one, else the stand-in.
@@ -2252,4 +2317,7 @@ function newerPropertyNames(xmlText, into = new Set(), options = {}) {
   return into;
 }
 
-module.exports = { convertSource, newerPropertyNames, tokenize, prefixStart, MARK };
+module.exports = {
+  convertSource, newerPropertyNames, tokenize, prefixStart, MARK,
+  HELPERS, LIBRARY, RANDOM, // for lib/specialservice.js
+};

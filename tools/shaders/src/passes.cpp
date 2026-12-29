@@ -23,7 +23,7 @@ bool Tex::make(UINT width, UINT height, DXGI_FORMAT format, UINT bind, UINT samp
 void Tex::free() { drop(s); drop(u); drop(r); drop(t); w = h = 0; }
 
 static Tex tPicture, tLit, tChange, tOut, tSpare, tDepth, tNormal, tRound, tMask, tMarks; // the game's picture, ours, and what we know about it
-static Tex tShade[2], tShadow[2], tAir[2], tMirror, tBelow, tSunny, tGlow[5], tGlowUp[5];
+static Tex tShade[2], tShadow[2], tAir[2], tMirror, tSharp, tWide, tSkyline[2], tBelow, tSunny, tGlow[5], tGlowUp[5];
 static Tex tBounce[2], tBounceDepth[2], tEven[2];
 static Tex tSeen, tSeenNormal; // tDepth and tNormal for players' effects
 static ID3D11Texture2D* gUnder; // the depth before the water came
@@ -40,7 +40,7 @@ static int gMadeFor;
 static ID3D11Buffer *gBlock, *gFacts;
 static float gSeconds; // since the first frame
 static ID3D11SamplerState* gSampler[4];
-static ID3D11BlendState* gNoBlend;
+static ID3D11BlendState *gNoBlend, *gOver;
 static ID3D11DepthStencilState* gNoDepth;
 static ID3D11RasterizerState* gPlain;
 static std::unordered_map<const void*, ID3D11DeviceChild*> gShaders;
@@ -63,7 +63,6 @@ template <class T> static T* shader(const void* code, size_t size) {
 #define COMPUTE(name) shader<ID3D11ComputeShader>(k##name, sizeof k##name)
 #define PIXEL(name) shader<ID3D11PixelShader>(k##name, sizeof k##name)
 #define BY_LEVEL(name) (gLevel == Low ? COMPUTE(name##1) : gLevel == Medium ? COMPUTE(name##2) : gLevel == High ? COMPUTE(name##3) : COMPUTE(name##4))
-#define FROM_MEDIUM(name) (gLevel == Medium ? COMPUTE(name##2) : gLevel == High ? COMPUTE(name##3) : COMPUTE(name##4))
 
 ID3D11PixelShader* markShader(Kind surface) {
   switch (surface) {
@@ -75,8 +74,8 @@ ID3D11PixelShader* markShader(Kind surface) {
 }
 
 void freePictures() {
-  for (Tex* t : { &tPicture, &tLit, &tChange, &tOut, &tSpare, &tDepth, &tNormal, &tRound, &tMask, &tMarks, &tMirror, &tBelow, &tSunny, &tSeen, &tSeenNormal }) t->free();
-  for (Tex* pair : { tShade, tShadow, tAir, tBounce, tBounceDepth, tEven }) { pair[0].free(); pair[1].free(); }
+  for (Tex* t : { &tPicture, &tLit, &tChange, &tOut, &tSpare, &tDepth, &tNormal, &tRound, &tMask, &tMarks, &tMirror, &tSharp, &tWide, &tBelow, &tSunny, &tSeen, &tSeenNormal }) t->free();
+  for (Tex* pair : { tShade, tShadow, tAir, tSkyline, tBounce, tBounceDepth, tEven }) { pair[0].free(); pair[1].free(); }
   for (int i = 0; i < 5; i++) { tGlow[i].free(); tGlowUp[i].free(); }
   drop(gUnderView);
   drop(gUnder);
@@ -93,12 +92,14 @@ void forgetDevice() {
   freePictures();
   sunFree();
   effectsFree();
+  toastFree();
   for (auto& made : gShaders) if (made.second) made.second->Release();
   gShaders.clear();
   drop(gBlock);
   drop(gFacts);
   for (auto*& sampler : gSampler) drop(sampler);
   drop(gNoBlend);
+  drop(gOver);
   drop(gNoDepth);
   drop(gPlain);
 }
@@ -124,6 +125,11 @@ static bool tools() {
   D3D11_BLEND_DESC blend = {};
   blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
   gDevice->CreateBlendState(&blend, &gNoBlend);
+  blend.RenderTarget[0].BlendEnable = TRUE;
+  blend.RenderTarget[0].SrcBlend = blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+  blend.RenderTarget[0].DestBlend = blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+  blend.RenderTarget[0].BlendOp = blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+  gDevice->CreateBlendState(&blend, &gOver);
   D3D11_DEPTH_STENCIL_DESC depth = {};
   gDevice->CreateDepthStencilState(&depth, &gNoDepth);
   D3D11_RASTERIZER_DESC raster = {};
@@ -145,12 +151,18 @@ static bool pictures() {
   if (gLevel >= Medium) {
     for (Tex& t : tShadow) ok = ok && t.make(w, h, DXGI_FORMAT_R8G8_UNORM, READ | WRITE);
     for (Tex& t : tAir) ok = ok && t.make(w / 4, h / 4, WIDE, READ | WRITE);
-    UINT part = gLevel == Medium ? 2 : 1;
-    ok = ok && tMirror.make(w / part, h / part, WIDE, READ | WRITE) && tRound.make(w, h, DXGI_FORMAT_R10G10B10A2_UNORM, READ | WRITE) && tSunny.make(1, 1, ONE, READ | WRITE);
+    ok = ok && tMirror.make(w / 2, h / 2, WIDE, READ | WRITE) && tRound.make(w, h, DXGI_FORMAT_R10G10B10A2_UNORM, READ | WRITE) && tSunny.make(1, 1, ONE, READ | WRITE);
     const float none[4] = {};
     if (ok) gContext->ClearUnorderedAccessViewFloat(tSunny.u, none);
   }
-  if (gLevel >= High) ok = ok && tMarks.make(w, h, DXGI_FORMAT_R8_UNORM, READ | DRAW, gFrame.samples);
+  if (gLevel >= High) {
+    ok = ok && tMarks.make(w, h, DXGI_FORMAT_R8_UNORM, READ | DRAW, gFrame.samples) && tSharp.make(w / 2, h / 2, WIDE, READ | WRITE) && tWide.make(w / 2, h / 2, DXGI_FORMAT_R8_UNORM, READ | WRITE);
+    const float none[4] = {};
+    for (Tex& t : tSkyline) {
+      ok = ok && t.make(16, 1, WIDE, READ | WRITE);
+      if (ok) gContext->ClearUnorderedAccessViewFloat(t.u, none);
+    }
+  }
   if (gLevel == Rays) for (int i = 0; i < 2; i++) ok = ok && tBounce[i].make(w / 2, h / 2, WIDE, READ | WRITE) && tBounceDepth[i].make(w / 2, h / 2, ONE, READ | WRITE) && tEven[i].make(w / 2, h / 2, WIDE, READ | WRITE);
   for (int i = 0; i < 5; i++) ok = ok && tGlow[i].make(w >> (i + 2), h >> (i + 2), LIGHT, READ | WRITE) && (i == 4 || tGlowUp[i].make(w >> (i + 2), h >> (i + 2), LIGHT, READ | WRITE));
   return ok;
@@ -160,6 +172,7 @@ bool prepare() {
   if (!tools()) { gBroken = true; settingsChanged(); return false; }
   if (gWidth == gFrame.width && gHeight == gFrame.height && gSamples == gFrame.samples && gMadeFor == gLevel) return true;
   // The card may have no room for this level at this size: then a lower one does.
+  const int asked = gLevel;
   for (; gLevel > Off; gLevel--) {
     freePictures();
     if (pictures()) {
@@ -167,6 +180,7 @@ bool prepare() {
       gHeight = gFrame.height;
       gSamples = gFrame.samples;
       gMadeFor = gLevel;
+      if (gLevel < asked) toast(std::string("Decreased to ") + kNames[gLevel] + ". The graphics card has no room for more.");
       note("ready: %ux%u, %u samples, level %d", gWidth, gHeight, gSamples, gLevel);
       settingsChanged();
       return true;
@@ -364,6 +378,8 @@ void draw() {
     tick("sun pictures");
   }
   if (gLevel >= High) {
+    // With water in the picture the game's last draw was see-through: the mask must not be.
+    gContext->OMSetBlendState(gNoBlend, nullptr, ~0u);
     sunMark(tMarks.r, kept.depth);
     tick("mask");
   }
@@ -393,7 +409,14 @@ void draw() {
   run(BY_LEVEL(Light), { tPicture.s, tDepth.s, faces.s, tShade[0].s, gFrame.light, tShadow[0].s, tMask.s, gUnderNow ? tBelow.s : nullptr }, tLit, &tChange);
   tick("light");
   if (gLevel >= Medium) {
-    run(FROM_MEDIUM(Mirror), { tDepth.s, faces.s, tLit.s, tMask.s }, tMirror);
+    if (gLevel == Medium) run(COMPUTE(Mirror2), { tDepth.s, faces.s, tLit.s, tMask.s }, tMirror);
+    else {
+      std::swap(tSkyline[0], tSkyline[1]);
+      run(COMPUTE(Skyline), { tDepth.s, tPicture.s, tSkyline[1].s }, tSkyline[0]);
+      run(gLevel == High ? COMPUTE(Mirror3) : COMPUTE(Mirror4), { tDepth.s, faces.s, tLit.s, tMask.s, tSkyline[0].s, gFrame.light }, tMirror, &tWide);
+      run(COMPUTE(MirrorBlur), { tMirror.s, tWide.s, tDepth.s, faces.s }, tSharp);
+      run(COMPUTE(MirrorBlurAgain), { tSharp.s, tWide.s, tDepth.s, faces.s }, tMirror);
+    }
     tick("mirrors");
   }
   if (gLevel == Rays) {
@@ -451,6 +474,32 @@ void draw() {
   gUnderNow = false;
   gCount++;
   gDrew = !gBroken;
+}
+
+void card(ID3D11ShaderResourceView* picture, int width, int height, float left, float up) {
+  if (!tools()) return;
+  Kept kept;
+  ID3D11Resource* on = nullptr;
+  if (!kept.targets[0]) return;
+  kept.targets[0]->GetResource(&on);
+  D3D11_RESOURCE_DIMENSION shape;
+  D3D11_TEXTURE2D_DESC desc = {};
+  on->GetType(&shape);
+  if (shape == D3D11_RESOURCE_DIMENSION_TEXTURE2D) ((ID3D11Texture2D*)on)->GetDesc(&desc);
+  on->Release();
+  if (desc.Width < 400 || desc.Height < 200) return;
+  D3D11_VIEWPORT port = { floorf(desc.Width - left), floorf(desc.Height - up), (float)width, (float)height, 0, 1 };
+  gContext->OMSetRenderTargets(1, kept.targets, nullptr);
+  gContext->RSSetViewports(1, &port);
+  gContext->VSSetShader(shader<ID3D11VertexShader>(kCardVS, sizeof kCardVS), nullptr, 0);
+  gContext->PSSetShader(PIXEL(CardPS), nullptr, 0);
+  gContext->IASetInputLayout(nullptr);
+  gContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  gContext->OMSetBlendState(gOver, nullptr, ~0u);
+  gContext->OMSetDepthStencilState(gNoDepth, 0);
+  gContext->RSSetState(gPlain);
+  gContext->PSSetShaderResources(0, 1, &picture);
+  gContext->Draw(3, 0);
 }
 
 // --- signs, which the game draws after us (hlsl/sign.hlsl) --------------------------------------

@@ -292,12 +292,20 @@ class Expressions {
 
 // --- edits -----------------------------------------------------------------------
 
-// Applies [start, end, text] edits (characters; none overlapping).
+// Applies [start, end, text] edits (characters). One that reaches into a
+// later one is left out: a target with a function of its own that has such
+// a line too (guardMultipleAssignments), or code that is no valid Luau.
 function applyEdits(text, edits) {
   edits.sort((a, b) => b[0] - a[0]);
-  let out = text;
-  for (const [start, end, replacement] of edits) out = out.slice(0, start) + replacement + out.slice(end);
-  return out;
+  const parts = []; // from the end of the text to its start
+  let rest = text.length;
+  for (const [start, end, replacement] of edits) {
+    if (end > rest) continue;
+    parts.push(text.slice(end, rest), replacement);
+    rest = start;
+  }
+  parts.push(text.slice(0, rest));
+  return parts.reverse().join('');
 }
 
 // A replacement for text[start, end) with as many newlines as the original
@@ -410,6 +418,7 @@ function lowerTokens(text, changes) {
       else if (isSym(tokens[i + 2], '{')) { const c = matchForward(tokens, i + 2); if (c >= 0) end = tokens[c].end; }
       edits.push([t.start, end, '']);
       changes.add('function attributes');
+      while (tokens[i + 1] && tokens[i + 1].start < end) i++; // nothing to lower in what is gone
     }
   }
   return edits.length ? applyEdits(text, edits) : text;
@@ -705,4 +714,4 @@ function leftovers(text) {
   return [...found];
 }
 
-module.exports = { lower, leftovers, guardMultipleAssignments, tokenize, Expressions };
+module.exports = { lower, leftovers, guardMultipleAssignments, applyEdits, tokenize, Expressions };

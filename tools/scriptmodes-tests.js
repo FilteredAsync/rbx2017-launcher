@@ -1,0 +1,215 @@
+'use strict';
+
+// Tests of Luau and newer functions in games made with Studio 2017
+// (Webserver/node/lib/scriptmodes.js, specialservice.js): what a script's
+// first line asks for, the copy of a place its servers run, the game's Luau
+// setting on Develop and /manage, and what Studio's plugin asks for. A real
+// server on a port of its own, in a folder of its own; nothing is asked from
+// Roblox. What the scripts do in the engine can only be seen in a game.
+//   node tools/scriptmodes-tests.js
+
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const NODE = path.join(__dirname, '..', 'Webserver', 'node');
+const PORT = Number(process.env.TEST_PORT) || 18447;
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rbx-scripts-'));
+const PLACES = path.join(root, 'Server', 'content', 'places');
+for (const dir of ['config', 'cache/assets', 'Webserver/node/data', 'Webserver/www/game', 'Server/content/places']) fs.mkdirSync(path.join(root, dir), { recursive: true });
+fs.writeFileSync(path.join(root, 'config', 'host-key.txt'), 'a-key-for-tests');
+process.env.RBX2017_ROOT = root;
+
+const modes = require(path.join(NODE, 'lib', 'scriptmodes.js'));
+const service = require(path.join(NODE, 'lib', 'specialservice.js'));
+const luaulower = require(path.join(NODE, 'lib', 'luaulower.js'));
+const rbxbinary = require(path.join(NODE, 'lib', 'rbxbinary.js'));
+const placefile = require(path.join(NODE, 'lib', 'placefile.js'));
+
+let passed = 0;
+let failed = 0;
+function check(name, got, want) {
+  if (JSON.stringify(got) === JSON.stringify(want)) { passed += 1; return; }
+  failed += 1;
+  console.log(`FAIL ${name}\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`);
+}
+
+// --- one script ---
+function scripts() {
+  const mode = (text) => modes.modeOf(text);
+  check('marks', ['--!luau\nprint()', '-- !backports', '--!strict', '--!native\n', '\n\n-- By me\n--!luau', '\ufeff--!luau', '--!LUAU'].map(mode), ['luau', null, 'luau', 'luau', 'luau', 'luau', 'luau']);
+  check('no mark', ['print()', 'print()\n--!luau', '--[[ --!luau ]]\n--!luau', '--!', '', '--!lint'].map(mode), [null, null, null, null, null, null]);
+  check('a converted script is done', mode('--[[2017]] --!luau\n'), null);
+
+  const luau = modes.translate('--!luau\nlocal n: number = 1\nn += 2\nprint(`n is {n}`)\n');
+  check('Luau becomes Lua', [luau.changed, luau.mode, luau.problems, /n\s*=\s*n\s*\+\s*\(?2/.test(luau.text), luau.text.split('\n').length], [true, 'luau', [], true, 5]);
+  const newer = modes.translate('--!backports\nfor _, o in pairs(workspace:GetDescendants()) do print(table.find({1}, 1), o) end');
+  check('newer functions', [newer.changed, newer.mode, /__rbx2017\.GetDescendants\(workspace\)/.test(newer.text), newer.service], [true, 'backports', true, false]);
+  check('without a mark a script stays as it is', modes.translate('workspace:GetDescendants()').changed, false);
+  check('unless the whole game is Luau', [modes.translate('local a = 1 a += 1', { whole: true }).changed, modes.translate('print("hi")', { whole: true }).changed], [true, false]);
+  check('--!backports stays Lua in such a game', modes.translate('--!backports\nlocal a = 1', { whole: true }).mode, 'backports');
+  check('what is left is said', modes.translate('--!luau\nlocal = = 3').problems.length > 0 || modes.translate('--!luau\nlocal = = 3').changed === false, true);
+
+  const asks = (text) => { const done = modes.translate(text); return [done.service, /WaitForChild\("SpecialService"\)/.test(done.text)]; };
+  check('SpecialService in any script', [
+    'local S = game:GetService("SpecialService")', "local S = game:GetService('SpecialService')", 'local S = game:GetService"SpecialService"', 'local S = game.SpecialService',
+  ].map(asks), Array(4).fill([true, true]));
+  check('its name in a text or comment is only a name', ['print("game.SpecialService")', '-- game:GetService("SpecialService")', '--[[ game.SpecialService ]] print(1)'].map(asks), Array(3).fill([false, false]));
+
+  const made = modes.translate('--!luau\nlocal h = Instance.new("Highlight")\nlocal p = Instance.new("Part")');
+  check('Instance.new of a newer class', [made.service, (made.text.match(/WaitForChild\("SpecialService"\)/g) || []).length, /Instance\.new\("Part"\)/.test(made.text)], [true, 1, true]);
+  const own = 'local S = game:GetService("SpecialService")\nlocal h = S.Instance.new("Highlight")';
+  for (const mark of ['', '--!backports\n', '--!luau\n']) check(`S.Instance.new stays (${mark.trim() || 'Lua'})`, /\bS\.Instance\.new\("Highlight"\)/.test(modes.translate(mark + own).text), true);
+  check('in plain Lua, Instance.new is not touched', modes.translate('Instance.new("Highlight")').changed, false);
+}
+
+// --- SpecialService itself ---
+function module_() {
+  const text = service.source();
+  check('nothing is left to fill in', /--@\w/.test(text), false);
+  check('it is Lua 5.1', [luaulower.leftovers(text), luaulower.leftovers(service.CLIENT)], [[], []]);
+  check('only ASCII', /[^\t\n\r -~]/.test(text), false);
+  check('its classes', ['ProximityPrompt', 'Highlight', 'Beam', 'UICorner', 'UIStroke', 'UIGradient', 'LinearVelocity', 'AngularVelocity', 'RigidConstraint', 'Atmosphere', 'CanvasGroup'].filter((name) => !service.classes().has(name)), []);
+  check('none that 2017 has', ['Part', 'WeldConstraint', 'UIListLayout'].filter((name) => service.classes().has(name)), []);
+  check('a version', /^[0-9a-f]{12}$/.test(service.version()), true);
+}
+
+// --- a place ---
+const script = (className, name, source) => `<Item class="${className}" referent="S${name}"><Properties><string name="Name">${name}</string><ProtectedString name="Source"><![CDATA[${source}]]></ProtectedString></Properties></Item>`;
+const place = (...items) => Buffer.from(`<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" version="4"><Item class="Workspace" referent="W"><Properties><string name="Name">Workspace</string><string name="Note">\u00e9 ${'x'.repeat(40)}</string></Properties></Item>`
+  + `<Item class="ServerScriptService" referent="SSS"><Properties><string name="Name">ServerScriptService</string></Properties>${items.join('')}</Item></roblox>`, 'utf8');
+const texts = (bytes) => {
+  const found = {};
+  for (const piece of placefile.pieces(rbxbinary.placeXml(bytes).xml)) {
+    placefile.replaceItems(piece.toString('latin1'), (match, open, className, props) => {
+      const name = /<string\s+name="Name">([^<]*)</.exec(props);
+      const source = /<ProtectedString\s+name="Source">(?:<!\[CDATA\[([\s\S]*?)\]\]>|([^<]*))</.exec(props);
+      found[name ? name[1] : className] = source ? (source[1] !== undefined ? source[1] : placefile.xmlUnescape(source[2])) : className;
+      return match;
+    });
+  }
+  return found;
+};
+function wholePlace() {
+  const plain = place(script('Script', 'Plain', 'print("hi") workspace:GetDescendants()'));
+  check('a place without marks needs no copy', [modes.mayNeed(plain), modes.translatePlace(plain)], [false, null]);
+  check('nor does one that only looks like it', modes.translatePlace(place(script('Script', 'A', '-- SpecialService is nice'))), null);
+
+  const mixed = place(script('Script', 'Plain', 'print("hi") workspace:GetDescendants()'), script('LocalScript', 'New', '--!luau\nlocal a = 1\na += 1'), script('ModuleScript', 'Asks', 'return game:GetService("SpecialService")'));
+  const done = modes.translatePlace(mixed);
+  const after = texts(done.bytes);
+  check('marked scripts are translated, others not', [done.scripts, done.service, after.Plain, /\+=/.test(after.New), /WaitForChild/.test(after.Asks)], [2, true, 'print("hi") workspace:GetDescendants()', false, true]);
+  check('SpecialService is put in', [after.SpecialService === service.source(), after.SpecialServiceClient === service.CLIENT, after.Remote, after.Live], [true, true, 'RemoteEvent', 'Folder']);
+  const again = modes.translatePlace(place(script('Script', 'A', '--!luau\nlocal a = 1 a += 1')));
+  check('but only for a game that asks for it', [again.service, 'SpecialService' in texts(again.bytes)], [false, false]);
+  const whole = modes.translatePlace(place(script('Script', 'A', 'local a = 1 a += 1'), script('Script', 'B', 'print(1)')), { whole: true });
+  check('a whole game in Luau', [whole.scripts, /\+=/.test(texts(whole.bytes).A), texts(whole.bytes).B], [1, false, 'print(1)']);
+  const split = modes.translatePlace(place(script('Script', 'A', '--!luau\nlocal a = 1 a += 1\nif t[t[1]]]]><![CDATA[>0 then end')));
+  check('a text in two CDATA sections', texts(split.bytes).A.replace(/&gt;/g, '>').includes('if t[t[1]]>0 then end'), true);
+  check('the same from a binary file', (() => { const stored = rbxbinary.placeToStore(mixed); const made = modes.translatePlace(stored.bytes); return [rbxbinary.isBinary(stored.bytes), made && made.scripts, made && made.service]; })(), [rbxbinary.isBinary(rbxbinary.placeToStore(mixed).bytes), 2, true]);
+}
+
+// --- a server ---
+let child = null;
+const tokens = {};
+async function ask(method, route, { body, headers } = {}) {
+  const response = await fetch(`http://127.0.0.1:${PORT}/${route}`, { method, headers: Object.assign({ 'Content-Type': 'application/json' }, headers), body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await response.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch (error) { /* not JSON */ }
+  return { status: response.status, json, text };
+}
+const as = (name) => ({ Authorization: `Bearer ${tokens[name]}` });
+const HOST = { 'X-Host-Key': 'a-key-for-tests' };
+async function start() {
+  child = spawn(process.execPath, [path.join(NODE, 'server.js')], {
+    env: Object.assign({}, process.env, { RBX_CATALOG_CRAWL: '0', LEGACY_WEB_PORT: String(PORT), LEGACY_WEB_HTTPS_PORT: '0', LEGACY_WEB_HOSTS: '127.0.0.1' }), stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stderr.on('data', (chunk) => { output += chunk; });
+  for (let i = 0; ; i++) {
+    try { await ask('GET', 'api/launcher/games'); return; } catch (error) { if (i > 80) throw new Error(`the server did not start:\n${output}`); await new Promise((r) => setTimeout(r, 100)); }
+  }
+}
+async function until(what) {
+  for (let i = 0; i < 100; i++) { const got = what(); if (got) return got; await new Promise((r) => setTimeout(r, 100)); }
+  return null;
+}
+const info = (id) => { try { return JSON.parse(fs.readFileSync(path.join(PLACES, 'running', `${id}.json`), 'utf8')); } catch (error) { return null; } };
+
+async function server() {
+  await start();
+  for (const name of ['Ann', 'Bengt']) tokens[name] = (await ask('POST', 'api/launcher/login', { body: { name, password: 'a-test-password', mode: 'signup' } })).json;
+  const ids = Object.fromEntries(Object.entries(tokens).map(([name, answer]) => [name, (answer.account || answer).userId]));
+  for (const name of Object.keys(tokens)) tokens[name] = tokens[name].token;
+  child.kill();
+  await new Promise((resolve) => child.once('exit', resolve));
+  const at = new Date().toISOString();
+  const entry = (name, more) => Object.assign({ name, description: '', enabled: true, maxPlayers: 10, universeId: '', version: 1, createdAt: at, updatedAt: at, owner: { userId: ids.Ann, name: 'Ann' } }, more);
+  fs.writeFileSync(path.join(PLACES, '3000.rbxlx'), place(script('Script', 'A', 'local a = 1 a += 1')));
+  fs.writeFileSync(path.join(PLACES, '3001.rbxlx'), place(script('Script', 'A', 'local b = 1 b += 1')));
+  fs.writeFileSync(path.join(root, 'Webserver', 'node', 'data', 'places.json'), JSON.stringify({ nextPlaceId: 3010, places: {
+    3000: entry('Hills', { file: 'places/3000.rbxlx' }), 3001: entry('Hills: Cave', { file: 'places/3001.rbxlx', parentId: '3000' }),
+  } }));
+  await start();
+
+  const special = async (id, all) => (await ask('GET', `asset/?radon=special&placeId=${id}${all ? '&all=1' : ''}`)).text;
+  const says = (xml) => /name="Luau"?>?[\s\S]*?<bool name="Value">(\w+)</.exec(xml) || /Luau<\/string><bool name="Value">(\w+)</.exec(xml);
+  check('off at first', [(await ask('GET', 'api/launcher/creator/games', { headers: as('Ann') })).status, says(await special(3000))[1]], [200, 'false']);
+  check('the module only when asked for', [(await special(3000)).includes('SpecialServiceClient'), (await special(3000, true)).includes('SpecialServiceClient'), (await special('nope', true)).includes('SpecialServiceClient')], [false, true, true]);
+
+  check('only its owner can turn it on', (await ask('POST', 'api/launcher/creator/games/3000', { headers: as('Bengt'), body: { luau: true } })).status >= 400, true);
+  const on = await ask('POST', 'api/launcher/creator/games/3000', { headers: as('Ann'), body: { luau: true } });
+  check('turned on', [on.status, on.json.game.luau, says(await special(3000))[1]], [200, true, 'true']);
+  const made = await until(() => info(3000));
+  check('its servers\' copy is made at once', made && [made.file, made.scripts, fs.existsSync(path.join(PLACES, 'running', path.basename(made.file || 'x'))), made.problems], ['places/running/3000.rbxl', 1, true, []]);
+  check('and its subplace\'s', [Boolean(await until(() => info(3001))), says(await special(3001))[1]], [true, 'true']);
+
+  const translate = async (body) => (await ask('POST', 'studio/api/translate', { body })).json;
+  const both = ['local a = 1 a += 1 print("h\u00e9")', 'print(1)'];
+  const whole = await translate({ placeId: 3000, scripts: both });
+  check('Studio gets the whole game', whole.scripts.map((one) => [one.text ? /\+=/.test(one.text) : null, one.service]), [[false, false], [null, false]]);
+  check('letters stay whole', whole.scripts[0].text.includes('h\u00e9'), true);
+  check('elsewhere only marked scripts', (await translate({ placeId: 0, scripts: [...both, `--!luau\n${both[0]}`] })).scripts.map((one) => Boolean(one.text)), [false, false, true]);
+  check('nothing to do', [(await translate({ placeId: 0 })), (await ask('POST', 'studio/api/translate', { body: 'x' })).status, (await ask('GET', 'studio/api/translate')).status], [{ scripts: [] }, 200, 405]);
+
+  const many = await Promise.all(Array.from({ length: 12 }, () => ask('POST', 'studio/api/translate', { body: { placeId: 0, scripts: [`--!luau\n${'local a = 1 a += 1\n'.repeat(3000)}`] } })));
+  check('nobody can keep it busy', [many.some((one) => one.status === 200), many.some((one) => one.status === 429), (await translate({ placeId: 0, scripts: ['print(1)'] })).scripts.length], [true, true, 1]);
+
+  const off = await ask('POST', 'api/places/3000', { headers: HOST, body: { luau: false } });
+  check('/manage turns it off', [off.status, off.json.place.luau], [200, false]);
+  check('and the copy goes back to the file itself', Boolean(await until(() => info(3000) && info(3000).file === null && info(3000))), true);
+  await ask('POST', 'api/places/3001', { headers: HOST, body: { luau: true } });
+  check('a subplace has no switch of its own', says(await special(3001))[1], 'false');
+
+  await ask('POST', 'api/places/3000', { headers: HOST, body: { luau: true } });
+  await ask('POST', 'api/places/3001', { headers: HOST, body: { parentId: '' } });
+  check('a subplace that becomes its own game stays Luau', says(await special(3001))[1], 'true');
+  await ask('POST', 'api/places/3001', { headers: HOST, body: { parentId: '3000' } });
+  await ask('POST', 'api/places/3000', { headers: HOST, body: { luau: false } });
+  await until(() => info(3000) && info(3000).file === null);
+
+  // What dedicated.js asks for: no second copy while the first is current.
+  const probe = spawnSync(process.execPath, ['-e', `
+    const modes = require(${JSON.stringify(path.join(NODE, 'lib', 'scriptmodes.js'))}); const places = require(${JSON.stringify(path.join(NODE, 'lib', 'places.js'))});
+    let made = 0; const make = async () => { made++; return null; };
+    (async () => { const place = places.get('3000'); await modes.running('3000', place, 'x', make); const first = made;
+      const newer = Object.assign({}, place, { version: place.version + 1 }); await Promise.all([modes.running('3000', newer, 'x', make), modes.running('3000', newer, 'x', make)]);
+      let error = ''; try { await modes.running('3000', Object.assign({}, place, { version: 9 }), 'x', async () => { throw new Error('no'); }); } catch (e) { error = e.message; }
+      console.log(JSON.stringify([first, made, error])); })();`], { env: process.env, encoding: 'utf8' });
+  check('a copy is made once per version', probe.stdout.trim(), '[0,1,"no"]');
+
+  check('a removed place takes its copy along', [(await ask('DELETE', 'api/places/3000', { headers: HOST })).status, info(3000), fs.existsSync(path.join(PLACES, 'running', '3000.rbxl'))], [200, null, false]);
+}
+
+(async () => {
+  scripts();
+  module_();
+  wholePlace();
+  try { await server(); } finally { if (child && child.exitCode === null) { child.kill(); await new Promise((resolve) => child.once('exit', resolve)); } }
+  fs.rmSync(root, { recursive: true, force: true });
+  console.log(`${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})().catch((error) => { console.error(error); process.exit(1); });

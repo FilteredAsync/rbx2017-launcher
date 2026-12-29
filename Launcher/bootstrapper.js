@@ -70,7 +70,7 @@ async function bringUpToDate({ files, url, ui, log = () => {} }) {
       problem = { text: 'Could not check for updates', detail: found.error };
       log(`Could not check the game files: ${found.error}`);
     } else {
-      log(`${found.state === 'damaged' ? 'The game files are damaged. Getting' : 'Updating the game files to'} version ${found.available} (${Math.round(found.size / 1e6)} MB)...`);
+      log(`${found.state !== 'damaged' ? 'Updating the game files to' : found.installed ? 'The game files are damaged. Getting' : 'Getting the game files,'} version ${found.available} (${Math.round(found.size / 1e6)} MB)...`);
       ui.show({ text: TEXT.update, value: null });
       const stop = ui.onCancel(() => files.cancel());
       try {
@@ -226,4 +226,4 @@ function open({ BrowserWindow, ipcMain, parent = null, icon = {}, onCancel = () 
   };
 }
 
-module.exports = { open, bringUpToDate, offerLauncher, progressView, saveResume, takeResume, cancelledError, TEXT };
+module.exports = { open, bringUpToDate, offerLauncher, progressView, saveResume, takeResume, cancelledError, TEXT, TICKET_MS };

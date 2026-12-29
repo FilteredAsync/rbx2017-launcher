@@ -41,10 +41,11 @@ function linkIn(argv) {
   return arg ? parseLink(arg) : null;
 }
 
-// What the website's Play does. serverUrl: the launcher's server.
-//   { window: link }   the launcher's window has to explain it first: no game
-//                      files yet, or a link for another server (it follows one
-//                      that moved)
+// What the website's Play does. serverUrl: the launcher's server; canPlay: the
+// game files are here, or come before the game starts.
+//   { window: link }   the launcher's window has to explain it first: a folder
+//                      that only hosts, or a link for another server (it
+//                      follows one that moved)
 //   { options }        what to join with (main.js joinFromLauncher)
 function linkPlay(link, { canPlay, serverUrl, signedIn }) {
   let host = '';

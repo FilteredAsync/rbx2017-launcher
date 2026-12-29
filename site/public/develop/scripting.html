@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scripting - Radon</title>
+<meta name="description" content="Luau, newer functions and SpecialService in Radon games.">
+<link rel="canonical" href="https://www.rbx2017.com/develop/scripting">
+<meta name="theme-color" content="#0074bd">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@300;400;600;700&amp;display=swap">
+<script src="/js/theme.js?v=cc85d94e38"></script>
+<link rel="stylesheet" href="/css/site.css?v=2ef2030359">
+<link rel="stylesheet" href="/css/develop.css?v=adf0360c94">
+<script src="/js/site.js?v=fa04150474" defer></script>
+<script src="/js/dock.js?v=8d827d0757" defer></script>
+</head>
+<body data-page="scripting" data-css="develop">
+<header class="rbx-header" id="header">
+  <div class="header-row">
+    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/></svg></button>
+    <a class="brand" href="/" aria-label="Radon home"><span class="brand-logo" aria-hidden="true"></span><span class="brand-name">Radon</span></a>
+    <nav class="header-nav" aria-label="Main">
+      <a href="/games">Games</a>
+      <a href="/catalog">Catalog</a>
+      <a href="/develop" aria-current="page">Develop</a>
+      <a href="/robux">R$</a>
+    </nav>
+    <form class="header-search" id="header-search" action="/games" method="get" role="search">
+      <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" role="combobox" aria-expanded="false" aria-controls="search-menu" aria-autocomplete="list">
+      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button>
+      <ul class="search-menu hidden" id="search-menu" role="listbox" aria-label="Search in"></ul>
+    </form>
+    <div class="header-right"><button class="header-icon search-open" id="search-open" type="button" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button><div class="header-account" id="header-account"></div></div>
+  </div>
+</header>
+<nav class="left-col" id="left-col" aria-label="Your pages"></nav>
+
+<main class="container-main sc-page">
+  <h1 class="page-title">Scripting</h1>
+
+  <section class="section">
+    <h2>One script</h2>
+    <p>Put a mark on its first line. In Studio, the Radon buttons under PLUGINS do it for you.</p>
+    <table class="sc-table">
+      <tr><td><code>--!luau</code></td><td>Written in Luau: types, <code>+=</code>, <code>continue</code>, <code>`text {value}`</code>.</td></tr>
+      <tr><td><code>--!backports</code></td><td>Stays Lua, and can use functions from after 2017, like <code>table.find</code> and <code>GetDescendants</code>.</td></tr>
+    </table>
+  </section>
+
+  <section class="section">
+    <h2>The whole game</h2>
+    <p>Turn on Luau in the game's settings on <a href="/develop">Develop</a>. Every script then runs as Luau, in new servers and in Studio.</p>
+  </section>
+
+  <section class="section">
+    <h2>SpecialService</h2>
+    <p>Works in any script, plain Lua too.</p>
+    <pre class="sc-code"><code>local Special = game:GetService("SpecialService")
+
+local prompt = Special.Instance.new("ProximityPrompt")
+prompt.ActionText = "Open"
+prompt.Parent = workspace.Chest
+prompt.Triggered:Connect(function(player)
+	print(player.Name .. " opened it")
+end)</code></pre>
+  </section>
+
+  <section class="section">
+    <h2>Special.Instance.new</h2>
+    <p>Makes every normal class, and these newer ones. Use <code>Special.Instance.from(object)</code> on one you found with <code>FindFirstChild</code>.</p>
+    <table class="sc-table">
+      <tr><td><code>ProximityPrompt</code></td><td>Shows a key to press near a part.</td></tr>
+      <tr><td><code>Highlight</code></td><td>Colors and outlines a model, up to 200 parts.</td></tr>
+      <tr><td><code>Beam</code></td><td>A curved line between two attachments. No textures.</td></tr>
+      <tr><td><code>UICorner, UIStroke</code></td><td>Rounded corners and outlines. Use them on solid colors: pictures keep square corners.</td></tr>
+      <tr><td><code>UIGradient</code></td><td>One color from the middle of the gradient.</td></tr>
+      <tr><td><code>LinearVelocity, AngularVelocity</code></td><td>Move and turn a part.</td></tr>
+      <tr><td><code>RigidConstraint</code></td><td>Holds two attachments together.</td></tr>
+      <tr><td><code>Atmosphere</code></td><td>Fog.</td></tr>
+      <tr><td><code>WorldModel, Actor</code></td><td>Become a Model.</td></tr>
+      <tr><td><code>CanvasGroup</code></td><td>Becomes a Frame.</td></tr>
+      <tr><td><code>UnreliableRemoteEvent</code></td><td>Becomes a RemoteEvent.</td></tr>
+    </table>
+  </section>
+
+  <section class="section">
+    <h2>Functions</h2>
+    <table class="sc-table">
+      <tr><td><code>GetDescendants(object)</code></td><td>Also <code>GetAncestors(object)</code> and <code>FindFirstDescendant(object, name)</code>.</td></tr>
+      <tr><td><code>SetAttribute(object, name, value)</code></td><td>Also <code>GetAttribute</code>, <code>GetAttributes</code> and <code>GetAttributeChangedSignal</code>.</td></tr>
+      <tr><td><code>AddTag(object, tag)</code></td><td>Also <code>RemoveTag</code>, <code>HasTag</code>, <code>GetTags</code> and <code>GetTagged(tag)</code>.</td></tr>
+      <tr><td><code>PivotTo(model, cframe)</code></td><td>Also <code>GetPivot</code>, <code>ScaleTo(model, scale)</code> and <code>GetBoundingBox</code>.</td></tr>
+      <tr><td><code>Raycast(from, direction, params)</code></td><td>With <code>Special.RaycastParams.new()</code>.</td></tr>
+      <tr><td><code>GetPartBoundsInBox(cframe, size)</code></td><td>Also <code>GetPartBoundsInRadius(position, radius)</code> and <code>GetPartsInPart(part)</code>.</td></tr>
+      <tr><td><code>Once(event, f)</code></td><td>Runs once, then disconnects.</td></tr>
+      <tr><td><code>Tween(object, seconds, properties)</code></td><td>Starts a tween and returns it.</td></tr>
+      <tr><td><code>Debounce(f, seconds)</code></td><td>A function that ignores calls that come too soon.</td></tr>
+      <tr><td><code>GetPlayerFromPart(part)</code></td><td>The player whose character it belongs to.</td></tr>
+      <tr><td><code>DeepCopy(table)</code></td><td>Also <code>Shuffle(list)</code> and <code>Choose(list)</code>.</td></tr>
+      <tr><td><code>FormatNumber(1234567)</code></td><td><code>1,234,567</code>. <code>ShortNumber</code> gives <code>1.2M</code>, <code>FormatTime(83)</code> gives <code>1:23</code>.</td></tr>
+      <tr><td><code>Lerp(a, b, t)</code></td><td>Numbers, vectors, colors, CFrames.</td></tr>
+      <tr><td><code>Special.Signal.new()</code></td><td>An event of your own: <code>Connect</code>, <code>Fire</code>, <code>Wait</code>.</td></tr>
+      <tr><td><code>Special.task, .table, .string, .math, .Random</code></td><td>The newer versions of these libraries.</td></tr>
+    </table>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <nav class="footer-links" aria-label="Footer">
+    <a href="/games">Games</a>
+    <a href="/catalog">Catalog</a>
+    <a href="/forum">Forum</a>
+    <a href="/download">Download</a>
+    <a href="/help">Help</a>
+    <a href="/my/account#theme">Theme</a>
+    <a href="https://github.com/FilteredAsync/rbx2017-launcher">GitHub</a>
+  </nav>
+  <p class="footer-note">Radon is a fan project. It is not affiliated with or endorsed by Roblox Corporation.</p>
+</footer>
+</body>
+</html>

@@ -22,8 +22,14 @@ const banOf = (userId) => (data.moderation ? data.moderation.sanctions.find((ite
 
 // --- the list -----------------------------------------------------------------------------------
 
-const people = { filter: 'all', sort: 'login', text: '' };
+const people = { filter: 'all', sort: 'played', text: '' };
 const DAY = 86400000;
+
+// Playing counts as being here: a login lasts for weeks.
+const lastHere = (account) => (String(account.lastPlayedAt || '') > String(account.lastLoginAt || '') ? account.lastPlayedAt : account.lastLoginAt);
+// "2 h ago". Older than the numbers (data.playedSince) is not the same as never.
+const lastPlayed = (account) => (account.lastPlayedAt ? ago(account.lastPlayedAt)
+  : data.playedSince && String(account.createdAt).slice(0, 10) < data.playedSince ? `Before ${day(`${data.playedSince}T12:00:00`)}` : 'Never');
 
 function accountMatches(account, playing) {
   const text = people.text.trim().toLowerCase();
@@ -33,7 +39,7 @@ function accountMatches(account, playing) {
   if (people.filter === 'admins') return account.admin;
   if (people.filter === 'new') return Date.now() - Date.parse(account.createdAt) < 7 * DAY;
   if (people.filter === 'banned') return Boolean(banOf(account.userId));
-  if (people.filter === 'away') return !account.lastLoginAt || Date.now() - Date.parse(account.lastLoginAt) > 30 * DAY;
+  if (people.filter === 'away') return !lastHere(account) || Date.now() - Date.parse(lastHere(account)) > 30 * DAY;
   return true;
 }
 
@@ -42,7 +48,7 @@ const LAST_HERE = [[1, 'Today'], [7, 'This week'], [30, 'This month'], [Infinity
 const WEEKS = 12;
 function paintBand(list, playing) {
   const age = (iso) => (Date.now() - Date.parse(iso || 0)) / DAY;
-  const here = LAST_HERE.map(([days, label], i) => ({ label, n: list.filter((account) => { const old = age(account.lastLoginAt); return old < days && (!i || old >= LAST_HERE[i - 1][0]); }).length }));
+  const here = LAST_HERE.map(([days, label], i) => ({ label, n: list.filter((account) => { const old = age(lastHere(account)); return old < days && (!i || old >= LAST_HERE[i - 1][0]); }).length }));
   const weeks = Array.from({ length: WEEKS }, (_, i) => ({ from: Date.now() - (WEEKS - i) * 7 * DAY, n: list.filter((account) => { const old = age(account.createdAt) / 7; return old >= WEEKS - 1 - i && old < WEEKS - i; }).length }));
   const most = Math.max(1, ...weeks.map((week) => week.n));
   const faces = list.filter((account) => playing.has(account.name.toLowerCase()));
@@ -75,12 +81,14 @@ function renderPlayers() {
     badge(button, button.dataset.filter === 'all' ? '' : n || '');
   }
   const sorters = {
+    played: (a, b) => (playing.has(b.name.toLowerCase()) - playing.has(a.name.toLowerCase())) || String(b.lastPlayedAt || '').localeCompare(String(a.lastPlayedAt || ''))
+      || sorters.login(a, b),
     login: (a, b) => String(b.lastLoginAt || '').localeCompare(String(a.lastLoginAt || '')) || a.name.localeCompare(b.name),
     name: (a, b) => a.name.localeCompare(b.name),
     robux: (a, b) => (b.robux || 0) - (a.robux || 0),
     joined: (a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
   };
-  const shown = list.filter((account) => accountMatches(account, playing)).sort(sorters[people.sort] || sorters.login);
+  const shown = list.filter((account) => accountMatches(account, playing)).sort(sorters[people.sort] || sorters.played);
   // What waits about each of them, in the inbox.
   const against = new Map();
   for (const item of waiting()) if (item.kind === 'player' && item.userId !== null) against.set(Number(item.userId), item.reports.length + item.flags.length);
@@ -97,7 +105,7 @@ function renderPlayers() {
         h('div', { class: 'game-name' }, h('span', { text: account.name }), account.admin && h('span', { class: 'tag', text: 'Admin' }), banOf(account.userId) && h('span', { class: 'tag bad', text: 'Banned' })),
         where ? h('div', { class: 'sub playing', text: `Playing ${where.name}` })
           : h('div', { class: 'sub', text: names.length ? `Was ${names.join(', ')}` : `ID ${account.userId}` })))),
-      h('td', { class: 'sub hide-sm nowrap', text: account.lastLoginAt ? ago(account.lastLoginAt) : 'Never', title: when(account.lastLoginAt) }),
+      h('td', { class: 'sub hide-sm nowrap', text: where ? 'Now' : lastPlayed(account), title: [when(account.lastPlayedAt), account.lastPlayed && account.lastPlayed.name].filter(Boolean).join(', ') }),
       h('td', { class: 'sub hide-sm nowrap', text: day(account.createdAt) }),
       h('td', { class: 'num' }, h('button', {
         type: 'button', class: 'linkish', title: `Give or take ${account.name}'s Robux`, dataset: { kind: 'robux' },
@@ -206,7 +214,7 @@ function renderPlayer() {
       h('h1', {}, account.name, account.admin && h('span', { class: 'tag', text: 'Admin' }), ban && h('span', { class: 'tag bad', text: ban.until ? `Banned until ${whenIn(ban.until)}` : 'Banned for good' })),
       h('div', { class: 'meta' }, h('span', { text: `User ${account.userId}` }),
         (account.previousNames || []).length ? h('span', { text: `Was ${account.previousNames.join(', ')}` }) : null,
-        where ? h('span', { class: 'playing' }, 'Playing ', link(where.name, `games/${where.placeId}`)) : h('span', { text: account.lastLoginAt ? `Here ${ago(account.lastLoginAt)}` : 'Never logged in' }))),
+        where ? h('span', { class: 'playing' }, 'Playing ', link(where.name, `games/${where.placeId}`)) : h('span', { text: lastHere(account) ? `Here ${ago(lastHere(account))}` : 'Never logged in' }))),
     h('div', { class: 'head-actions' },
       todo.length ? link(`${todo.length} to decide`, `inbox/${todo[0].key}`, 'btn primary') : null,
       btn('Message', '', () => writeTo(account)),
@@ -239,6 +247,7 @@ function accountFacts(account, sent) {
   return h('dl', { class: 'facts' },
     fact('Robux', h('span', {}, `R$ ${number(account.robux)} `, linkish('Change', () => changeRobux(account)))),
     fact('Joined', when(account.createdAt)),
+    fact('Last played', account.lastPlayedAt ? h('span', {}, `${when(account.lastPlayedAt)} `, account.lastPlayed ? link(account.lastPlayed.name, `games/${account.lastPlayed.placeId}`) : null) : lastPlayed(account)),
     fact('Last login', account.lastLoginAt ? when(account.lastLoginAt) : 'Never'),
     fact('2-step', account.twoStep ? h('span', {}, 'On ', linkish('Turn off', () => turnOffTwoStep(account))) : 'Off'),
     fact('Reports sent', String(sent || 'None')),

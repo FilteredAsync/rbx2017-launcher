@@ -259,7 +259,7 @@ function openThemeEditor(start) {
     vars['--font'] = font.value;
     vars['--r'] = `${radius.value}px`;
     vars['--r-btn'] = `${radius.value}px`;
-    vars['--r-btn-big'] = `${Math.max(Number(radius.value), 5)}px`;
+    vars['--r-btn-big'] = `${radius.value}px`;
     vars['--accent-hover'] = lighterColor(colors['--accent'].value);
     vars['--play-hover'] = lighterColor(colors['--play'].value);
     vars['--side-on-icon'] = colors['--side-on-line'].value;

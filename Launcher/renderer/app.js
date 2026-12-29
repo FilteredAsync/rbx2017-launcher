@@ -22,6 +22,7 @@ async function refreshState() {
   showFiles();
   updateMusic();
   updatePage();
+  if (before && state.needsFiles && !state.gettingFiles && !downloadingFiles && !filesAgain) getFirstFiles();
 }
 api.onStatusChanged(() => refreshState());
 
@@ -144,13 +145,15 @@ api.onOpenView((name) => {
 // --- start -------------------------------------------------------------------------------------------------
 
 // Straight in when already signed in, else the log in page. The first run
-// after the small Setup.exe gets the game files first.
+// after the small Setup.exe gets the game files meanwhile, and starts with a
+// new account (without a server address: with the page that asks for it).
 async function enter() {
-  if (state && state.needsFiles) { enterShell(['settings', { panel: 'storage' }]); return; }
+  const first = Boolean(state && state.needsFiles);
+  if (first && !getFirstFiles()) { enterShell(['settings', { panel: 'storage' }]); return; }
   $('start-status').textContent = 'Signing in…';
   const now = await api.currentAccount().catch(() => null);
   if (now && now.account) await signedIn(now);
-  else openSignIn('signin');
+  else openSignIn(first ? 'signup' : 'signin');
 }
 
 // Whatever shows is looked at again every 15 seconds.

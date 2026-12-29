@@ -149,6 +149,20 @@ test('a game nothing is known about is replaced', async () => {
   web.close();
 });
 
+test('the first Play gets the whole game when nothing is here yet', async () => {
+  const root = folder();
+  const web = await server('aaaaaaaaaaaa', GAME('one'));
+  const files = install(root);
+  const said = [];
+  const ui = fakeUi();
+  assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: web.url, ui, log: (line) => said.push(line) }), 'updated');
+  assert.deepStrictEqual(ui.seen, [T.connect, T.update]);
+  assert.match(said[0], /^Getting the game files, version aaaaaaaaaaaa /);
+  assert.strictEqual(read(root, 'Client/content/a.txt'), 'one');
+  assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: web.url, ui: fakeUi() }), 'current');
+  web.close();
+});
+
 test('a missing or cut-off program is noticed and downloaded again', async () => {
   const root = folder();
   const web = await server('aaaaaaaaaaaa', GAME('one'));
@@ -323,7 +337,7 @@ test('the website\'s Play', () => {
   assert.deepStrictEqual([withTicket.preset.ticket, withTicket.preset.game.address, withTicket.guest, withTicket.embed], [TICKET, 'rbx.example.test', false, false]);
   assert.deepStrictEqual([linkPlay(play(''), here).options.guest, linkPlay(play(''), Object.assign({}, here, { signedIn: false })).options.guest], [false, true]);
   assert.deepStrictEqual(linkPlay(play('&server=0123456789'), here).options.request, { gameId: '0123456789' });
-  // The window is needed: no game files, or another server's link.
+  // The window is needed: a folder that only hosts, or another server's link.
   assert.strictEqual(linkPlay(play(''), Object.assign({}, here, { canPlay: false })).window.launch, '');
   assert.strictEqual(linkPlay(play(''), Object.assign({}, here, { serverUrl: 'https://moved.example.test' })).window.placeId, '2001');
 });

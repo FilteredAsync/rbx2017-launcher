@@ -39,7 +39,7 @@ const picturework = require('./picturework');
 const platform = require('./platform');
 
 // Raise it when pictures come out better than before: all are drawn again.
-const VERSION = 1;
+const VERSION = 2;
 
 const FILE = core.rootPath('Webserver', 'node', 'data', 'painter.json');
 const EXE = () => core.rootPath('Server', 'RCCService.exe');
@@ -61,9 +61,9 @@ const MAX_TRIES = 3;
 // How the whole avatar is seen: drawn large and made smaller, since the engine
 // drew without smoothing here. When something reaches the edge (wings, a
 // sword), once more with a wider view, and then from further away.
-const FULL = { kind: 'full', size: 2100, fov: 65, far: 7 };
-const VIEWS = [FULL, { kind: 'full', size: 3360, fov: 125, far: 7 }, { kind: 'full', size: 3360, fov: 65, far: 24 }];
-const KEEP = 0.7;              // of FULL's edge is shown when everything fits in it
+const FULL = { kind: 'full', size: 2100, fov: 36, far: 14 };
+const VIEWS = [FULL, { kind: 'full', size: 3360, fov: 58, far: 24 }, { kind: 'full', size: 3360, fov: 42, far: 40 }];
+const KEEP = 0.76;             // of FULL's edge is shown when everything fits in it
 const MOST = 3;                // times as much for wings; what is wider still is cut off
 const across = (view) => view.far * Math.tan((view.fov * Math.PI) / 360);
 const HEAD = { kind: 'head', size: 1680 };

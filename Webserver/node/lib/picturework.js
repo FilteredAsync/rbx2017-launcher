@@ -7,11 +7,14 @@
 //       a PNG without its empty border, square, once per size -> [PNG bytes]
 //       most: how many times bigger the thing on it may get at most
 //   await small(bytes, sizes)            the whole picture, once per size
+//   await copies(bytes, sizes)           the same, not made square: JPEG, or PNG
+//       when something shows through it
 //   await finish(bytes, sizes, view)     a drawing of the 2017 engine (lib/painter.js)
 //       -> { touches, pictures }; view: { keep, margin, fit, fixed, most, whole }
 // Each answers null when the bytes are no picture it can read.
 
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
+const jpeg = require('./jpeg');
 const pictures = require('./pictures');
 
 const NAME = 'rbx2017-pictures';
@@ -38,6 +41,20 @@ const TASKS = {
     const edge = Math.max(picture.width, picture.height);
     const at = { left: (picture.width - edge) / 2, top: (picture.height - edge) / 2, edge };
     return sizes.map((size) => pictures.encode(pictures.shrink(picture, size, at)));
+  },
+
+  copies(picture, sizes) {
+    const { width, height, data } = picture;
+    let through = false;
+    for (let i = 3; i < data.length && !through; i += 4) through = data[i] < 250;
+    const edge = Math.max(width, height);
+    return sizes.map((wanted) => {
+      const size = Math.min(wanted, edge);
+      const square = pictures.shrink(picture, size, { edge });
+      const [w, h] = [width, height].map((n) => Math.max(1, Math.round((n * size) / edge)));
+      const copy = { width: w, height: h, data: Buffer.concat(Array.from({ length: h }, (_, y) => square.data.subarray(y * size * 4, (y * size + w) * 4))) };
+      return through ? pictures.encode(copy) : jpeg.encode(copy, 86);
+    });
   },
 
   // keep: the middle part (0..1) shown when everything fits in it. More than
@@ -134,6 +151,7 @@ const buffers = (list) => (list ? list.map((bytes) => Buffer.from(bytes.buffer, 
 module.exports = {
   cut: async (bytes, sizes, options) => buffers(await run('cut', bytes, sizes, options)),
   small: async (bytes, sizes) => buffers(await run('small', bytes, sizes)),
+  copies: async (bytes, sizes) => buffers(await run('copies', bytes, sizes)),
   finish: async (bytes, sizes, view) => {
     const result = await run('finish', bytes, sizes, view);
     return result && { touches: result.touches, pictures: buffers(result.pictures) };

@@ -6,7 +6,7 @@
 //   GET  creator/games                      your games and what they do now, with their places
 //   GET  creator/passes, creator/badges     the game passes and badges of all your games
 //   GET  creator/games/<placeId>?range=     one game's numbers (lib/analytics.js)
-//   POST creator/games/<placeId>            {name?, description?, maxPlayers?, access?: "public"|"private", price?, onProfile?}
+//   POST creator/games/<placeId>            {name?, description?, maxPlayers?, access?: "public"|"private", price?, luau?, onProfile?}
 //   GET|POST creator/games/<placeId>/products   its game passes and developer products
 //   POST creator/products/<id>              changes one
 //   GET  creator/product-icon/<id>
@@ -34,7 +34,7 @@ const votes = require('./votes');
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 const ICON_JSON_LIMIT = 2 * 1024 * 1024;
-const CHANGEABLE = ['name', 'description', 'maxPlayers', 'access', 'price'];
+const CHANGEABLE = ['name', 'description', 'maxPlayers', 'access', 'price', 'luau'];
 
 module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow }) {
   const fail = (ctx, result, status = 400) => sendJson(ctx, result.status || status, { error: result.error });
@@ -56,7 +56,7 @@ module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow 
     const count = votes.of(place.placeId, 0);
     return {
       placeId: place.placeId, name: place.name, description: place.description, thumbnail: gamethumbs.version(place.placeId), enabled: place.enabled, offByAdmin: place.offByAdmin,
-      access: place.access, price: place.price, buyers: gameaccess.buyers(place.placeId),
+      access: place.access, price: place.price, buyers: gameaccess.buyers(place.placeId), luau: place.luau,
       maxPlayers: place.maxPlayers, playing: playing.get(place.placeId) || 0, visits: analytics.visits(place.placeId),
       votes: { up: count.up, down: count.down }, createdAt: place.createdAt, updatedAt: place.updatedAt, onProfile: shown.includes(place.placeId),
     };

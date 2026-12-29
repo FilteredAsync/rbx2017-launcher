@@ -17,6 +17,7 @@ const UI = (function () {
     search: { s: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2' },
     menu: { s: 'M3.5 6.5h17M3.5 12h17M3.5 17.5h17' },
     up: { s: 'M3.5 10.5h4V20h-4zM7.5 11l3.4-7.2c1.6 0 2.5 1.1 2.3 2.6l-.5 3.1h5.6c1.2 0 2 1.1 1.8 2.2l-1.3 6.6c-.2 1-1 1.7-2 1.7H7.5' },
+    thumb: { f: 'M3 10.5h4V20H3zM8 11l3.2-7.4c1.7 0 2.7 1.2 2.4 2.8l-.5 2.9h5.3c1.3 0 2.2 1.2 1.9 2.4l-1.3 6.6c-.2 1-1.1 1.7-2.1 1.7H8z' },
     down: { s: 'M3.5 10.5h4V20h-4zM7.5 11l3.4-7.2c1.6 0 2.5 1.1 2.3 2.6l-.5 3.1h5.6c1.2 0 2 1.1 1.8 2.2l-1.3 6.6c-.2 1-1 1.7-2 1.7H7.5', turn: true },
     play: { f: 'M7 4.2v15.6L20 12z' },
     prev: { s: 'M15 5l-7 7 7 7' },
@@ -367,12 +368,14 @@ const UI = (function () {
     return cover;
   }
 
-  const thumbUrl = (game) => (game.thumbnail && game.placeId ? `${NET}api/thumbnails/${encodeURIComponent(game.placeId)}?v=${encodeURIComponent(game.thumbnail)}` : null);
+  // size: how wide it is shown, for a small copy of it.
+  const thumbUrl = (game, size) => (game.thumbnail && game.placeId ? `${NET}api/thumbnails/${encodeURIComponent(game.placeId)}?v=${encodeURIComponent(game.thumbnail)}${size ? `&size=${size}` : ''}` : null);
+  const sharp = () => window.devicePixelRatio > 1.6;
 
   // A game's square picture, or its name on a color when it has none.
   function gameThumb(game, className) {
     const thumb = el('span', className || 'game-card-thumb');
-    const src = thumbUrl(game);
+    const src = thumbUrl(game, sharp() ? 512 : 256);
     if (!src) return add(thumb, coverFor(game));
     const img = el('img');
     img.alt = '';
@@ -410,7 +413,7 @@ const UI = (function () {
     const name = el('span', 'game-card-name', game.name);
     name.title = game.name;
     return add(card, gameThumb(game), name, game.price && !line ? priceNode(game.price, 'game-card-price') : null, el('span', 'game-card-players', line || `${number(game.playing)} Playing`),
-      add(el('span', 'game-card-vote'), icon('up'), voteBar(game.placeId), icon('down')));
+      add(el('span', 'game-card-vote'), icon('thumb'), voteBar(game.placeId), icon('thumb', 'thumb-down')));
   }
 
   // The list came in again: who's playing now, on the cards already there.
@@ -598,7 +601,7 @@ const UI = (function () {
     img.decoding = 'async';
     img.addEventListener('load', () => box.classList.add('has-picture'));
     img.addEventListener('error', () => img.remove());
-    img.src = avatarUrl(userId, className === 'huge' || whole ? 420 : 150, !whole);
+    img.src = avatarUrl(userId, className === 'huge' || (whole && sharp()) ? 420 : 150, !whole);
     return add(box, img);
   }
 

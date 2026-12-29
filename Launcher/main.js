@@ -246,6 +246,11 @@ function installedFiles() {
 
 async function downloadGameFiles(centralUrl) {
   if (playSession) throw new Error('Close the game first.');
+  // Play is getting them already: the same files.
+  if (gameFiles().isBusy()) {
+    await gameFiles().finished();
+    if (gameFiles().intact()) return installedFiles();
+  }
   const result = await gameFiles().download(centralUrl);
   send('status-changed');
   return result;
@@ -256,13 +261,13 @@ function filesUpdate(centralUrl) {
 }
 
 // Before each game, a player install takes the server's newer game files
-// (client fixes and flags reach everyone without a visit to Setup); the
+// (client fixes and flags reach everyone without a visit to Setup), or all of
+// them when they are not there yet (waiting for a download that runs); the
 // bootstrapper's window shows it and asks when it does not work. Progress goes
 // to the launcher's window too ('files-progress'). A host install plays from
 // its own Client/.
 async function updateFilesBeforePlay(centralUrl, ui, log) {
-  const { canPlay, canHost } = capabilities();
-  if (canHost || !canPlay) return;
+  if (capabilities().canHost) return;
   if (await bootstrapper.bringUpToDate({ files: gameFiles(), url: centralUrl, ui, log }) === 'updated') send('status-changed');
 }
 
@@ -1288,6 +1293,7 @@ function registerIpc() {
       ...capabilities(),
       fixedServer: Boolean(fixedServer()),
       needsFiles: !capabilities().canPlay && !capabilities().canHost,
+      gettingFiles: gameFiles().isBusy(),
       update: updateStatus,
       filesVersion: (installedFiles() || {}).version || null,
     };
@@ -1394,9 +1400,11 @@ function registerIpc() {
   // local: { url, exe } for offline play (the server on this PC, its own client copy).
   // link: from the website, so the launcher comes to the front afterwards.
   async function startJoin(options, log) {
-    const { request, game, guest, embed, preset = null, local = null, link = false } = options;
+    const { request, game, embed, local = null, link = false } = options;
+    let { guest, preset = null } = options;
     const joining = lib('joining');
     const url = local ? local.url : account.serverUrl();
+    const began = Date.now();
     const ui = local ? null : boot;
     joinCancelled = false;
     if (ui) {
@@ -1405,7 +1413,12 @@ function registerIpc() {
       ui.show({ text: bootstrapper.TEXT.start, value: null });
     }
     if (playSession) throw new Error('The client is already running. Close it first.');
-    // The ticket comes after any update, so a long download cannot outlast it.
+    // The ticket comes after any update, so a long download cannot outlast it;
+    // the website's came before it.
+    if (preset && Date.now() - began > bootstrapper.TICKET_MS) {
+      preset = null;
+      guest = !account.signedIn(url);
+    }
     const waiting = {
       onWait: (text) => {
         send('play-progress', { text });
@@ -1979,8 +1992,7 @@ function sendWhenLoaded(channel, payload) {
 // site's join ticket when it gave one (the site's account or a guest), else as
 // this launcher's account or a guest. The launcher's window waits minimised
 // and comes to the front when the player leaves the game. It opens at once
-// only when the player is needed: no game files yet, a link for another
-// server, an error.
+// only when the player is needed: a link for another server, an error.
 let linkPlaying = false;
 let joinGameFor = null; // registerIpc's join (the same as the window's Play)
 let cancelPlay = null; // registerIpc's: stops the game, or the start of it
@@ -1991,7 +2003,8 @@ async function playFromLink(link) {
   try {
     if (playSession) throw new Error('The game is already running. Leave it first, then press Play again.');
     const url = account.serverUrl();
-    const plan = linkPlay(link, { canPlay: capabilities().canPlay, serverUrl: url, signedIn: account.signedIn(url) });
+    const { canPlay, canHost } = capabilities();
+    const plan = linkPlay(link, { canPlay: canPlay || !canHost, serverUrl: url, signedIn: account.signedIn(url) });
     // The window explains these (and follows a server that moved).
     if (plan.window) {
       log('A website Play link needs the launcher: opening it.');

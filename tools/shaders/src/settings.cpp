@@ -14,6 +14,7 @@
 #include <string.h>
 
 const char* const kLevels[5] = { "off", "low", "medium", "high", "rays" };
+const char* const kNames[5] = { "Off", "Low", "Medium", "High", "Ray tracing" };
 int gLevel = Off;
 float gStrength = 1;
 
@@ -21,6 +22,7 @@ static std::wstring gFile;
 static int gAsked = Off;
 static std::string gCard, gProblem;
 static bool gUntold; // the launcher was just reading the status
+static bool gStarted; // the first look is not a change
 
 std::wstring wide(const std::string& text) {
   int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0);
@@ -63,11 +65,13 @@ static void read() {
   }
   gStrength = strength;
   if (asked != gAsked) {
+    if (gStarted) toast(asked == Off ? "Turned off" : gAsked == Off ? std::string("Turned on, ") + kNames[asked] : std::string(asked > gAsked ? "Increased to " : "Decreased to ") + kNames[asked]);
     gAsked = gLevel = asked;
     gBroken = false;
     if (asked == Off) { freePictures(); sunFree(); }
     note("level %s", kLevels[asked]);
   }
+  gStarted = true;
   effectsSet(effects);
   settingsChanged();
 }

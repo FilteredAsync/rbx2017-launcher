@@ -394,7 +394,7 @@ const loadOverview = () => load('overview', '/api/manage/overview', (result) => 
 const loadMissing = () => load('missing', '/api/assets/missing', (result) => result.assets || []);
 const loadSearch = () => load('search', '/api/manage/asset-search', (result) => result);
 const loadReports = () => load('reports', '/api/reports', (result) => result.reports || []);
-const loadAccounts = () => load('accounts', '/api/studio/accounts', (result) => result.accounts || []);
+const loadAccounts = () => load('accounts', '/api/studio/accounts', (result) => { data.playedSince = result.playedSince; return result.accounts || []; });
 const loadModeration = () => load('moderation', '/api/manage/moderation', (result) => result);
 async function loadServer() {
   try {

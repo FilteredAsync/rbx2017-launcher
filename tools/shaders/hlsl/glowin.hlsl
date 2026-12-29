@@ -15,6 +15,7 @@ RWTexture2D<float4> Out : register(u0);
     float bright = max(c.r, max(c.g, c.b)), k = saturate((bright - 0.9) * 10) * 0.2, m = Mask.SampleLevel(Point, q, 0).x;
     if (m > 0.7 && m < 0.9) k = Q == 1 ? 0.8 : 1.3;
     else if (Depth.SampleLevel(Point, q, 0) >= SKY) k = 0;
+    else if (m > 0.05 && m < 0.7) k *= 0.25; // the sun on something smooth is bright enough
     float even = 1 / (1 + bright); // one very bright pixel does not flicker
     sum += c * k * even;
     total += even;

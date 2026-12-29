@@ -192,28 +192,57 @@ function minute(online) {
   flush();
 }
 
+// Who was last in which game on a day: into last, Map(userId -> [s, placeId]).
+function lastOn(name, data, last) {
+  for (const [placeId, game] of Object.entries(data.games || {})) {
+    for (const [id, mine] of Object.entries(game.players || {})) {
+      // Days from before the third number: in the middle of that day.
+      const at = mine[2] || (startOf(name) + DAY / 2) / 1000;
+      const known = last.get(id);
+      if (!known || known[0] < at) last.set(id, [at, placeId]);
+    }
+  }
+}
+
+// The days before today, added up once a day:
+// { on: day, first: day, users: Map(userId -> [minutes, days]), last: Map(userId -> [s, placeId]) }
+let before = null;
+function daysBefore() {
+  const name = current().day;
+  if (before && before.on === name) return before;
+  const users = new Map();
+  const last = new Map();
+  let names = [];
+  try { names = fs.readdirSync(DIR).filter((file) => /^\d{4}-\d\d-\d\d\.json$/.test(file) && file.slice(0, 10) < name).sort(); } catch (error) { /* none yet */ }
+  for (const file of names) {
+    const past = readDay(file.slice(0, 10));
+    if (!past) continue;
+    lastOn(file.slice(0, 10), past, last);
+    for (const [id, user] of Object.entries(past.users)) {
+      if (!(user && user.m > 0)) continue;
+      const sum = users.get(id) || [0, 0];
+      users.set(id, [sum[0] + user.m, sum[1] + 1]);
+    }
+  }
+  before = { on: name, first: names.length ? names[0].slice(0, 10) : name, users, last };
+  return before;
+}
+
 // How much an account has played here: { minutes, days } (days with a minute
 // in a game), as far back as the files go. Today counts too.
-let before = null; // { on: day, users: Map(userId -> [minutes, days]) } of the days before
 function played(userId) {
-  const { day: name, data } = current();
-  if (!before || before.on !== name) {
-    const users = new Map();
-    let names = [];
-    try { names = fs.readdirSync(DIR).filter((file) => /^\d{4}-\d\d-\d\d\.json$/.test(file) && file.slice(0, 10) < name); } catch (error) { /* none yet */ }
-    for (const file of names) {
-      const past = readDay(file.slice(0, 10));
-      for (const [id, user] of Object.entries((past && past.users) || {})) {
-        if (!(user && user.m > 0)) continue;
-        const sum = users.get(id) || [0, 0];
-        users.set(id, [sum[0] + user.m, sum[1] + 1]);
-      }
-    }
-    before = { on: name, users };
-  }
-  const [minutes, days] = before.users.get(String(userId)) || [0, 0];
-  const now = (data.users[String(userId)] || {}).m || 0;
+  const [minutes, days] = daysBefore().users.get(String(userId)) || [0, 0];
+  const now = (current().data.users[String(userId)] || {}).m || 0;
   return { minutes: minutes + now, days: days + (now > 0 ? 1 : 0) };
+}
+
+// When everybody last played, for /manage: { since: the first day written
+// down, players: Map(userId -> [s, placeId]) }.
+function lastPlayed() {
+  const { first: since, last } = daysBefore();
+  const players = new Map(last);
+  lastOn(current().day, current().data, players);
+  return { since, players };
 }
 
 // Robux spent in a game.
@@ -553,4 +582,4 @@ function recentGames(userId, max = 12) {
   return [...at].sort((a, b) => b[1] - a[1]).slice(0, max).map(([placeId]) => placeId);
 }
 
-module.exports = { seen, minute, played, spent, overview, game, visits, visitsIn, recentGames, rangeOf, viewRange, flush };
+module.exports = { seen, minute, played, lastPlayed, spent, overview, game, visits, visitsIn, recentGames, rangeOf, viewRange, flush };

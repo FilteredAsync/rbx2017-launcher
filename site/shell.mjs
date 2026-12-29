@@ -20,7 +20,7 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 const TAB_OF = {
   games: 'games', game: 'games',
   catalog: 'catalog', item: 'catalog',
-  develop: 'develop', configure: 'develop', library: 'develop', 'library-item': 'develop',
+  develop: 'develop', configure: 'develop', library: 'develop', 'library-item': 'develop', scripting: 'develop',
   robux: 'robux',
 };
 const TABS = [['games', '/games', 'Games'], ['catalog', '/catalog', 'Catalog'], ['develop', '/develop', 'Develop'], ['robux', '/robux', 'R$']];

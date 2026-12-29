@@ -351,7 +351,7 @@ function renderWho(box, item) {
         h('a', { class: 'who-name', href: `#${playerHash(account.name)}`, text: account.name }),
         account.admin ? h('span', { class: 'tag', text: 'Admin' }) : null,
         ban ? h('span', { class: 'tag bad', text: ban.until ? `Banned until ${whenIn(ban.until)}` : 'Banned' }) : null,
-        where ? h('span', { class: 'playing' }, 'Playing ', link(where.name, `games/${where.placeId}`, 'plain')) : h('span', { class: 'muted', text: account.lastLoginAt ? `Here ${ago(account.lastLoginAt)}` : 'Never logged in' })),
+        where ? h('span', { class: 'playing' }, 'Playing ', link(where.name, `games/${where.placeId}`, 'plain')) : h('span', { class: 'muted', text: lastHere(account) ? `Here ${ago(lastHere(account))}` : 'Never logged in' })),
       made ? h('div', { class: 'who-made' }, h('h3', { text: item.kind === 'ad' ? 'Earlier ads' : 'Earlier uploads' }),
         made.length ? [h('p', {}, h('b', { class: 'good', text: `${yes} approved` }), made.length > yes ? h('b', { class: 'bad', text: `${made.length - yes} turned down` }) : null),
           h('div', { class: 'made-row' }, made.slice(0, 6).map((entry) => h('span', { class: entry.status === 'approved' ? null : 'no', title: [entry.title || entry.name, entry.reason].filter(Boolean).join(': ') }, item.kind === 'ad' ? h('span', { class: 'in-pic' }, h('img', { alt: '', src: entry.image })) : uploadTile(entry))))]

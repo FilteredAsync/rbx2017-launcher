@@ -14,7 +14,7 @@ from pathlib import Path
 
 # Name in the pack -> what it is for us (Kind in src/radonfx.h). The first that fits counts.
 KINDS = [
-    (r'SkyFS', 'Sky'), (r'SmoothWater.*FS', 'Water'), (r'UILitFS', 'Sign'), (r'SSAOCompositFS', 'Shade'), (r'DefaultShadowFS', 'Blob'),
+    (r'SkyFS', 'Sky'), (r'SmoothWater.*FS', 'Water'), (r'UILitFS', 'Sign'), (r'UIFS', 'Interface'), (r'SSAOCompositFS', 'Shade'), (r'DefaultShadowFS', 'Blob'),
     (r'DefaultNeon.*FS', 'Neon'), (r'Default.*Reflection.*FS', 'Mirror'), (r'Default(Metal|Aluminum|Diamondplate|Ice)HQFS', 'Metal'),
     (r'Default(Marble|Granite)HQFS', 'Polished'), (r'Default(Smooth)?Plastic(HQ)?FS', 'Plastic'),
     (r'DefaultStatic.*VS', 'Still'), (r'DefaultSkinned.*VS', 'Moving'), (r'SmoothCluster.*VS', 'Ground'),

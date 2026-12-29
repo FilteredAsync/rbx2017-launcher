@@ -119,7 +119,14 @@ def check_studio_key(exe):
     state = webview.patch(exe, check_only=True)
     if not state.endswith('already patched'):
         sys.exit(f'Studio web view: {state}. Run python tools/patch-2017-studio-webview.py first.')
-    # Its ribbon and textures (tools/patch-2017-studio-files.py).
+    # Its plugins may switch HttpEnabled (tools/patch-2017-studio-http.py).
+    spec = importlib.util.spec_from_file_location('studiohttp', os.path.join(ROOT, 'tools', 'patch-2017-studio-http.py'))
+    http = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(http)
+    state = http.patch(exe, check_only=True)
+    if not state.endswith('already patched'):
+        sys.exit(f'Studio HttpEnabled: {state}. Run python tools/patch-2017-studio-http.py first.')
+    # Its ribbon, textures and Radon's plugin (tools/patch-2017-studio-files.py).
     spec = importlib.util.spec_from_file_location('studiofiles', os.path.join(ROOT, 'tools', 'patch-2017-studio-files.py'))
     files = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(files)

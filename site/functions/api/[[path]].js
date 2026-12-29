@@ -3,7 +3,7 @@
 //   /api/games              the game list
 //   /api/votes              every game's votes (game card bars)
 //   /api/game/<placeId>     votes, badges and passes
-//   /api/thumb/<placeId>?v= the game's thumbnail (v = its version)
+//   /api/thumb/<placeId>?v= the game's thumbnail (v = its version; &s=256: small)
 //   /api/icon/<placeId>/<iconId>  a badge or pass icon of that game
 //   /api/release            the newest launcher release
 // Game, thumbnail and icon IDs are checked against the cached game list and
@@ -68,10 +68,12 @@ export async function onRequest(context) {
     if (!known) return json({ error: 'No such game.' }, 404, 60);
     // Only the current version gets the long cache; any other v shares the
     // short-lived unversioned copy.
-    const asked = new URL(request.url).searchParams.get('v') || '';
+    const query = new URL(request.url).searchParams;
+    const asked = query.get('v') || '';
+    const small = query.get('s') === '256';
     const version = game && game.thumbnail !== null && String(game.thumbnail) === asked ? asked : '';
-    return cached(context, `/thumb/${placeId}${version ? `?v=${version}` : ''}`,
-      () => image(`${server}/api/thumbnails/${placeId}`, version ? WEEK : 300));
+    return cached(context, `/thumb2/${placeId}${small ? '/256' : ''}${version ? `?v=${version}` : ''}`,
+      () => image(`${server}/api/thumbnails/${placeId}?v=${version}${small ? '&size=256' : ''}`, version ? WEEK : 300));
   }
 
   if ((match = /^icon\/(\d{1,15})\/(\d{1,20})$/.exec(route))) {

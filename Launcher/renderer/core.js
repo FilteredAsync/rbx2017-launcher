@@ -204,7 +204,7 @@ function renderLeftCol() {
   const col = $('left-col');
   const name = me ? me.account.name : 'Guest';
   const user = add(a(me ? ['profile', { id: String(me.account.userId) }] : () => openSignIn('signin'), 'left-col-user'),
-    UI.avatarPicture(me ? me.account.userId : 0, name), el('span', 'left-col-name', name));
+    el('span', 'left-col-name', name));
   const list = el('ul');
   const entry = (link, count) => {
     if (count) {
@@ -224,7 +224,7 @@ function renderLeftCol() {
   settings.dataset.page = 'settings';
   entry(settings);
   col.replaceChildren(user, list);
-  if (me && !me.offline) col.append(a(['robux', { tab: 'club' }], 'btn btn-secondary btn-sm left-col-bc', 'Builders Club'));
+  if (me && !me.offline) col.append(a(['robux', { tab: 'club' }], 'btn btn-primary left-col-bc', 'Builders Club'));
   if (current) markPlace();
   showCounts({});
 }
@@ -417,7 +417,7 @@ function task(id, text, options = {}) {
   if (options.progress !== undefined) {
     const bar = el('progress');
     bar.max = 1;
-    bar.value = options.progress;
+    if (options.progress !== null) bar.value = options.progress; // null: nothing to count yet
     row.append(bar);
   }
   clearTimeout(row.timer);
@@ -457,7 +457,7 @@ function navPool() {
   if (!$('ban').classList.contains('hidden')) return focusables($('ban'));
   if (loading) return focusables($('loading-screen'));
   if (screen === 'start') return [];
-  if (screen === 'account') return focusables($('screen-account'));
+  if (screen === 'account') return [...focusables($('screen-account')), ...focusables($('tasks'))];
   const popover = UI.popoverOpen();
   if (popover) return focusables(popover.list);
   return [...focusables($('header')), ...focusables($('left-col')), ...focusables($('pages')), ...focusables($('tasks')), ...focusables(chatDock.root)];

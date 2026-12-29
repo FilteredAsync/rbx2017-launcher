@@ -59,6 +59,10 @@ module.exports = function accountModule({ ROOT, lib }) {
     return entry && /^[0-9a-f]{64}$/.test(String(entry.token || '')) ? entry : null;
   }
 
+  // The last answer to each question: the server says when it is still the same.
+  const answers = new Map(); // address and session -> { etag, text }
+  const MAX_ANSWERS = 40;
+
   // route: under /api/launcher/, or a whole path after /api ("/catalog/search?...").
   async function request(url, method, route, { body = null, token = null, bytes = null, timeoutMs = 20000 } = {}) {
     const headers = {};
@@ -71,9 +75,13 @@ module.exports = function accountModule({ ROOT, lib }) {
       headers['Content-Type'] = 'application/json';
       payload = JSON.stringify(body);
     }
+    const address = `${url}/api${route.startsWith('/') ? route : `/launcher/${route}`}`;
+    const key = `${address} ${token || ''}`;
+    const last = method === 'GET' ? answers.get(key) : null;
+    if (last) headers['If-None-Match'] = last.etag;
     let response;
     try {
-      response = await fetch(`${url}/api${route.startsWith('/') ? route : `/launcher/${route}`}`, { method, headers, body: payload, signal: AbortSignal.timeout(timeoutMs) });
+      response = await fetch(address, { method, headers, body: payload, signal: AbortSignal.timeout(timeoutMs) });
     } catch (error) {
       const reason = error.name === 'TimeoutError' ? 'it did not answer in time' : (error.cause && error.cause.code) || error.message;
       const failure = new Error(`Could not reach your server (${reason}).`);
@@ -81,8 +89,17 @@ module.exports = function accountModule({ ROOT, lib }) {
       throw failure;
     }
     let data = {};
-    try { data = await response.json(); } catch (error) { data = {}; }
-    if (!response.ok) {
+    if (response.status === 304 && last) {
+      data = JSON.parse(last.text);
+    } else {
+      let text = '';
+      try { text = await response.text(); data = JSON.parse(text); } catch (error) { data = {}; }
+      const etag = response.headers.get('etag');
+      answers.delete(key);
+      if (method === 'GET' && response.ok && etag && text) answers.set(key, { etag, text });
+      if (answers.size > MAX_ANSWERS) answers.delete(answers.keys().next().value);
+    }
+    if (!response.ok && response.status !== 304) {
       const failure = new Error(data.error || (response.status === 404
         ? 'Your server is too old for launcher accounts. The host needs to update its server files.'
         : `Your server answered HTTP ${response.status}.`));

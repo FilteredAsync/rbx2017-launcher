@@ -3,9 +3,9 @@
 // Tests of what the website's Develop page asks for beyond the store
 // (tools/userassets-tests.js has that): your games with their places and this
 // week's visits, the passes and badges of all your games, what is paid for a
-// sale, and the pages' files. A real server on a port of its own and the
-// website's functions against it, in a folder of their own; nothing is asked
-// from Roblox.
+// sale, who last played when (for /manage), and the pages' files. A real
+// server on a port of its own and the website's functions against it, in a
+// folder of their own; nothing is asked from Roblox.
 //   node tools/develop-tests.js
 
 const { spawn } = require('child_process');
@@ -22,6 +22,7 @@ const DAY = 24 * 3600 * 1000;
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rbx-develop-'));
 for (const dir of ['config', 'cache/assets', 'Webserver/node/data/analytics', 'Webserver/www/game', 'Server/content/places']) fs.mkdirSync(path.join(root, dir), { recursive: true });
+fs.writeFileSync(path.join(root, 'config', 'host-key.txt'), 'a-key-for-tests');
 const write = (name, value) => fs.writeFileSync(path.join(root, 'Webserver', 'node', 'data', name), JSON.stringify(value));
 const pictures = require(path.join(NODE, 'lib', 'pictures.js'));
 
@@ -50,10 +51,12 @@ function seed() {
   } });
   const badge = (id, name, enabled) => ({ id, name, description: 'Won in a test.', icon: 5, enabled });
   write('product-info.json', { 'badges:777': { at: Date.now(), info: [badge(41, 'First', true), badge(42, 'Old', false)] } });
+  // Ann played three days ago (that file only knows the day) and Bengt a minute ago, in the same game.
+  const played = (back) => (back === 3 ? { [tokens.Ann.id]: [5, 1] } : back === 0 ? { [tokens.Bengt.id]: [1, 1, Math.floor(Date.now() / 1000) - 60] } : {});
   // Two visits a day for ten days: the week has fourteen.
   for (let back = 0; back < 10; back++) {
     const hours = Array.from({ length: 24 }, (_, hour) => ({ ccu: 0, visits: hour === 0 ? 2 : 0, minutes: 0, robux: 0 }));
-    write(`analytics/${new Date(Date.now() - back * DAY).toISOString().slice(0, 10)}.json`, { hours: Array.from({ length: 24 }, () => ({ ccu: 0, sessions: 0, minutes: 0, robux: 0, users: [] })), users: {}, games: { 3000: { hours, players: {}, robux: 0 } } });
+    write(`analytics/${new Date(Date.now() - back * DAY).toISOString().slice(0, 10)}.json`, { hours: Array.from({ length: 24 }, () => ({ ccu: 0, sessions: 0, minutes: 0, robux: 0, users: [] })), users: {}, games: { 3000: { hours, players: played(back), robux: 0 } } });
   }
 }
 
@@ -96,6 +99,18 @@ async function server() {
   const { item } = (await api('Ann', 'POST', 'user-assets', { type: 11, name: 'Shirt', file })).json;
   const { pay } = (await api('Ann', 'GET', `user-assets/${item.id}`)).json;
   check('what a sale pays', [pay.share > 0 && pay.share <= 1, Number.isInteger(pay.pendingDays)], [true, true]);
+}
+
+// /manage's accounts list says who last played when, and what.
+async function manage() {
+  const response = await fetch(`http://127.0.0.1:${PORT}/api/studio/accounts`, { headers: { 'X-Host-Key': 'a-key-for-tests' } });
+  const { playedSince, accounts } = await response.json();
+  const of = (name) => accounts.find((account) => account.name === name);
+  const day = (back) => new Date(Date.now() - back * DAY).toISOString().slice(0, 10);
+  check('the first day written down', playedSince, day(9));
+  check('a day without a time counts as its middle', [of('Ann').lastPlayedAt, of('Ann').lastPlayed], [`${day(3)}T12:00:00.000Z`, { placeId: '3000', name: 'Hills' }]);
+  check('today counts too', Math.round((Date.now() - Date.parse(of('Bengt').lastPlayedAt)) / 60000), 1);
+  check('never played', [of('Cleo').lastPlayedAt, of('Cleo').lastPlayed], [null, null]);
 }
 
 async function website() {
@@ -143,7 +158,7 @@ function files() {
 (async () => {
   try {
     await start();
-    for (const name of ['Boss', 'Ann', 'Bengt']) { // the first account is an admin's
+    for (const name of ['Boss', 'Ann', 'Bengt', 'Cleo']) { // the first account is an admin's
       const got = (await api(null, 'POST', 'login', { name, password: `${name}-test-password`, mode: 'signup' })).json;
       tokens[name] = { id: got.account.userId, token: got.token };
     }
@@ -152,6 +167,7 @@ function files() {
     seed();
     await start();
     await server();
+    await manage();
     await website();
     files();
   } finally {
