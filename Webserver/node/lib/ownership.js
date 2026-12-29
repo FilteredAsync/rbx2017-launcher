@@ -4,7 +4,8 @@
 // purchase prompt (free, lib/marketplace.js), in data/ownership.json:
 //   { "<userId>": { "<assetId or pass id>": iso } }
 // Developer products are bought again and again and are not kept here.
-// What a player's avatar wears (lib/avatarstore.js) counts as owned too.
+// What a player's avatar wears (lib/avatarstore.js) counts as owned too, but
+// not as the game pass with its number (lib/marketplace.js isPassHere).
 // Guests (negative IDs) own nothing.
 
 const fs = require('fs');
@@ -17,9 +18,31 @@ const FILE = path.join(DATA, 'ownership.json');
 
 const id = (value) => (/^\d{1,15}$/.test(String(value)) && Number(value) > 0 ? String(Number(value)) : null);
 
+// Kept in memory until the file changes: a catalog page asks for every item on it.
+let cache = null; // { stamp, data }
+function stampOf() {
+  try {
+    const { mtimeMs, size } = fs.statSync(FILE);
+    return `${mtimeMs} ${size}`;
+  } catch (error) {
+    return 'none';
+  }
+}
+
 function load() {
+  const stamp = stampOf();
+  if (cache && cache.stamp === stamp) return cache.data;
   const data = core.readJsonFile(FILE);
-  return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  cache = { stamp, data: data && !Array.isArray(data) ? data : {} };
+  return cache.data;
+}
+
+// data: load()'s, changed. When it can't be saved the change is forgotten too.
+function save(data) {
+  cache = null;
+  fs.mkdirSync(DATA, { recursive: true });
+  if (!core.writeFileAtomic(FILE, `${JSON.stringify(data, null, 2)}\n`)) throw new Error('could not save what players own');
+  cache = { stamp: stampOf(), data };
 }
 
 function wears(user, item) {
@@ -32,22 +55,28 @@ function owns(userId, assetId) {
   const item = id(assetId);
   if (!user || !item) return false;
   const owned = load()[user];
-  return Boolean(owned && typeof owned === 'object' && owned[item]) || wears(user, item);
+  return Boolean(owned && typeof owned === 'object' && owned[item]) || (wears(user, item) && !require('./marketplace').isPassHere(item));
+}
+
+// One thing for several players at once (one write). -> how many did not have it
+function grantTo(userIds, assetId) {
+  const item = id(assetId);
+  if (!item) return 0;
+  const data = load();
+  let added = 0;
+  for (const user of userIds.map(id)) {
+    if (!user) continue;
+    if (!data[user] || typeof data[user] !== 'object') data[user] = {};
+    if (data[user][item]) continue;
+    data[user][item] = core.isoDate();
+    added++;
+  }
+  if (added) save(data);
+  return added;
 }
 
 // -> true when the item is new for the player.
-function grant(userId, assetId) {
-  const user = id(userId);
-  const item = id(assetId);
-  if (!user || !item) return false;
-  const data = load();
-  if (!data[user] || typeof data[user] !== 'object') data[user] = {};
-  if (data[user][item]) return false;
-  data[user][item] = core.isoDate();
-  fs.mkdirSync(DATA, { recursive: true });
-  if (!core.writeFileAtomic(FILE, `${JSON.stringify(data, null, 2)}\n`)) throw new Error('could not save what players own');
-  return true;
-}
+const grant = (userId, assetId) => grantTo([userId], assetId) > 0;
 
 // Packages (Roblox bundles) bought in the Xbox app's avatar store, kept as
 // "bundle:<id>" next to the assets.
@@ -69,8 +98,7 @@ function grantBundle(userId, bundleId) {
   if (!data[user] || typeof data[user] !== 'object') data[user] = {};
   if (data[user][key]) return false;
   data[user][key] = core.isoDate();
-  fs.mkdirSync(DATA, { recursive: true });
-  if (!core.writeFileAtomic(FILE, `${JSON.stringify(data, null, 2)}\n`)) throw new Error('could not save what players own');
+  save(data);
   return true;
 }
 
@@ -112,8 +140,7 @@ function grantAll(userId, assetIdList, mark) {
   }
   if (mark) data[user][`_${mark}`] = at;
   if (added === 0 && !mark) return 0;
-  fs.mkdirSync(DATA, { recursive: true });
-  if (!core.writeFileAtomic(FILE, `${JSON.stringify(data, null, 2)}\n`)) throw new Error('could not save what players own');
+  save(data);
   return added;
 }
 
@@ -123,4 +150,27 @@ function marked(userId, mark) {
   return Boolean(owned && typeof owned === 'object' && owned[`_${mark}`]);
 }
 
-module.exports = { owns, grant, grantAll, marked, assetIds, ownsBundle, grantBundle, bundleIds };
+// Everybody who has it: [userId].
+function ownersOf(assetId) {
+  const item = id(assetId);
+  if (!item) return [];
+  return Object.entries(load()).filter(([, owned]) => owned && typeof owned === 'object' && owned[item]).map(([user]) => Number(user));
+}
+
+// Takes something away again (an upload taken down, or put back into the
+// Library): from one player, or with null from everybody.
+function revoke(assetId, userId = null) {
+  const item = id(assetId);
+  if (!item) return 0;
+  const data = load();
+  let changed = 0;
+  for (const user of userId === null ? Object.keys(data) : [String(id(userId))]) {
+    if (!data[user] || typeof data[user] !== 'object' || !data[user][item]) continue;
+    delete data[user][item];
+    changed++;
+  }
+  if (changed) save(data);
+  return changed;
+}
+
+module.exports = { owns, wears, ownersOf, revoke, grant, grantTo, grantAll, marked, assetIds, ownsBundle, grantBundle, bundleIds };

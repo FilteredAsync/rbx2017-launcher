@@ -41,7 +41,8 @@ export function json(data, status = 200, maxAge = 0) {
   });
 }
 
-// An answer to cache: { status, type, body, maxAge }.
+// An answer to cache: { status, type, body, maxAge }; spare: false keeps none
+// for when the game server is down.
 function toResponse(item, extra) {
   return new Response(item.body, {
     status: item.status,
@@ -53,8 +54,8 @@ function toResponse(item, extra) {
 }
 
 // Serves `key` from the edge cache, or runs `produce` and caches what it
-// returns. While the game server is down, the last good answer (kept a week)
-// is served instead, marked X-Stale.
+// returns. While the game server is down, the last good answer (kept a week,
+// unless what it was has gone since) is served instead, marked X-Stale.
 export async function cached(context, key, produce, failure = 'The game server did not answer.') {
   const cache = globalThis.caches ? globalThis.caches.default : null;
   const base = new URL(context.request.url).origin;
@@ -76,7 +77,8 @@ export async function cached(context, key, produce, failure = 'The game server d
     const response = toResponse(item);
     if (cache) {
       const keep = [cache.put(freshKey, response.clone())];
-      if (item.status === 200) {
+      if (item.status === 404 || item.status === 410) keep.push(cache.delete(staleKey));
+      if (item.status === 200 && item.spare !== false) {
         const body = item.body instanceof ArrayBuffer ? item.body.slice(0) : item.body;
         keep.push(cache.put(staleKey, toResponse(Object.assign({}, item, { body, maxAge: STALE_SECONDS }))));
       }
@@ -148,6 +150,8 @@ export async function gameList(server) {
   return { status: 200, type: 'application/json; charset=utf-8', body: JSON.stringify({ games }), maxAge: 30 };
 }
 
+const date = (value) => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value.slice(0, 40) : null);
+
 export function trimItems(items, withPrice) {
   if (!Array.isArray(items)) return null;
   return items.filter((item) => item && id(item.id)).slice(0, 100).map((item) => {
@@ -157,20 +161,29 @@ export function trimItems(items, withPrice) {
   });
 }
 
+// What a game's page shows besides its entry in the list, trimmed.
+export function trimPage(page, placeId) {
+  const votes = page.votes || {};
+  return {
+    placeId,
+    visits: Number.isFinite(page.visits) ? count(page.visits) : null,
+    favorites: Number.isFinite(page.favorites) ? count(page.favorites) : null,
+    createdAt: date(page.createdAt), updatedAt: date(page.updatedAt),
+    allowGear: page.allowGear === true,
+    leaders: (Array.isArray(page.leaders) ? page.leaders : []).slice(0, 25).filter((entry) => entry && count(entry.userId))
+      .map((entry) => ({ userId: count(entry.userId), name: text(entry.name, 40), points: count(entry.points) })),
+    votes: { up: count(votes.up), down: count(votes.down) },
+    badges: trimItems(page.badges, false),
+    passes: trimItems(page.passes, true),
+  };
+}
+
 // One game's votes, badges and passes. Badges and passes are null while the
 // game server is still fetching them, so that answer is kept only briefly.
 export async function gamePage(server, placeId) {
   const result = await upstreamJson(`${server}/api/launcher/game/${placeId}`);
   if (result.notFound) return { status: 404, type: 'application/json; charset=utf-8', body: JSON.stringify({ error: 'No such game.' }), maxAge: 60 };
-  const page = result.data || {};
-  const votes = page.votes || {};
-  const body = {
-    placeId,
-    visits: Number.isFinite(page.visits) ? count(page.visits) : null,
-    votes: { up: count(votes.up), down: count(votes.down) },
-    badges: trimItems(page.badges, false),
-    passes: trimItems(page.passes, true),
-  };
+  const body = trimPage(result.data || {}, placeId);
   const loading = body.badges === null || body.passes === null;
   return { status: 200, type: 'application/json; charset=utf-8', body: JSON.stringify(body), maxAge: loading ? 15 : 300 };
 }
@@ -210,8 +223,10 @@ function imageType(bytes) {
 }
 
 // An image from the game server, only if it really is one (checked by its
-// first bytes, since asset replies come as binary/octet-stream).
-export async function image(url, maxAge) {
+// first bytes, since asset replies come as binary/octet-stream). forNow: one
+// that is only there until a better one is drawn says so with a short
+// max-age, and is kept no longer than that.
+export async function image(url, maxAge, forNow = false) {
   const response = await upstream(url);
   if (response.status === 404) return { status: 404, type: 'text/plain; charset=utf-8', body: 'Not found', maxAge: 300 };
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -220,7 +235,8 @@ export async function image(url, maxAge) {
   if (!type || !IMAGE_TYPES.includes(type) || bytes.byteLength > MAX_IMAGE_BYTES) {
     return { status: 404, type: 'text/plain; charset=utf-8', body: 'Not an image', maxAge: 300 };
   }
-  return { status: 200, type, body: bytes, maxAge };
+  const said = forNow ? /max-age=(\d{1,3})(?!\d)/.exec(response.headers.get('Cache-Control') || '') : null;
+  return { status: 200, type, body: bytes, maxAge: said ? Math.min(maxAge, Math.max(5, Number(said[1]))) : maxAge };
 }
 
 // A mesh or picture the 3D avatar is drawn with, only if it really is one.

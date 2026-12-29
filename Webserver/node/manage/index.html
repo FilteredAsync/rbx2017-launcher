@@ -8,12 +8,16 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231f6fd0'/%3E%3Cpath d='M8 23V9l8 8 8-8v14' fill='none' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/manage/manage.css">
   <link rel="stylesheet" href="/manage/views.css">
+  <link rel="stylesheet" href="/manage/inbox.css">
   <script src="/manage/theme.js"></script>
   <script src="/manage/icons.js" defer></script>
   <script src="/manage/manage.js" defer></script>
   <script src="/manage/charts.js" defer></script>
   <script src="/manage/worldmap.js" defer></script>
-  <script src="/manage/dash.js" defer></script>
+  <script src="/manage/home.js" defer></script>
+  <script src="/manage/inbox.js" defer></script>
+  <script src="/manage/cases.js" defer></script>
+  <script src="/manage/done.js" defer></script>
   <script src="/manage/trends.js" defer></script>
   <script src="/manage/games.js" defer></script>
   <script src="/manage/game.js" defer></script>
@@ -22,7 +26,6 @@
   <script src="/manage/players.js" defer></script>
   <script src="/manage/money.js" defer></script>
   <script src="/manage/moderation.js" defer></script>
-  <script src="/manage/reports.js" defer></script>
   <script src="/manage/posters.js" defer></script>
   <script src="/manage/system.js" defer></script>
   <script src="/manage/signin.js" defer></script>
@@ -45,8 +48,7 @@
   </div>
 
   <header class="top">
-    <button type="button" class="icon-btn" id="side-toggle" aria-label="Menu" aria-controls="side" data-icon="menu"></button>
-    <a class="product" href="#dashboard">Radon <span>Manage</span></a>
+    <a class="product" href="#home">Radon <span>Manage</span></a>
     <div class="find" id="find" role="search">
       <span class="find-icon" data-icon="search"></span>
       <input id="find-box" type="text" placeholder="Search games, players and pages" autocomplete="off" spellcheck="false"
@@ -62,55 +64,29 @@
   </header>
 
   <div class="app">
-    <nav class="side" id="side" aria-label="Pages">
-      <div class="side-group">
-        <a href="#dashboard" data-nav="dashboard">Overview</a>
-        <a href="#analytics" data-nav="analytics">Analytics</a>
-      </div>
-      <div class="side-group">
-        <h2>Games</h2>
-        <a href="#games" data-nav="games">All games <span class="count" id="nav-games"></span></a>
-        <a href="#games/converter" data-nav="converter">Converter</a>
-        <a href="#assets" data-nav="assets">Missing assets <span class="count" id="nav-assets"></span></a>
-      </div>
-      <div class="side-group">
-        <h2>Players</h2>
-        <a href="#players" data-nav="players">Accounts</a>
-        <a href="#robux" data-nav="robux">Robux</a>
-        <a href="#moderation" data-nav="moderation">Moderation <span class="count" id="nav-moderation"></span></a>
-        <a href="#reports" data-nav="reports">Reports <span class="count" id="nav-reports"></span></a>
-      </div>
-      <div class="side-group">
-        <h2>Publishing</h2>
-        <a href="#news" data-nav="news">Announcements</a>
-        <a href="#ads" data-nav="ads">Ads</a>
-      </div>
-      <div class="side-group">
-        <h2>Server</h2>
-        <a href="#server" data-nav="server">Status and updates <span class="dot" id="nav-server"></span></a>
-        <a href="#performance" data-nav="performance">Performance</a>
-        <a href="#logs" data-nav="logs">Logs</a>
-        <a href="#signin" data-nav="signin">Sign-in</a>
-      </div>
-      <div class="side-host" id="side-host"></div>
+    <nav class="rail" aria-label="Pages">
+      <a href="#home" data-area="home"><span data-icon="home"></span>Home</a>
+      <a href="#inbox" data-area="inbox"><span data-icon="inbox"></span>Inbox<b class="count" id="nav-inbox"></b></a>
+      <a href="#games" data-area="games"><span data-icon="game"></span>Games</a>
+      <a href="#players" data-area="players"><span data-icon="people"></span>Players</a>
+      <a href="#analytics" data-area="analytics"><span data-icon="chart"></span>Analytics</a>
+      <a href="#server" data-area="server"><span data-icon="server"></span>Server<i class="dot" id="nav-server"></i></a>
     </nav>
-    <div class="side-scrim" id="side-scrim" hidden></div>
 
     <main>
-      <!-- Overview -->
-      <section data-view="dashboard">
-        <header class="page-head">
-          <div>
-            <h1>Overview</h1>
-            <p class="sub" id="dash-sub"></p>
-          </div>
-        </header>
-        <div class="strip" id="dash-tiles"></div>
-        <div class="split wide-left">
-          <div class="card">
-            <div class="card-head">
-              <h2>Players</h2>
-              <span class="card-note" id="dash-peak"></span>
+      <!-- The area's name, its pages, and what the open page can do -->
+      <header class="area-head" id="area-head">
+        <h1 id="area-title"></h1>
+        <nav class="area-tabs" id="area-tabs" aria-label="In this area"></nav>
+        <div class="area-acts" id="area-acts"></div>
+      </header>
+
+      <!-- Home -->
+      <section data-view="home">
+        <div class="now card" id="home-now">
+          <div class="now-side" id="home-numbers"></div>
+          <div class="now-chart">
+            <div class="now-bar"><span class="card-note" id="dash-peak"></span>
               <div class="seg" id="dash-range">
                 <button type="button" data-range="day">24 hours</button>
                 <button type="button" data-range="week">7 days</button>
@@ -118,28 +94,42 @@
             </div>
             <div class="chart fill" id="dash-chart"></div>
           </div>
-          <div class="card rows">
-            <div class="card-head"><h2>Needs a look</h2></div>
-            <div class="ruled" id="dash-todo"></div>
-          </div>
         </div>
-        <div class="split wide-left">
-          <div class="card rows">
-            <div class="card-head"><h2>Recent errors</h2><a href="#logs" class="more">Logs</a></div>
-            <div class="ruled" id="dash-errors"></div>
+        <div class="home-cols">
+          <div>
+            <div id="home-trouble"></div>
+            <div class="home-head"><h2>Waiting for you</h2><a href="#inbox" class="more">Inbox</a></div>
+            <div class="card rows" id="home-inbox"></div>
           </div>
-          <div class="card rows">
-            <div class="card-head"><h2>Playing now</h2><a href="#games" class="more">Games</a></div>
-            <div class="ruled" id="dash-busy"></div>
+          <div>
+            <div class="home-head"><h2>Playing now</h2><a href="#games" class="more">All games</a></div>
+            <div id="home-games"></div>
           </div>
         </div>
       </section>
 
+      <!-- Inbox -->
+      <section data-view="inbox" hidden>
+        <div class="inbox" id="in-wrap">
+          <div class="in-list">
+            <div class="in-head">
+              <label class="in-tick"><input type="checkbox" id="in-all" aria-label="Select all shown"></label>
+              <input type="search" id="in-find" placeholder="Name, words or game" aria-label="Search what waits" autocomplete="off">
+              <button type="button" class="icon-btn" id="in-filter" aria-label="Filter and sort" title="Filter and sort" aria-haspopup="menu" data-icon="filter"></button>
+            </div>
+            <div class="in-kinds" id="in-kinds"></div>
+            <div class="in-chips" id="in-chips"></div>
+            <div class="in-items" id="in-items"></div>
+            <button type="button" class="in-keys" id="in-keys" data-icon="keys">Keys <kbd>?</kbd></button>
+          </div>
+          <div class="in-main" id="in-main"></div>
+          <aside class="in-who" id="in-who"></aside>
+        </div>
+      </section>
+      <section data-view="done" hidden><div id="done-body"></div></section>
+
       <!-- Analytics -->
       <section data-view="analytics" hidden>
-        <header class="page-head">
-          <div><h1>Analytics</h1></div>
-        </header>
         <div class="toolbar">
           <div class="seg" id="an-range">
             <button type="button" data-range="1d">Past day</button>
@@ -160,15 +150,10 @@
 
       <!-- Games -->
       <section data-view="games" hidden>
-        <header class="page-head">
-          <div>
-            <h1>Games</h1>
-            <p class="sub" id="games-sub"></p>
-          </div>
-          <div class="head-actions">
+        <div class="page-acts" hidden><div class="head-actions">
             <button class="btn primary" type="button" id="upload-open" data-icon="upload">Upload game</button>
-          </div>
-        </header>
+          </div></div>
+        <p class="sub page-sub" id="games-sub"></p>
         <div class="banner bad" id="runner-banner" hidden></div>
         <div class="toolbar">
           <div class="seg" id="games-state">
@@ -187,12 +172,18 @@
           </select>
           <span class="grow"></span>
           <input class="search" id="games-filter" type="search" placeholder="Find a game" aria-label="Find a game">
+          <div class="seg look" id="games-look">
+            <button type="button" data-look="pictures" data-icon="tiles" aria-label="Pictures" title="Pictures"></button>
+            <button type="button" data-look="list" data-icon="rows" aria-label="List" title="List"></button>
+          </div>
         </div>
         <div class="bulk" id="games-bulk" hidden></div>
-        <div class="table-wrap">
+        <div class="empty" id="games-none" hidden></div>
+        <div class="tiles" id="games-tiles"></div>
+        <div class="table-wrap" id="games-list" hidden>
           <table class="table games">
             <thead>
-              <tr><th class="pick"><input type="checkbox" id="games-all" aria-label="Select all shown"></th><th>Game</th><th>Status</th><th class="num">Players</th><th class="hide-sm">Creator</th><th class="hide-sm">Changed</th><th class="right">Online</th></tr>
+              <tr><th class="pick"><input type="checkbox" id="games-all" aria-label="Select all shown"></th><th>Game</th><th>Status</th><th class="num hide-sm">Players</th><th class="hide-sm">Creator</th><th class="hide-sm">Changed</th><th class="right">Online</th></tr>
             </thead>
             <tbody id="games-rows"></tbody>
           </table>
@@ -201,25 +192,17 @@
 
       <!-- Robux -->
       <section data-view="robux" hidden>
-        <header class="page-head">
-          <div><h1>Robux</h1></div>
-          <div class="seg" id="money-days">
+        <div class="page-acts" hidden><div class="seg" id="money-days">
             <button type="button" data-days="7">7 days</button>
             <button type="button" data-days="30">30 days</button>
             <button type="button" data-days="90">90 days</button>
-          </div>
-        </header>
+          </div></div>
         <div id="money-body"></div>
       </section>
 
       <!-- Converter -->
       <section data-view="converter" hidden>
-        <header class="page-head">
-          <div>
-            <h1>Converter</h1>
-            <p class="sub">Used by uploads and Convert again.</p>
-          </div>
-        </header>
+        <p class="sub page-sub">Used by uploads and Convert again.</p>
         <div id="games-converter"></div>
       </section>
 
@@ -229,30 +212,23 @@
         <header class="game-head" id="game-head"></header>
         <nav class="tabs" id="game-tabs" aria-label="Game">
           <a data-tab="overview">Overview</a>
-          <a data-tab="servers">Servers</a>
-          <a data-tab="report">Report</a>
-          <a data-tab="log">Log</a>
           <a data-tab="settings">Settings</a>
-          <a data-tab="files">File</a>
+          <a data-tab="files">File and converter</a>
+          <a data-tab="assets">Missing assets</a>
+          <a data-tab="log">Log</a>
         </nav>
         <div class="pane" data-pane="overview" id="pane-overview"></div>
-        <div class="pane" data-pane="servers" id="pane-servers" hidden></div>
-        <div class="pane" data-pane="report" id="pane-report" hidden></div>
         <div class="pane" data-pane="log" id="pane-log" hidden></div>
         <div class="pane" data-pane="settings" id="pane-settings" hidden></div>
         <div class="pane" data-pane="files" id="pane-files" hidden></div>
+        <div class="pane" data-pane="assets" id="pane-assets" hidden></div>
       </section>
 
       <!-- Assets -->
       <section data-view="assets" hidden>
-        <header class="page-head">
-          <div>
-            <h1>Missing assets</h1>
-            <p class="sub">Roblox no longer serves these. Approve a found copy, or upload your own.</p>
-          </div>
-          <div class="head-actions search-state" id="search-state"></div>
-        </header>
-        <nav class="tabs" id="assets-tabs" aria-label="Assets">
+        <div class="page-acts" hidden><div class="head-actions search-state" id="search-state"></div></div>
+        <p class="sub page-sub">Roblox no longer serves these. Approve a found copy, or upload your own.</p>
+        <nav class="seg links" id="assets-tabs" aria-label="Assets">
           <a href="#assets/missing" data-tab="missing">Missing</a>
           <a href="#assets/review" data-tab="review">Found</a>
           <a href="#assets/replaced" data-tab="replaced">Replaced</a>
@@ -286,12 +262,8 @@
 
       <!-- Accounts (launcher, website, Studio and the phone app share them) -->
       <section data-view="players" hidden>
-        <header class="page-head">
-          <div>
-            <h1>Accounts</h1>
-            <p class="sub" id="players-sub"></p>
-          </div>
-        </header>
+        <p class="sub page-sub" id="players-sub"></p>
+        <div class="card band" id="players-band" hidden></div>
         <div class="toolbar">
           <div class="seg" id="players-filter">
             <button type="button" data-filter="all">All</button>
@@ -312,7 +284,7 @@
         </div>
         <div class="table-wrap">
           <table class="table players">
-            <thead><tr><th>Name</th><th class="hide-sm">Last login</th><th class="hide-sm">Joined</th><th class="num">Robux</th><th class="num hide-sm">Reports</th><th class="hide-sm">2-step</th><th class="right">Admin</th></tr></thead>
+            <thead><tr><th>Name</th><th class="hide-sm">Last login</th><th class="hide-sm">Joined</th><th class="num">Robux</th><th class="num hide-sm">To decide</th><th class="hide-sm">2-step</th><th class="right">Admin</th></tr></thead>
             <tbody id="account-rows"></tbody>
           </table>
         </div>
@@ -322,58 +294,16 @@
       <section data-view="player" hidden>
         <a class="back" href="#players" data-icon="left">Accounts</a>
         <header class="game-head" id="player-head"></header>
-        <nav class="tabs" id="player-tabs" aria-label="Player">
-          <a data-tab="overview">Overview</a>
-          <a data-tab="moderation">Moderation</a>
-          <a data-tab="reports">Reports</a>
-        </nav>
-        <div class="pane" id="player-body"></div>
+        <div id="player-body"></div>
       </section>
 
       <!-- Moderation -->
       <section data-view="moderation" hidden>
-        <header class="page-head">
-          <div><h1>Moderation</h1></div>
-        </header>
-        <nav class="tabs" id="mod-tabs" aria-label="Moderation">
-          <a href="#moderation/flags" data-tab="flags">Flags</a>
-          <a href="#moderation/appeals" data-tab="appeals">Appeals</a>
-          <a href="#moderation/bans" data-tab="bans">Warnings and bans</a>
-          <a href="#moderation/settings" data-tab="settings">Settings</a>
-        </nav>
-        <div class="bulk" id="mod-bulk" hidden></div>
         <div id="mod-body"></div>
-      </section>
-
-      <!-- Reports -->
-      <section data-view="reports" hidden>
-        <header class="page-head">
-          <div><h1>Reports</h1></div>
-        </header>
-        <div class="toolbar">
-          <div class="seg" id="reports-filter">
-            <button type="button" data-filter="open">Open</button>
-            <button type="button" data-filter="resolved">Resolved</button>
-            <button type="button" data-filter="">All</button>
-          </div>
-          <select id="reports-group" aria-label="Group">
-            <option value="none">Newest first</option>
-            <option value="player">By player</option>
-            <option value="game">By game</option>
-          </select>
-          <select id="reports-game" aria-label="Game"></select>
-          <span class="grow"></span>
-          <input class="search" id="reports-search" type="search" placeholder="Find" aria-label="Find a report">
-        </div>
-        <div class="bulk" id="reports-bulk" hidden></div>
-        <div class="reports" id="report-list"></div>
       </section>
 
       <!-- Announcements -->
       <section data-view="news" hidden>
-        <header class="page-head">
-          <div><h1>Announcements</h1></div>
-        </header>
         <div class="split even">
           <form class="card composer" id="news-form" autocomplete="off">
             <div class="card-head"><h2>New announcement</h2></div>
@@ -404,12 +334,7 @@
 
       <!-- Ads -->
       <section data-view="ads" hidden>
-        <header class="page-head">
-          <div>
-            <h1>Ads</h1>
-            <p class="sub" id="poster-sub"></p>
-          </div>
-        </header>
+        <p class="sub page-sub" id="poster-sub"></p>
         <div class="table-wrap">
           <table class="table">
             <thead><tr><th>Ad</th><th class="hide-sm">Advertises</th><th class="hide-sm">By</th><th>Status</th><th class="hide-md">Today</th><th class="num">Shown</th><th class="num">Clicks</th><th class="num hide-sm">Spent</th><th></th></tr></thead>
@@ -420,16 +345,12 @@
 
       <!-- Server -->
       <section data-view="server" hidden>
-        <header class="page-head">
-          <div>
-            <h1>Status and updates</h1>
-            <p class="sub" id="srv-sub"></p>
-          </div>
-          <div class="head-actions">
+        <div class="page-acts" hidden><div class="head-actions">
             <button class="btn" type="button" id="srv-restart" data-icon="restart">Restart server</button>
-          </div>
-        </header>
+          </div></div>
+        <p class="sub page-sub" id="srv-sub"></p>
         <div class="strip" id="srv-stats"></div>
+        <div id="srv-games"></div>
         <div class="card setting-card">
           <h2>Updates</h2>
           <div class="setting-text" id="srv-updates"></div>
@@ -440,6 +361,7 @@
             <button class="btn primary" type="button" id="srv-install" hidden>Install now</button>
           </div>
         </div>
+        <div class="card setting-card" id="srv-pictures" hidden></div>
         <div class="card setting-card">
           <h2>Website key</h2>
           <div class="setting-text">
@@ -455,30 +377,22 @@
 
       <!-- Performance -->
       <section data-view="performance" hidden>
-        <header class="page-head">
-          <div>
-            <h1>Performance</h1>
-            <p class="sub" id="perf-sub"></p>
-          </div>
-          <div class="head-actions">
+        <div class="page-acts" hidden><div class="head-actions">
             <div class="seg" id="perf-range">
               <button type="button" data-range="15">15 min</button>
               <button type="button" data-range="60">1 hour</button>
             </div>
-          </div>
-        </header>
+          </div></div>
+        <p class="sub page-sub" id="perf-sub"></p>
         <div class="perf-grid" id="perf-grid"></div>
       </section>
 
       <!-- Logs -->
       <section data-view="logs" hidden>
-        <header class="page-head">
-          <div><h1>Logs</h1></div>
-          <div class="head-actions">
+        <div class="page-acts" hidden><div class="head-actions">
             <button class="btn" type="button" id="log-copy" data-icon="copy">Copy</button>
-          </div>
-        </header>
-        <nav class="tabs" id="log-tabs" aria-label="Logs">
+          </div></div>
+        <nav class="seg links" id="log-tabs" aria-label="Logs">
           <a href="#logs/server" data-log="server">Server</a>
           <a href="#logs/web" data-log="web">Web</a>
           <a href="#logs/update" data-log="update">Updates</a>
@@ -490,12 +404,7 @@
 
       <!-- Sign-in -->
       <section data-view="signin" hidden>
-        <header class="page-head">
-          <div>
-            <h1>Sign-in</h1>
-            <p class="sub">Players link their Discord or Roblox account, and can use it as a second step.</p>
-          </div>
-        </header>
+        <p class="sub page-sub">Players link their Discord or Roblox account, and can use it as a second step.</p>
         <div id="signin-body"></div>
       </section>
     </main>

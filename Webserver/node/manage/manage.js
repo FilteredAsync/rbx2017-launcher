@@ -6,12 +6,13 @@
 //
 // This file holds what every page shares: requests, dialogs, menus, the
 // router, the data the pages read and polling. Each page registers itself in
-// `views`: dash.js (Overview), trends.js, games.js (the library), game.js
-// (one game), converter.js, assets.js, players.js (accounts and one player), money.js (Robux),
-// moderation.js, reports.js, posters.js, system.js (announcements, status and
-// updates, logs), signin.js and perf.js. charts.js draws the charts,
-// worldmap.js holds the country map, find.js is the top bar's search, icons.js
-// the icons and theme.js light and dark.
+// `views`: home.js, inbox.js (what waits; cases.js draws the open item, done.js
+// what was decided), moderation.js (bans, rules), games.js (the library),
+// game.js (one game), converter.js, assets.js, players.js (accounts and one
+// player), money.js (Robux), posters.js (ads), trends.js (analytics), system.js
+// (announcements, status and updates, logs), signin.js and perf.js. charts.js
+// draws the charts, worldmap.js holds the country map, find.js is the top bar's
+// search, icons.js the icons and theme.js light and dark.
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,6 +26,11 @@ const data = {
   reports: [],                // /api/reports
   accounts: [],               // /api/studio/accounts
   moderation: null,           // /api/manage/moderation
+  uploads: [],                // /api/manage/uploads: waiting
+  uploaded: [],               // the decided ones
+  trusted: [],                // makers whose uploads don't wait
+  hasUploads: null,           // false: this server has no such call
+  pictures: null,             // /api/manage/pictures, null when there is no such call
   serverInfo: null,           // /api/server/status
 };
 
@@ -47,7 +53,7 @@ function h(tag, props, ...children) {
     else if (key in node) node[key] = value;
     else node.setAttribute(key, value === true ? '' : value);
   }
-  for (const child of children.flat()) {
+  for (const child of children.flat(Infinity)) {
     if (child === null || child === undefined || child === false) continue;
     node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
@@ -56,7 +62,7 @@ function h(tag, props, ...children) {
 function svg(tag, attrs, ...children) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [key, value] of Object.entries(attrs || {})) if (value !== undefined && value !== null) node.setAttribute(key, value);
-  for (const child of children.flat()) if (child) node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  for (const child of children.flat(Infinity)) if (child) node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   return node;
 }
 const btn = (text, className, onclick, extra) => h('button', Object.assign({ type: 'button', class: `btn ${className || ''}`.trim(), text, onclick }, extra || {}));
@@ -65,7 +71,18 @@ const link = (text, hash, className) => h('a', { href: `#${hash}`, class: classN
 const iconBtn = (name, label, onclick, extra) => h('button', Object.assign({ type: 'button', class: 'icon-btn', 'aria-label': label, title: label, onclick }, extra || {}), icon(name));
 const number = (value) => Math.round(Number(value) || 0).toLocaleString('en-US');
 const share = (part) => (part > 0 && part < 0.01 ? 'Under 1%' : `${Math.round(part * 100)}%`);
-const facePic = (name) => h('span', { class: 'face', 'aria-hidden': 'true', text: String(name || '?').charAt(0).toUpperCase() });
+// A player's face out of their avatar picture, or their first letter.
+function facePic(name, userId, className) {
+  const id = userId || (data.accounts.find((item) => item.name === name) || {}).userId;
+  const box = h('span', { class: `face ${className || ''}`.trim(), 'aria-hidden': 'true', text: String(name || '?').charAt(0).toUpperCase() });
+  if (!(id > 0) || noFace.has(id)) return box;
+  const image = h('img', { alt: '', src: `/avatar-thumbnail/image?userId=${id}` });
+  image.addEventListener('load', () => box.classList.add('seen'));
+  image.addEventListener('error', () => { noFace.add(id); image.remove(); });
+  box.append(image);
+  return box;
+}
+const noFace = new Set();   // players without a picture
 const playerHash = (name, tab) => `players/${encodeURIComponent(name)}${tab ? `/${tab}` : ''}`;
 
 function size(bytes) {
@@ -116,7 +133,7 @@ const placeById = (id) => data.places.find((place) => place.placeId === String(i
 function paint(container, signature, build) {
   if (container.dataset.sig === signature) return false;
   container.dataset.sig = signature;
-  container.replaceChildren(...[].concat(build()).filter(Boolean));
+  container.replaceChildren(...[build()].flat(Infinity).filter(Boolean));
   return true;
 }
 
@@ -159,16 +176,17 @@ async function getJson(url) {
   const response = await fetch(url, { headers: authHeaders(), cache: 'no-store' });
   const result = await response.json().catch(() => ({}));
   if (response.status === 403) unlock();
-  if (!response.ok) throw new Error(result.error || `The server answered HTTP ${response.status}.`);
+  if (!response.ok) throw answerError(response.status, result);
   return result;
 }
+const answerError = (status, result) => Object.assign(new Error(result.error || `The server answered HTTP ${status}.`), { status });
 
 // Sends a change -> parsed JSON, or throws with the server's message.
 async function change(method, url, body, contentType) {
   const response = await fetch(url, { method, headers: authHeaders({ 'Content-Type': contentType || 'application/json' }), body });
   const result = await response.json().catch(() => ({}));
   if (response.status === 403) unlock();
-  if (!response.ok) throw new Error(result.error || `The server answered HTTP ${response.status}.`);
+  if (!response.ok) throw answerError(response.status, result);
   return result;
 }
 
@@ -197,6 +215,7 @@ function uploadFile(url, file, progress) {
 
 function toast(text, kind, sticky) {
   const words = h('span', { text });
+  if (kind === 'error') for (const old of document.querySelectorAll('.toast.error')) if (old.textContent === text) old.remove();
   const item = h('div', { class: `toast ${kind || ''}`, role: kind === 'error' ? 'alert' : 'status' }, kind === 'good' && icon('check'), kind === 'error' && icon('alert'), words);
   $('toasts').append(item);
   const close = () => { item.classList.add('out'); setTimeout(() => item.remove(), 260); };
@@ -261,7 +280,7 @@ function openForm({ title, body, ok, danger, size: width, save }) {
   });
 }
 
-// A menu under a button. items: { label, icon, run, href, ticked, danger } or null.
+// A menu under a button. items: { label, icon, note, run, href, ticked, danger }, { line: true } or null.
 let menuOpen = null;
 function closeMenu(focus) {
   if (!menuOpen) return;
@@ -276,10 +295,10 @@ function openMenu(anchor, items, head) {
   closeMenu();
   if (again) return;
   const menu = h('div', { class: 'menu', role: 'menu' }, head && h('div', { class: 'menu-head', text: head }),
-    items.filter(Boolean).map((item) => h(item.href ? 'a' : 'button', {
+    items.filter(Boolean).map((item) => (item.line ? h('hr') : h(item.href ? 'a' : 'button', {
       type: item.href ? null : 'button', href: item.href || null, role: 'menuitem', class: item.danger ? 'danger' : null,
       onclick: () => { closeMenu(); if (item.run) item.run(); },
-    }, item.icon && icon(item.icon), h('span', { text: item.label }), item.ticked && icon('check', 'tick'))));
+    }, item.icon && icon(item.icon), h('span', { text: item.label }), item.note ? h('span', { class: 'note', text: item.note }) : null, item.ticked && icon('check', 'tick')))));
   document.body.append(menu);
   const spot = anchor.getBoundingClientRect();
   const below = spot.bottom + 4 + menu.offsetHeight <= window.innerHeight;
@@ -310,7 +329,7 @@ async function act(work, message, done) {
   try {
     const result = await work(note);
     note.close();
-    toast(done || 'Done', 'good');
+    if (done !== null) toast(done || 'Done', 'good');
     return result;
   } catch (error) {
     note.close();
@@ -390,19 +409,36 @@ async function loadServer() {
   redraw('serverInfo');
 }
 
+// Players' uploads. The decided ones only where they show.
+async function loadUploads() {
+  if (data.hasUploads === false) return;
+  try {
+    const old = ['inbox', 'done'].includes(view) || !data.hasUploads;
+    const [open, done] = await Promise.all(['waiting', old && 'done'].map((state) => (state ? getJson(`/api/manage/uploads?state=${state}`) : null)));
+    Object.assign(data, { hasUploads: true, uploads: open.items || [], trusted: open.trusted || [] });
+    if (done) data.uploaded = done.items || [];
+  } catch (error) {
+    if (error.status === 404) data.hasUploads = false;
+  }
+  renderNav();
+  redraw('uploads');
+}
+async function loadPictures() {
+  try { data.pictures = await getJson('/api/manage/pictures'); } catch (error) { data.pictures = null; }
+  redraw('pictures');
+}
+
 // The open view draws again with the new data (it decides what changed).
 function redraw(what) {
   const current = views[view];
   if (current && current.render) current.render(what);
 }
 
-// --- top bar and sidebar --------------------------------------------------------------------
+// --- top bar and rail -------------------------------------------------------------------------
 
 // Found copies of missing assets that wait for a decision.
 const reviewCount = () => (data.search ? Object.values(data.search.assets).reduce((sum, entry) => sum + entry.found.filter((item) => item.status === 'pending').length, 0) : 0);
 const openReports = () => data.reports.filter((report) => report.status === 'open');
-const openFlags = () => (data.moderation ? data.moderation.counts.flags : 0);
-const openAppeals = () => (data.moderation ? data.moderation.counts.appeals : 0);
 
 function serverState() {
   const info = data.serverInfo;
@@ -413,35 +449,15 @@ function serverState() {
 }
 
 function renderNav() {
-  const count = (id, value, hot, title) => {
-    $(id).textContent = value || '';
-    $(id).classList.toggle('hot', Boolean(hot && value));
-    $(id).title = title || '';
-  };
-  const review = reviewCount();
-  count('nav-games', data.places.length);
-  count('nav-assets', review || data.missing.filter((asset) => !asset.replaced).length, review, review ? `${plural(review, 'copy', 'copies')} to review` : '');
-  count('nav-moderation', openFlags() + openAppeals(), true, `${plural(openFlags(), 'flag')}, ${plural(openAppeals(), 'appeal')}`);
-  count('nav-reports', openReports().length, true, plural(openReports().length, 'open report'));
+  const todo = waiting().length;
+  $('nav-inbox').textContent = todo > 999 ? '999+' : todo || '';
+  $('nav-inbox').title = `${plural(todo, 'decision')} waiting`;
   const [kind, text] = serverState();
   $('nav-server').className = `dot ${kind}`;
   $('nav-server').title = text;
+  renderAreaTabs();
   paint($('top-state'), `${kind} ${text}`, () => [h('span', { class: `dot ${kind}` }), h('span', { text })]);
   $('top-state').setAttribute('aria-label', `Server: ${text}`);
-}
-
-const narrow = window.matchMedia('(max-width: 1099px)');
-function closeSide() {
-  document.body.classList.remove('side-open');
-  $('side-scrim').hidden = true;
-}
-function toggleSide() {
-  if (narrow.matches) {
-    $('side-scrim').hidden = !document.body.classList.toggle('side-open');
-  } else {
-    store('manageSide', document.body.classList.toggle('side-off') ? 'off' : '');
-    window.dispatchEvent(new Event('resize'));
-  }
 }
 
 function paintThemeButton() {
@@ -454,18 +470,48 @@ function themeMenu() {
 
 // --- router -----------------------------------------------------------------------------------
 
-// #dashboard, #analytics[/<range>], #games, #games/converter[/<id>], #games/<id>[/<tab>], #assets[/<tab>[/<game>]],
-// #players[/<name>[/<tab>]], #robux[/<days>], #moderation[/<tab>], #reports[/game/<id>], #news, #ads, #server, #performance,
-// #logs[/<log>], #signin
-const ALIASES = { announcements: 'news', accounts: 'players', overview: 'dashboard' };   // older links
-const PARENT = { game: 'games', player: 'players' };   // which sidebar link is lit
+// #home, #inbox[/<item>|/<kind>|/game/<id>], #inbox/done[/game/<id>], #inbox/bans, #inbox/rules, #games, #games/converter[/<id>],
+// #games/<id>[/<tab>], #assets[/<tab>[/<game>]], #players[/<name>[/<tab>]], #robux[/<days>], #ads, #analytics[/<range>],
+// #server, #performance, #logs[/<log>], #news, #signin
+const ALIASES = { announcements: 'news', accounts: 'players', overview: 'home', dashboard: 'home', reports: 'inbox', posters: 'ads' };   // older links
+
+// The six areas on the left and the pages in each: [view, label, address, number].
+const AREAS = {
+  home: { title: 'Home' },
+  inbox: {
+    title: 'Inbox',
+    tabs: [['inbox', 'Waiting', 'inbox', () => waiting().length], ['done', 'Done', 'inbox/done'], ['bans', 'Bans and warnings', 'inbox/bans', () => (data.moderation ? data.moderation.sanctions.filter((item) => item.active && item.type === 'ban').length : 0)], ['rules', 'Rules', 'inbox/rules']],
+  },
+  games: {
+    title: 'Games', views: ['game'],
+    tabs: [['games', 'Library', 'games', () => data.places.length], ['assets', 'Missing assets', 'assets', () => data.missing.filter((asset) => !asset.replaced).length], ['converter', 'Converter', 'games/converter']],
+  },
+  players: { title: 'Players', views: ['player'], tabs: [['players', 'Accounts', 'players', () => data.accounts.length], ['robux', 'Robux', 'robux'], ['ads', 'Ads', 'ads']] },
+  analytics: { title: 'Analytics' },
+  server: { title: 'Server', tabs: [['server', 'Status', 'server'], ['performance', 'Performance', 'performance'], ['logs', 'Logs', 'logs'], ['news', 'Announcements', 'news'], ['signin', 'Sign-in', 'signin']] },
+};
+const areaOf = (name) => Object.keys(AREAS).find((key) => key === name || (AREAS[key].views || []).includes(name) || (AREAS[key].tabs || []).some(([tab]) => tab === name)) || 'home';
+const pageName = () => (view === 'moderation' ? (mod.tab === 'settings' ? 'rules' : 'bans') : view);
+
+function renderAreaTabs() {
+  if (!view) return;
+  const on = pageName();
+  const area = AREAS[areaOf(on)];
+  const tabs = (area.tabs || []).map(([name, label, hash, n]) => [name, label, hash, n ? n() || '' : '']);
+  paint($('area-tabs'), JSON.stringify([on, tabs]), () => tabs.map(([name, label, hash, n]) => h('a', {
+    href: `#${hash}`, class: name === on ? 'active' : null, 'aria-current': name === on ? 'page' : null,
+  }, label, n ? h('span', { class: 'n', text: String(n) }) : null)));
+}
 function pageOf(hash) {
   const [asked, ...args] = hash.replace(/^#/, '').split('/').map((part) => { try { return decodeURIComponent(part); } catch (error) { return part; } });
   const name = ALIASES[asked] || asked;
   if (name === 'games' && args[0] === 'converter') return ['converter', args.slice(1)];
+  if (name === 'moderation') return { bans: ['moderation', ['bans']], settings: ['moderation', ['settings']], appeals: ['inbox', ['appeals']] }[args[0]] || ['inbox', ['players']];
+  if (name === 'inbox' && ['bans', 'rules'].includes(args[0])) return ['moderation', [args[0] === 'rules' ? 'settings' : 'bans']];
+  if (name === 'inbox' && args[0] === 'done') return ['done', args.slice(1)];
   if (name === 'games' && args[0]) return ['game', args];
   if (name === 'players' && args[0]) return ['player', args];
-  return [views[name] ? name : 'dashboard', args];
+  return [views[name] ? name : 'home', args];
 }
 
 async function route() {
@@ -478,12 +524,18 @@ async function route() {
   const changed = next !== view;
   view = next;
   viewArgs = args;
-  shownHash = location.hash || '#dashboard';
-  closeSide();
+  shownHash = location.hash || '#home';
   closeMenu();
   for (const section of document.querySelectorAll('main > section')) section.hidden = section.dataset.view !== view;
-  for (const item of document.querySelectorAll('.side a')) {
-    const on = item.dataset.nav === (PARENT[view] || view);
+  if (view === 'moderation') mod.tab = args[0];
+  const area = areaOf(pageName());
+  $('area-head').hidden = view === 'game' || view === 'player' || view === 'home';
+  $('area-title').textContent = AREAS[area].title;
+  for (const acts of document.querySelectorAll('#area-acts > *')) acts.hidden = acts.dataset.for !== view;
+  renderAreaTabs();
+  document.body.dataset.view = view;
+  for (const item of document.querySelectorAll('.rail a')) {
+    const on = item.dataset.area === area;
     item.classList.toggle('active', on);
     if (on) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
@@ -519,7 +571,7 @@ async function unlock() {
   }
   unlocked = true;
   document.body.classList.remove('locked');
-  $('who').replaceChildren(facePic('Host'), h('span', { class: 'who-name', text: 'Host' }), icon('down', 's'));
+  $('who').replaceChildren(facePic('Host', -1), h('span', { class: 'who-name', text: 'Host' }), icon('down', 's'));
   if (started) return loadPlaces();
   started = true;
   await loadPlaces();
@@ -531,6 +583,8 @@ async function unlock() {
   loadReports();
   loadAccounts();
   loadModeration();
+  loadAds();
+  loadUploads();
   setInterval(() => {
     if (busy || !unlocked || document.hidden) return;
     loadPlaces();
@@ -542,18 +596,24 @@ async function unlock() {
     turn++;
     loadOverview();
     loadServer();
+    if (view === 'server') loadPictures();
     loadReports();
+    loadAds();
+    loadUploads();
     loadMissing();
     loadSearch();
-    if (view === 'players' || view === 'player') loadAccounts();
-    // A long list, so once a minute is enough for the sidebar's number.
-    if (['moderation', 'players', 'player'].includes(view) || turn % 4 === 0) loadModeration();
+    // Long lists, so once a minute is enough for the search and the rail's number.
+    if (['inbox', 'done', 'home', 'moderation', 'players', 'player'].includes(view) || turn % 4 === 0) { loadAccounts(); loadModeration(); }
   }, 15000);
   return undefined;
 }
 
 function boot() {
-  $('side-host').textContent = location.host;
+  // Each page's buttons sit at the top right, beside the tabs.
+  for (const acts of document.querySelectorAll('.page-acts')) {
+    acts.dataset.for = acts.closest('section').dataset.view;
+    $('area-acts').append(acts);
+  }
   $('lock-host').textContent = location.host;
   $('host-key').value = storedKey();
   $('key-form').addEventListener('submit', (event) => {
@@ -570,16 +630,12 @@ function boot() {
   paintThemeButton();
   systemDark.addEventListener('change', paintThemeButton);
   $('theme-button').addEventListener('click', themeMenu);
-  document.body.classList.toggle('side-off', stored('manageSide') === 'off');
-  $('side-toggle').addEventListener('click', toggleSide);
-  $('side-scrim').addEventListener('click', closeSide);
   document.addEventListener('pointerdown', (event) => {
     if (menuOpen && !menuOpen.menu.contains(event.target) && !menuOpen.anchor.contains(event.target)) closeMenu();
   });
   window.addEventListener('scroll', () => closeMenu(), { passive: true });
   // Mouse clicks and Enter open a table row the same way.
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && document.body.classList.contains('side-open')) closeSide();
     const row = event.target instanceof Element && event.target.matches('tr.clickable') ? event.target : null;
     if (row && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); row.click(); }
   });

@@ -18,8 +18,10 @@ module.exports = {
       ['\tlocal Speaker = ChatService:GetSpeaker(playerName)\n\tgame:GetService("RunService").Stepped:Connect(function()', lines(
         '\tlocal Speaker = ChatService:GetSpeaker(playerName)',
         '\tlocal vip, asked, drawn = false, 0, 0',
-        '\tgame:GetService("RunService").Stepped:Connect(function()',
-        '\t\tif tick() - drawn < 1 or not player or not player.Parent then return end',
+        '\tlocal connection',
+        '\tconnection = game:GetService("RunService").Stepped:Connect(function()',
+        '\t\tif not player or not player.Parent then connection:Disconnect() return end',
+        '\t\tif tick() - drawn < 1 then return end',
         '\t\tdrawn = tick()',
         '\t\tif not vip and tick() - asked > 60 then',
         '\t\t\tasked = tick()',
@@ -122,6 +124,32 @@ module.exports = {
     // One vehicle without a seat stopped the cleanup of all others.
     { name: 'vehicle cleanup', pairs: [
       ['if (tick() - vehicle.Seat.Depart.Value) > timeToDestroy then', 'if not vehicle:FindFirstChild("Seat") then vehicle.Parent = nil elseif (tick() - vehicle.Seat.Depart.Value) > timeToDestroy then'],
+    ] },
+    // Vehicles nobody used for 30 s were only taken out of the map: the list of
+    // vehicles kept each one with its 120 parts, 14 MB more every minute, and
+    // sent the whole list to every player who joined.
+    { name: 'vehicles taken away', pairs: [
+      ['\t\t\t\tpacket.Parent = nil\n\t\t\t\tvehicle.Parent = nil\n', lines(
+        '\t\t\t\tlocal list = ServerConfig.VehicleState',
+        '\t\t\t\tfor i = #list, 1, -1 do if list[i] == packet then table.remove(list, i) end end',
+        '\t\t\t\tvehicle:Destroy()',
+        '',
+      )],
+    ] },
+    // Every door asked for each player 30 times a second, also for the ones who
+    // had left: each time a thread that waits for ever, 25 MB a minute for the
+    // first of them. And each player put all doors on the list once more.
+    { name: 'doors of the secret bases', pairs: [
+      ['\tmodule:SetupBase()\n\tfor i, v in pairs(module.Cache) do\n\t\tRunService.Stepped:Connect(function()\n\t\t\tlocal char = player.Character or player.CharacterAdded:Wait()\n', lines(
+        '\tif #module.Cache == 0 then module:SetupBase() end',
+        '\tfor i, v in pairs(module.Cache) do',
+        '\t\tlocal connection',
+        '\t\tconnection = RunService.Stepped:Connect(function()',
+        '\t\t\tif not player.Parent then connection:Disconnect() return end',
+        '\t\t\tlocal char = player.Character',
+        '\t\t\tif not char then return end',
+        '',
+      )],
     ] },
     { name: 'passenger train track', pairs: [
       ['ServerStorage.TrainTracks.DefaultPassenger)', 'ServerStorage.TrainTracks:FindFirstChild("DefaultPassenger") or ServerStorage.TrainTracks.DefaultCargo)'],

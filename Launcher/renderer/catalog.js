@@ -5,8 +5,8 @@
 // The avatar page and trades use the cards and the purchase dialog too.
 
 const thumbOf = (item) => (item.kind === 'bundle'
-  ? `${UI.NET}bundle-thumbnail/image?bundleId=${encodeURIComponent(item.id)}&width=150&height=150`
-  : `${UI.NET}asset-thumbnail/image?assetId=${encodeURIComponent(item.id)}&width=150&height=150`);
+  ? `${UI.NET}bundle-thumbnail/image?bundleId=${encodeURIComponent(item.id)}&width=420&height=420`
+  : `${UI.NET}asset-thumbnail/image?assetId=${encodeURIComponent(item.id)}&width=420&height=420`);
 
 function itemPicture(item, className) {
   const img = el('img');
@@ -45,7 +45,7 @@ function itemCard(item) {
   const card = add(el('div', 'item-card'), add(main, thumb, name));
   const stock = item.limitedInfo;
   if (stock && stock.from === 'stock' && stock.remaining > 0) card.append(el('div', 'item-card-label', `Remaining: ${number(stock.remaining)}`));
-  else if (item.creator) card.append(add(el('div', 'item-card-label'), 'By ', a(['catalog', { category: 'all', creator: item.creator, era: 'any' }], null, item.creator)));
+  else if (item.creator) card.append(add(el('div', 'item-card-label'), 'By ', a(item.creatorId ? ['profile', { id: String(item.creatorId) }] : ['catalog', { category: 'all', creator: item.creator, era: 'any' }], null, item.creator)));
   else if (item.typeName) card.append(el('div', 'item-card-label', item.typeName));
   const buying = purchaseOf(item);
   let price = null;
@@ -227,7 +227,9 @@ definePage('catalog', {
       radios('price', [['any', 'Any Price'], ['free', 'Free'], ['range', 'R$', add(el('div', 'filter-inline'), min, el('span', 'to', 'to'), max, button('Go', 'btn-secondary btn-xs', pickPrice))]], wanted.free ? 'free' : wanted.min || wanted.max ? 'range' : 'any',
         (value) => { if (value === 'range') min.focus(); else this.change({ free: value === 'free', min: '', max: '' }); }),
       el('div', 'filter-label', 'Made'),
-      radios('era', [['classic', 'Before 2018'], ['any', 'Any year']], wanted.era, (value) => this.change({ era: value })),
+      // Only clothes are made here.
+      radios('era', [['classic', 'Before 2018'], ['any', 'Any year'], ['here', 'On Radon']], wanted.era,
+        (value) => this.change(Object.assign({ era: value }, value === 'here' && !['all', 'clothing'].includes(wanted.category) ? { category: 'clothing', sub: 'all' } : null))),
       el('div', 'filter-label', 'Unavailable Items'),
       radios('unavailable', [['hide', 'Hide'], ['show', 'Show']], wanted.unavailable ? 'show' : 'hide', (value) => this.change({ unavailable: value === 'show' })));
   },
@@ -247,7 +249,7 @@ definePage('catalog', {
       wanted.sub !== 'all' ? crumb(catalogSubName(wanted.category, wanted.sub), {}) : null,
       wanted.creator ? crumb(wanted.creator, { creator: '' }, true) : null,
       wanted.free ? crumb('Free', { free: false }, true) : wanted.min || wanted.max ? crumb(range, { min: '', max: '' }, true) : null,
-      wanted.era === 'any' ? crumb('Any year', { era: 'classic' }, true) : null,
+      wanted.era !== 'classic' ? crumb(wanted.era === 'here' ? 'Made on Radon' : 'Any year', { era: 'classic' }, true) : null,
       wanted.unavailable ? crumb('Unavailable shown', { unavailable: false }, true) : null,
       wanted.keyword ? crumb(`“${wanted.keyword}”`, { keyword: '', sort: '' }, true) : null,
     ].filter(Boolean));
@@ -299,7 +301,7 @@ definePage('item', {
     const stock = item.limitedInfo;
     const action = el('div', 'item-action');
     const said = (text) => action.append(el('span', 'item-owned', text));
-    if (item.owned && !item.limited) add(action, button('Edit Avatar', 'btn-secondary btn-lg', () => go('avatar')), el('span', 'item-owned', 'You own this item'));
+    if (item.owned && !item.limited) add(action, button('Wear It', 'btn-secondary btn-lg', () => { go('avatar'); editor.wearBought({ kind: 'asset', id: item.id }); }), el('span', 'item-owned', 'You own this item'));
     else if (item.limited && !item.classic) said('Only limiteds made before 2018 are sold here.');
     else if (item.price !== null && item.price !== undefined) {
       action.append(button(item.price === 0 ? 'Get' : 'Buy', 'btn-green btn-lg', async () => {
@@ -320,8 +322,12 @@ definePage('item', {
     fact('Created', item.created && UI.dayText(item.created));
     fact('Updated', item.updated && UI.dayText(item.updated));
     fact('Description', item.description, 'item-description about-text');
-    const info = add(el('div', 'item-info'), el('h1', null, item.name), add(el('p', 'item-by'), 'By ', a(['catalog', { category: 'all', creator: item.creator, era: 'any' }], null, item.creator)),
+    const info = add(el('div', 'item-info'), el('h1', null, item.name), add(el('p', 'item-by'), 'By ', a(item.creatorId ? ['profile', { id: String(item.creatorId) }] : ['catalog', { category: 'all', creator: item.creator, era: 'any' }], null, item.creator)),
       add(el('div', 'item-buy'), add(el('dl', 'item-facts'), add(el('div'), el('dt', null, item.limited ? 'Best Price' : 'Price'), add(el('dd'), UI.priceNode(item.price)))), action), facts);
+    // Made by a player here: the report is about them, with the item in it.
+    if (me && item.creatorId && item.creatorId !== Number(me.account.userId)) {
+      info.append(add(el('div', 'report-line'), textButton('Report', () => reportPlayer({ userId: item.creatorId, name: item.name, about: `${item.typeName} ${item.id}, "${item.name}"` }), 'report-link')));
+    }
     root.append(add(el('section', 'section-content item-page'), picture, info));
     if (item.limited && item.classic) this.resellers(root.appendChild(el('section', 'section')), item);
     this.moreFrom(root.appendChild(el('section', 'section')), item);
@@ -346,7 +352,7 @@ definePage('item', {
 
   async moreFrom(section, item) {
     const at = visit;
-    const wanted = { category: 'all', creator: item.creator, era: 'any', sort: 'favorited' };
+    const wanted = { category: 'all', creator: item.creator, era: item.creatorId ? 'here' : 'any', sort: 'favorited' };
     const got = await ask(api.browseCatalog(wanted));
     const others = (got.data.items || []).filter((other) => String(other.id) !== String(item.id)).slice(0, 7);
     if (at !== visit || !others.length) return;

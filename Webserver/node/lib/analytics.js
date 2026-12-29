@@ -5,7 +5,7 @@
 // data/analytics/YYYY-MM-DD.json:
 //   { hours: [24 x { ccu, sessions, minutes, robux, users: [ids] }],
 //     users: { "<userId>": { c: "US", p: "Windows", m: minutes, s: sessions } },
-//     games: { "<placeId>": { hours: [24 x { ccu, visits, minutes, robux }], players: { "<userId>": [minutes, visits] }, robux } } }
+//     games: { "<placeId>": { hours: [24 x { ccu, visits, minutes, robux }], players: { "<userId>": [minutes, visits, last seen in s] }, robux } } }
 // and data/analytics/first.json: { "<placeId>": { "<userId>": "YYYY-MM-DD" } },
 // the day each player first played a game (new players, retention).
 //
@@ -147,6 +147,7 @@ function minute(online) {
   const time = Date.now();
   const hour = data.hours[hourNow()];
   const perGame = new Map();
+  const counted = new Set(); // who is in two games at once still plays one minute
   for (const [key, at] of playing) if (time - at > GONE_MS) playing.delete(key);
   for (const player of online) {
     const root = String(places.universeOf(player.placeId) || player.placeId);
@@ -164,13 +165,15 @@ function minute(online) {
     }
     if (player.guest || !(player.userId > 0)) continue;
     const entry = userEntry(player.userId);
-    entry.m++;
+    if (!counted.has(player.userId)) entry.m++;
+    counted.add(player.userId);
     if (fresh) entry.s++;
     if (!gameHour.users) gameHour.users = [];
     if (!gameHour.users.includes(player.userId)) gameHour.users.push(player.userId);
     const mine = game.players[player.userId] || (game.players[player.userId] = [0, 0]);
     mine[0]++;
     if (fresh) mine[1]++;
+    mine[2] = Math.floor(time / 1000);
     const firsts = firstPlayed();
     if (!firsts[root]) firsts[root] = {};
     if (!firsts[root][player.userId]) {
@@ -187,6 +190,30 @@ function minute(online) {
     gameHour.ccu = Math.max(gameHour.ccu, count);
   }
   flush();
+}
+
+// How much an account has played here: { minutes, days } (days with a minute
+// in a game), as far back as the files go. Today counts too.
+let before = null; // { on: day, users: Map(userId -> [minutes, days]) } of the days before
+function played(userId) {
+  const { day: name, data } = current();
+  if (!before || before.on !== name) {
+    const users = new Map();
+    let names = [];
+    try { names = fs.readdirSync(DIR).filter((file) => /^\d{4}-\d\d-\d\d\.json$/.test(file) && file.slice(0, 10) < name); } catch (error) { /* none yet */ }
+    for (const file of names) {
+      const past = readDay(file.slice(0, 10));
+      for (const [id, user] of Object.entries((past && past.users) || {})) {
+        if (!(user && user.m > 0)) continue;
+        const sum = users.get(id) || [0, 0];
+        users.set(id, [sum[0] + user.m, sum[1] + 1]);
+      }
+    }
+    before = { on: name, users };
+  }
+  const [minutes, days] = before.users.get(String(userId)) || [0, 0];
+  const now = (data.users[String(userId)] || {}).m || 0;
+  return { minutes: minutes + now, days: days + (now > 0 ? 1 : 0) };
 }
 
 // Robux spent in a game.
@@ -500,4 +527,30 @@ function visits(placeId) {
   return (pastVisits()[id] || 0) + (data.games[id] ? countVisits(data.games[id]) : 0);
 }
 
-module.exports = { seen, minute, spent, overview, game, visits, rangeOf, viewRange, flush };
+// The visits of the last days, today included: { "<placeId>": visits }.
+function visitsIn(days) {
+  const total = {};
+  for (let back = 0; back < days; back++) {
+    const data = day(dayOf(Date.now() - back * DAY));
+    for (const [id, game] of Object.entries(data ? data.games : {})) total[id] = (total[id] || 0) + countVisits(game);
+  }
+  return total;
+}
+
+// The games a player was in last, newest first (Recently Played), from the last 60 days.
+function recentGames(userId, max = 12) {
+  const at = new Map();
+  for (let back = 0; back < 60 && at.size < max; back++) {
+    const name = dayOf(Date.now() - back * DAY);
+    const data = day(name);
+    if (!data) continue;
+    for (const [placeId, entry] of Object.entries(data.games)) {
+      const mine = entry.players && entry.players[userId];
+      // Days from before the third number: in the middle of that day.
+      if (mine && !at.has(placeId)) at.set(placeId, mine[2] || (startOf(name) + DAY / 2) / 1000);
+    }
+  }
+  return [...at].sort((a, b) => b[1] - a[1]).slice(0, max).map(([placeId]) => placeId);
+}
+
+module.exports = { seen, minute, played, spent, overview, game, visits, visitsIn, recentGames, rangeOf, viewRange, flush };

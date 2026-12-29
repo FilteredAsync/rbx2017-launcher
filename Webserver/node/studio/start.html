@@ -248,6 +248,8 @@
       Studio.api('GET', '/studio/api/games' + (me && me.admin ? '?scope=all' : ''), null, function (error, data) {
         if (error) { if (!quiet) toast(error, true); return; }
         if (!me || (quiet && editing)) return;
+        // Rows built anew would swallow the click that brought the focus here.
+        if (quiet && JSON.stringify(data.games || []) === JSON.stringify(games)) return;
         games = data.games || [];
         if (page !== 'new') renderGames();
       });

@@ -208,6 +208,7 @@ button.data-row:hover { background: var(--soft); }
 .profile-actions .btn { min-width: 115px; }
 .profile-about-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 9px; border-top: 1px solid var(--line); }
 .profile-about-foot .report-link { margin-left: auto; }
+.report-line { margin-top: 9px; text-align: right; line-height: 1.2; }
 .profile-avatar { display: flex; padding: 0; }
 .profile-avatar-picture { flex: 1; display: grid; place-items: center; min-height: 300px; border-right: 1px solid var(--line); }
 .profile-avatar-picture img { max-height: 300px; }
@@ -452,6 +453,22 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
 .theme-editor input[type="range"] { flex: 0 1 120px; }
 .theme-editor .wide { grid-column: 1 / -1; }
 .theme-editor .wide input[type="text"] { flex: 1 1 auto; }
+
+/* Game graphics: the levels next to each other, and the player's effects. */
+.segments { display: flex; flex-wrap: wrap; width: fit-content; max-width: 100%; margin: 6px 0 0; overflow: hidden; border: 1px solid var(--input-line); border-radius: var(--r); background: var(--input); }
+.segments .segment { flex: 1 0 auto; min-width: 64px; padding: 8px 12px; border: 0; border-radius: 0; background: none; color: var(--text); font-size: 15px; line-height: 1.2; }
+.segments .segment + .segment { border-left: 1px solid var(--line); }
+.segments .segment:hover { background: var(--soft); }
+.segments .segment[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.graphics-note { margin: 10px 0 4px; }
+.effect { padding: 10px 0; }
+.effect + .effect { border-top: 1px solid var(--line); }
+.effect-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; }
+.effect-name { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; cursor: pointer; }
+.effect-problem { margin: 6px 0 0 24px; color: var(--bad-text); font-size: 14px; overflow-wrap: anywhere; }
+.effect-sliders { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 24px; margin: 8px 0 0 24px; }
+.effect-sliders label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
+.effect-sliders input { flex: 0 1 130px; min-width: 60px; }
 
 /* ---- avatar ---- */
 .avatar-layout { display: flex; align-items: flex-start; gap: 15px; }

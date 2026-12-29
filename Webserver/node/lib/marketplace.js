@@ -42,6 +42,7 @@ const ownership = require('./ownership');
 const robux = require('./robux');
 const analytics = require('./analytics');
 const creatorstore = require('./creatorstore');
+const userassets = require('./userassets');
 const gamepatches = require('./gamepatches');
 
 const FILE = core.rootPath('Webserver', 'node', 'data', 'product-info.json');
@@ -232,8 +233,14 @@ function forSale(info, blocked = false) {
   });
 }
 
-// A pass or product made on this server; one its owner took off sale stays off.
+// A pass or product made on this server, or something a player made
+// (lib/userassets.js); one its owner took off sale stays off.
 function ownInfo(id) {
+  const made = userassets.productInfo(id);
+  if (made) {
+    productTargets.set(id, id);
+    return forSale(made, !made.IsForSale);
+  }
   const info = creatorstore.info(id);
   if (!info) return null;
   return forSale(info, !creatorstore.get(id).forSale);
@@ -268,6 +275,33 @@ async function otherPassInfo(id) {
   return pass;
 }
 
+// Numbers of the Roblox passes of the games here. Old ones are also numbers of
+// old shirts and T-shirts, and lib/ownership.js keeps passes and items in one
+// list: whoever had the R$ 10 shirt would have the R$ 400 pass. So lib/catalog.js
+// does not sell those, and wearing one is not owning the pass.
+const universesHere = () => {
+  const places = require('./places');
+  return places.exists() ? [...new Set(Object.values(places.load().places).map((place) => Number(place.universeId)).filter((id) => id > 0))] : [];
+};
+let passNumbers = { at: 0, ids: new Set() };
+function passesHere() {
+  if (Math.abs(Date.now() - passNumbers.at) < 10 * 1000) return passNumbers.ids;
+  const ids = new Set(gamepatches.sales().passes);
+  for (const universeId of universesHere()) for (const pass of (loadCache()[`passes:${universeId}`] || {}).info || []) ids.add(pass.id);
+  passNumbers = { at: Date.now(), ids };
+  return ids;
+}
+// By what is known so far, and after asking for the games that have no list yet.
+const isPassHere = (id) => passesHere().has(Number(id));
+async function checkPassHere(id) {
+  const missing = universesHere().filter((universeId) => !loadCache()[`passes:${universeId}`]);
+  if (missing.length) {
+    await Promise.all(missing.map((universeId) => lookUp('passes', universeId)));
+    passNumbers.at = 0;
+  }
+  return isPassHere(id);
+}
+
 // MarketplaceService:GetProductInfo(assetId): www/marketplace/productinfo.
 // universeIds: of the game(s) asking. One of their passes answers as that
 // pass: a newer pass ID is also some other asset's ID (Clone Tycoon 2's
@@ -291,7 +325,9 @@ async function assetInfo(assetId, universeIds = []) {
   if (info.ProductType === 'Game Pass') info.AssetTypeId = GAME_PASS_TYPE;
   if (!(Number(info.ProductId) > 0)) info.ProductId = id;
   if (id > 0) productTargets.set(Number(info.ProductId), id);
-  return forSale(info, offSale.has(id) || info.AssetTypeId === PLACE_TYPE);
+  // Another game's pass is sold there, not as the free model with its number.
+  const elsewhere = info.ProductType !== 'Game Pass' && isPassHere(id);
+  return forSale(info, offSale.has(id) || info.AssetTypeId === PLACE_TYPE || elsewhere);
 }
 
 // The icon of an ID answered as a game pass (the prompt shows the asset
@@ -430,6 +466,7 @@ function noteSale(itemId, userId, placeId, price) {
     const item = creatorstore.get(itemId);
     analytics.spent(item ? item.placeId : placeId, price);
     if (item) creatorstore.sold(itemId, userId, price);
+    else userassets.sold(itemId, userId, price);
   } catch (error) {
     core.assetLog(`sale of ${itemId} for R$ ${price} was not written down: ${error.message}`);
   }
@@ -449,6 +486,7 @@ async function purchaseAsset(buyer, body, universeIds = []) {
   // The prompt counts AlreadyOwned as bought.
   const owned = () => ownership.owns(buyer.userId, assetId);
   if (owned()) return { success: true, status: 'AlreadyOwned', productId, assetId };
+  await checkPassHere(assetId);
   const info = await assetInfo(assetId, universeIds);
   if (!info.IsForSale) return { success: false, status: 'NotForSale' };
   const price = info.IsPublicDomain ? 0 : priceOf(info);
@@ -519,6 +557,6 @@ async function universeBadges(universeId) {
 }
 
 module.exports = {
-  universePasses, universeBadges, assetInfo, passIcon, productInfo,
+  universePasses, universeBadges, isPassHere, checkPassHere, assetInfo, passIcon, productInfo,
   submitPurchase, purchaseAsset, validatePurchase, pendingPurchases, completePurchase, expireReceipts,
 };

@@ -9,6 +9,7 @@
 // NumberSequence...) are StringValues holding "@@2017@@Type@@numbers,...".
 //
 //   decode(base64) -> [{ name, type, value }]   (type: a Roblox type name)
+//   forScripts(list) -> those a script may ask for
 //   items(list, referentPrefix) -> XML of the Configuration and its values
 
 const { ROTATIONS } = require('./rbxbinary');
@@ -40,6 +41,7 @@ function decode(base64) {
     switch (type) {
       case 0x02: entry = { type: 'string', value: str() }; break;
       case 0x03: entry = { type: 'bool', value: u8() !== 0 }; break;
+      case 0x04: entry = { type: 'number', value: i32() }; break;
       case 0x05: entry = { type: 'number', value: f32() }; break;
       case 0x06: entry = { type: 'number', value: f64() }; break;
       case 0x09: entry = { type: 'UDim', value: [f32(), i32()] }; break;
@@ -118,4 +120,7 @@ function items(list) {
   return `<Item class="Configuration" referent="${base}"><Properties><string name="Name">${FOLDER}</string></Properties>${values}</Item>`;
 }
 
-module.exports = { decode, items, FOLDER, MARK };
+// Without Studio's own notes (RBX_...), which no script needs.
+const forScripts = (list) => list.filter(({ name }) => !name.startsWith('RBX_'));
+
+module.exports = { decode, forScripts, items, FOLDER, MARK };

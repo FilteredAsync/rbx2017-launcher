@@ -125,13 +125,13 @@
           if (!data.transactions.length) { main.appendChild(R.emptyState('No sales in the last 30 days.')); return; }
           var table = el('div', 'data-table sales-table');
           table.appendChild(add(el('div', 'data-row data-head'), el('span', null, 'Date'), el('span', null, 'Item'), el('span', null, 'Price'), el('span', null, 'You get'), el('span', null, 'Status')));
-          var WORD = { pending: 'Pending', paid: 'Paid', refunded: 'Refunded' };
+          var WORD = { pending: 'Pending', held: 'New buyer', paid: 'Paid', dropped: 'Not paid', refunded: 'Refunded' };
           data.transactions.forEach(function (sale) {
             table.appendChild(add(el('div', 'data-row'), el('span', null, R.whenText(sale.at)), add(el('span', 'two-lines'), el('span', null, sale.item), el('span', 'text-secondary', sale.gameName)),
               el('span', null, number(sale.price)), el('span', 'amount in', '+' + number(sale.net)), el('span', 'status-' + sale.status, WORD[sale.status] || sale.status)));
           });
           main.appendChild(table);
-          main.appendChild(el('p', 'text-secondary', 'You get ' + Math.round((data.share || 0.7) * 100) + '% of each sale, ' + data.pendingDays + ' days after it.'));
+          main.appendChild(el('p', 'text-secondary', 'You get ' + Math.round((data.share || 0.7) * 100) + '% of each sale, ' + data.pendingDays + ' days after it.' + R.buyerRule(data.buyer)));
         });
       }
 

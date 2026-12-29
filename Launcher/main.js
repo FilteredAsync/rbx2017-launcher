@@ -813,7 +813,7 @@ let embedState = 'off'; // off | waiting | embedded
 let fullScreenForGame = false;
 
 function embedder() {
-  if (!embedModule) embedModule = require('./embed')({ log: logger('play') });
+  if (!embedModule) embedModule = require('./embed')({ log: logger('play'), onFront: (front) => { gameInFront = front; holdKeys(); } });
   return embedModule;
 }
 
@@ -824,8 +824,21 @@ function guardian() {
   return guardModule;
 }
 
+// Game graphics (shaders.js): the DLL next to the game, its level and effects.
+let shadersModule = null;
+function gameShaders() {
+  if (!shadersModule) {
+    shadersModule = require('./shaders')({
+      dir: path.join(app.getPath('userData'), 'shaders'), log: logger('play'),
+      ownDll: path.join(ROOT, 'Webserver', 'node', 'shaders', 'radonfx.dll'),
+    });
+  }
+  return shadersModule;
+}
+
 // F11 while a game is inside the launcher. The game window has the keyboard,
-// so the launcher only hears it as a global shortcut, held just while playing.
+// so the launcher only hears it as a global shortcut, held just while playing
+// and only with the game in front: other programs do not get the key then.
 // The game's window is then the active one, which Electron does not count.
 async function toggleGameFullScreen() {
   if (!win || win.isDestroyed()) return;
@@ -834,12 +847,35 @@ async function toggleGameFullScreen() {
   win.setFullScreen(fullScreenForGame);
 }
 
+// F8 there: the next level of the game graphics, as the settings are behind
+// the game. The window's title says which for a moment.
+let titleTimer = null;
+async function nextGameGraphics() {
+  if (!win || win.isDestroyed()) return;
+  if (!win.isFocused() && !(embedModule && await embedModule.inFront().catch(() => false))) return;
+  const level = await gameShaders().next();
+  if (!win || win.isDestroyed()) return;
+  win.setTitle(`Radon Player - Game Graphics: ${level}`);
+  clearTimeout(titleTimer);
+  titleTimer = setTimeout(() => { if (win && !win.isDestroyed()) win.setTitle('Radon Player'); }, 4000);
+}
+
+let gameInFront = false; // the launcher with the game inside (embed.js)
+function holdKeys() {
+  const keys = { F11: toggleGameFullScreen, F8: nextGameGraphics };
+  for (const key of Object.keys(keys)) {
+    const held = embedState === 'embedded' && gameInFront && (key !== 'F8' || gameShaders().active());
+    try {
+      if (held && !globalShortcut.isRegistered(key)) globalShortcut.register(key, keys[key]);
+      if (!held && globalShortcut.isRegistered(key)) globalShortcut.unregister(key);
+    } catch (error) { /* another program owns it */ }
+  }
+}
+
 function setEmbedState(state) {
   embedState = state;
-  try {
-    if (state === 'embedded' && !globalShortcut.isRegistered('F11')) globalShortcut.register('F11', toggleGameFullScreen);
-    if (state !== 'embedded' && globalShortcut.isRegistered('F11')) globalShortcut.unregister('F11');
-  } catch (error) { /* another program owns F11 */ }
+  if (state === 'off') gameInFront = false;
+  holdKeys();
   send('play-embed', { state });
 }
 
@@ -1226,6 +1262,10 @@ function registerThemeIpc() {
 }
 
 function registerIpc() {
+  gameShaders().register({
+    ipcMain, dialog, window: () => win, serverUrl: () => account.serverUrl(),
+    documents: () => app.getPath('documents'), isPlaying: () => playSession !== null,
+  });
   ipcMain.handle('files:download', (event, centralUrl) => downloadGameFiles(centralUrl));
   ipcMain.handle('studio:open', (event, centralUrl) => openStudio(centralUrl));
   ipcMain.handle('games:thumbnail', (event, options) => gameThumbnail(options && options.centralUrl, options && options.placeId, options && options.version));
@@ -1345,6 +1385,7 @@ function registerIpc() {
     } catch (error) {
       closeBoot();
       if (!playSession && guardModule) guardModule.stop();
+      if (!playSession) gameShaders().ended(null);
       if (!playSession) wearClientIcon(false);
       throw error;
     }
@@ -1381,15 +1422,19 @@ function registerIpc() {
     // Older servers name no server: then it is the one asked for.
     const target = ticket.game || { id: request && request.gameId, name: game && game.name, placeId: game && game.placeId, address: request && request.address };
     if (!target.address && target.connect !== 'direct') throw new Error('The server did not say where the game runs. Update its server files.');
+    const exe = local ? local.exe : joining.clientExe();
+    let graphics = await gameShaders().prepare({ url: local ? null : url, exe });
     // The server hears which game files are about to run, and gets them
     // replaced when they are not its own.
     const post = (body) => account.guard(url, body);
     let guarded = null;
     if (!local) {
       const announcing = guardian().announce({
-        ticket: ticket.ticket, exe: joining.clientExe(), post,
+        ticket: ticket.ticket, exe, post, shaders: graphics.sha256,
+        lost: () => { graphics = gameShaders().lost(exe); },
         repair: ui && !capabilities().canHost ? async () => {
           const stopRepair = ui.onCancel(() => gameFiles().cancel());
+          graphics = gameShaders().without(exe);
           try { await gameFiles().download(url); } finally { stopRepair(); }
         } : null,
       });
@@ -1398,14 +1443,15 @@ function registerIpc() {
       if (ui) ui.show({ text: bootstrapper.TEXT.start, value: null });
     }
     const session = await joining.joinGame({
-      centralUrl: url, ticket: ticket.ticket, name: ticket.name, game: target, log, exe: local ? local.exe : null,
+      centralUrl: url, ticket: ticket.ticket, name: ticket.name, game: target, log, exe: local ? local.exe : null, extraEnv: graphics.env,
       closeWindow: process.platform === 'win32' ? (pid) => embedder().close(pid) : null,
     });
     playSession = session;
+    if (graphics.note) send('shaders-note', graphics.note);
     let closedFor = null; // why the protection closed the game
     if (guarded && process.platform === 'win32') {
       guardian().protect({
-        session, pass: guarded.pass, required: guarded.required, post,
+        session, pass: guarded.pass, required: guarded.required, post, shaders: graphics.sha256,
         end: (text) => {
           closedFor = text;
           log(text);
@@ -1430,9 +1476,12 @@ function registerIpc() {
     // starting (or could not start) is shown on the loading screen.
     let problem = null;
     session.exited.then(
-      (outcome) => { problem = (outcome && outcome.problem) || null; },
-      (error) => { problem = error.message; },
-    ).then(() => {
+      (outcome) => { problem = (outcome && outcome.problem) || null; return outcome; },
+      (error) => { problem = error.message; return null; },
+    ).then((outcome) => {
+      const said = gameShaders().ended(outcome);
+      if (said && problem) problem = `${problem} ${said}`;
+      else if (said) sendWhenLoaded('shaders-note', said);
       playSession = null;
       closeBoot();
       wearClientIcon(false);
@@ -1507,7 +1556,7 @@ function registerIpc() {
           local: { url: 'http://127.0.0.1', exe: clientExe, done: () => { if (!lan) offline.stop(); } },
         }, log);
       } catch (error) {
-        if (!playSession) wearClientIcon(false);
+        if (!playSession) { wearClientIcon(false); gameShaders().ended(null); }
         throw error;
       }
     } catch (error) {
@@ -1629,10 +1678,10 @@ function registerIpc() {
   ipcMain.handle('avatar:save', (event, body) => account.saveAvatar(undefined, body));
   ipcMain.handle('avatar:copy', () => account.copyAvatar());
   ipcMain.handle('avatar:guest', () => account.guestAvatar());
-  ipcMain.handle('avatar:upload', (event, { bytes, guest }) => {
+  ipcMain.handle('avatar:upload', (event, { bytes, guest, head }) => {
     const buffer = Buffer.from(bytes);
     if (buffer.length > 2 * 1024 * 1024) throw new Error('picture too big');
-    return account.uploadAvatarImage(undefined, buffer, Boolean(guest));
+    return account.uploadAvatarImage(undefined, buffer, Boolean(guest), Boolean(head));
   });
   ipcMain.handle('catalog:search', (event, options) => account.catalog(undefined, options || {}));
   ipcMain.handle('catalog:bundle', (event, id) => account.bundle(undefined, id));

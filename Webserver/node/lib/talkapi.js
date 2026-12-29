@@ -4,7 +4,8 @@
 // all need a session; lib/launcherapi.js sends them here):
 //
 //   GET  counts                 {chat, messages, friendRequests}: what's unread
-//   GET  chat                   your conversations, newest first (each says who is typing)
+//   GET  chat                   your conversations, one with every friend among them,
+//                               newest first (each says who is typing)
 //   GET  chat/<id>              ?after=<seq> newer messages | ?before=<seq> older ones
 //                               -> {conversation, messages (oldest first), typing: [names]}
 //   POST chat/start             {userId}: the one-to-one with a friend (made if needed)
@@ -40,11 +41,11 @@ module.exports = function talkApi({ sendJson, jsonBody, presenceOf, presenceCont
     return { seq: m.seq, from: m.from, name: nameOf(m.from), mine: m.from === Number(viewer), text: m.text, at: m.at };
   }
 
-  // A conversation as `viewer` sees it.
-  function conversationView(c, viewer, context = presenceContext(accounts.byUserId(viewer))) {
+  // A conversation as `viewer` sees it. names and friendIds: read once for a whole list.
+  function conversationView(c, viewer, context = presenceContext(accounts.byUserId(viewer)), names = null, friendIds = null) {
     const others = c.members.filter((id) => id !== Number(viewer));
     const members = c.members.map((userId) => {
-      const name = nameOf(userId);
+      const name = names ? names.get(userId) || DELETED : nameOf(userId);
       return Object.assign({ userId, name, self: userId === Number(viewer) }, presenceOf(userId, name, context));
     });
     const otherNames = members.filter((m) => !m.self).map((m) => m.name);
@@ -52,7 +53,7 @@ module.exports = function talkApi({ sendJson, jsonBody, presenceOf, presenceCont
     let reason = null;
     if (c.type === 'one') {
       const other = others[0];
-      if (!other || !chat.canTalk(viewer, other)) {
+      if (!other || !(friendIds ? friendIds.includes(other) : chat.canTalk(viewer, other))) {
         canSend = false;
         reason = "You're no longer friends.";
       }
@@ -81,7 +82,7 @@ module.exports = function talkApi({ sendJson, jsonBody, presenceOf, presenceCont
   function letterView(m, viewer) {
     return {
       id: m.id,
-      from: { userId: m.from, name: nameOf(m.from) },
+      from: { userId: m.from, name: m.from === 0 ? messages.SERVER_NAME : nameOf(m.from) }, // 0: from /manage, nobody to answer
       to: { userId: m.to, name: nameOf(m.to) },
       mine: m.from === Number(viewer),
       subject: m.subject,
@@ -108,8 +109,10 @@ module.exports = function talkApi({ sendJson, jsonBody, presenceOf, presenceCont
     if (action === 'chat') {
       if (method !== 'GET') return sendJson(ctx, 405, { error: 'use GET' });
       const context = presenceContext(who);
+      const friendIds = friends.friendIds(who.userId);
+      const names = new Map(accounts.list().map((account) => [account.userId, account.name]));
       return sendJson(ctx, 200, {
-        conversations: chat.list(who.userId).map((c) => conversationView(c, who.userId, context)),
+        conversations: chat.list(who.userId, friendIds).map((c) => conversationView(c, who.userId, context, names, friendIds)),
         maxText: chat.MAX_TEXT, maxMembers: chat.MAX_MEMBERS, counts: counts(who),
       });
     }

@@ -33,8 +33,12 @@
 //   POST /api/manage/moderation/flags/<id> {action: "uphold"|"dismiss"}
 //   POST /api/manage/moderation/appeals/<id> {action: "accept"|"deny", answer}
 //   GET|POST /api/manage/moderation/users/<userId>   {action: "warn"|"ban"|"unban"|"clear-strikes", days, reason, note}
+//   POST /api/manage/inbox/decide | many | undo | message   decisions about players (lib/inbox.js)
 //   GET|POST /api/manage/ads, POST|DELETE /api/manage/ads/<id>   ad banners (lib/ads.js)
 //   GET|POST /api/manage/signin                 Discord and Roblox application IDs (lib/links.js)
+//   GET  /api/manage/pictures                   { on, possible, why, waiting, drawn, lastError }: avatar
+//                                               pictures (lib/painter.js)
+//   POST /api/manage/pictures                   { on } or { redraw: true } -> the same
 //
 //   const manage = require('./manageapi')({ send, sendJson, sendFile, jsonBody, placeconvert });
 //   manage.routes: [pattern, handler] pairs for the route table
@@ -53,6 +57,7 @@ const ads = require('./ads');
 const analytics = require('./analytics');
 const links = require('./links');
 const moderation = require('./moderation');
+const inbox = require('./inbox');
 
 const PAGE_DIR = path.join(__dirname, '..', 'manage');
 const PAGE_TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
@@ -273,11 +278,12 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
     return sendFile(ctx, file, { 'Content-Type': PAGE_TYPES[ext], 'Cache-Control': 'no-cache' });
   }
 
+  const reads = (ctx) => ctx.method === 'GET' || ctx.method === 'HEAD';
   const answer = (ctx, result) => (result.error ? sendJson(ctx, result.status || 400, { error: result.error }) : sendJson(ctx, 200, result));
 
   async function moderationApi(ctx, id, item) {
     const by = admin.who(ctx).name || 'Host';
-    const reading = ctx.method === 'GET';
+    const reading = reads(ctx);
     if (!reading && ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use GET or POST' });
     if (!id) return reading ? sendJson(ctx, 200, moderation.overview()) : sendJson(ctx, 405, { error: 'use GET' });
     if (id === 'users' && /^\d{1,15}$/.test(item || '')) {
@@ -294,12 +300,12 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
 
   // User Ads (lib/ads.js): list them, approve or reject one, or remove one.
   async function adsApi(ctx, id) {
-    if (ctx.method === 'GET' && !id) return sendJson(ctx, 200, { ads: ads.list(), sizes: ads.SIZES });
+    if (reads(ctx) && !id) return sendJson(ctx, 200, { ads: ads.list(), sizes: ads.SIZES });
     if (ctx.method === 'DELETE' && id) return ads.remove(id) ? sendJson(ctx, 200, { ok: true }) : sendJson(ctx, 404, { error: 'That ad is gone.' });
     if (ctx.method !== 'POST' || !id) return sendJson(ctx, 405, { error: 'use GET, POST or DELETE' });
     const body = await jsonBody(ctx);
     const who = admin.who(ctx);
-    return answer(ctx, ads.review(id, body.approve === true, body.reason, who && who.userId));
+    return answer(ctx, ads.review(id, body.approve === true, body.reason, who && who.userId, body.was));
   }
 
   // The host's own converter rules.
@@ -318,7 +324,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
     const [area, id, action, extra] = parts;
 
     if (area === 'overview' && parts.length === 1) {
-      if (ctx.method !== 'GET') return sendJson(ctx, 405, { error: 'use GET' });
+      if (!reads(ctx)) return sendJson(ctx, 405, { error: 'use GET' });
       return sendJson(ctx, 200, {
         now: current(),
         history: readHistory().buckets,
@@ -330,10 +336,14 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
       });
     }
 
+    if (area === 'inbox') {
+      if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
+      return answer(ctx, inbox.call(id, await jsonBody(ctx), admin.who(ctx).name || 'Host') || { error: 'unknown inbox call', status: 404 });
+    }
     if (area === 'moderation') return moderationApi(ctx, id, action);
     // Ad blockers stop addresses with "ads" or "analytics" in them, so the page uses the other names.
     if (area === 'ads' || area === 'posters') return adsApi(ctx, id);
-    if (area === 'analytics' || area === 'trends') return ctx.method === 'GET' ? sendJson(ctx, 200, analytics.overview(ctx.queryLower)) : sendJson(ctx, 405, { error: 'use GET' });
+    if (area === 'analytics' || area === 'trends') return reads(ctx) ? sendJson(ctx, 200, analytics.overview(ctx.queryLower)) : sendJson(ctx, 405, { error: 'use GET' });
     if (area === 'robux' && parts.length === 1) {
       if (ctx.method === 'POST') {
         try { return sendJson(ctx, 200, { rules: robux.setRules((await jsonBody(ctx)).rules) }); } catch (error) { return sendJson(ctx, 400, { error: error.message }); }
@@ -344,7 +354,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
     if (area === 'signin') return ctx.method === 'POST' ? answer(ctx, links.setSettings(await jsonBody(ctx))) : sendJson(ctx, 200, { settings: links.settings() });
 
     if (area === 'stats' && parts.length === 1) {
-      if (ctx.method !== 'GET') return sendJson(ctx, 405, { error: 'use GET' });
+      if (!reads(ctx)) return sendJson(ctx, 405, { error: 'use GET' });
       return sendJson(ctx, 200, hoststats.read(ctx.queryLower.since));
     }
 
@@ -354,7 +364,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
         if (!body.defaults || typeof body.defaults !== 'object') return sendJson(ctx, 400, { error: 'send { defaults }' });
         // Steps the request leaves out keep their setting.
         convertsettings.saveDefaults(Object.assign(convertsettings.defaults(), convertsettings.clean(body.defaults) || {}));
-      } else if (ctx.method !== 'GET') {
+      } else if (!reads(ctx)) {
         return sendJson(ctx, 405, { error: 'use GET or POST' });
       }
       return sendJson(ctx, 200, { steps: convertsettings.STEPS, defaults: convertsettings.defaults(), rules: converterrules.list(), parents: converterrules.PARENTS });
@@ -369,7 +379,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
       if (checked.error) return sendJson(ctx, 400, { error: checked.error });
       let result;
       try {
-        result = placeconvert.tryRule(fs.readFileSync(places.originalFile(place, place.placeId) || places.filePath(place)), checked.rule,
+        result = await placeconvert.tryRule(places.originalFile(place, place.placeId) || places.filePath(place), checked.rule,
           { steps: convertsettings.stepsFor(place), placeId: place.placeId, universeId: place.universeId || null });
       } catch (error) {
         return sendJson(ctx, 400, { error: `Could not read ${place.name}: ${error.message}` });
@@ -380,19 +390,19 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
     if (area === 'games' && /^\d{1,15}$/.test(id || '') && parts.length === 3) {
       if (!places.get(id)) return sendJson(ctx, 404, { error: 'no such place' });
       if (action === 'log') {
-        if (ctx.method !== 'GET') return sendJson(ctx, 405, { error: 'use GET' });
+        if (!reads(ctx)) return sendJson(ctx, 405, { error: 'use GET' });
         const lines = Math.min(2000, Math.max(20, Number(ctx.queryLower.lines) || 400));
         return sendJson(ctx, 200, { lines: gameLog(id, lines) });
       }
       if (action === 'report') {
-        if (ctx.method !== 'GET') return sendJson(ctx, 405, { error: 'use GET' });
+        if (!reads(ctx)) return sendJson(ctx, 405, { error: 'use GET' });
         return sendJson(ctx, 200, { report: readReport(id) });
       }
     }
 
     if (area === 'asset-search') {
       if (parts.length === 1) {
-        if (ctx.method === 'GET') return sendJson(ctx, 200, assetsearch.status());
+        if (reads(ctx)) return sendJson(ctx, 200, assetsearch.status());
         if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use GET or POST' });
         const body = await jsonBody(ctx);
         if (typeof body.paused === 'boolean') assetsearch.setPaused(body.paused);
@@ -405,7 +415,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
         return sendJson(ctx, 200, { ok: true });
       }
       if (/^\d{1,3}$/.test(action || '') && parts.length === 3) {
-        if (ctx.method !== 'GET' && ctx.method !== 'HEAD') return sendJson(ctx, 405, { error: 'use GET' });
+        if (!reads(ctx)) return sendJson(ctx, 405, { error: 'use GET' });
         const file = assetsearch.filePath(id, action);
         if (!file) return sendJson(ctx, 404, { error: 'That copy is no longer waiting.' });
         return sendFile(ctx, file, { 'Content-Type': PREVIEW_TYPES[file.split('.').pop()] || 'application/octet-stream', 'Cache-Control': 'private, max-age=3600' });
@@ -420,10 +430,23 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
     return sendJson(ctx, 404, { error: 'unknown manage API call' });
   }
 
+  // Avatar pictures drawn by the engine: the switch, and how far they are.
+  async function picturesApi(ctx) {
+    if (!admin.allowed(ctx)) return sendJson(ctx, 403, admin.DENIED);
+    const painter = require('./painter');
+    if (reads(ctx)) return sendJson(ctx, 200, painter.state());
+    if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use GET or POST' });
+    return sendJson(ctx, 200, painter.set(await jsonBody(ctx)));
+  }
+
+  const uploads = require('./uploadsapi')({ sendJson, sendFile, jsonBody });
+
   return {
     routes: [
+      [/^api\/manage\/uploads((?:\/[a-z0-9]+){0,2})\/?$/i, uploads],
+      [/^api\/manage\/pictures\/?$/i, picturesApi],
       [/^manage(?:\/([a-z0-9-]+\.(?:js|css|html)))?\/?$/i, page],
-      [/^api\/manage\/((?:overview|games|asset-search|stats|converter|analytics|trends|moderation|ads|posters|robux|signin)(?:\/[a-z0-9-]+){0,3})\/?$/i, api],
+      [/^api\/manage\/((?:overview|inbox|games|asset-search|stats|converter|analytics|trends|moderation|ads|posters|robux|signin)(?:\/[a-z0-9-]+){0,3})\/?$/i, api],
     ],
   };
 };

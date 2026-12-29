@@ -3,8 +3,12 @@
 // Avatars of this server's accounts, made in the launcher's avatar editor.
 //
 //   data/avatars.json              { "<userId>": { avatarType, bodyColors, assets, source, updatedAt } }
-//   data/avatar-images/<id>.png    the picture the launcher draws of each avatar,
-//                                  shown in the launcher and in games' menus
+//   data/avatar-images/<id>.png    the picture of each avatar, shown in the launcher
+//                                  and in games' menus, and <id>-head.png (420 px)
+//                                  and <id>-head-150.png of the head alone. The
+//                                  launcher or the website draws them when a player
+//                                  changes something; lib/painter.js better ones
+//                                  where it can (<id>.json says of which look)
 //
 // An account without a saved avatar gets a copy of what the Roblox account
 // with the same name wears (lib/avatar.js does the copying). Guests
@@ -87,7 +91,56 @@ function set(userId, avatar, source = 'edited') {
   };
   fs.mkdirSync(DATA, { recursive: true });
   if (!core.writeFileAtomic(FILE, `${JSON.stringify(data, null, 2)}\n`)) throw new Error('could not save the avatar');
+  for (const listener of listeners) listener(String(userId));
   return get(userId);
+}
+
+// An item nobody may wear any more (lib/userassets.js) comes off: from one
+// player's avatar, or with null from all. Their pictures still show it, so
+// those go too. -> the user IDs it was taken off
+function takeOff(assetId, userId = null) {
+  const data = load();
+  const item = String(assetId);
+  const changed = [];
+  for (const [user, entry] of Object.entries(data)) {
+    if (userId !== null && user !== String(userId)) continue;
+    if (!entry || !Array.isArray(entry.assets) || !entry.assets.some((asset) => asset && String(asset.id) === item)) continue;
+    entry.assets = entry.assets.filter((asset) => !asset || String(asset.id) !== item);
+    entry.updatedAt = core.isoDate();
+    changed.push(user);
+  }
+  if (changed.length && !core.writeFileAtomic(FILE, `${JSON.stringify(data, null, 2)}\n`)) throw new Error('could not save the avatars');
+  for (const user of changed) dropPictures(user);
+  return changed;
+}
+
+// Everything drawn of one avatar: <id>.png and what lies beside it.
+function dropPictures(userId) {
+  const own = new RegExp(`^${String(userId).replace(/[^\d-]/g, '')}(\\.png|\\.json|-[a-z][a-z0-9-]*\\.png)$`);
+  let names = [];
+  try { names = fs.readdirSync(IMAGES).filter((name) => own.test(name)); } catch (error) { /* no pictures yet */ }
+  for (const name of names) fs.rmSync(path.join(IMAGES, name), { force: true });
+}
+
+// Something worn looks different from now on (clothes an admin approved):
+// the pictures of who wears it are drawn again. -> their user IDs
+function touch(assetId) {
+  const data = load();
+  const item = String(assetId);
+  const wearers = Object.keys(data).filter((user) => data[user] && Array.isArray(data[user].assets) && data[user].assets.some((asset) => asset && String(asset.id) === item));
+  for (const user of wearers) data[user].updatedAt = core.isoDate();
+  if (wearers.length) core.writeFileAtomic(FILE, `${JSON.stringify(data, null, 2)}\n`);
+  return wearers;
+}
+
+// Told of every avatar that was saved (its user ID).
+const listeners = [];
+const onSave = (listener) => { listeners.push(listener); };
+
+// Every account with a saved avatar, last changed first: [{ userId, updatedAt }].
+function all() {
+  return Object.entries(load()).map(([userId, entry]) => ({ userId, updatedAt: (entry && entry.updatedAt) || '' }))
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
 }
 
 function guest() {
@@ -107,16 +160,37 @@ function imagePath(userId) {
   return /^-?\d{1,15}$/.test(id) ? path.join(IMAGES, `${id}.png`) : null;
 }
 
-// The saved picture for a player of this server, or null. Guests share one
-// ("guest.png", saved by any launcher that drew the guest look).
-function imageFor(userId) {
-  const file = isGuestId(userId) ? path.join(IMAGES, 'guest.png') : imagePath(userId);
-  if (!file) return null;
+// Guests share one picture ("guest.png", saved by any launcher that drew the
+// guest look).
+const imageName = (userId) => (userId === 'guest' || isGuestId(userId) ? 'guest' : imagePath(userId) && String(userId));
+const beside = (name, end) => path.join(IMAGES, `${name}${end}`);
+
+function readImage(file) {
   try {
     return fs.readFileSync(file);
   } catch (error) {
     return null;
   }
+}
+
+// The saved picture for a player of this server, or null.
+function imageFor(userId) {
+  const name = imageName(userId);
+  return name && readImage(beside(name, '.png'));
+}
+
+// The picture of the head, or the whole one when there is none of this look:
+// launchers before 2.4.0 send only that. size: how many pixels are shown.
+const HEAD_SMALL = 150;
+function hasHead(userId) {
+  const name = imageName(userId);
+  const head = name ? core.mtimeMs(beside(name, '-head.png')) : 0;
+  return head > 0 && head >= core.mtimeMs(beside(name, '.png')) - 60000;
+}
+function headFor(userId, size = 0) {
+  if (!hasHead(userId)) return imageFor(userId);
+  const name = imageName(userId);
+  return (size > 0 && size <= HEAD_SMALL && readImage(beside(name, '-head-150.png'))) || readImage(beside(name, '-head.png'));
 }
 
 // Whether that picture shows what the player wears now: a change made where
@@ -132,15 +206,41 @@ function imageIsCurrent(userId) {
   }
 }
 
+const isPicture = (bytes) => Buffer.isBuffer(bytes) && bytes.length >= PNG.length && bytes.length <= MAX_IMAGE_BYTES && bytes.subarray(0, 8).equals(PNG);
+
 function saveImage(userId, bytes) {
-  if (!Buffer.isBuffer(bytes) || bytes.length < PNG.length || bytes.length > MAX_IMAGE_BYTES || !bytes.subarray(0, 8).equals(PNG)) {
-    return { error: 'the picture must be a PNG under 2 MB' };
-  }
-  const file = userId === 'guest' ? path.join(IMAGES, 'guest.png') : imagePath(userId);
-  if (!file) return { error: 'bad user ID' };
+  if (!isPicture(bytes)) return { error: 'the picture must be a PNG under 2 MB' };
+  const name = imageName(userId);
+  if (!name) return { error: 'bad user ID' };
   fs.mkdirSync(IMAGES, { recursive: true });
-  if (!core.writeFileAtomic(file, bytes)) return { error: 'could not save the picture' };
+  if (!core.writeFileAtomic(beside(name, '.png'), bytes)) return { error: 'could not save the picture' };
   return { ok: true };
 }
 
-module.exports = { get, set, guest, isGuestId, imageFor, imageIsCurrent, saveImage, COLOR_KEYS, GUEST_DEFAULT };
+// The head alone, after saveImage. small: the same at 150 px; without it (what
+// a player's launcher sent) both sizes are made here.
+async function saveHead(userId, bytes, small = null) {
+  if (!isPicture(bytes)) return { error: 'the picture must be a PNG under 2 MB' };
+  const name = imageName(userId);
+  if (!name) return { error: 'bad user ID' };
+  const [large, less] = small ? [bytes, small] : (await require('./picturework').small(bytes, [420, HEAD_SMALL])) || [];
+  if (!less) return { error: 'this PNG could not be read' };
+  fs.mkdirSync(IMAGES, { recursive: true });
+  if (!core.writeFileAtomic(beside(name, '-head-150.png'), less) || !core.writeFileAtomic(beside(name, '-head.png'), large)) return { error: 'could not save the picture' };
+  return { ok: true };
+}
+
+// Which look lib/painter.js drew last: { version, look } or null.
+function drawn(userId) {
+  const name = imageName(userId);
+  const note = name && core.readJsonFile(beside(name, '.json'));
+  return note && typeof note === 'object' ? note : null;
+}
+function setDrawn(userId, note) {
+  const name = imageName(userId);
+  if (name) core.writeFileAtomic(beside(name, '.json'), JSON.stringify(note));
+}
+
+module.exports = {
+  get, set, takeOff, touch, onSave, all, guest, isGuestId, imageFor, headFor, hasHead, imageIsCurrent, saveImage, saveHead, drawn, setDrawn, COLOR_KEYS, GUEST_DEFAULT,
+};

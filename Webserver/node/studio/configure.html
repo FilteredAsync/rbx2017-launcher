@@ -1,0 +1,129 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Configure</title>
+  <link rel="stylesheet" href="/studio/studio.css">
+</head>
+<body>
+  <div class="publish">
+    <div id="sign-in"></div>
+
+    <div id="badges" style="display:none">
+      <h2>Badges</h2>
+      <p>Badges are not made here: pick any number and give it to the player from a script.</p>
+      <pre>game:GetService("BadgeService"):AwardBadge(player.UserId, 1)</pre>
+    </div>
+
+    <div id="places" style="display:none">
+      <h2>Places</h2>
+      <div class="rows" id="place-rows"></div>
+      <p class="hint">Places are added on the website, under Develop.</p>
+    </div>
+
+    <div id="products" style="display:none">
+      <h2>Developer products</h2>
+      <div class="rows" id="product-rows"></div>
+      <form class="fields" id="form" style="display:none">
+        <h2 id="form-title">New product</h2>
+        <label for="name">Name</label>
+        <input type="text" id="name" maxlength="50">
+        <label for="price">Price in Robux</label>
+        <input type="text" id="price" class="short" maxlength="7">
+        <label for="description">Description</label>
+        <textarea id="description" maxlength="1000"></textarea>
+        <div class="end">
+          <button type="submit" class="btn blue" id="save">Create</button><button type="button" class="btn" id="cancel" style="display:none">Cancel</button>
+        </div>
+      </form>
+      <p class="status" id="status"></p>
+    </div>
+  </div>
+
+  <script src="/studio/studio.js"></script>
+  <script>
+  (function () {
+    var $ = Studio.$, make = Studio.make;
+    var game = (/[?&]id=(\d+)/i.exec(location.search) || [])[1] || '0';
+    var editing = null;
+
+    function line(title, about, action) {
+      var el = make('div', 'row clear plain');
+      if (action) {
+        var act = make('div', 'act');
+        act.appendChild(action);
+        el.appendChild(act);
+      }
+      var text = make('div', 'text');
+      text.appendChild(make('b', '', title));
+      text.appendChild(make('span', '', about));
+      el.appendChild(text);
+      return el;
+    }
+
+    function edit(product) {
+      editing = product;
+      $('name').value = product ? product.Name : '';
+      $('price').value = product ? product.PriceInRobux : '';
+      $('description').value = product ? product.Description : '';
+      Studio.text($('form-title'), product ? product.Name : 'New product');
+      Studio.text($('save'), product ? 'Save' : 'Create');
+      Studio.show($('cancel'), Boolean(product));
+      if (product) $('name').focus();
+    }
+
+    function products() {
+      Studio.api('GET', '/developerproducts/list?universeId=' + game + '&page=1', null, function (error, data) {
+        if (error) { Studio.status($('status'), error, 'bad'); return; }
+        var rows = $('product-rows');
+        rows.innerHTML = '';
+        for (var i = 0; i < data.DeveloperProducts.length; i++) {
+          (function (product) {
+            var button = null;
+            if (data.Owner) {
+              button = make('button', 'btn', 'Edit');
+              button.type = 'button';
+              button.onclick = function () { Studio.status($('status'), ''); edit(product); };
+            }
+            rows.appendChild(line(product.Name, 'R$ ' + product.PriceInRobux + ' \u00b7 ID ' + product.ProductId, button));
+          }(data.DeveloperProducts[i]));
+        }
+        if (!data.DeveloperProducts.length) rows.appendChild(make('div', 'none', 'No products yet.'));
+        Studio.show($('form'), data.Owner);
+        if (!data.Owner) Studio.status($('status'), data.Name ? 'Only the owner of ' + data.Name + ' can change these.' : 'You may not edit this game.');
+      });
+    }
+
+    $('form').onsubmit = function (event) {
+      event.preventDefault();
+      var body = { Name: $('name').value, PriceInRobux: $('price').value.replace(/\s/g, ''), Description: $('description').value };
+      if (editing) body.ProductId = editing.ProductId;
+      $('save').disabled = true;
+      Studio.api('POST', '/developerproducts/' + (editing ? 'update' : 'add') + '?universeId=' + game, body, function (error, product) {
+        $('save').disabled = false;
+        if (error) { Studio.status($('status'), error, 'bad'); return; }
+        Studio.status($('status'), editing ? 'Saved.' : 'Created. ID: ' + product.ProductId, 'good');
+        edit(null);
+        products();
+      });
+    };
+    $('cancel').onclick = function () { edit(null); };
+
+    function places() {
+      Studio.api('GET', '/universes/get-universe-places?universeId=' + game + '&page=1', null, function (error, data) {
+        var list = (data && data.Places) || [];
+        for (var i = 0; i < list.length; i++) $('place-rows').appendChild(line(list[i].Name, (list[i].PlaceId === data.RootPlace ? 'Start place \u00b7 ' : '') + 'ID ' + list[i].PlaceId));
+        if (!list.length) $('place-rows').appendChild(make('div', 'none', 'This game is not on the server.'));
+      });
+    }
+
+    var part = /\/build\/upload/i.test(location.pathname) ? 'badges' : /places/i.test(location.hash) ? 'places' : 'products';
+    Studio.signedIn('Log in', function () {
+      Studio.show($(part), true);
+      if (part === 'places') places();
+      if (part === 'products') products();
+    });
+  }());
+  </script>
+</body>
+</html>

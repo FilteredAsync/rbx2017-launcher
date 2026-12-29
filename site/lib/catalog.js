@@ -8,7 +8,7 @@ import { ask, reply, sessionOf } from './account.js';
 
 const PICK = {
   category: /^[a-z]{1,20}$/, sub: /^[a-z]{1,20}$/, creator: /^[A-Za-z0-9_ ]{1,20}$/, min: /^\d{1,8}$/, max: /^\d{1,8}$/,
-  free: /^1$/, sort: /^[a-z-]{1,12}$/, era: /^any$/, unavailable: /^show$/, page: /^\d{1,3}$/,
+  free: /^1$/, sort: /^[a-z-]{1,12}$/, era: /^(?:any|here)$/, unavailable: /^show$/, page: /^\d{1,3}$/,
 };
 
 const price = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
@@ -19,7 +19,7 @@ function item(raw) {
   return {
     id: String(raw.id), kind: raw.kind === 'bundle' ? 'bundle' : 'asset', name: String(raw.name || '').slice(0, 100),
     typeId: Number(raw.typeId) || null, typeName: raw.typeName ? String(raw.typeName).slice(0, 40) : null,
-    creator: String(raw.creator || '').slice(0, 60), price: price(raw.price), limited: Boolean(raw.limited),
+    creator: String(raw.creator || '').slice(0, 60), creatorId: Number(raw.creatorId) || null, price: price(raw.price), limited: Boolean(raw.limited),
     limitedInfo: info ? { remaining: count(info.remaining), stock: count(info.stock), rap: count(info.rap), from: info.from === 'stock' || info.from === 'resale' ? info.from : null } : null,
     owned: typeof raw.owned === 'boolean' ? raw.owned : null,
   };

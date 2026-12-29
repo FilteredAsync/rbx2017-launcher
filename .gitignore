@@ -34,6 +34,8 @@
 !/Launcher/studiowatch.js
 !/Launcher/embed.js
 !/Launcher/guard.js
+!/Launcher/shaders.js
+!/Launcher/effects/
 !/Launcher/legacy.js
 !/Launcher/unzip.js
 !/Launcher/linux.js

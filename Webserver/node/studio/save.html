@@ -1,0 +1,112 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Save to Roblox</title>
+  <link rel="stylesheet" href="/studio/studio.css">
+</head>
+<body>
+  <div class="publish">
+    <div id="sign-in"></div>
+    <div id="panel" style="display:none">
+      <h2 id="title"></h2>
+      <div class="tiles things clear" id="choices"></div>
+      <div class="fields">
+        <div id="new-fields">
+          <label for="name">Name</label>
+          <input type="text" id="name" maxlength="50">
+          <div id="about">
+            <label for="description">Description</label>
+            <textarea id="description" maxlength="1000"></textarea>
+          </div>
+          <label class="check" id="share-line" style="display:none"><input type="checkbox" id="share">Share in the Library<span id="share-wait" style="display:none">, once an admin approved it</span></label>
+        </div>
+        <div class="end">
+          <button type="button" class="btn blue" id="save">Save</button><button type="button" class="btn" id="close" style="display:none">Close</button><span class="status" id="status"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/studio/studio.js"></script>
+  <script>
+  (function () {
+    var $ = Studio.$, make = Studio.make;
+    var type = /\/plugins\//i.test(location.pathname) ? 'plugin' : /\/animations\//i.test(location.pathname) ? 'animation' : /[?&]type=lua/i.test(location.search) ? 'lua' : 'model';
+    var word = type === 'lua' ? 'script' : type;
+    var selected = '';   // the number of one of theirs, '' = a new one
+
+    function choice(id, title) {
+      var el = make('a', 'tile');
+      var pic = make('span', 'pic' + (id ? '' : ' add'));
+      if (id) pic.style.backgroundImage = 'url(/asset-thumbnail/image?assetId=' + id + '&width=110&height=110)';
+      else { pic.appendChild(make('i')); pic.appendChild(make('i')); }
+      el.appendChild(pic);
+      el.appendChild(make('b', '', title));
+      el.title = id ? title + ' (' + id + ')' : '';
+      el.setAttribute('data-id', id);
+      el.onclick = function () { pick(id); if (!id) $('name').focus(); };
+      return el;
+    }
+
+    function pick(id) {
+      selected = id;
+      var items = $('choices').childNodes;
+      for (var i = 0; i < items.length; i++) items[i].className = 'tile' + (items[i].getAttribute('data-id') === id ? ' on' : '');
+      Studio.show($('new-fields'), !id);
+      Studio.text($('save'), id ? 'Overwrite' : 'Save');
+      Studio.status($('status'), '');
+    }
+
+    function load(id, done) {
+      Studio.api('GET', '/studio/api/assets?type=' + type, null, function (error, data) {
+        if (error) { Studio.status($('status'), error, 'bad'); return; }
+        var list = $('choices');
+        list.innerHTML = '';
+        list.appendChild(choice('', 'Create New\u2026'));
+        for (var i = 0; i < data.items.length; i++) list.appendChild(choice(data.items[i].id, data.items[i].name));
+        Studio.show($('share-line'), data.shares);
+        Studio.show($('share-wait'), data.waits);
+        pick(id);
+        if (done) done();
+      });
+    }
+
+    $('save').onclick = function () {
+      var name = $('name').value.replace(/^\s+|\s+$/g, '');
+      var state = $('status');
+      if (!selected && !name) { Studio.status(state, 'Give it a name.', 'bad'); $('name').focus(); return; }
+      // Read now: what is selected when they click, not when this window opened.
+      var content = null;
+      try { content = window.external.WriteSelection(); } catch (e) { content = null; }
+      if (!content) { Studio.status(state, Studio.inStudio() ? 'Select the ' + word + ' first.' : 'Save from Roblox Studio.', 'bad'); return; }
+      $('save').disabled = true;
+      Studio.status(state, 'Saving\u2026');
+      // Studio stands still while it uploads: let the page show that first.
+      setTimeout(function () {
+        var fields = '&assetid=' + selected;
+        if (!selected) fields += '&name=' + encodeURIComponent(name) + '&description=' + encodeURIComponent($('description').value) + '&share=' + ($('share').checked ? 1 : 0);
+        // The Game Explorer reads itself again after this address.
+        var where = type === 'animation' ? '/ide/publish/uploadnewanimation?assetTypeName=Animation&isGamesAsset=True&page=1' : '/studio/upload?type=' + type;
+        var answer = '';
+        try { answer = String(content.Upload(Studio.base() + where + fields) || ''); } catch (e) { answer = ''; }
+        $('save').disabled = false;
+        if (!/^\d+$/.test(answer)) { Studio.status(state, answer || 'Studio could not save it. See the Output window.', 'bad'); return; }
+        $('name').value = '';
+        $('description').value = '';
+        $('share').checked = false;
+        // Saving again changes this one instead of making another.
+        load(answer, function () { Studio.show($('close'), true); Studio.status(state, 'Saved. ID: ' + answer, 'good'); });
+      }, 50);
+    };
+
+    $('close').onclick = Studio.close;
+    Studio.text($('title'), 'Save ' + word + ' as');
+    Studio.signedIn('Log in to save', function () {
+      Studio.show($('panel'), true);
+      load('', function () { $('name').focus(); });
+    });
+  }());
+  </script>
+</body>
+</html>

@@ -23,6 +23,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { chatWatchCall } = require('./chatwatch');
+const { friendJoinCall } = require('./friendjoins');
 const core = require('./core');
 const platform = require('./platform');
 const proxy = require('./proxy');
@@ -266,6 +267,11 @@ const FRIEND_SERVICE = 'pcall(function() game:GetService("FriendService") end)\r
 // PC from 57 to 37 s. Most of the rest is terrain, which RCC caps at
 // DFIntMaxClusterKBPerSecond (40 KB/s) from its settings (lib/routes.js).
 const NETWORK_SETTINGS = 'pcall(function() settings().Network.DataSendRate = 120 end)\r\n';
+
+// Downloaded asset files RCC keeps in memory beside what it made of them, in
+// MB: 17 to 62 MB less in games with many. Asked again, a file comes from the
+// web server on this PC.
+const CONTENT_SETTINGS = 'pcall(function() game:GetService("ContentProvider"):SetCacheSize(8) end)\r\n';
 
 // The admins' server console (lib/adminconsole.js); nothing when this PC has
 // no accounts or library.
@@ -561,6 +567,31 @@ function scriptTimeoutCall(scriptTimeout) {
   return `delay(5, function() pcall(function() game:GetService("ScriptContext"):SetTimeout(${scriptTimeout}) end) end)\r\n`;
 }
 
+// A process that was killed by a signal (out of memory) has no exit code.
+const ended = (child) => child.exitCode !== null || child.signalCode !== null;
+const howEnded = (child) => (child.signalCode ? `killed by ${child.signalCode}` : `exit code ${child.exitCode}`);
+
+function startRccExe(exe, soapPort, placeId) {
+  const child = platform.spawnExe(exe, [String(soapPort), '-Console', '-Start', '-verbose', `-PlaceId:${placeId}`], {
+    cwd: path.dirname(exe),
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.on('error', () => {}); // rccReady sees it never answer
+  return child;
+}
+
+// Its SOAP port is open; false after 30 seconds, or when it ended before.
+async function rccReady(child, soapPort) {
+  const until = Date.now() + 30000;
+  while (Date.now() < until && child.pid !== undefined && !ended(child)) {
+    await sleep(100);
+    if (await canConnect(soapPort, '127.0.0.1', 400)) return !ended(child);
+  }
+  return false;
+}
+
 // Same job as start-server.ps1: open it (jobId: its name), then run gameserver.lua,
 // which loads rbxasset://place.rbxlx (Server/content/place.rbxlx) unless the
 // game names another place file.
@@ -587,7 +618,7 @@ async function startGameJob(jobId, placeId, port, domain, scriptTimeout, log, so
   // before and after the place loads, in case the place file has its own) is not.
   const limit = !cloudEdit && Number(maxPlayers) >= 1
     ? `pcall(function() game:GetService("Players").MaxPlayersInternal = ${Math.round(Number(maxPlayers))} end)\r\n` : '';
-  const script = `${source}\r\n${NETWORK_SETTINGS}${creatorCall(placeId)}${reservedCall(reservedId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain) + RECEIPT_CALL + randomCall() + playerDataCall(placeId, domain)}${limit}${startCall(placeId, port, domain, scriptTimeout > 0 ? Math.max(scriptTimeout, START_TIMEOUT) : scriptTimeout, Boolean(cloudEdit))}\r\n${scriptTimeoutCall(scriptTimeout)}${limit}${cloudEdit ? '' : `${badgeCall(domain)}${APPEARANCE_HOOK}\r\n${PLAYERGUI_HOOK}\r\n${GUI_SIZE_HOOK}\r\n${joinCheckCall(domain, joinKey)}\r\n${watched ? chatWatchCall(domain, joinKey) : ''}\r\n${adminConsoleCall(placeId)}\r\n${watched ? antiCheatCall(placeId, domain, joinKey) : ''}`}\r\n`;
+  const script = `${source}\r\n${NETWORK_SETTINGS}${CONTENT_SETTINGS}${creatorCall(placeId)}${reservedCall(reservedId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain) + RECEIPT_CALL + randomCall() + playerDataCall(placeId, domain)}${limit}${startCall(placeId, port, domain, scriptTimeout > 0 ? Math.max(scriptTimeout, START_TIMEOUT) : scriptTimeout, Boolean(cloudEdit))}\r\n${scriptTimeoutCall(scriptTimeout)}${limit}${cloudEdit ? '' : `${badgeCall(domain)}${APPEARANCE_HOOK}\r\n${PLAYERGUI_HOOK}\r\n${GUI_SIZE_HOOK}\r\n${friendJoinCall(domain)}\r\n${joinCheckCall(domain, joinKey)}\r\n${watched ? chatWatchCall(domain, joinKey) : ''}\r\n${adminConsoleCall(placeId)}\r\n${watched ? antiCheatCall(placeId, domain, joinKey) : ''}`}\r\n`;
   soap('Execute', executeEnvelope(jobId, 'GameServer', script), 0, soapPort).then((result) => {
     if (result.status < 200 || result.status >= 300) log(`RCC answered the game job with HTTP ${result.status}`);
   }, (error) => log(`game job connection ended: ${error.code || error.message}`));
@@ -679,7 +710,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
   let localProxy = null;
   let rcc = null;
   const cleanup = () => {
-    if (rcc && rcc.exitCode === null) platform.killTree(rcc.pid);
+    if (rcc && !ended(rcc)) platform.killTree(rcc.pid);
     if (localProxy) localProxy.close();
   };
 
@@ -692,7 +723,6 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       log(`forwarding RCC's web requests to ${config.centralUrl}`);
     }
     try {
-      // It answers late while it converts a place.
       const list = await fetch(`${config.centralUrl}/api/games`, { signal: AbortSignal.timeout(40000) });
       if (!list.ok) throw new Error(`HTTP ${list.status}`);
     } catch (error) {
@@ -740,21 +770,23 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       if (await canConnect(soapPort, '127.0.0.1', 300)) throw new Error(`TCP port ${soapPort} (RCC's SOAP port) is already in use by another program`);
       if (!portFree) throw new Error(`UDP port ${gamePort} is already in use by another program`);
       log(`starting RCCService (place ${placeId}${placeFile !== 'place.rbxlx' ? `, ${placeFile}` : ''}, SOAP port ${soapPort})...`);
-      // On Linux through Wine (lib/platform.js); the PID is RCC's own either way.
-      rcc = platform.spawnExe(rccExe, [String(soapPort), '-Console', '-Start', '-verbose', `-PlaceId:${placeId}`], {
-        cwd: path.dirname(rccExe),
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      let ready = false;
-      for (let i = 0; i < 60 && !ready; i++) {
-        await sleep(500);
-        ready = await canConnect(soapPort, '127.0.0.1', 400);
+      // On Linux through Wine (lib/platform.js); the PID is RCC's own either
+      // way. There a copy whose memory the servers share goes first
+      // (lib/rccpatch.js), and the exe itself when that does not start.
+      const { sharedExe, dropShared } = require('./rccpatch');
+      let exe = platform.WINDOWS ? rccExe : sharedExe(rccExe);
+      for (;;) {
+        rcc = startRccExe(exe, soapPort, placeId);
+        if (await rccReady(rcc, soapPort)) break;
+        if (exe === rccExe) throw new Error(ended(rcc) ? `RCCService stopped at once (${howEnded(rcc)})` : `RCCService did not open its SOAP port ${soapPort}`);
+        log(`warning: ${path.basename(exe)} did not start; using RCCService.exe itself`);
+        if (!ended(rcc)) platform.killTree(rcc.pid);
+        dropShared(rccExe);
+        exe = rccExe;
+        await sleep(1000);
       }
-      if (!ready) throw new Error(`RCCService did not open its SOAP port ${soapPort}`);
       for (const patch of MEMORY_PATCHES) {
-        if (config[patch.skip] !== false) runMemoryPatch(patch.script, rcc.pid, rccExe, patch.label, patch.consequence, log);
+        if (config[patch.skip] !== false) runMemoryPatch(patch.script, rcc.pid, exe, patch.label, patch.consequence, log);
       }
       const domain = fixedDomain(config);
       const scriptTimeout = config.scriptTimeout === undefined ? 10 : Number(config.scriptTimeout) || 0;
@@ -767,7 +799,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       const loadStarted = Date.now();
       const loadLimit = (Number(config.loadTimeoutSeconds) || 600) * 1000;
       while (await udpPortFree(gamePort)) {
-        if (rcc.exitCode !== null) throw new Error(`RCCService stopped while loading the place (exit code ${rcc.exitCode})`);
+        if (ended(rcc)) throw new Error(`RCCService stopped while loading the place (${howEnded(rcc)})`);
         if (Date.now() - loadStarted > loadLimit) throw new Error(`RCC did not finish loading the place within ${Math.round(loadLimit / 1000)} seconds`);
         await sleep(500);
       }
@@ -814,6 +846,7 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     if (!listed) return;
     try {
       const result = await api(config.centralUrl, `/api/games/${gameId}/heartbeat`, { key: hostKey });
+      if (stopping) return;
       if (result.status === 404) {
         await registerGame();
         log(`listed again as game ${gameId} (the web server had restarted)`);
@@ -858,17 +891,19 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     if (gameId) {
       try { await api(config.centralUrl, `/api/games/${gameId}/close`, { key: hostKey }); } catch (error) { /* offline */ }
     }
-    if (options.kickMessage && rcc && rcc.exitCode === null) await savePlayers(options.kickMessage, options.saveWaitSeconds);
+    if (options.kickMessage && rcc && !ended(rcc)) await savePlayers(options.kickMessage, options.saveWaitSeconds);
     cleanup();
     resolveStopped({ crashed });
     return stopped;
   };
   if (rcc) {
-    rcc.on('exit', (code) => {
+    const gone = () => {
       if (stopping) return;
       crashed = true;
-      stop(`RCCService stopped by itself (exit code ${code}); taking the game off the list.`);
-    });
+      stop(`RCCService stopped by itself (${howEnded(rcc)}); taking the game off the list.`);
+    };
+    rcc.on('exit', gone);
+    if (ended(rcc)) gone(); // while the game was being listed
   }
 
   // True when RCC answers a trivial script within the time limit.
@@ -892,8 +927,22 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
     }
   };
 
+  // Before an empty server stops: off the list, so that nobody is sent here any
+  // more, unless somebody is on their way (lib/games.js closeUnlessExpected)
+  // -> true when it may stop. Not while the web server can't say.
+  const closeUnlessExpected = async () => {
+    if (!listed) return true;
+    try {
+      const answer = await api(config.centralUrl, `/api/games/${gameId}/close`, { key: hostKey, unlessExpected: true });
+      return answer.status === 200 && !answer.data.expected;
+    } catch (error) {
+      return false;
+    }
+  };
+
   return {
     get gameId() { return gameId; },
+    closeUnlessExpected,
     saveNow,
     publicAddress,
     placeId,
@@ -909,6 +958,6 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
 }
 
 module.exports = {
-  startHosting, startGameJob, loadConfig, saveConfig, localHostKey, lanAddress, rccPlayers, takeOutPlayer, rccOnPort, processAlive,
+  startHosting, startGameJob, rccReady, howEnded, loadConfig, saveConfig, localHostKey, lanAddress, rccPlayers, takeOutPlayer, rccOnPort, processAlive,
   dedicatedServerPid, CONFIG, SOAP_PORT, DEDICATED_PID,
 };

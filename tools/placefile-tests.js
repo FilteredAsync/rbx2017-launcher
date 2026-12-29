@@ -11,6 +11,7 @@
 // Checks that need an engine's API dump are skipped without it.
 
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -25,8 +26,11 @@ const assets = require(path.join(lib, 'assets'));
 const attributes = require(path.join(lib, 'attributes'));
 const convertreport = require(path.join(lib, 'convertreport'));
 const mesh = require(path.join(lib, 'mesh'));
+const modelconvert = require(path.join(lib, 'modelconvert'));
 const placefile = require(path.join(lib, 'placefile'));
 const rbxbinary = require(path.join(lib, 'rbxbinary'));
+const unionmesh = require(path.join(lib, 'unionmesh'));
+const unionshapes = require(path.join(lib, 'unionshapes'));
 
 const has2017 = Boolean(apidump.get('2017'));
 let passed = 0;
@@ -263,6 +267,234 @@ test('an animation\'s event names its keyframe', false, () => {
   };
   assert.deepStrictEqual(names('Keyframe'), ['Hit', 'Keyframe']);
   assert.deepStrictEqual(names('Swing'), ['Keyframe', 'Swing']);
+});
+
+// --- unions with a newer kind of mesh ---------------------------------------------------
+
+// A box as a union's mesh (lib/unionmesh.js) in version 2, 4 or 5, with a
+// simpler second level (its first four faces) in the newer ones.
+const MESH_KEY = [86, 46, 110, 88, 49, 32, 48, 4, 52, 105, 12, 119, 12, 1, 94, 0, 26, 96, 55, 105, 29, 82, 43, 7, 79, 36, 89, 101, 83, 4, 122];
+const hide = (bytes, to = bytes.length) => Buffer.from(bytes.map((byte, i) => (i < to ? byte ^ MESH_KEY[i % MESH_KEY.length] : byte)));
+const u32le = (...list) => { const b = Buffer.alloc(list.length * 4); list.forEach((n, i) => b.writeUInt32LE(n, i * 4)); return b; };
+const u16le = (...list) => { const b = Buffer.alloc(list.length * 2); list.forEach((n, i) => b.writeUInt16LE(n, i * 2)); return b; };
+const f32le = (...list) => { const b = Buffer.alloc(list.length * 4); list.forEach((n, i) => b.writeFloatLE(n, i * 4)); return b; };
+function boxMesh(version, { sides = true, corners = 24 } = {}) {
+  const vertices = [];
+  for (let side = 0; side < 6; side++) {
+    const [axis, sign] = [side % 3, side < 3 ? 1 : -1];
+    const normal = [0, 0, 0];
+    normal[axis] = sign;
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const position = [0, 0, 0];
+      position[axis] = 2 * sign;
+      position[(axis + 1) % 3] = a * sign;
+      position[(axis + 2) % 3] = b * 3;
+      vertices.push({ position, normal, side: sides ? side + 1 : 0, uv: [a, b] });
+    }
+  }
+  const faces = vertices.flatMap((_, i) => (i % 4 === 0 ? [i, i + 1, i + 2, i, i + 2, i + 3] : []));
+  const indices = [...faces, ...faces.slice(0, 24)].map((n) => n % corners);
+  const head = Buffer.concat([Buffer.from('CSGMDL'), u32le(version)]);
+  if (version < 5) {
+    const body = Buffer.concat(vertices.map((v) => Buffer.concat([f32le(...v.position, ...v.normal), Buffer.from([1, 2, 3, 255, v.side, 0, 0, 0]), f32le(...v.uv, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0)])));
+    const used = version === 2 ? faces : indices;
+    return hide(Buffer.concat([head, Buffer.alloc(32), u32le(24, 84), body, u32le(used.length, ...used), ...(version === 4 ? [u32le(3, 0, 36, 60)] : [])]));
+  }
+  const directions = (get) => Buffer.concat([u16le(24), u32le(24 * 6), u16le(...vertices.flatMap((v) => get(v).map((n) => Math.round((n + 1) * 32767))))]);
+  let last = 0;
+  // Steps from the index before: one byte when small, else three.
+  const packed = Buffer.from(indices.flatMap((n) => {
+    const step = n - last;
+    last = n;
+    return step >= -8 && step < 8 ? [step & 0x7f] : [0x80 | ((step >> 16) & 0x7f), (step >> 8) & 0xff, step & 0xff];
+  }));
+  return hide(Buffer.concat([head, u16le(24), f32le(...vertices.flatMap((v) => v.position)), directions((v) => v.normal),
+    u16le(24), Buffer.concat(vertices.map(() => Buffer.from([1, 2, 3, 255]))), u16le(24), Buffer.from(vertices.map((v) => v.side)),
+    u16le(24), f32le(...vertices.flatMap((v) => v.uv)), directions(() => [1, 0, 0]),
+    u32le(indices.length, packed.length), packed, Buffer.from([3]), u32le(0, 36, 60)]), 10);
+}
+const isBox = (bytes) => {
+  const made = unionmesh.read(bytes);
+  assert.ok(made && made.version === 2, 'not a version 2 mesh');
+  assert.deepStrictEqual([made.levels, made.vertices.length], [[[0, 36]], 24 * 84]);
+  const old = unionmesh.read(boxMesh(2));
+  assert.ok(made.vertices.equals(old.vertices), 'other vertices');
+  assert.deepStrictEqual(made.indices, old.indices);
+  const plain = hide(bytes);
+  assert.strictEqual(plain.toString('latin1', 10, 26), unionmesh.checkValue(Buffer.concat([plain.subarray(50, 50 + 24 * 84), plain.subarray(54 + 24 * 84)]), plain.subarray(26, 42)));
+};
+
+test('newer union meshes as the version 2017 draws, an old one as it is', false, () => {
+  isBox(unionmesh.for2017(boxMesh(4)));
+  isBox(unionmesh.for2017(boxMesh(5)));
+  isBox(unionmesh.for2017(boxMesh(5, { sides: false }))); // the engine needs to know the side
+  assert.strictEqual(unionmesh.for2017(boxMesh(2)), null);
+  // The full mesh only: the simpler ones lie inside it.
+  assert.deepStrictEqual([4, 5].map((version) => unionmesh.shape(boxMesh(version)).indices.length), [36, 36]);
+});
+
+test('a damaged union mesh is left alone', false, () => {
+  for (const version of [4, 5]) {
+    const bytes = boxMesh(version);
+    for (let length = 0; length < bytes.length - 20; length += 7) assert.strictEqual(unionmesh.for2017(bytes.subarray(0, length)), null, `version ${version} cut at ${length}`);
+  }
+  assert.strictEqual(unionmesh.for2017(hide(Buffer.concat([Buffer.from('CSGMDL'), u32le(6), Buffer.alloc(500, 1)]))), null);
+  // An index past the last vertex.
+  const bytes = hide(boxMesh(4));
+  bytes.writeUInt32LE(24, 50 + 24 * 84 + 4);
+  assert.strictEqual(unionmesh.for2017(hide(bytes)), null);
+});
+
+const meshIn = (bytes) => Buffer.from(/<BinaryString name="MeshData">([^<]*)</.exec(modelText(bytes))[1], 'base64');
+const chunkString = (bytes) => Buffer.concat([u32le(bytes.length), bytes]);
+test('a cached union gets the mesh 2017 draws', false, () => {
+  const { bytes, changes } = mesh.normalizeAsset(model('PartOperationAsset', 1, [['ChildData', 1, chunkString(Buffer.from('x'))], ['MeshData', 1, chunkString(boxMesh(5))]]));
+  assert.deepStrictEqual(changes, ['model']);
+  isBox(meshIn(bytes));
+  const old = model('PartOperationAsset', 1, [['MeshData', 1, chunkString(boxMesh(2))]]);
+  assert.strictEqual(mesh.normalizeAsset(old).bytes, old);
+});
+
+const shared = (list) => `<SharedStrings>${Object.entries(list).map(([key, bytes]) => `<SharedString md5="${key}">${bytes.toString('base64')}</SharedString>`).join('')}</SharedStrings>`;
+const ownUnion = (name, key, props = '', className = 'UnionOperation') => item(className, name, `<BinaryString name="ChildData"></BinaryString><SharedString name="ChildData2">NONE</SharedString><SharedString name="MeshData2">${key}</SharedString>${props}`);
+const meshDataOf = (text, name) => Buffer.from((new RegExp(`<string name="Name">${name}</string>`).exec(text) && /<BinaryString name="MeshData">([^<]*)</.exec(text.slice(text.lastIndexOf('<Item', text.indexOf(`>${name}</string>`)), text.indexOf('</Properties>', text.indexOf(`>${name}</string>`)))) || ['', ''])[1], 'base64');
+
+test('unions whose mesh is only in the place are drawn: each mesh once, by name', false, () => {
+  const strings = shared({ BOX: boxMesh(5), OLD: boxMesh(4), BAD: Buffer.from('CSGK and nothing') });
+  const unions = `${ownUnion('A', 'BOX')}${ownUnion('B', 'BOX')}${ownUnion('C', 'OLD', '', 'NegateOperation')}${ownUnion('D', 'BAD')}`
+    + ownUnion('E', 'BOX', '<Content name="AssetId"><url>rbxassetid://123</url></Content>');
+  for (const list of ['', item('CSGDictionaryService', 'CSGDictionaryService')]) {
+    const { text, counts } = convert(unions + list + strings);
+    assert.deepStrictEqual([counts.unionMeshes, counts.newCsg, counts.unionShapes], [3, 1, 2]);
+    assert.strictEqual(text.split('class="CSGDictionaryService"').length, 2);
+    const meshes = [...between(text, 'class="CSGDictionaryService"', '</roblox>').matchAll(/<BinaryString name="Value">([^<]*)</g)].map((match) => Buffer.from(match[1], 'base64'));
+    assert.strictEqual(meshes.length, 1); // both versions are the same box
+    isBox(meshes[0]);
+    const listName = `CSGK${crypto.createHash('md5').update(meshes[0]).digest('hex')}`;
+    for (const name of ['A', 'B', 'C']) assert.strictEqual(meshDataOf(text, name).toString('latin1'), listName);
+    assert.deepStrictEqual(['D', 'E'].map((name) => meshDataOf(text, name).length), [0, 0]);
+    assert.ok(!text.includes('SharedString'));
+    // Players walk on it: a shape made from the mesh, not nothing.
+    assert.strictEqual(text.split('<BinaryString name="PhysicsData">Q1NHUEhT').length, 3);
+  }
+});
+
+test('a model holds the meshes in its unions', false, () => {
+  const { output, counts } = placefile.convertPlace(Buffer.from(`<roblox version="4">${item('Model', 'Model', '', ownUnion('A', 'BOX') + ownUnion('B', 'BOX', '', 'IntersectOperation'))}${shared({ BOX: boxMesh(5) })}</roblox>`), { engine: '2017' });
+  const text = output.toString('latin1');
+  assert.strictEqual(counts.unionMeshes, 2);
+  assert.ok(!text.includes('CSGDictionaryService') && !text.includes('IntersectOperation'));
+  isBox(meshDataOf(text, 'A'));
+  isBox(meshDataOf(text, 'B'));
+  assert.ok(rbxbinary.placeToStore(output).bytes.includes('<roblox!'));
+});
+
+test('a union with its own mesh gets a shape however the file was written', false, () => {
+  const physicsOf = (text, name) => (/<BinaryString name="PhysicsData">([^<]*)</.exec(text.slice(text.lastIndexOf('<Item', text.indexOf(`>${name}</string>`)), text.indexOf('</Item>', text.indexOf(`>${name}</string>`)))) || ['', ''])[1];
+  // Some tools write empty values as CDATA, or as an empty tag: that one must
+  // not stay behind the new one.
+  const empty = '<BinaryString name="MeshData"><![CDATA[]]></BinaryString><BinaryString name="PhysicsData"><![CDATA[]]></BinaryString>';
+  const { text } = convert(ownUnion('A', 'BOX', empty) + ownUnion('B', 'BOX', '<BinaryString name="MeshData"/>') + shared({ BOX: boxMesh(5) }));
+  const stored = rbxbinary.toXml(rbxbinary.placeToStore(Buffer.from(text)).bytes).xml.toString('latin1');
+  for (const name of ['A', 'B']) {
+    assert.ok(physicsOf(stored, name).startsWith('Q1NHUEhT'), `${name} has no collision`);
+    assert.strictEqual(meshDataOf(stored, name).toString('latin1', 0, 4), 'CSGK');
+  }
+  // An earlier conversion's box goes when the union is no box.
+  const boxed = (volume) => physicsOf(convert(ownUnion('A', 'BOX', `<BinaryString name="PhysicsData">${unionshapes.BLOCK_PHYSICS}</BinaryString><float name="UnscaledVolume">${volume}</float><Vector3 name="InitialSize"><X>2</X><Y>3</Y><Z>4</Z></Vector3>`) + shared({ BOX: boxMesh(5) })).text, 'A') === unionshapes.BLOCK_PHYSICS;
+  assert.deepStrictEqual([boxed(24), boxed(8)], [true, false]);
+  // Unless its maker chose a box.
+  assert.strictEqual(physicsOf(convert(ownUnion('A', 'BOX', '<token name="CollisionFidelity">2</token>') + shared({ BOX: boxMesh(5) })).text, 'A'), unionshapes.BLOCK_PHYSICS);
+  // A value that is there stays, CDATA or not.
+  const kept = convert(ownUnion('A', 'BOX', '<BinaryString name="PhysicsData"><![CDATA[AAAA]]></BinaryString>') + shared({ BOX: boxMesh(5) })).text;
+  assert.strictEqual(physicsOf(kept, 'A'), 'AAAA');
+  // One whose mesh is in it already (a model repaired in the cache first).
+  const inside = (bytes) => convert(item('UnionOperation', 'A', `<BinaryString name="MeshData"></BinaryString><BinaryString name="MeshData">${bytes.toString('base64')}</BinaryString>`)).text;
+  assert.ok(physicsOf(inside(boxMesh(2)), 'A').startsWith('Q1NHUEhT'));
+  assert.strictEqual(meshDataOf(inside(boxMesh(4)), 'A').toString('latin1', 0, 4), 'CSGK');
+});
+
+test('attributes and terrain are read when Studio wrote them as CDATA', false, () => {
+  const wrapped = (xml) => xml.replace(/">([^<]+)</, '"><![CDATA[$1]]><');
+  const { text, counts } = convert(item('Model', 'A', wrapped(stringAttribute('ItemName', 'Hammer')))
+    + item('Model', 'B', wrapped(stringAttribute('RBX_Note', 'x')))
+    + item('Terrain', 'T', '<BinaryString name="SmoothGrid"><![CDATA[AQE=]]></BinaryString>'));
+  assert.deepStrictEqual([counts.attributeValues, counts.attributes, counts.attributeSets], [1, 2, 2]); // none unreadable
+  assert.ok(/__2017Attributes[\s\S]*ItemName[\s\S]*Hammer/.test(text));
+  assert.ok(!text.includes('RBX_Note') && !text.includes('AttributesSerialize'));
+  assert.strictEqual(counts.attributesInUse, true);
+  assert.strictEqual(convert(item('Model', 'B', wrapped(stringAttribute('RBX_Note', 'x')))).counts.attributesInUse, false);
+  assert.ok(text.includes('<BinaryString name="SmoothGrid">AQE=</BinaryString>'));
+});
+
+test('text that names the shared strings costs nothing', false, () => {
+  const source = 'write("<SharedStrings>") write("<SharedString md5=")';
+  const { text } = convert(script('ModuleScript', 'Saver', source) + item('StringValue', 'Words', '<string name="Value"><![CDATA[<uri>a</uri>]]></string>') + ownUnion('A', 'BOX') + shared({ BOX: boxMesh(5) }));
+  assert.ok(text.includes(source) && text.includes('>A</string>') && text.includes('<uri>a</uri>'));
+  assert.ok(!text.includes('</SharedStrings>'));
+  assert.strictEqual(text.split('<Item ').length, text.split('</Item>').length);
+});
+
+test('a script keeps its attributes and its text, whatever is in it', true, () => {
+  const wrapped = stringAttribute('Kind', 'boss').replace(/">([^<]+)</, '"><![CDATA[$1]]><');
+  for (const className of ['Script', 'LocalScript', 'ModuleScript']) {
+    const { text, counts } = convert(script(className, 'S', 'return 1', wrapped));
+    assert.strictEqual(counts.attributeValues, 1, className);
+    assert.ok(/return 1[\s\S]*__2017Attributes[\s\S]*<string name="Value">boss</.test(text), className);
+  }
+  // Place XML as text: items, an empty tag, a union, attributes, an address.
+  const xml = `<Item class="Part"><Properties><BinaryString name="Tags"/></Properties></Item><Item class="UnionOperation"><Properties>`
+    + `<BinaryString name="MeshData">${boxMesh(4).toString('base64')}</BinaryString><uri>rbxassetid://1</uri><ContentId name="A"></ContentId>${stringAttribute('No', 'x')}</Properties></Item>`;
+  for (const props of ['', wrapped]) {
+    const { text, counts } = convert(script('Script', 'S', `local x = [[${xml}]] print(x)`, props) + item('Part', 'After', stringAttribute('Yes', 'y')));
+    assert.ok(text.includes(`[[${xml}]]`), 'the text was changed');
+    assert.strictEqual(counts.attributeValues, props ? 2 : 1);
+    assert.ok(text.includes('<string name="Value">y</string>'));
+  }
+});
+
+test('text in a script is no list of meshes and no place', false, () => {
+  const text = '<Item class="Workspace"></Item><Item class="CSGDictionaryService" referent="X"><Properties></Properties></Item>';
+  const place = convert(script('ModuleScript', 'Data', `return [[${text}]]`) + ownUnion('A', 'BOX') + shared({ BOX: boxMesh(5) })).text;
+  assert.ok(place.includes(`return [[${text}]]`), 'the script was changed');
+  assert.ok(place.includes('<Item class="CSGDictionaryService" referent="RBX2017MESH0">'));
+  const { output } = placefile.convertPlace(Buffer.from(`<roblox version="4">${script('ModuleScript', 'Data', `return [[${text}]]`)}${ownUnion('A', 'BOX')}${shared({ BOX: boxMesh(5) })}</roblox>`), { engine: '2017' });
+  isBox(meshDataOf(output.toString('latin1'), 'A'));
+  assert.ok(!output.includes('RBX2017MESH0'));
+});
+
+test('a model of intersections only gets its shapes too', true, () => {
+  let asked = false;
+  const xml = `<roblox version="4">${item('IntersectOperation', 'A', '<Content name="AssetId"><url>rbxassetid://111</url></Content>')}</roblox>`;
+  assert.deepStrictEqual([...placefile.unionsNeedingShapes(Buffer.from(xml))], ['111']);
+  modelconvert.convert(Buffer.from(xml), () => { asked = true; return new Map(); }).catch(() => {});
+  assert.ok(asked);
+});
+
+test('a small file that names one big value many times stays small', false, () => {
+  const strings = (bytes) => [['SSTR', Buffer.concat([u32le(0, 1), Buffer.alloc(16), chunkString(bytes)])]];
+  const unpacked = (bytes) => rbxbinary.reader.chunks(bytes).reduce((sum, chunk) => sum + chunk.size, 0);
+  const big = Buffer.alloc(1024 * 1024, 65);
+  assert.ok(unpacked(mesh.normalizeAsset(model('Part', 200, [['Tags', 0x1c, Buffer.alloc(800)]], strings(big))).bytes) < 70 * 1024 * 1024);
+  // Meshes that are in the file already are not counted: none may go.
+  const own = Buffer.concat([boxMesh(2), Buffer.alloc(12 * 1024 * 1024)]);
+  const both = [['SSTR', Buffer.concat([u32le(0, 2), Buffer.alloc(16), chunkString(Buffer.alloc(0)), Buffer.alloc(16), chunkString(boxMesh(5))])]];
+  const second = Buffer.alloc(28);
+  second[21] = 1; // the first names a mesh, the others nothing
+  const kept = mesh.normalizeAsset(model('UnionOperation', 7, [['MeshData', 1, Buffer.concat(Array(7).fill(chunkString(own)))], ['MeshData2', 0x1c, second]], both)).bytes;
+  const last = rbxbinary.reader.chunks(kept).filter((chunk) => chunk.name === 'PROP').pop();
+  assert.ok(last.size > 6 * own.length && last.size < 7 * own.length, String(last.size));
+  const many = Array.from({ length: 50 }, () => ['MeshData2', 0x1c, Buffer.alloc(4 * 40)]);
+  const fixed = mesh.normalizeAsset(model('UnionOperation', 40, many, strings(boxMesh(5)))).bytes;
+  assert.strictEqual(rbxbinary.reader.chunks(fixed).filter((chunk) => chunk.name === 'PROP' && rbxbinary.reader.chunkData(fixed, chunk).toString('latin1', 8, 17) === 'MeshData\x01').length, 1);
+});
+
+test('a repaired model file has them too, and the nearest 2017 class', false, () => {
+  const strings = Buffer.concat([u32le(0, 1), Buffer.alloc(16), chunkString(boxMesh(5))]);
+  const bytes = model('IntersectOperation', 1, [['MeshData2', 0x1c, Buffer.alloc(4)]], [['SSTR', strings]]);
+  const fixed = mesh.normalizeAsset(bytes).bytes;
+  isBox(meshIn(fixed));
+  assert.ok(modelText(fixed).includes('<Item class="UnionOperation"'));
 });
 
 test('a cached model is repaired once, a fine one stays byte for byte', false, () => {

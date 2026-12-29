@@ -52,7 +52,8 @@ KINDS = {
         'name': 'client-files',
         # Same exclusions as the full installer (Launcher/package.json).
         'exclude': ['Client/RobloxPlayerBeta_aecandidate.exe', 'Client/RobloxPlayerBeta_tracecandidate.exe',
-                    'Client/rbxsig_private.pem', 'Client/corescripts-original', 'Client/corescripts-original/*'],
+                    'Client/rbxsig_private.pem', 'Client/corescripts-original', 'Client/corescripts-original/*',
+                    'Client/d3d11.dll*'],  # the game graphics (Launcher/shaders.js), there only while playing
     },
     'studio': {
         'folder': 'Studio',
@@ -75,7 +76,7 @@ KINDS = {
         'exclude': ['Server/Regshot-1.9.0', 'Server/battest.bat', 'Server/roblox-auto-patcher.exe', 'Server/gameserver - Copy.lua',
                     'Server/content/place.before-localhost.rbxlx', 'Server/content/place.rbxlx.orig', 'Server/content/*.bak',
                     'Server/content/scripts-unsigned-backup', 'Server/content/places', 'Server/*.pem', 'Server/*.pub',
-                    'Server/rbxsig_blob.txt', 'Server/*.bak', 'Server/*.before-*',
+                    'Server/rbxsig_blob.txt', 'Server/*.bak', 'Server/*.before-*', 'Server/wine-RCCService.exe*',
                     'Server/content/place.rbxlx', 'Webserver/www/.*', 'Webserver/www/content/LT2.rbxl',
                     'Webserver/www/v1/dump', 'Webserver/www/Error/captures', 'Webserver/www/*.pem', 'Webserver/www/*/*.pem',
                     'Webserver/www/*/*.PEM', 'Webserver/www/*/*/*.pem', 'Webserver/www/game/server-state.json',
@@ -125,6 +126,13 @@ def check_studio_key(exe):
     left = files.left_to_do(files.ROOT / 'Studio', files.ROOT / 'Client')
     if left:
         sys.exit(f'Studio files to fix: {", ".join(left)}. Run python tools/patch-2017-studio-files.py first.')
+    # Its flags: Team Create fails with one of the client's (tools/patch-2017-studio-settings.py).
+    spec = importlib.util.spec_from_file_location('settings', os.path.join(ROOT, 'tools', 'patch-2017-studio-settings.py'))
+    settings = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(settings)
+    state = settings.fix_flags(exe, check_only=True)
+    if not state.endswith(': fine'):
+        sys.exit(f'Studio flags: {state}. Run python tools/patch-2017-studio-settings.py first.')
 
 
 # CoreScripts edited on this PC for in-game friend status (not yet verified

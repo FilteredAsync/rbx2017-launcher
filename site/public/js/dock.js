@@ -25,7 +25,7 @@
   function monthDay(iso) { return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
   function partner(convo) { return convo.members.filter(function (m) { return !m.self; })[0] || convo.members[0]; }
   function lastLine(convo) {
-    if (!convo.last) return 'No messages yet';
+    if (!convo.last) return convo.type === 'group' ? 'No messages yet' : R.presenceWord(partner(convo));
     return (convo.last.mine ? 'You: ' : convo.type === 'group' ? convo.last.name + ': ' : '') + convo.last.text;
   }
 
@@ -100,7 +100,6 @@
     var KEY = 'chatDock:' + me.account.userId;
     var windows = []; // the newest first: it sits beside the list
     var convos = [];
-    var friends = null;
     var loaded = false;
     var listError = '';
     var maxText = 200;
@@ -108,8 +107,9 @@
     var restoring = false;
     var talkedAt = 0;
     var touchedAt = Date.now();
-    var askedAt = 0;
+    var askedAt = Date.now(); // site.js has just asked for the counts
     var asking = false;
+    var askAgain = false;
     var drawn = '';
 
     var root = el('div');
@@ -120,7 +120,7 @@
     tab.type = 'button';
     tab.addEventListener('click', function () { showList(!listOpen, true); });
     var find = R.input({ max: 30, placeholder: 'Search friends', autocomplete: 'off', label: 'Search friends' });
-    find.addEventListener('input', function () { withFriends(); drawList(); });
+    find.addEventListener('input', drawList);
     var listBox = el('div', 'chat-list');
     var list = add(el('section', 'dock-panel dock-list closed'), add(el('header', 'dock-head'), tab, iconButton('pencil', 'New Chat', newChat)), add(el('div', 'dock-find'), icon('search'), find), listBox);
     list.setAttribute('aria-label', 'Chat');
@@ -148,15 +148,10 @@
       if (focus) find.focus();
     }
 
-    function withFriends() {
-      if (friends) return;
-      friends = [];
-      R.call('GET', 'friends/all').then(function (result) { friends = result.ok ? result.data.friends || [] : null; drawList(); });
-    }
-
     // One request for everything: the list, and what changed in the windows.
+    // A call while one is on its way asks once more after it: that answer may be from before a change.
     function load() {
-      if (asking) return Promise.resolve();
+      if (asking) { askAgain = true; return Promise.resolve(); }
       asking = true;
       askedAt = Date.now();
       return R.call('GET', 'talk/chat').then(function (result) {
@@ -166,7 +161,6 @@
           loaded = true;
           convos = result.data.conversations || [];
           maxText = result.data.maxText || 200;
-          if (!convos.length) withFriends();
           windows.slice().forEach(function (win) {
             var now = convos.filter(function (c) { return c.id === win.id; })[0];
             if (!now) { if (win.convo) shut(win); return; }
@@ -175,6 +169,7 @@
           if (result.data.counts) R.showCounts(result.data.counts);
         }
         drawList();
+        if (askAgain) { askAgain = false; load(); }
       });
     }
 
@@ -183,11 +178,7 @@
       var q = find.value.trim().toLowerCase();
       function has(name) { return name.toLowerCase().indexOf(q) !== -1; }
       var shown = convos.filter(function (c) { return !q || has(c.title) || c.members.some(function (m) { return !m.self && has(m.name); }); });
-      var others = (friends || []).filter(function (f) {
-        var known = convos.some(function (c) { return c.type === 'one' && partner(c).userId === f.userId; });
-        return !known && (q ? has(f.name) : loaded && !convos.length);
-      });
-      var facts = JSON.stringify([q, loaded, listError, shown.map(function (c) { return [c.id, c.title, c.unread, c.last, c.members.map(function (m) { return m.presence; })]; }), others.map(function (f) { return f.userId; }), windows.map(function (w) { return w.id; })]);
+      var facts = JSON.stringify([q, loaded, listError, shown.map(function (c) { return [c.id, c.title, c.unread, c.last, c.members.map(function (m) { return [m.presence, R.presenceWord(m)]; })]; }), windows.map(function (w) { return w.id; })]);
       if (facts === drawn) return;
       drawn = facts;
       listBox.textContent = '';
@@ -198,7 +189,6 @@
         row.appendChild(add(el('span', 'chat-item-side'), c.last ? el('time', null, sameDay(c.last.at, Date.now()) ? clock(c.last.at) : monthDay(c.last.at)) : null, c.unread ? el('span', 'menu-count', c.unread) : null));
         listBox.appendChild(row);
       });
-      others.forEach(function (f) { listBox.appendChild(chatRow(f, f.name, R.presenceWord(f), function () { startWith(f.userId); })); });
       if (!listBox.firstChild) listBox.appendChild(el('p', 'chat-none', listError || (!loaded ? 'Loading…' : q ? 'Nobody by that name.' : 'Add friends to chat with them.')));
     }
     function chatRow(person, title, line, onClick) {
@@ -325,7 +315,7 @@
     function drawHead(win) {
       var c = win.convo;
       if (!c) { win.head.textContent = ''; add(win.head, el('span', 'dock-title', '…')); return; }
-      var facts = JSON.stringify([win.closed, c.title, c.unread, c.isOwner, c.members.map(function (m) { return [m.userId, m.name, m.presence]; })]);
+      var facts = JSON.stringify([win.closed, c.title, win.closed && c.unread, c.isOwner, c.members.map(function (m) { return [m.userId, m.name, m.presence]; })]);
       if (win.facts === facts) return;
       win.facts = facts;
       var group = c.type === 'group';
@@ -343,7 +333,13 @@
         var gear = iconButton('cog', 'Options');
         win.head.appendChild(add(el('div', 'more-menu'), gear, R.popover(gear, function (box) {
           c.members.filter(function (m) { return !m.self; }).forEach(function (m) { box.appendChild(a(R.profileUrl(m.userId), null, group ? m.name : 'View Profile')); });
-          if (!group) return;
+          if (!group) {
+            var complain = el('button', null, 'Report Abuse');
+            complain.type = 'button';
+            complain.addEventListener('click', function () { R.report({ about: 'chat', id: win.id }, c.title); });
+            box.appendChild(complain);
+            return;
+          }
           [['Add Friends', function () { pickFriends(win.convo.members, function (ids) { return change(win, 'add', { userIds: ids }); }); }, 'menu-line'], ['Rename', function () { rename(win); }]]
             .concat(c.isOwner ? c.members.filter(function (m) { return !m.self; }).map(function (m) { return ['Remove ' + m.name, function () { removeMember(win, m); }]; }) : [])
             .concat([['Leave', function () { leave(win); }]]).forEach(function (entry) {
@@ -455,6 +451,9 @@
     showList(Boolean(saved.open), false);
     if (before.length && !saved.open) load();
     restoring = false;
+
+    // A friend more or less (js/people.js, js/site.js): shown at once.
+    document.addEventListener('friends-changed', function () { if (listOpen || windows.length) load(); });
 
     // Links to the chat page open here instead.
     document.addEventListener('click', function (event) {

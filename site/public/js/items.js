@@ -41,6 +41,14 @@
     return { kind: 'asset', id: item.id, price: item.price, name: item.name, from: item.creator };
   }
 
+  // To the avatar page with something you own: js/avatar.js puts it on.
+  function wearLink(item, className) {
+    var link = a('/my/avatar', className, 'Wear It');
+    link.addEventListener('click', function () { try { sessionStorage.setItem('rbx2017.wear', item.id); } catch (error) { /* it opens all the same */ } });
+    return link;
+  }
+
+  // Roblox's makers; those here have a profile.
   function creatorUrl(name) { return '/catalog?category=all&creator=' + encodeURIComponent(name) + '&era=any'; }
 
   // A 2017 catalog card: the picture (Limited on it), the name, who made it
@@ -59,7 +67,7 @@
     if (stock && stock.from === 'stock' && stock.remaining > 0) {
       node.appendChild(el('div', 'item-card-label', 'Remaining: ' + number(stock.remaining)));
     } else if (item.creator) {
-      node.appendChild(add(el('div', 'item-card-label'), 'By ', a(creatorUrl(item.creator), null, item.creator)));
+      node.appendChild(add(el('div', 'item-card-label'), 'By ', a(item.creatorId ? R.profileUrl(item.creatorId) : creatorUrl(item.creator), null, item.creator)));
     } else if (item.typeName) {
       node.appendChild(el('div', 'item-card-label', item.typeName));
     }
@@ -115,7 +123,7 @@
             R.openDialog({
               title: free ? 'You Got It' : 'Purchase Completed',
               body: add(el('div', 'buy-box'), add(el('p', 'buy-words'), 'You own ', el('b', null, buying.name), ' now.'), picture(buying, 'buy-picture')),
-              buttons: [a('/my/avatar', 'btn btn-primary', 'Wear It'), button('Continue', 'btn-secondary', R.closeDialog)],
+              buttons: [buying.kind === 'bundle' ? a('/my/avatar', 'btn btn-primary', 'Edit Avatar') : wearLink(buying, 'btn btn-primary'), button('Continue', 'btn-secondary', R.closeDialog)],
               onClose: function () { resolve(true); },
             });
           });
@@ -124,5 +132,5 @@
     });
   }
 
-  R.items = { CATEGORIES: CATEGORIES, card: card, picture: picture, pictureUrl: pictureUrl, pageUrl: pageUrl, purchaseOf: purchaseOf, creatorUrl: creatorUrl, buy: buy };
+  R.items = { CATEGORIES: CATEGORIES, card: card, picture: picture, pictureUrl: pictureUrl, pageUrl: pageUrl, purchaseOf: purchaseOf, creatorUrl: creatorUrl, wearLink: wearLink, buy: buy };
 })();

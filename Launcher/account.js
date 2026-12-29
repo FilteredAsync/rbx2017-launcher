@@ -26,6 +26,9 @@ const CLIENT_TYPES = { '.mesh': 'application/octet-stream', '.png': 'image/png',
 const CACHE_LIMIT = 160 * 1024 * 1024;
 // Pictures of avatars change when players save; everything else is fixed by ID.
 const UNCACHED = /^(?:avatar-thumbnail|headshot-thumbnail|api\/thumbnails|api\/launcher\/picture)/i;
+// Things players made (lib/userassets.js) are asked for with the sign-in, as
+// some are only for their maker yet, and may change or go.
+const MADE_HERE = (relative, search) => /^21[34]\d{7}$/.test((/^api\/launcher\/item\/(\d+)$/i.exec(relative) || /^\?(?:.*&)?(?:id|assetId)=(\d+)(?:&|$)/i.exec(search) || [])[1] || '');
 
 module.exports = function accountModule({ ROOT, lib }) {
   const FILE = path.join(ROOT, 'config', 'session.json');
@@ -306,7 +309,8 @@ module.exports = function accountModule({ ROOT, lib }) {
     try { base = serverUrl(); } catch (error) { return notFound('no server set'); }
     const target = `${base}/${relative}${url.search}`;
     // A game's picture asked for by its version (?v=) never changes.
-    const cacheable = !UNCACHED.test(relative) || (/^api\/thumbnails/i.test(relative) && /[?&]v=\w/.test(url.search));
+    const madeHere = MADE_HERE(relative, url.search);
+    const cacheable = (!UNCACHED.test(relative) && !madeHere) || (/^api\/thumbnails/i.test(relative) && /[?&]v=\w/.test(url.search));
     if (cacheable && cache.has(target)) {
       const entry = cache.get(target);
       cache.delete(target); // most recently used last
@@ -314,13 +318,20 @@ module.exports = function accountModule({ ROOT, lib }) {
       return reply(entry);
     }
     try {
-      const response = await fetch(target, { signal: AbortSignal.timeout(30000) });
+      // An outfit with clothes that wait for an admin: only its owner gets the picture.
+      const mine = madeHere || /^api\/launcher\/outfit-image\//i.test(relative) ? session(base) : null;
+      const response = await fetch(target, { headers: mine ? { Authorization: `Bearer ${mine.token}` } : {}, signal: AbortSignal.timeout(30000) });
       const entry = {
         status: response.status,
         type: response.headers.get('content-type') || 'application/octet-stream',
         bytes: Buffer.from(await response.arrayBuffer()),
       };
-      if (cacheable && response.ok) remember(target, entry);
+      // An item's picture that is only there until a better one is made says
+      // so: it may be kept for 10 minutes, the others for a day.
+      const rule = response.headers.get('cache-control') || '';
+      const keep = /max-age=(\d+)/.exec(rule);
+      const forNow = /-thumbnail\//i.test(relative) && keep && Number(keep[1]) < 3600;
+      if (cacheable && response.ok && !forNow && !/no-store/i.test(rule)) remember(target, entry);
       return reply(entry);
     } catch (error) {
       return new Response('server unreachable', { status: 502, headers: { 'Access-Control-Allow-Origin': '*' } });
@@ -391,9 +402,10 @@ module.exports = function accountModule({ ROOT, lib }) {
     avatar: (centralUrl) => authed(centralUrl, 'GET', 'avatar'),
     saveAvatar: (centralUrl, body) => authed(centralUrl, 'POST', 'avatar', { body }),
     copyAvatar: (centralUrl) => authed(centralUrl, 'POST', 'avatar/copy', { timeoutMs: 40000 }),
-    uploadAvatarImage: (centralUrl, bytes, guest) => (guest
-      ? open(centralUrl, 'POST', 'avatar/image?guest=1', { bytes })
-      : authed(centralUrl, 'POST', 'avatar/image', { bytes })),
+    // head: the picture of the head, sent after the whole one.
+    uploadAvatarImage: (centralUrl, bytes, guest, head) => (guest
+      ? open(centralUrl, 'POST', `avatar/image?guest=1${head ? '&head=1' : ''}`, { bytes })
+      : authed(centralUrl, 'POST', `avatar/image${head ? '?head=1' : ''}`, { bytes })),
     guestAvatar: (centralUrl) => open(centralUrl, 'GET', 'guest-avatar'),
     catalog: (centralUrl, { category, keyword, cursor }) => {
       const query = new URLSearchParams({ category: String(category || 'hats') });
@@ -409,13 +421,14 @@ module.exports = function accountModule({ ROOT, lib }) {
     }),
     inventory: (centralUrl, { userId, category }) => {
       const query = new URLSearchParams({ userId: String(userId || ''), category: String(category || 'hats') });
-      return open(centralUrl, 'GET', `inventory?${query}`, { timeoutMs: 60000 });
+      // With the session, your own clothes that wait for an admin are listed too.
+      return maybeAuthed(centralUrl, 'GET', `inventory?${query}`, { timeoutMs: 60000 });
     },
     changePassword: (centralUrl, { current, password }) => authed(centralUrl, 'POST', 'account/password', {
       body: { current: String(current || ''), password: String(password || '') },
     }),
     bundle: (centralUrl, id) => open(centralUrl, 'GET', `bundle/${encodeURIComponent(String(id))}`, { timeoutMs: 60000 }),
-    item: (centralUrl, id) => open(centralUrl, 'GET', `item/${encodeURIComponent(String(id))}`, { timeoutMs: 60000 }),
+    item: (centralUrl, id) => maybeAuthed(centralUrl, 'GET', `item/${encodeURIComponent(String(id))}`, { timeoutMs: 60000 }),
     players: (centralUrl) => open(centralUrl, 'GET', 'players', { timeoutMs: 8000 }),
     announcements: (centralUrl) => open(centralUrl, 'GET', 'announcements', { timeoutMs: 8000 }),
     friends: (centralUrl) => authed(centralUrl, 'GET', 'friends', { timeoutMs: 8000 }),

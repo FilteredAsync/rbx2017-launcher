@@ -1,16 +1,14 @@
 'use strict';
 
-// Moderation (#moderation/<tab>, lib/moderation.js): messages the filter
-// flagged, appeals, warnings and bans, and the settings. The dialog that warns
-// or bans a player and the tables here are used by a player's page too.
+// Bans and warnings (#inbox/bans) and the rules (#inbox/rules): strikes, the
+// filter, makers who are trusted and the anti-cheat (lib/moderation.js). The
+// dialog that warns or bans a player is used by a player's page too. What
+// waits for a decision is in inbox.js.
 
-const MOD_TABS = ['flags', 'appeals', 'bans', 'settings'];
+const MOD_TABS = ['bans', 'settings'];
 const mod = {
-  tab: 'flags',
-  status: 'open',       // flags shown: open | upheld | dismissed | ''
+  tab: 'bans',
   text: '',
-  category: '',
-  selected: new Set(),
   who: 'active',        // sanctions shown: active | warn | ban | ''
   draft: null,          // changed settings not saved yet
   dirty: false,
@@ -58,9 +56,10 @@ async function liftBan(account) {
 
 const BAN_LENGTHS = [['1', '1 day'], ['3', '3 days'], ['7', '7 days'], ['14', '14 days'], ['30', '30 days'], ['', 'Permanent'], ['custom', 'Other']];
 function sanction(account, type) {
-  const reasons = (data.moderation && data.moderation.reasons) || ['Other'];
-  const reason = h('select', { required: true }, h('option', { value: '', text: 'Pick a reason' }), reasons.map((text) => h('option', { value: text, text })));
-  const note = h('textarea', { rows: 3, maxLength: 500, placeholder: 'The player reads this' });
+  const reasons = ((data.moderation && data.moderation.reasons) || []).filter((text) => text !== 'Other');
+  const reason = h('input', { required: true, maxLength: 100, placeholder: `${account.name} reads it`, autocomplete: 'off' });
+  const more = iconBtn('down', 'Common reasons', () => openMenu(more, reasons.map((text) => ({ label: text, run: () => { reason.value = text; reason.focus(); } }))));
+  const note = h('textarea', { rows: 3, maxLength: 500, placeholder: 'Anything to add for the player' });
   let length = '1';
   const custom = h('input', { type: 'number', min: 1, max: 3650, 'aria-label': 'Days', placeholder: 'Days', hidden: true });
   const lengths = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'How long' }, BAN_LENGTHS.map(([value, text]) => h('button', {
@@ -72,7 +71,7 @@ function sanction(account, type) {
       if (value === 'custom') custom.focus();
     },
   })));
-  const fields = [h('label', { class: 'field' }, h('span', { text: 'Reason' }), reason)];
+  const fields = [h('div', { class: 'field' }, h('span', { text: 'Reason' }), h('div', { class: 'reason' }, reason, more))];
   if (type === 'ban') fields.push(h('div', { class: 'field' }, h('span', { text: 'How long' }), lengths, custom));
   fields.push(h('label', { class: 'field' }, h('span', {}, 'Note ', h('em', { text: 'optional' })), note));
   if (type === 'ban' && account.admin) fields.unshift(h('p', { class: 'form-error', text: 'Take away admin first: admins can\'t be banned.' }));
@@ -82,10 +81,10 @@ function sanction(account, type) {
     danger: type === 'ban',
     body: fields,
     save: async () => {
-      if (!reason.value) throw new Error('Pick a reason.');
+      if (!reason.value.trim()) throw new Error('Type a reason.');
       const days = length === 'custom' ? Number(custom.value) : length ? Number(length) : null;
       if (type === 'ban' && length === 'custom' && !(days >= 1 && days <= 3650)) throw new Error('Type how many days.');
-      const result = await change('POST', `/api/manage/moderation/users/${account.userId}`, JSON.stringify({ action: type, reason: reason.value, note: note.value.trim(), days: type === 'ban' ? days : undefined }));
+      const result = await change('POST', `/api/manage/moderation/users/${account.userId}`, JSON.stringify({ action: type, reason: reason.value.trim(), note: note.value.trim(), days: type === 'ban' ? days : undefined }));
       toast(type === 'ban' ? `${account.name} is banned` : `${account.name} is warned`, 'good');
       loadModeration();
       return result;
@@ -93,16 +92,7 @@ function sanction(account, type) {
   });
 }
 
-// --- flags ----------------------------------------------------------------------------------------
-
-function flagMatches(flag) {
-  if (mod.status && flag.status !== mod.status) return false;
-  if (mod.category && flag.category !== mod.category) return false;
-  const text = mod.text.trim().toLowerCase();
-  return !text || `${flag.name} ${flag.text} ${flag.gameName || ''}`.toLowerCase().includes(text);
-}
-
-const decideOne = (flag, action) => modChange(`flags/${flag.id}`, { action }, action === 'uphold' ? 'Upholding' : 'Dismissing', action === 'uphold' ? 'Upheld' : 'Dismissed');
+// --- a caught message ----------------------------------------------------------------------------
 
 // The message with the censored parts marked: the filter keeps the length, so
 // a "#" that wasn't one before is a caught letter.
@@ -129,60 +119,6 @@ function markedText(flag) {
   return out;
 }
 
-// options.own: on a player's own page (no name column, nothing to pick).
-function flagsTable(list, options) {
-  const own = options && options.own;
-  return h('div', { class: 'table-wrap' }, h('table', { class: 'table flags' },
-    h('thead', {}, h('tr', {}, own ? null : h('th', { class: 'pick' }, pickAll(list)), own ? null : h('th', { text: 'Player' }), h('th', { text: 'Message' }), h('th', { class: 'hide-sm', text: 'Where' }), h('th', { text: 'For' }), h('th', { class: 'num hide-md', text: 'Points' }), h('th', { class: 'hide-sm', text: 'When' }), h('th', {}))),
-    h('tbody', {}, list.map((flag) => h('tr', { class: mod.selected.has(flag.id) && !own ? 'picked' : null },
-      own ? null : h('td', { class: 'pick' }, h('input', {
-        type: 'checkbox', checked: mod.selected.has(flag.id), 'aria-label': `Select ${flag.name}'s message`,
-        onchange: (event) => { if (event.target.checked) mod.selected.add(flag.id); else mod.selected.delete(flag.id); renderModeration(); },
-      })),
-      own ? null : h('td', { class: 'nowrap' }, playerLink(flag.userId, flag.name, 'moderation'), banOf(flag.userId) ? h('div', { class: 'sub bad', text: 'Banned' }) : flag.userId < 0 ? h('div', { class: 'sub', text: 'Guest' }) : null),
-      h('td', { class: 'said' }, h('div', { class: 'said-text' }, markedText(flag)),
-        flag.filtered && flag.filtered !== flag.text ? h('div', { class: 'sub', title: 'What others saw', text: flag.filtered }) : null),
-      h('td', { class: 'where hide-sm' }, sourceName(flag.source), flag.gameName ? h('div', { class: 'sub' }, placeById(flag.placeId) ? link(flag.gameName, `games/${flag.placeId}`, 'plain') : flag.gameName) : null),
-      h('td', { class: 'nowrap' }, h('span', { class: `severity s${flag.severity}`, title: `Severity ${flag.severity} of 4` }, h('i'), h('i'), h('i'), h('i')), categoryName(flag.category)),
-      h('td', { class: 'num hide-md', text: flag.points || '' }),
-      h('td', { class: 'sub hide-sm nowrap', title: when(flag.at) }, ago(flag.lastAt || flag.at), flag.count > 1 ? h('div', { class: 'sub', text: `${flag.count} times` }) : null),
-      h('td', { class: 'actions' }, flag.status === 'open'
-        ? [btn('Uphold', 'small', () => decideOne(flag, 'uphold'), { title: 'The filter was right: the points stay' }), btn('Dismiss', 'small quiet', () => decideOne(flag, 'dismiss'), { title: 'Not against the rules: takes the points back' })]
-        : h('span', { class: 'sub', text: `${flag.status === 'upheld' ? 'Upheld' : 'Dismissed'}${flag.by ? ` by ${flag.by}` : ''}` })))))));
-}
-
-function pickAll(list) {
-  const picked = list.filter((flag) => mod.selected.has(flag.id)).length;
-  const box = h('input', {
-    type: 'checkbox', checked: list.length > 0 && picked === list.length, 'aria-label': 'Select all shown',
-    onchange: (event) => { for (const flag of list) { if (event.target.checked) mod.selected.add(flag.id); else mod.selected.delete(flag.id); } renderModeration(); },
-  });
-  box.indeterminate = picked > 0 && picked < list.length;
-  return box;
-}
-
-async function decideMany(list, action) {
-  await actEach(list, (flag) => change('POST', `/api/manage/moderation/flags/${flag.id}`, JSON.stringify({ action })),
-    (i, n) => `${action === 'uphold' ? 'Upholding' : 'Dismissing'} ${i} of ${n}`, (n) => `${plural(n, 'flag')} ${action === 'uphold' ? 'upheld' : 'dismissed'}`);
-  mod.selected.clear();
-  await loadModeration();
-}
-
-function paintFlags(body) {
-  const all = data.moderation.flags;
-  const shown = all.filter(flagMatches);
-  const seg = segment([['open', 'Open'], ['upheld', 'Upheld'], ['dismissed', 'Dismissed'], ['', 'All']].map(([key, label]) => [key, label, all.filter((flag) => !key || flag.status === key).length]),
-    mod.status, (key) => { mod.status = key; mod.selected.clear(); renderModeration(); });
-  const kinds = [...new Set(all.map((flag) => flag.category))].sort();
-  const kind = h('select', { 'aria-label': 'Reason', onchange: (event) => { mod.category = event.target.value; renderModeration(); } },
-    h('option', { value: '', text: 'Every reason' }), kinds.map((key) => h('option', { value: key, text: categoryName(key) })));
-  kind.value = kinds.includes(mod.category) ? mod.category : '';
-  return [
-    h('div', { class: 'toolbar' }, seg, kind, h('span', { class: 'grow' }), findBox('Name or message', mod.text, (text) => { mod.text = text; renderModeration(); })),
-    shown.length ? flagsTable(shown) : h('p', { class: 'empty', text: mod.status === 'open' && !mod.text && !mod.category ? 'Nothing to check.' : 'No messages here.' }),
-  ];
-}
-
 // A row of choices with their counts, and a search box that keeps its focus
 // when the list under it is drawn again.
 const segment = (items, active, pick) => h('div', { class: 'seg' }, items.map(([key, label, n]) => h('button', { type: 'button', class: key === active ? 'active' : '', onclick: () => pick(key) }, label, h('span', { class: 'n', text: n || '' }))));
@@ -200,44 +136,6 @@ function keepFocus(container, build) {
   if (box) { box.focus(); try { box.setSelectionRange(at, at); } catch (error) { /* a number box */ } }
 }
 
-// --- appeals ---------------------------------------------------------------------------------------
-
-function appealCard(item, own) {
-  const punished = item.sanction;
-  const open = item.status === 'open';
-  const answer = h('textarea', { rows: 2, maxLength: 500, placeholder: 'Answer (the player reads it)', 'aria-label': `Answer to ${item.name}`, value: mod.answers.get(item.id) || '', dataset: { keep: `answer-${item.id}` } });
-  answer.addEventListener('input', () => mod.answers.set(item.id, answer.value));
-  const decide = async (action) => {
-    const result = await modChange(`appeals/${item.id}`, { action, answer: answer.value.trim() }, action === 'accept' ? 'Accepting' : 'Denying', action === 'accept' ? `Accepted: ${item.name}'s punishment is lifted` : 'Denied');
-    if (result) mod.answers.delete(item.id);
-  };
-  return h('article', { class: `card appeal${open ? '' : ' closed'}` },
-    h('div', { class: 'appeal-side' },
-      h('div', { class: 'appeal-label', text: 'Punished for' }),
-      punished ? [
-        h('div', {}, h('b', { text: sanctionName(punished) }), h('span', { class: 'muted', text: ` for ${punished.reason.toLowerCase()}` })),
-        punished.text ? h('q', { text: punished.text }) : null,
-        punished.note ? h('div', { text: punished.note }) : null,
-        h('div', { class: 'muted small', text: `${when(punished.at)}, ${byWho(punished.by)}${punished.until ? `, until ${whenIn(punished.until)}` : ''}` })]
-        : h('div', { class: 'muted', text: 'No longer on the record.' })),
-    h('div', { class: 'appeal-main' },
-      h('div', { class: 'appeal-head' }, own ? h('b', { text: 'Appeal' }) : playerLink(item.userId, item.name, 'moderation'), h('span', { class: 'muted', text: ago(item.at), title: when(item.at) })),
-      h('p', { class: 'appeal-text', text: item.text }),
-      open ? [answer, h('div', { class: 'btn-row' }, btn('Accept', 'primary', () => decide('accept'), { title: 'Lifts the ban or warning' }), btn('Deny', '', () => decide('deny')))]
-        : h('div', { class: 'appeal-answer' }, h('span', { class: `tag ${item.status === 'accepted' ? 'good' : 'bad'}`, text: item.status === 'accepted' ? 'Accepted' : 'Denied' }),
-          h('span', { text: item.answer || 'No answer written.' }), h('span', { class: 'muted small', text: `${item.by ? `${item.by}, ` : ''}${when(item.answeredAt)}` }))));
-}
-
-function paintAppeals() {
-  const list = data.moderation.appeals;
-  const open = list.filter((item) => item.status === 'open');
-  const done = list.filter((item) => item.status !== 'open');
-  return [
-    open.length ? h('div', { class: 'stack' }, open.map((item) => appealCard(item))) : h('p', { class: 'empty', text: 'No appeals to answer.' }),
-    done.length ? h('div', { class: 'stack' }, h('h2', { class: 'section-title', text: 'Answered' }), done.map((item) => appealCard(item))) : null,
-  ];
-}
-
 // --- warnings and bans ---------------------------------------------------------------------------------
 
 function paintSanctions() {
@@ -247,22 +145,25 @@ function paintSanctions() {
   const shown = all.filter(kinds[mod.who]).filter((item) => !text || `${item.name} ${item.reason} ${item.by}`.toLowerCase().includes(text))
     .sort((a, b) => (b.active && b.type === 'ban') - (a.active && a.type === 'ban') || String(b.at).localeCompare(String(a.at)));
   const state = (item) => (item.liftedAt ? ['off', `Lifted${item.liftedBy ? ` by ${item.liftedBy}` : ''}`] : item.type !== 'ban' ? ['off', item.acknowledged ? 'Seen' : 'Not seen yet']
-    : item.active ? ['error', item.until ? `Until ${whenIn(item.until)}` : 'Permanent'] : ['off', 'Ended']);
+    : item.active ? ['error', item.until ? `${duration(Date.parse(item.until) - Date.now())} left` : 'For good'] : ['off', 'Ended']);
+  // How much of a running ban is over.
+  const served = (item) => (item.active && item.type === 'ban' && item.until
+    ? h('span', { class: 'served', title: `Until ${whenIn(item.until)}` }, h('i', { style: `width: ${Math.min(100, ((Date.now() - Date.parse(item.at)) / (Date.parse(item.until) - Date.parse(item.at))) * 100)}%` })) : null);
   return [
     h('div', { class: 'toolbar' }, segment([['active', 'Active bans'], ['ban', 'All bans'], ['warn', 'Warnings'], ['', 'All']].map(([key, label]) => [key, label, all.filter(kinds[key]).length]), mod.who, (key) => { mod.who = key; renderModeration(); }),
       h('span', { class: 'grow' }), findBox('Name or reason', mod.text, (value) => { mod.text = value; renderModeration(); })),
-    shown.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+    shown.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table bans' },
       h('thead', {}, h('tr', {}, ['Player', 'What', 'Reason', 'Status', 'Given', 'By', ''].map((label, i) => h('th', { class: i === 5 ? 'hide-md' : i === 4 ? 'hide-sm' : null, text: label })))),
       h('tbody', {}, shown.map((item) => {
         const account = accountById(item.userId);
         const [kind, status] = state(item);
         return h('tr', {},
-          h('td', {}, playerLink(item.userId, item.name, 'moderation')),
-          h('td', { class: 'nowrap', text: sanctionName(item) }),
+          h('td', {}, h('div', { class: 'who-cell' }, facePic(item.name, item.userId), playerLink(item.userId, item.name, 'record'))),
+          h('td', { class: 'nowrap' }, h('span', { class: `did ${item.type === 'ban' ? 'bad' : 'warn'}`, text: sanctionName(item) })),
           h('td', {}, item.reason, item.text ? h('div', { class: 'sub clip', text: item.text, title: item.text }) : null, item.note ? h('div', { class: 'sub', text: item.note }) : null),
-          h('td', {}, h('span', { class: `state ${kind}`, text: status })),
+          h('td', { class: 'nowrap' }, h('span', { class: `state ${kind}`, text: status }), served(item)),
           h('td', { class: 'sub hide-sm nowrap', text: when(item.at) }),
-          h('td', { class: 'sub hide-md', text: item.by }),
+          h('td', { class: 'sub hide-md', text: item.by === 'Automatic' ? 'Filter' : item.by }),
           h('td', { class: 'actions' }, item.active && item.type === 'ban' && account ? btn('Lift', 'small', () => liftBan(account)) : null));
       })))) : h('p', { class: 'empty', text: mod.who === 'active' && !text ? 'Nobody is banned.' : 'None here.' }),
   ];
@@ -355,9 +256,19 @@ function modSettings() {
           chipsField('Blocked words', draft.blockedWords, 'Add a word', changed),
           chipsField('Allowed words', draft.allowedWords, 'Words the filter should leave alone', changed),
           filterTester()))),
-    h('div', { class: 'save-bar' }, save, discard, h('span', { class: 'save-note' })),
+    trustedCard(),
     antiCheatCard(),
+    h('div', { class: 'save-bar' }, save, discard, h('span', { class: 'save-note' })),
   ];
+}
+
+// Makers whose uploads show without waiting (lib/userassets.js).
+function trustedCard() {
+  if (!data.hasUploads) return null;
+  return h('div', { class: 'card rows trusted' },
+    h('div', { class: 'card-head' }, h('h2', { text: 'Trusted makers' }), h('span', { class: 'card-note', text: 'Their uploads show without waiting.' })),
+    data.trusted.length ? h('div', { class: 'trusted-list' }, data.trusted.map((maker) => h('div', {}, facePic(maker.name, maker.userId), playerLink(maker.userId, maker.name), trustSwitch(maker.userId, maker.name))))
+      : h('p', { class: 'muted pad', text: 'Nobody yet. You can trust a maker when one of their uploads waits, or on their page.' }));
 }
 
 // Uses the saved settings, like the games do.
@@ -441,29 +352,8 @@ function antiCheatFields(place) {
 
 // --- the page ---------------------------------------------------------------------------------------------------
 
-function renderModBulk() {
-  const picked = data.moderation && mod.tab === 'flags' ? data.moderation.flags.filter((flag) => mod.selected.has(flag.id)) : [];
-  const bar = $('mod-bulk');
-  bar.hidden = !picked.length;
-  // What is picked when a button is clicked (the bar outlives polling).
-  const now = () => data.moderation.flags.filter((flag) => mod.selected.has(flag.id));
-  paint(bar, JSON.stringify(picked.map((flag) => [flag.id, flag.status])), () => [
-    h('b', { text: `${picked.length} selected` }),
-    btn('Uphold', 'small', () => decideMany(now().filter((flag) => flag.status === 'open'), 'uphold')),
-    btn('Dismiss', 'small', () => decideMany(now().filter((flag) => flag.status === 'open'), 'dismiss')),
-    h('span', { class: 'grow' }),
-    btn('Clear', 'small quiet', () => { mod.selected.clear(); renderModeration(); }),
-  ]);
-}
-
 function renderModeration(force) {
   const body = $('mod-body');
-  for (const tab of document.querySelectorAll('#mod-tabs a')) {
-    tab.classList.toggle('active', tab.dataset.tab === mod.tab);
-    if (tab.dataset.tab === 'flags') badge(tab, openFlags() || '', 'bad');
-    if (tab.dataset.tab === 'appeals') badge(tab, openAppeals() || '', 'bad');
-  }
-  renderModBulk();
   if (!data.moderation) {
     body.dataset.sig = '';
     body.replaceChildren(h('p', { class: 'empty', text: data.moderationError || 'Loading' }));
@@ -472,23 +362,24 @@ function renderModeration(force) {
   // The settings are only drawn again when nothing in them is being changed.
   if (mod.tab === 'settings' && !force && body.dataset.tab === 'settings' && (mod.dirty || body.contains(document.activeElement))) return;
   body.dataset.tab = mod.tab;
-  const build = { flags: () => paintFlags(body), appeals: paintAppeals, bans: paintSanctions, settings: modSettings }[mod.tab];
-  const signature = JSON.stringify([mod.tab, data.moderation, mod.status, mod.text, mod.category, mod.who, [...mod.selected], data.accounts.length, data.places.map((place) => [place.placeId, place.name, place.anticheat])]);
+  const build = { bans: paintSanctions, settings: modSettings }[mod.tab];
+  const { flags, sanctions, settings } = data.moderation;
+  const signature = JSON.stringify([mod.tab, mod.tab === 'bans' ? sanctions : [settings, flags.filter((flag) => flag.source === 'anti-cheat').length, data.trusted, data.hasUploads, data.places.map((place) => [place.placeId, place.name, place.anticheat])], mod.text, mod.who, data.accounts.length]);
   if (force) body.dataset.sig = '';
   keepFocus(body, () => paint(body, signature, build));
 }
 
 views.moderation = {
-  title: 'Moderation',
+  title: 'Bans and rules',
   show(args) {
-    const tab = MOD_TABS.includes(args[0]) ? args[0] : 'flags';
-    if (tab !== mod.tab) { mod.text = ''; mod.selected.clear(); }
+    const tab = MOD_TABS.includes(args[0]) ? args[0] : 'bans';
+    if (tab !== mod.tab) mod.text = '';
     mod.tab = tab;
     $('mod-body').dataset.sig = '';
     renderModeration(true);
     loadModeration();
   },
-  render(what) { if (['moderation', 'places', 'accounts'].includes(what)) renderModeration(); },
+  render(what) { if (['moderation', 'places', 'accounts', 'uploads'].includes(what)) renderModeration(); },
   dirty: () => mod.dirty,
   async leave(next, args) {
     if (!mod.dirty || (next === 'moderation' && args[0] === 'settings')) return true;

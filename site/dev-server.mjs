@@ -72,6 +72,7 @@ const ROUTES = [
   [/^\/users\/(.+)$/, 'functions/users/[[path]].js'],
   [/^\/groups\/(.+)$/, 'functions/groups/[[path]].js'],
   [/^\/forum\/(.+)$/, 'functions/forum/[[path]].js'],
+  [/^\/library\/(.+)$/, 'functions/library/[[path]].js'],
   [/^\/download\/latest$/, 'functions/download/latest.js'],
   [/^\/download\/win7$/, 'functions/download/win7.js'],
   [/^\/download\/linux$/, 'functions/download/linux.js'],

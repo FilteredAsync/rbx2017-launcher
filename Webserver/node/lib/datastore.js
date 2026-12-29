@@ -30,8 +30,16 @@ const core = require('./core');
 
 const DATA_DIR = core.rootPath('Webserver', 'node', 'data');
 const SAVE_DELAY_MS = 1000;
+// A game nobody has played for this long is read from its file again.
+const UNUSED_MS = 30 * 60 * 1000;
 
-const places = new Map(); // placeId -> { file, values: {id: string}, timer }
+const places = new Map(); // placeId -> { file, values: {id: string}, timer, usedAt, unsaved }
+
+// unsaved: its file could not be written (a full disk), so it stays.
+function dropUnused(now = Date.now()) {
+  for (const [id, place] of places) if (!place.timer && !place.unsaved && now - place.usedAt > UNUSED_MS) places.delete(id);
+}
+setInterval(dropUnused, 5 * 60 * 1000).unref();
 
 function placeKey(placeId) {
   const id = String(placeId || '0').replace(/[^0-9]/g, '');
@@ -44,7 +52,10 @@ function placeKey(placeId) {
 function load(placeId) {
   const id = placeKey(placeId);
   let place = places.get(id);
-  if (place) return place;
+  if (place) {
+    place.usedAt = Date.now();
+    return place;
+  }
   const file = path.join(DATA_DIR, `datastore-${id}.json`);
   let values = {};
   try {
@@ -56,7 +67,7 @@ function load(placeId) {
       try { fs.renameSync(file, `${file}.damaged-${Date.now()}`); } catch (ignored) { /* leave it */ }
     }
   }
-  place = { id, file, values, timer: null };
+  place = { id, file, values, timer: null, usedAt: Date.now() };
   places.set(id, place);
   return place;
 }
@@ -66,9 +77,10 @@ function writeNow(place) {
     clearTimeout(place.timer);
     place.timer = null;
   }
+  place.unsaved = true;
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    core.writeFileAtomic(place.file, JSON.stringify({ placeId: place.id, values: place.values }, null, 1));
+    place.unsaved = !core.writeFileAtomic(place.file, JSON.stringify({ placeId: place.id, values: place.values }, null, 1));
   } catch (error) {
     core.appendLog(core.rootPath('local-api-requests.log'), `${core.isoDate()} datastore: could not write ${place.file}: ${error.message}`);
   }
@@ -188,4 +200,4 @@ function handle(action, query, form) {
   return handler ? handler(query, form) : null;
 }
 
-module.exports = { handle, playerData, PLAYER_DATA_LIMIT, flushAll, DATA_DIR };
+module.exports = { handle, playerData, PLAYER_DATA_LIMIT, flushAll, dropUnused, DATA_DIR };

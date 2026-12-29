@@ -75,14 +75,27 @@ function count(ad, index) {
 const linkOf = (ad) => (ad.target && KINDS.includes(ad.target.kind) ? { kind: ad.target.kind, id: String(ad.target.id) } : null);
 const imageUrl = (ad) => `/api/launcher/ads/${ad.id}/image?v=${ad.imageAt}`;
 
+// Not for a game that went private or off, nor for something a player made
+// that was taken down, deleted or taken off sale.
+function isOpen(target) {
+  if (!target) return true;
+  if (target.kind === 'game') return require('./gameaccess').isPublic(target.id);
+  if (target.kind !== 'item') return true;
+  try {
+    const userassets = require('./userassets');
+    const item = userassets.known(target.id) ? userassets.catalogInfo(target.id) : { price: 0 };
+    return Boolean(item && item.price !== null);
+  } catch (error) {
+    return false;
+  }
+}
+
 // One running ad of a size, chosen by today's bid. where is kept for older
 // callers; a User Ad shows on the website and the launcher both. A page that
 // says so (reports) tells the server itself once the ad is on screen (seen);
 // for older ones being handed the ad counts as shown.
 function pick(size, where, reports = false) {
-  // Not for a game that went private or off.
-  const open = (ad) => !ad.target || ad.target.kind !== 'game' || require('./gameaccess').isPublic(ad.target.id);
-  const list = load().filter((ad) => ad.size === size && bidToday(ad) > 0 && ad.image && open(ad));
+  const list = load().filter((ad) => ad.size === size && bidToday(ad) > 0 && ad.image && isOpen(ad.target));
   const total = list.reduce((sum, ad) => sum + bidToday(ad), 0);
   if (!total) return null;
   let left = Math.random() * total;
@@ -160,7 +173,8 @@ function readTarget(target) {
       return { target: { kind, id }, name: place.name || `Place ${id}` };
     }
     if (kind === 'item') {
-      const item = require('./creatorstore').get(id);
+      const made = require('./userassets').get(id);
+      const item = made ? (made.forSale && made.status === 'approved' && made) : require('./creatorstore').get(id);
       if (!item) return { error: 'No catalog item has that ID.' };
       return { target: { kind, id }, name: item.name || `Item ${id}` };
     }
@@ -190,7 +204,7 @@ function mineView(ad) {
   return Object.assign({
     id: ad.id, title: ad.title, size: ad.size, image: imageUrl(ad), target: ad.target, targetName: targetName(ad),
     status: ad.status, reason: ad.reason || '', createdAt: ad.createdAt,
-    bidToday: bidToday(ad), running: bidToday(ad) > 0, spent: ad.spent || 0,
+    bidToday: bidToday(ad), running: bidToday(ad) > 0 && isOpen(ad.target), spent: ad.spent || 0,
     bids: ad.bids || {}, days: ad.days || {},
   }, stats(ad));
 }
@@ -199,7 +213,7 @@ function mineView(ad) {
 function adminView(ad) {
   let name = `User ${ad.userId}`;
   try { const account = require('./accounts').byUserId(ad.userId); if (account) name = account.name; } catch (error) { /* keep the id */ }
-  return Object.assign(mineView(ad), { userId: ad.userId, by: name });
+  return Object.assign(mineView(ad), { userId: ad.userId, by: name, reviewedAt: ad.reviewedAt || null });
 }
 
 const list = () => load().slice().sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || String(b.createdAt).localeCompare(String(a.createdAt))).map(adminView);
@@ -214,7 +228,7 @@ function create(by, body) {
   if (!SIZES[String(body.size)]) return { error: 'Pick a size.' };
   const target = readTarget(body.target);
   if (target.error) return target;
-  if (target.target.kind === 'game' && !require('./gameaccess').isPublic(target.target.id)) return { error: 'That game is private.' };
+  if (target.target.kind === 'game' && !isOpen(target.target)) return { error: 'That game is private.' };
   // The title is public once it runs, so it is filtered and can be flagged.
   let title = String(body.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   try { title = require('./moderation').say(by, title, { source: 'ad' }); } catch (error) { /* filter off */ }
@@ -239,6 +253,7 @@ function run(by, id, body) {
   const ad = find(id);
   if (!ad || ad.userId !== Number(by)) return { error: 'That ad is gone.', status: 404 };
   if (ad.status !== 'approved') return { error: ad.status === 'pending' ? 'This ad is still waiting to be approved.' : 'This ad was turned down.' };
+  if (!isOpen(ad.target)) return { error: ad.target.kind === 'game' ? 'That game is private.' : 'That item is not for sale.' };
   const amount = Math.floor(Number(body.amount));
   const days = Math.min(MAX_DAYS, Math.max(1, Math.floor(Number(body.days) || 1)));
   if (!(amount >= MIN_BID)) return { error: `Bid at least R$ ${MIN_BID} a day.` };
@@ -268,10 +283,12 @@ function removeMine(by, id) {
 
 // --- approving (an admin) --------------------------------------------------------------------
 
-// approve: true or false (rejected, with a reason). by: admin userId.
-function review(id, approve, reason, by) {
+// approve: true or false (rejected, with a reason). by: admin userId. was: the
+// status the admin saw; another admin may have been faster.
+function review(id, approve, reason, by, was) {
   const ad = find(id);
   if (!ad) return { error: 'That ad is gone.', status: 404 };
+  if (was && was !== ad.status) return { error: `Someone ${ad.status === 'approved' ? 'approved' : 'turned down'} this ad already.`, status: 409 };
   ad.status = approve ? 'approved' : 'rejected';
   ad.reason = approve ? '' : String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   ad.reviewedBy = Number(by) || null;

@@ -51,7 +51,7 @@ async function setRule(place, key, value) {
   if (value === null) delete rule[key];
   else rule[key] = value;
   await act(() => change('POST', `/api/places/${place.placeId}`, JSON.stringify({ converter: Object.keys(rule).length ? rule : null })), 'Saving', 'Saved');
-  $('games-converter').dataset.sig = '';
+  for (const box of [$('games-converter'), $('game-steps')]) if (box) box.dataset.sig = '';
   renderConverter();
 }
 
@@ -79,6 +79,7 @@ function converterTabs() {
 }
 
 function renderConverter() {
+  if (view === 'game' && game.tab === 'files' && placeById(game.id)) { paintGameSteps(placeById(game.id)); return; }
   const pane = $('games-converter');
   if (view !== 'converter') return;
   if (!conv.steps) {
@@ -139,6 +140,23 @@ function renderConverter() {
         h('tbody', {}, rows))),
     ];
   });
+}
+
+// One game's own steps, on its File tab: only the choice, the defaults are the
+// Converter page's.
+function paintGameSteps(place) {
+  const box = $('game-steps');
+  if (!box) return;
+  if (!conv.steps) { if (!conv.loading && !conv.error) loadConverter(); box.textContent = conv.error || 'Loading'; return; }
+  const rule = ruleOf(place);
+  const groups = [...new Set(conv.steps.map((step) => step.group))];
+  paint(box, JSON.stringify([rule, conv.defaults, conv.steps.length]), () => groups.map((group) => h('div', { class: 'step-group' }, h('h3', { text: group }), conv.steps.filter((step) => step.group === group).map((step) => {
+    const value = typeof rule[step.key] === 'boolean' ? rule[step.key] : null;
+    const select = h('select', { 'aria-label': step.label }, h('option', { value: '', text: `Default (${conv.defaults[step.key] !== false ? 'on' : 'off'})` }), h('option', { value: 'on', text: 'On' }), h('option', { value: 'off', text: 'Off' }));
+    select.value = value === null ? '' : value ? 'on' : 'off';
+    select.addEventListener('change', () => setRule(place, step.key, select.value === '' ? null : select.value === 'on'));
+    return h('label', { class: `step-line${value === null ? '' : ' set'}`, title: step.hint || null }, h('span', { text: step.label }), select);
+  }))));
 }
 
 // --- the host's own rules --------------------------------------------------------------------

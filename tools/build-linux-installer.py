@@ -40,7 +40,7 @@ TREES = {
     'Server': ['Server/Regshot-1.9.0', 'Server/battest.bat', 'Server/roblox-auto-patcher.exe', 'Server/gameserver - Copy.lua',
                'Server/content/place.before-localhost.rbxlx', 'Server/content/place.rbxlx.orig', 'Server/content/*.bak',
                'Server/content/scripts-unsigned-backup', 'Server/content/places/old', 'Server/content/places/deleted',
-               'Server/content/places/[0-9]*'],
+               'Server/content/places/[0-9]*', 'Server/wine-RCCService.exe*'],
     # The keys in there are leftovers of the original web server; nothing reads them.
     'Webserver/www': ['Webserver/www/v1/dump', 'Webserver/www/Error/captures', 'Webserver/www/*PrivateKey*.pem'],
     'Webserver/bin/apache/certificats': ['Webserver/bin/apache/certificats/old.*'],

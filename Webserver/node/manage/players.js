@@ -1,8 +1,8 @@
 'use strict';
 
 // The accounts the launcher, website, Studio and phone app share: the list
-// (#players) and a page per player (#players/<name>/<tab>) with their games,
-// strikes, bans and reports.
+// (#players) and a page per player (#players/<name>) with their account, their
+// games and everything on their record.
 
 // Who is in which game now: name (lower case) -> place.
 function playingNow() {
@@ -37,12 +37,35 @@ function accountMatches(account, playing) {
   return true;
 }
 
+// When the accounts were last here, and how many are new each week.
+const LAST_HERE = [[1, 'Today'], [7, 'This week'], [30, 'This month'], [Infinity, 'Longer ago']];
+const WEEKS = 12;
+function paintBand(list, playing) {
+  const age = (iso) => (Date.now() - Date.parse(iso || 0)) / DAY;
+  const here = LAST_HERE.map(([days, label], i) => ({ label, n: list.filter((account) => { const old = age(account.lastLoginAt); return old < days && (!i || old >= LAST_HERE[i - 1][0]); }).length }));
+  const weeks = Array.from({ length: WEEKS }, (_, i) => ({ from: Date.now() - (WEEKS - i) * 7 * DAY, n: list.filter((account) => { const old = age(account.createdAt) / 7; return old >= WEEKS - 1 - i && old < WEEKS - i; }).length }));
+  const most = Math.max(1, ...weeks.map((week) => week.n));
+  const faces = list.filter((account) => playing.has(account.name.toLowerCase()));
+  $('players-band').hidden = !list.length;
+  paint($('players-band'), JSON.stringify([here, weeks.map((week) => week.n), faces.map((account) => account.name)]), () => [
+    h('div', { class: 'band-part' }, h('h2', { text: 'Playing now' }),
+      faces.length ? h('div', { class: 'band-faces' }, faces.slice(0, 24).map((account) => h('a', { href: `#${playerHash(account.name)}`, title: `${account.name}, ${playing.get(account.name.toLowerCase()).name}` }, facePic(account.name, account.userId))), faces.length > 24 ? h('span', { class: 'muted', text: `+${faces.length - 24}` }) : null)
+        : h('p', { class: 'muted', text: 'Nobody.' })),
+    h('div', { class: 'band-part' }, h('h2', { text: 'Last here' }),
+      h('div', { class: 'here-bar', role: 'img', 'aria-label': here.map((part) => `${part.label} ${part.n}`).join(', ') }, here.map((part, i) => (part.n ? h('i', { class: `h${i}`, style: `flex-grow: ${part.n}`, title: `${part.label}: ${part.n}` }) : null))),
+      h('div', { class: 'here-legend' }, here.map((part, i) => h('span', {}, h('i', { class: `h${i}` }), part.label, h('b', { text: part.n }))))),
+    h('div', { class: 'band-part' }, h('h2', {}, 'New accounts', h('span', { class: 'muted', text: `${weeks[WEEKS - 1].n} this week` })),
+      h('div', { class: 'week-bars', role: 'img', 'aria-label': `New accounts in each of the last ${WEEKS} weeks: ${weeks.map((week) => week.n).join(', ')}` },
+        weeks.map((week) => h('span', { title: `Week from ${day(week.from)}: ${week.n}` }, h('i', { style: `height: ${(week.n / most) * 100}%` })))),
+      h('div', { class: 'week-ends' }, h('span', { text: day(weeks[0].from) }), h('span', { text: 'Now' }))),
+  ]);
+}
+
 function renderPlayers() {
   const playing = playingNow();
   const list = data.accounts;
-  const admins = list.filter((account) => account.admin).length;
-  const online = list.filter((account) => playing.has(account.name.toLowerCase())).length;
-  $('players-sub').textContent = data.accountsError || (list.length ? `${plural(list.length, 'account')}, ${plural(admins, 'admin')}, ${online} playing` : '');
+  $('players-sub').textContent = data.accountsError || '';
+  paintBand(list, playing);
   for (const button of document.querySelectorAll('#players-filter button')) {
     button.classList.toggle('active', button.dataset.filter === people.filter);
     const saved = people.filter;
@@ -58,11 +81,9 @@ function renderPlayers() {
     joined: (a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
   };
   const shown = list.filter((account) => accountMatches(account, playing)).sort(sorters[people.sort] || sorters.login);
+  // What waits about each of them, in the inbox.
   const against = new Map();
-  for (const report of data.reports) {
-    if (report.status !== 'open' || report.reportedId === null || report.reportedId === undefined) continue;
-    against.set(Number(report.reportedId), (against.get(Number(report.reportedId)) || 0) + 1);
-  }
+  for (const item of waiting()) if (item.kind === 'player' && item.userId !== null) against.set(Number(item.userId), item.reports.length + item.flags.length);
   const rows = $('account-rows');
   const focused = rows.contains(document.activeElement) ? document.activeElement : null;
   const refocus = focused && focused.dataset.kind ? [focused.closest('tr').dataset.name, focused.dataset.kind] : null;
@@ -82,7 +103,7 @@ function renderPlayers() {
         type: 'button', class: 'linkish', title: `Give or take ${account.name}'s Robux`, dataset: { kind: 'robux' },
         text: number(account.robux), onclick: (event) => { event.stopPropagation(); changeRobux(account); },
       })),
-      h('td', { class: 'num hide-sm' }, reports ? h('span', { class: 'bad-count', text: reports, title: plural(reports, 'open report') }) : ''),
+      h('td', { class: 'num hide-sm' }, reports ? h('a', { class: 'bad-count', href: `#inbox/p${account.userId}`, text: reports, title: `${reports} to decide`, onclick: (event) => event.stopPropagation() }) : ''),
       h('td', { class: 'sub hide-sm', text: account.twoStep ? 'On' : 'Off' }),
       h('td', { class: 'right' }, adminSwitch(account)));
   }) : h('tr', {}, h('td', { class: 'empty-cell', colSpan: 7, text: list.length ? 'No player matches.' : 'No accounts yet.' }))));
@@ -147,8 +168,8 @@ async function deleteAccount(account) {
 
 // --- one player -----------------------------------------------------------------------------------
 
-const PLAYER_TABS = ['overview', 'moderation', 'reports'];
-const player = { name: '', tab: 'overview', record: null, recordFor: null, recordError: null };
+const player = { name: '', kind: '', record: null, recordFor: null, recordError: null };
+const RECORD_KINDS = [['', 'All'], ['sanction', 'Warnings and bans'], ['flag', 'Messages'], ['report', 'Reports'], ['appeal', 'Appeals']];
 
 async function loadRecord(account) {
   try {
@@ -163,11 +184,6 @@ async function loadRecord(account) {
 function renderPlayer() {
   const account = accountByName(player.name);
   const body = $('player-body');
-  for (const tab of document.querySelectorAll('#player-tabs a')) {
-    tab.href = `#${playerHash(player.name, tab.dataset.tab)}`;
-    tab.classList.toggle('active', tab.dataset.tab === player.tab);
-  }
-  $('player-tabs').hidden = !account;
   if (!account) {
     paint($('player-head'), `none:${player.name}`, () => h('div', { class: 'head-text' }, h('h1', { text: player.name }),
       h('div', { class: 'meta', text: data.accountsError || (data.accounts.length ? 'No account with this name.' : 'Loading') })));
@@ -182,100 +198,92 @@ function renderPlayer() {
   }
   const where = playingNow().get(account.name.toLowerCase());
   const ban = banOf(account.userId);
-  const about = data.reports.filter((report) => Number(report.reportedId) === Number(account.userId));
-  const open = about.filter((report) => report.status === 'open').length;
-  for (const tab of document.querySelectorAll('#player-tabs a')) {
-    if (tab.dataset.tab === 'reports') badge(tab, about.length || '', open ? 'bad' : null);
-    if (tab.dataset.tab === 'moderation') badge(tab, player.record && player.record.user.points ? player.record.user.points : '', 'bad');
-  }
+  const todo = waiting().filter((item) => Number(item.userId) === Number(account.userId));
 
-  paint($('player-head'), JSON.stringify([account, where && where.placeId, ban]), () => [
-    h('span', { class: 'face big', 'aria-hidden': 'true', text: account.name.charAt(0).toUpperCase() }),
+  paint($('player-head'), JSON.stringify([account, where && where.placeId, ban, todo.map((item) => item.key)]), () => [
+    facePic(account.name, account.userId, 'big'),
     h('div', { class: 'head-text' },
       h('h1', {}, account.name, account.admin && h('span', { class: 'tag', text: 'Admin' }), ban && h('span', { class: 'tag bad', text: ban.until ? `Banned until ${whenIn(ban.until)}` : 'Banned for good' })),
       h('div', { class: 'meta' }, h('span', { text: `User ${account.userId}` }),
         (account.previousNames || []).length ? h('span', { text: `Was ${account.previousNames.join(', ')}` }) : null,
-        where && h('span', { class: 'playing' }, 'Playing ', link(where.name, `games/${where.placeId}/servers`)))),
+        where ? h('span', { class: 'playing' }, 'Playing ', link(where.name, `games/${where.placeId}`)) : h('span', { text: account.lastLoginAt ? `Here ${ago(account.lastLoginAt)}` : 'Never logged in' }))),
     h('div', { class: 'head-actions' },
-      btn('Robux', '', () => changeRobux(account)),
+      todo.length ? link(`${todo.length} to decide`, `inbox/${todo[0].key}`, 'btn primary') : null,
+      btn('Message', '', () => writeTo(account)),
       btn('Warn', '', () => sanction(account, 'warn')),
       ban ? btn('Lift ban', '', () => liftBan(account)) : btn('Ban', 'danger', () => sanction(account, 'ban')),
       iconBtn('more', 'More', (event) => openMenu(event.currentTarget, [
+        { label: 'Give or take Robux', run: () => changeRobux(account) },
         account.twoStep && { label: 'Turn off 2-step', run: () => turnOffTwoStep(account) },
-        { label: 'Copy user ID', icon: null, run: () => copyText(String(account.userId), 'User ID copied') },
+        { label: 'Copy user ID', run: () => copyText(String(account.userId), 'User ID copied') },
         { label: 'Delete account', danger: true, run: () => deleteAccount(account) },
       ]), { 'aria-haspopup': 'menu' })),
   ]);
 
-  if (player.tab === 'overview') paintPlayerOverview(body, account);
-  if (player.tab === 'moderation') paintRecord(body, account);
-  if (player.tab === 'reports') {
-    paint(body, `reports${JSON.stringify(about)}`, () => (about.length
-      ? h('div', { class: 'card rows' }, about.map((report) => reportCard(report, { compact: true })))
-      : h('p', { class: 'empty', text: 'Nobody reported them.' })));
-  }
-}
-
-function paintPlayerOverview(body, account) {
   const owns = data.places.filter((place) => place.owner && Number(place.owner.userId) === Number(account.userId));
   const edits = data.places.filter((place) => (place.editors || []).some((editor) => Number(editor.userId) === Number(account.userId)));
-  const by = data.reports.filter((report) => Number(report.reporterId) === Number(account.userId));
-  const fact = (label, value) => [h('dt', { text: label }), h('dd', {}, value)];
-  const names = account.previousNames || [];
-  paint(body, `overview${JSON.stringify([account, owns.map((place) => [place.placeId, place.name]), edits.map((place) => place.placeId), by.length])}`, () => h('div', { class: 'split even' },
-    h('div', { class: 'card' },
-      h('div', { class: 'card-head' }, h('h2', { text: 'Account' })),
-      h('dl', { class: 'facts' },
-        fact('Joined', when(account.createdAt)),
-        fact('Last login', account.lastLoginAt ? `${when(account.lastLoginAt)} (${ago(account.lastLoginAt)})` : 'Never'),
-        fact('Robux', h('span', {}, `R$ ${number(account.robux)} `, h('button', { type: 'button', class: 'linkish', text: 'Change', onclick: () => changeRobux(account) }))),
-        fact('Previous names', names.length ? names.join(', ') : 'None'),
-        fact('2-step', account.twoStep ? h('span', {}, 'On ', h('button', { type: 'button', class: 'linkish', text: 'Turn off', onclick: () => turnOffTwoStep(account) })) : 'Off'),
-        fact('Admin', h('label', { class: 'inline check' }, adminSwitch(account), account.admin ? 'Yes' : 'No')),
-        fact('Reports sent', by.length ? String(by.length) : 'None')),
-      h('div', { class: 'card-foot spread' }, h('span', { text: 'Forgotten password? Delete the account, and the next login with this name makes a new one.' }), btn('Delete account', 'danger', () => deleteAccount(account)))),
-    h('div', { class: 'card rows' },
-      h('div', { class: 'card-head' }, h('h2', { text: 'Games' })),
-      h('div', { class: 'ruled' }, owns.length || edits.length ? [...owns.map((place) => [place, 'Owner']), ...edits.map((place) => [place, 'Editor'])].map(([place, role]) => h('a', { class: 'busy-row', href: `#games/${place.placeId}` },
-        thumb(place), h('span', { class: 'busy-name', text: place.name }), h('span', { class: 'muted', text: role })))
-        : h('p', { class: 'muted pad', text: 'They own and edit none.' })))));
+  const by = data.reports.filter((report) => Number(report.reporterId) === Number(account.userId)).length;
+  const about = data.reports.filter((report) => Number(report.reportedId) === Number(account.userId));
+  const games = [...owns.map((place) => [place, 'Owner']), ...edits.map((place) => [place, 'Editor'])];
+  const settings = data.moderation && data.moderation.settings;
+  const signature = JSON.stringify([account, games.map(([place, role]) => [place.placeId, place.name, place.thumbnail, role]), by, about, player.record, player.recordError, player.kind, settings, data.trusted, data.hasUploads]);
+  keepFocus(body, () => paint(body, signature, () => h('div', { class: 'player-cols' },
+    h('div', { class: 'player-side' }, accountFacts(account, by),
+      games.length ? h('div', {}, h('h2', { text: 'Games' }), h('div', { class: 'player-games' }, games.map(([place, role]) => h('a', { href: `#games/${place.placeId}` }, thumb(place, true), h('b', { text: place.name }), h('small', { text: role }))))) : null),
+    h('div', { id: 'player-record' }, recordPart(account, about, settings)))));
 }
 
-// Strikes, warnings and bans, flagged messages and appeals (lib/moderation.js).
-function paintRecord(body, account) {
-  const record = player.record;
-  paint(body, `record${JSON.stringify([record, player.recordError, account.name, data.moderation && data.moderation.settings])}`, () => {
-    if (!record) return h('p', { class: 'empty', text: player.recordError || 'Loading' });
-    const settings = data.moderation ? data.moderation.settings : null;
-    const points = record.user.points;
-    const next = settings ? settings.ladder.find((step) => step.points > points) : null;
-    const flagText = (id) => { const flag = record.flags.find((item) => item.id === id); return flag ? flag.text : ''; };
-    return [
-      h('div', { class: 'split even' },
-        h('div', { class: 'card rows' },
-          h('div', { class: 'card-head' }, h('h2', { text: 'Strikes' }), h('span', { class: 'card-note', text: settings ? `Last ${settings.windowDays} days` : '' }),
-            record.strikes.length ? btn('Clear strikes', 'small', async () => {
-              if (!await ask(`Clear ${account.name}'s strikes?`, 'Warnings and bans they already got stay on the record.', 'Clear')) return;
-              await userAction(account, { action: 'clear-strikes' }, 'Clearing strikes', 'Strikes cleared');
-            }) : null),
-          h('div', { class: 'strike-total' }, h('b', { text: plural(points, 'point') }), next ? h('span', { text: `${next.days ? `${next.days} day ban` : 'Warning'} at ${next.points}` }) : null),
-          h('div', { class: 'ruled' }, record.strikes.map((strike) => h('div', { class: 'strike-row' }, h('span', { class: 'points', text: `+${strike.points}` }),
-            h('span', { class: 'strike-text' }, h('b', { text: categoryName(strike.category) }), flagText(strike.flagId) && h('span', { class: 'muted', text: flagText(strike.flagId) })),
-            h('span', { class: 'muted nowrap', text: ago(strike.at), title: when(strike.at) }))))),
-        h('div', { class: 'card rows' },
-          h('div', { class: 'card-head' }, h('h2', { text: 'Warnings and bans' })),
-          h('div', { class: 'ruled' }, record.sanctions.length ? record.sanctions.map((item) => h('div', { class: 'sanction-row' },
-            h('div', {}, h('b', { text: sanctionName(item) }), item.active && item.type === 'ban' ? h('span', { class: 'tag bad', text: 'Active' }) : null,
-              item.liftedAt ? h('span', { class: 'tag', text: 'Lifted' }) : null, h('span', { class: 'muted right-end', text: when(item.at) })),
-            h('div', { text: item.reason }),
-            item.note ? h('div', { class: 'muted', text: item.note }) : null,
-            item.text ? h('q', { text: item.text }) : null,
-            h('div', { class: 'muted small', text: item.liftedAt ? `${capital(byWho(item.by))}, lifted ${whenIn(item.liftedAt)}${item.liftedBy ? ` by ${item.liftedBy}` : ''}` : capital(byWho(item.by)) })))
-            : h('p', { class: 'muted pad', text: 'None.' })))),
-      record.appeals.length ? h('div', { class: 'stack' }, h('h2', { class: 'section-title', text: 'Appeals' }), record.appeals.map((item) => appealCard(item, true))) : null,
-      record.flags.length ? h('div', { class: 'stack' }, h('h2', { class: 'section-title', text: 'Flagged messages' }), flagsTable(record.flags, { own: true })) : null,
-    ];
-  });
+function accountFacts(account, sent) {
+  const fact = (label, value) => [h('dt', { text: label }), h('dd', {}, value)];
+  const linkish = (text, run) => h('button', { type: 'button', class: 'linkish', text, onclick: run });
+  return h('dl', { class: 'facts' },
+    fact('Robux', h('span', {}, `R$ ${number(account.robux)} `, linkish('Change', () => changeRobux(account)))),
+    fact('Joined', when(account.createdAt)),
+    fact('Last login', account.lastLoginAt ? when(account.lastLoginAt) : 'Never'),
+    fact('2-step', account.twoStep ? h('span', {}, 'On ', linkish('Turn off', () => turnOffTwoStep(account))) : 'Off'),
+    fact('Reports sent', String(sent || 'None')),
+    fact('Admin', adminSwitch(account)),
+    data.hasUploads && !account.admin ? fact('Trusted maker', trustSwitch(account.userId, account.name)) : null);
+}
+
+// Warnings, bans, caught messages, reports and appeals on one line of time.
+function recordPart(account, about, settings) {
+  const { record } = player;
+  if (!record) return h('p', { class: 'empty', text: player.recordError || 'Loading' });
+  const strikes = new Map(record.strikes.map((strike) => [strike.flagId, strike]));
+  const waits = (item, key) => (item.status === 'open' ? link('Decide', `inbox/${key}`, 'more') : null);
+  const own = `p${account.userId}`;
+  const all = [
+    ...record.sanctions.map((item) => ({ at: item.at, kind: 'sanction', tone: item.type === 'ban' ? 'bad' : 'warn', node: () => [
+      h('div', { class: 'ev-head' }, h('b', { text: sanctionName(item) }), item.active && item.type === 'ban' ? h('span', { class: 'tag bad', text: 'Active' }) : null, item.liftedAt ? h('span', { class: 'tag', text: 'Lifted' }) : null,
+        h('span', { class: 'ev-meta' }, h('span', { text: item.liftedAt ? `${capital(byWho(item.by))}, lifted ${whenIn(item.liftedAt)}${item.liftedBy ? ` by ${item.liftedBy}` : ''}` : capital(byWho(item.by)) }), item.until && item.active ? h('span', { text: `Until ${whenIn(item.until)}` }) : null)),
+      h('p', { class: 'ev-text', text: item.reason }), item.note ? h('p', { class: 'ev-seen', text: item.note }) : null, item.text ? h('q', { text: item.text }) : null,
+      item.active && item.type === 'ban' ? btn('Lift ban', 'small', () => liftBan(account)) : null] })),
+    ...record.flags.map((flag) => ({ at: flag.lastAt || flag.at, kind: 'flag', tone: flag.status === 'dismissed' ? 'off' : '', node: () => [flagEvidence(flag, true),
+      waits(flag, own) || h('div', { class: 'ev-seen', text: `${flag.status === 'upheld' ? 'Upheld' : 'Dismissed'}${flag.by ? ` by ${flag.by}` : ''}${strikes.has(flag.id) ? `, still counts ${plural(strikes.get(flag.id).points, 'point')}` : ''}` })] })),
+    ...record.strikes.filter((strike) => !record.flags.some((flag) => flag.id === strike.flagId)).map((strike) => ({ at: strike.at, kind: 'flag', tone: '', node: () => h('div', { class: 'ev-head' }, h('b', { text: categoryName(strike.category) }), h('span', { class: 'ev-meta', text: `${plural(strike.points, 'point')}, the message is no longer kept` })) })),
+    ...about.map((report) => ({ at: report.at, kind: 'report', tone: '', node: () => [reportEvidence(report),
+      waits(report, own) || h('div', { class: 'ev-seen', text: `${{ dismiss: 'Dismissed', warn: 'Warned', ban: 'Banned' }[report.outcome] || 'Resolved'}${report.resolvedBy ? ` by ${report.resolvedBy}` : ''}` })] })),
+    ...record.appeals.map((item) => ({ at: item.at, kind: 'appeal', tone: item.status === 'accepted' ? 'good' : '', node: () => [
+      h('div', { class: 'ev-head' }, h('b', { text: item.status === 'open' ? 'Appeal' : `Appeal ${item.status}` }), h('span', { class: 'ev-meta', text: item.by ? capital(byWho(item.by)) : null })),
+      h('q', { text: item.text }), item.answer ? h('p', { class: 'ev-text', text: item.answer }) : null, waits(item, `a${item.id}`)] })),
+  ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const shown = all.filter((entry) => !player.kind || entry.kind === player.kind);
+  let last = '';
+  return [
+    h('div', { class: 'record-head' }, h('h2', { text: 'Record' }), pointsMeter(record.user.points, settings && settings.ladder),
+      record.strikes.length ? btn('Clear points', 'small', async () => {
+        if (!await ask(`Clear ${account.name}'s points?`, 'Warnings and bans they already got stay on the record.', 'Clear')) return;
+        await userAction(account, { action: 'clear-strikes' }, 'Clearing', 'Points cleared');
+      }) : null),
+    all.length ? h('div', { class: 'toolbar' }, segment(RECORD_KINDS.filter(([kind]) => !kind || kind === player.kind || all.some((entry) => entry.kind === kind)).map(([kind, label]) => [kind, label, kind ? all.filter((entry) => entry.kind === kind).length : '']), player.kind, (kind) => { player.kind = kind; renderPlayer(); })) : null,
+    all.length ? h('ol', { class: 'line' }, shown.map((entry) => {
+      const date = day(entry.at);
+      const first = date !== last;
+      last = date;
+      return h('li', { class: entry.tone || null }, h('time', { text: first ? date : '', title: when(entry.at) }), h('div', { class: 'line-body' }, entry.node()));
+    })) : h('p', { class: 'muted', text: 'Nothing on it.' }),
+  ];
 }
 
 views.players = {
@@ -290,16 +298,17 @@ views.players = {
 views.player = {
   title: 'Player',
   show(args) {
-    if (player.name !== args[0]) player.recordFor = null;
+    if (player.name !== args[0]) Object.assign(player, { recordFor: null, kind: '' });
     player.name = args[0];
-    player.tab = PLAYER_TABS.includes(args[1]) ? args[1] : 'overview';
     $('player-body').dataset.sig = '';
     if (!data.accounts.length) loadAccounts();
     renderPlayer();
+    // On a phone the record is far below the account.
+    if (args[1] === 'record' && isPhone.matches && $('player-record')) $('player-record').scrollIntoView();
   },
   render(what) {
     if (what === 'moderation' && accountByName(player.name)) loadRecord(accountByName(player.name));
-    if (['accounts', 'places', 'reports', 'moderation'].includes(what)) renderPlayer();
+    if (['accounts', 'places', 'reports', 'moderation', 'uploads', 'ads'].includes(what)) renderPlayer();
   },
 };
 

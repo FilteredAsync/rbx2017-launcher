@@ -1,4 +1,4 @@
-/* Shared by Studio's start page and publish dialog (lib/studio.js).
+/* Shared by Studio's pages (lib/studio.js, lib/studioassets.js).
    Studio 2017 shows these in an old WebKit: ES5 and XMLHttpRequest only. */
 var Studio = (function () {
   function $(id) { return document.getElementById(id); }
@@ -58,6 +58,47 @@ var Studio = (function () {
     $('login-form').onsubmit = submit;
   }
 
+  // For the smaller pages: the account Studio is logged in with, or a login
+  // form in #sign-in first.
+  function signedIn(title, ready) {
+    api('GET', '/studio/api/me', null, function (error, data) {
+      if (!error && data.account) { ready(data.account); return; }
+      var form = make('form', 'login');
+      form.id = 'login-form';
+      form.setAttribute('autocomplete', 'off');
+      form.appendChild(make('h2', '', title));
+      var fields = [['login-name', 'Username', 'text', 20], ['login-password', 'Password', 'password', 200]];
+      for (var i = 0; i < fields.length; i++) {
+        var label = make('label', '', fields[i][1]);
+        label.setAttribute('for', fields[i][0]);
+        var input = make('input');
+        input.id = fields[i][0];
+        input.type = fields[i][2];
+        input.maxLength = fields[i][3];
+        form.appendChild(label);
+        form.appendChild(input);
+      }
+      var go = make('button', 'btn', 'Log In');
+      go.id = 'login-go';
+      go.type = 'submit';
+      form.appendChild(go);
+      var state = make('span', 'status');
+      state.id = 'login-status';
+      form.appendChild(state);
+      $('sign-in').appendChild(form);
+      loginForm(function (account) { show(form, false); ready(account); });
+      $('login-name').focus();
+    });
+  }
+
+  // Closes the dialog this page is in: Studio does that when its own object says so.
+  function close() {
+    try { window.external.closeEvent(); } catch (e) { window.close(); }
+  }
+
+  // The address Studio itself can reach this server at.
+  function base() { return location.protocol + '//' + location.host; }
+
   function logout(done) {
     api('POST', '/studio/api/logout', {}, function () { done(); });
   }
@@ -79,5 +120,5 @@ var Studio = (function () {
     return MONTHS[date.getMonth()] + ' ' + date.getDate();
   }
 
-  return { $: $, api: api, inStudio: inStudio, text: text, show: show, status: status, make: make, loginForm: loginForm, logout: logout, timeAgo: timeAgo };
+  return { $: $, api: api, inStudio: inStudio, text: text, show: show, status: status, make: make, loginForm: loginForm, signedIn: signedIn, base: base, close: close, logout: logout, timeAgo: timeAgo };
 }());

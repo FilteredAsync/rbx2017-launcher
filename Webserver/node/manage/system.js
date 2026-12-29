@@ -1,7 +1,8 @@
 'use strict';
 
-// Announcements to every launcher (#news), the always-on server's state,
-// updates and website key (#server) and its logs (#logs/<log>).
+// Announcements to every launcher (#news), the always-on server's state, its
+// game servers, updates, avatar pictures and website key (#server) and its
+// logs (#logs/<log>).
 
 // --- announcements --------------------------------------------------------------------------
 
@@ -50,7 +51,49 @@ views.news = {
 
 let logName = 'server';
 
+// Every game server with who is on it and its memory, the biggest first.
+function paintGameServers() {
+  const all = data.places.flatMap((place) => (place.servers || []).map((server) => ({ place, server }))).sort((a, b) => (b.server.memoryMB || 0) - (a.server.memoryMB || 0));
+  const most = Math.max(1024, ...all.map(({ server }) => server.memoryMB || 0));
+  const total = all.reduce((sum, { server }) => sum + (server.memoryMB || 0), 0);
+  const memory = (mb) => (mb >= 1000 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
+  paint($('srv-games'), JSON.stringify([all.map(({ place, server }) => [place.name, place.thumbnail, server.jobId, server.state, server.players, server.memoryMB, server.privateName, server.lastError]), Math.floor(Date.now() / 60000)]), () => [
+    h('div', { class: 'home-head' }, h('h2', { text: 'Game servers' }), total ? h('span', { class: 'muted', text: `${memory(total)} together` }) : null),
+    all.length ? h('div', { class: 'card rows' }, all.map(({ place, server }) => {
+      const running = server.state === 'running';
+      const players = Array.isArray(server.players) ? server.players : [];
+      return h('div', { class: 'game-server' }, h('a', { href: `#games/${place.placeId}`, tabIndex: -1 }, thumb(place)),
+        h('div', { class: 'game-text' }, link(place.name, `games/${place.placeId}`, 'plain strong'),
+          h('div', { class: 'sub' }, server.privateId ? h('span', { text: server.privateName || 'Private server' }) : null, running && server.startedAt ? h('span', { text: `Up ${duration(Date.now() - Date.parse(server.startedAt))}` }) : null, h('code', { text: shortJob(server), title: `Job ${server.jobId}` }))),
+        running ? h('div', { class: 'faces', title: players.join(', ') }, players.slice(0, 6).map((name) => facePic(name)), h('span', { class: 'muted', text: players.length > 6 ? `+${players.length - 6}` : players.length ? '' : 'Empty' }))
+          : h('span', { class: `state ${server.state === 'error' ? 'error' : 'busy'}`, text: server.state === 'error' ? 'Error' : capital(server.state), title: server.lastError || null }),
+        h('div', { class: 'memory' }, server.memoryMB ? [h('span', { class: 'memory-bar' }, h('i', { style: `width: ${(server.memoryMB / most) * 100}%` })), h('b', { text: memory(server.memoryMB) })] : null),
+        iconBtn('more', `More for ${shortJob(server)}`, (event) => openMenu(event.currentTarget, [canRestart(server) && { label: 'Restart', run: () => restartServer(place, server) }, { label: 'Stop', danger: true, run: () => stopServer(place, server) }]), { 'aria-haspopup': 'menu' }));
+    })) : h('p', { class: 'muted', text: data.runner.running ? 'None running. One starts when someone joins a game.' : 'None: the always-on server is off.' }),
+  ]);
+}
+
+// The second game server that draws avatars (lib/painter.js).
+function paintPictures() {
+  const now = data.pictures;
+  $('srv-pictures').hidden = !now;
+  if (!now) return;
+  const send = (body, busyText, done) => act(async () => { const result = await change('POST', '/api/manage/pictures', JSON.stringify(body)); await loadPictures(); return result; }, busyText, done);
+  paint($('srv-pictures'), JSON.stringify(now), () => [
+    h('h2', { text: 'Avatar pictures' }),
+    h('div', { class: 'setting-text' },
+      !now.possible ? h('span', { text: now.why || "This PC can't draw them." })
+        : now.on ? h('span', { text: [now.waiting ? `${now.waiting} waiting` : 'All drawn', now.drawn ? `${number(now.drawn)} drawn so far` : ''].filter(Boolean).join(', ') }) : h('span', { text: 'Off. Players keep the pictures they have.' }),
+      now.lastError ? h('small', { class: 'bad', text: now.lastError }) : null),
+    h('div', { class: 'setting-actions' },
+      now.on && now.possible ? btn('Draw all again', '', async () => { if (await ask('Draw every avatar again?', 'It takes a while and runs beside the games.', 'Draw')) send({ redraw: true }, 'Asking', 'They are being drawn again'); }) : null,
+      now.possible ? h('input', { type: 'checkbox', class: 'switch', checked: now.on, 'aria-label': 'Draw avatar pictures', onchange: (event) => send({ on: event.target.checked }, 'Saving', event.target.checked ? 'On' : 'Off') }) : null),
+  ]);
+}
+
 function renderServer() {
+  paintGameServers();
+  paintPictures();
   const info = data.serverInfo;
   if (!info) { $('srv-sub').textContent = data.serverInfoError || ''; return; }
   const installed = info.installed || {};
@@ -145,8 +188,8 @@ async function loadLog() {
 
 views.server = {
   title: 'Status and updates',
-  show() { renderServer(); loadServer(); },
-  render(what) { if (['serverInfo', 'places'].includes(what)) renderServer(); },
+  show() { renderServer(); loadServer(); loadPictures(); },
+  render(what) { if (['serverInfo', 'places', 'pictures', 'accounts'].includes(what)) renderServer(); },
 };
 
 const LOGS = ['server', 'web', 'update', 'access', 'studio'];

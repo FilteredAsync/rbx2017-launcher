@@ -77,7 +77,7 @@ module.exports = function mobileShop({ page, send, launcher, q, redirect, sameSi
   async function itemPage(ctx, match) {
     const who = accounts.fromRequest(ctx.req);
     // The avatar editor's "View details" may name an item by its stand-in.
-    const info = await launcher.shop.itemInfo(mobileIds.real(match[1]));
+    const info = await launcher.shop.itemInfo(mobileIds.real(match[1]), who);
     if (!info || !info.typeName) return page(ctx, 'Catalog', look.empty(`${info ? 'This is not a catalog item.' : 'Could not look this item up. Try again in a minute.'}<br><br><a href="/catalog/">Catalog</a>`));
     const owned = who ? launcher.shop.owns(who.userId, info.id) : false;
     const price = info.limited ? null : info.price;
@@ -113,8 +113,8 @@ module.exports = function mobileShop({ page, send, launcher, q, redirect, sameSi
     if (!owner) return page(ctx, 'Inventory', look.empty('No such player.'));
     const categories = [{ key: 'all', label: 'All' }].concat(launcher.shop.categories(), [{ key: 'gear', label: 'Gear' }]);
     const category = categories.some((entry) => entry.key === q(ctx, 'category')) ? q(ctx, 'category') : 'all';
-    const items = await launcher.shop.inventory(owner.userId, category);
     const who = accounts.fromRequest(ctx.req);
+    const items = await launcher.shop.inventory(owner.userId, category, who);
     return page(ctx, 'Inventory', `<h1>${who && who.userId === owner.userId ? 'My' : `${escapeHtml(owner.name)}'s`} Inventory</h1>`
       + categoryTabs(categories, category, (key) => `/users/${owner.userId}/inventory?category=${key}`)
       + (items.length ? `<div class="grid">${items.map((item) => card(item, null, '')).join('')}</div>` : look.empty('Nothing here yet.')));

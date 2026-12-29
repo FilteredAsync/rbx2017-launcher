@@ -580,7 +580,7 @@ const UI = (function () {
   // Your own picture changes while the window is open: then it gets a new
   // address (newAvatar), and the ones already showing are asked for again.
   const avatarVersions = {};
-  const avatarUrl = (userId, size = 150) => `${NET}avatar-thumbnail/image?userId=${encodeURIComponent(userId)}&width=${size}&height=${size}${avatarVersions[userId] ? `&v=${avatarVersions[userId]}` : ''}`;
+  const avatarUrl = (userId, size = 150, head = false) => `${NET}avatar-thumbnail/image?userId=${encodeURIComponent(userId)}&width=${size}&height=${size}${head ? '&head=1' : ''}${avatarVersions[userId] ? `&v=${avatarVersions[userId]}` : ''}`;
   function newAvatar(userId) {
     avatarVersions[userId] = Date.now();
     document.querySelectorAll('img').forEach((img) => {
@@ -589,7 +589,8 @@ const UI = (function () {
     });
   }
 
-  function avatarPicture(userId, name, className) {
+  // A round picture: the head, or the whole avatar where 2017 showed that (whole).
+  function avatarPicture(userId, name, className, whole = false) {
     const box = add(el('span', `headshot${className ? ` ${className}` : ''}`), el('span', 'avatar-letter', String(name || '?').charAt(0).toUpperCase()));
     if (!(Number(userId) > 0)) return box; // guests
     const img = el('img');
@@ -597,12 +598,12 @@ const UI = (function () {
     img.decoding = 'async';
     img.addEventListener('load', () => box.classList.add('has-picture'));
     img.addEventListener('error', () => img.remove());
-    img.src = avatarUrl(userId, className === 'huge' ? 352 : 150);
+    img.src = avatarUrl(userId, className === 'huge' || whole ? 420 : 150, !whole);
     return add(box, img);
   }
 
   // The picture with the dot that says where they are.
-  const personPicture = (person, className) => add(el('span', `picture-wrap p-${presenceOf(person)}`), avatarPicture(person.userId, person.name, className), el('span', 'presence-dot'));
+  const personPicture = (person, className, whole) => add(el('span', `picture-wrap p-${presenceOf(person)}`), avatarPicture(person.userId, person.name, className, whole), el('span', 'presence-dot'));
 
   function bcTag(tier) {
     if (!BC_NAMES[tier]) return null;

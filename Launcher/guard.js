@@ -21,6 +21,8 @@
 //   const guard = require('./guard')({ log });
 //   guard.warmUp()              starts the helper (takes a second)
 //   await guard.files(exe)      -> { 'RobloxPlayerBeta.exe': sha256, 'fmod.dll': sha256 }
+//   shaders: the sha256 of the d3d11.dll next to the game when it is our own
+//   (shaders.js), for announce() and protect(); any other one ends the game
 //   const watch = guard.start({ pid, exe, onFound, onLost })
 //   await watch.ready           true, or false when it cannot work on this PC (watch.why)
 //   watch.working()             it looked at the game within the last seconds
@@ -283,8 +285,9 @@ function windowsOwn(file, windows = process.env.SystemRoot || 'C:\\Windows') {
 const adminFolder = (file) => /^[a-z]:\\program files(?: \(x86\))?\\/i.test(file);
 
 // What one line of a look means: null (nothing), { sign: path } (it depends on
-// the file's signature), { base } (the game's own changes), or a finding.
-// state: { exe, blocks: Map(address -> size), base: null or a line }.
+// the file's signature), { own: path } (has to be our d3d11.dll), { base } (the
+// game's own changes), or a finding.
+// state: { exe, blocks: Map(address -> size), base: null or a line, shaders }.
 function judge(line, state) {
   const [what, ...rest] = line.split('\t');
   if (what === 'image') {
@@ -294,6 +297,7 @@ function judge(line, state) {
     if (lower === state.exe.toLowerCase() || windowsOwn(file)) return null;
     // The server compares this one with its own copy (files below).
     if (lower === path.win32.join(path.win32.dirname(state.exe), 'fmod.dll').toLowerCase()) return null;
+    if (state.shaders && lower === path.win32.join(path.win32.dirname(state.exe), 'd3d11.dll').toLowerCase()) return { own: file };
     return { sign: file };
   }
   if (what === 'block') {
@@ -396,16 +400,17 @@ module.exports = function guard({ log = () => {} } = {}) {
     fs.createReadStream(file).on('data', (chunk) => hash.update(chunk)).on('error', () => resolve(null)).on('end', () => resolve(hash.digest('hex')));
   });
 
-  async function files(exe) {
+  async function files(exe, shaders = null) {
     const list = [exe, path.join(path.dirname(exe), 'fmod.dll')];
+    if (shaders) list.push(path.join(path.dirname(exe), 'd3d11.dll'));
     return Object.fromEntries(await Promise.all(list.map(async (file) => [path.basename(file), await sha256(file)])));
   }
 
-  function start({ pid, exe, onFound = () => {}, onLost = () => {} }) {
+  function start({ pid, exe, shaders = null, onFound = () => {}, onLost = () => {} }) {
     const state = warmUp();
     // Windows names the file as it really is, not through a link to its folder.
     try { exe = fs.realpathSync.native(exe); } catch (error) { /* as given */ }
-    const seen = { exe, blocks: new Map(), base: null };
+    const seen = { exe, blocks: new Map(), base: null, shaders };
     const told = new Set();
     const watch = { why: null, lastLook: 0, stopped: false };
     let timer = null;
@@ -420,6 +425,9 @@ module.exports = function guard({ log = () => {} } = {}) {
       for (const line of lines) {
         let found = judge(line, seen);
         if (found && found.base) { seen.base = found.base; found = null; }
+        if (found && found.own) {
+          found = await sha256(found.own) === shaders ? null : { kind: 'dll', detail: 'd3d11.dll is not the one from the server', file: found.own, act: true };
+        }
         if (found && found.sign) {
           const answer = await ask(state, `sign ${found.sign}`);
           if (answer === null) throw new Error('its helper ended');
@@ -479,13 +487,18 @@ module.exports = function guard({ log = () => {} } = {}) {
 
   // A game about to start, for the server (lib/playguard.js): which files it
   // is made of. post(body) gives the server's answer, null from an older one.
-  // Changed files are downloaded again once. -> { required, pass }
-  async function announce({ ticket, exe, post, repair = null }) {
-    const answer = await post({ ticket, state: 'start', platform: process.platform, files: process.platform === 'win32' ? await files(exe) : {} });
+  // Changed files are downloaded again once; without our d3d11.dll (lost() is
+  // called for it) the game goes on without. -> { required, pass }
+  async function announce({ ticket, exe, post, repair = null, shaders = null, lost = () => {} }) {
+    if (shaders && !fs.existsSync(path.join(path.dirname(exe), 'd3d11.dll'))) { // an antivirus took it: the server would say no every time
+      lost();
+      shaders = null;
+    }
+    const answer = await post({ ticket, state: 'start', platform: process.platform, files: process.platform === 'win32' ? await files(exe, shaders) : {} });
     if (!answer) return { required: false, pass: null };
     if (answer.repair && repair) {
       log('The game files are not the ones from the server. Downloading them again...');
-      await repair();
+      await repair(); // the folder is a new one: without our d3d11.dll
       return announce({ ticket, exe, post });
     }
     if (answer.error) throw new Error(answer.error);
@@ -494,7 +507,7 @@ module.exports = function guard({ log = () => {} } = {}) {
 
   // Watches a running game and tells the server so until it closes.
   // session: joining.joinGame's. end(text): closes the game, saying why.
-  function protect({ session, pass, required, post, end }) {
+  function protect({ session, pass, required, post, end, shaders = null }) {
     const tell = (body) => post(Object.assign({ pass }, body)).catch(() => null);
     let ended = false;
     const finish = (text, body) => {
@@ -506,6 +519,7 @@ module.exports = function guard({ log = () => {} } = {}) {
     const watch = start({
       pid: session.pid,
       exe: session.exe,
+      shaders,
       onFound: (found) => {
         const finding = { kind: found.kind, detail: found.detail, act: found.act };
         if (found.act) finish(reason(found), { state: 'found', finding });

@@ -11,7 +11,8 @@
 // files and body parts say no-store.
 // For N seconds a kept asset is used without asking the server; after that
 // the proxy asks with If-None-Match, and a 304 confirms it without sending it
-// again. When the server cannot be reached or fails, a kept copy is used.
+// again. When the server cannot be reached or fails, a kept copy is used;
+// when it says 410 (taken down) the copy is thrown away.
 //
 //   RobloxClient/cache/server-assets/<server>/<sha1 of the address>.bin (+ .json)
 //
@@ -210,6 +211,11 @@ function createAssetCache(dir, { maxBytes = DEFAULT_MAX_BYTES, log = null } = {}
         const stored = store(key, response, rules);
         if (stored) return { entry: stored, state: 'STORED' };
         return { response, state: 'NOT-STORED' };
+      }
+      // Taken down (lib/storefiles.js): the kept copy goes too.
+      if (usable && response.status === 410) {
+        drop(usable);
+        return { response, state: 'BYPASS' };
       }
       // The server failed: the kept copy is better than nothing.
       if (usable && response.status >= 400) return { entry: usable, state: 'STALE' };

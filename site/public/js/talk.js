@@ -102,7 +102,7 @@
           root.textContent = '';
           var tools = add(el('div', 'message-tools'), button('Back', 'btn-secondary btn-sm', list));
           if (!m.mine) {
-            add(tools, button('Reply', 'btn-secondary btn-sm', function () { write(other.name, m.subject.indexOf('RE: ') === 0 ? m.subject : 'RE: ' + m.subject, m.id); }),
+            add(tools, other.userId === 0 ? null : button('Reply', 'btn-secondary btn-sm', function () { write(other.name, m.subject.indexOf('RE: ') === 0 ? m.subject : 'RE: ' + m.subject, m.id); }),
               button(m.archived ? 'Move to Inbox' : 'Archive', 'btn-secondary btn-sm', function () {
                 R.call('POST', 'talk/messages/' + m.id + '/archive', { archived: !m.archived }).then(function (r) {
                   if (!r.ok) { R.feedback(r.data.error || 'That did not work.'); return; }
@@ -112,8 +112,9 @@
           }
           root.appendChild(add(el('article', 'section-content message-full'), tools, el('h2', null, m.subject),
             add(el('div', 'message-from'), R.avatarPicture(other.userId, other.name),
-              add(el('div'), m.mine ? 'To ' : '', a(R.profileUrl(other.userId), 'text-link', other.name), el('div', 'text-secondary', R.whenText(m.at, true)))),
-            el('div', 'message-body', m.body)));
+              add(el('div'), m.mine ? 'To ' : '', other.userId === 0 ? el('b', null, other.name) : a(R.profileUrl(other.userId), 'text-link', other.name), el('div', 'text-secondary', R.whenText(m.at, true)))),
+            el('div', 'message-body', m.body),
+            !m.mine && other.userId > 0 ? add(el('div', 'report-line'), R.reportLink({ about: 'message', id: m.id }, m.subject)) : null));
           R.refreshCounts();
         });
       }
@@ -167,12 +168,17 @@
     var shown = [];
     var timer = null;
     var sending = false;
+    // Nobody touched the page for five minutes: only the list asks, once a minute.
+    var touchedAt = Date.now();
+    var skipped = 0;
+    ['pointermove', 'pointerdown', 'keydown', 'scroll'].forEach(function (name) { window.addEventListener(name, function () { touchedAt = Date.now(); }, { passive: true }); });
+    function away() { return Date.now() - touchedAt > 5 * 60000; }
     R.signedInOnly(main).then(function (me) {
       if (!me) return;
 
       function renderList() {
         listBox.textContent = '';
-        if (!convos.length) { listBox.appendChild(el('p', 'chat-none', 'No chats yet.')); return; }
+        if (!convos.length) { listBox.appendChild(el('p', 'chat-none', 'Add friends to chat with them.')); return; }
         convos.forEach(function (c) {
           var item = button('', '', function () { openChat(c.id); });
           item.className = 'chat-item' + (c.unread ? ' unread' : '');
@@ -227,7 +233,7 @@
               });
             }],
           ], 'Group options'));
-        }
+        } else head.appendChild(R.moreMenu([['Report Abuse', function () { R.report({ about: 'chat', id: c.id }, c.title); }]], 'Chat options'));
         main.appendChild(head);
         var box = main.appendChild(el('div', 'chat-messages'));
         box.id = 'chat-messages';
@@ -297,7 +303,7 @@
       }
 
       function refreshOpen() {
-        if (!open || document.hidden) return;
+        if (!open || document.hidden || away()) return;
         var id = open.id;
         R.call('GET', 'talk/chat/' + id + '?after=' + open.lastSeq).then(function (result) {
           if (!open || open.id !== id) return;
@@ -348,7 +354,9 @@
         else if (/^\d{1,12}$/.test(params.get('c') || '')) openChat(Number(params.get('c')));
         else showEmpty();
       });
-      setInterval(function () { if (!document.hidden) loadList(); }, 10000);
+      setInterval(function () { if (!document.hidden && (!away() || ++skipped % 6 === 0)) loadList(); }, 10000);
+      // A friend more or less, from the bell: shown at once.
+      document.addEventListener('friends-changed', loadList);
     });
   }
 

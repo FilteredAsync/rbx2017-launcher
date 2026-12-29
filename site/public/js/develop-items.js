@@ -275,5 +275,5 @@
     R.openDialog({ title: isNew ? item.name + ' is ready' : item.name, body: body, className: 'wide ci-dialog', buttons: [done], focus: done });
   }
 
-  window.DevelopItems = { open: open, script: script, copyButton: copyButton, copyIcon: copyIcon, WORDS: WORDS };
+  window.DevelopItems = { open: open, script: script, copy: copy, copyButton: copyButton, copyIcon: copyIcon, WORDS: WORDS };
 })();

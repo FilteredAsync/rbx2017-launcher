@@ -52,6 +52,7 @@ function load() {
 function save(data) {
   fs.mkdirSync(DATA, { recursive: true });
   if (!core.writeFileAtomic(FILE, `${JSON.stringify(data, null, 2)}\n`)) throw new Error('could not save accounts');
+  known = null;
 }
 
 let secretCache = null;
@@ -325,9 +326,23 @@ function logout(token) {
   }
 }
 
+// Lists of friends ask for hundreds of names: one reading of the file serves
+// them all until it changes.
+let known = null; // { stamp, people: Map(user ID -> account) }
+
 function byUserId(userId) {
-  const data = load();
-  return publicAccount(Object.values(data.accounts).find((account) => String(account.userId) === String(userId)) || null);
+  let stamp = '';
+  try {
+    const file = fs.statSync(FILE);
+    stamp = `${file.mtimeMs} ${file.size} ${file.ino}`;
+  } catch (error) { /* no accounts yet */ }
+  if (!known || known.stamp !== stamp) {
+    const people = new Map();
+    for (const account of Object.values(load().accounts)) if (!people.has(String(account.userId))) people.set(String(account.userId), publicAccount(account));
+    known = { stamp, people };
+  }
+  const found = known.people.get(String(userId));
+  return found ? Object.assign({}, found) : null;
 }
 
 function byName(name) {
@@ -432,6 +447,8 @@ function remove(name) {
   try { require('./membership').forget(data.accounts[key].userId); } catch (error) { /* no membership file */ }
   try { require('./forums').forget(data.accounts[key].userId); } catch (error) { /* no forums file */ }
   try { require('./moderation').forget(data.accounts[key].userId); } catch (error) { /* no moderation file */ }
+  try { require('./userassets').forget(data.accounts[key].userId); } catch (error) { /* made nothing */ }
+  try { require('./library').forget(data.accounts[key].userId); } catch (error) { /* took nothing */ }
   const gone = data.accounts[key];
   if (previousOf(gone).length) data.retired = [...retiredOf(data), { userId: Number(gone.userId), name: gone.name, previousNames: previousOf(gone) }];
   delete data.accounts[key];

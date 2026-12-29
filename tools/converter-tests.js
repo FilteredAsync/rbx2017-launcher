@@ -459,6 +459,114 @@ test('an animal that stays where it is gets a goal of its own', [], () => {
   assert.strictEqual(gamepatches.apply(fixed, new Set(), own), fixed); // converted again
 });
 
-console.log(`${passed} passed, ${failures.length} failed, ${skipped} skipped${skipped ? ' (no API dumps: --api-dumps <dir>)' : ''}`);
-for (const failure of failures) console.log(`  FAIL ${failure}`);
-process.exit(failures.length ? 1 : 0);
+// Jailbreak: the list of vehicles kept every one that was taken away.
+test('a vehicle that is taken away leaves the list', [], () => {
+  const gamepatches = require(path.join(lib, 'gamepatches.js'));
+  const own = gamepatches.gameFixes().find((entry) => entry.game === 'Jailbreak').scripts;
+  const source = '\t\t\tif canDestroy then\n\t\t\t\tpacket.Parent = nil\n\t\t\t\tvehicle.Parent = nil\n\t\t\tend\n';
+  const applied = new Set();
+  const fixed = gamepatches.apply(source, applied, own);
+  assert.strictEqual(applied.size, 1);
+  assert.ok(fixed.includes('table.remove(list, i)') && fixed.includes('vehicle:Destroy()') && !fixed.includes('vehicle.Parent = nil'), fixed);
+  assert.strictEqual(gamepatches.apply(fixed, new Set(), own), fixed); // converted again
+});
+
+// Jailbreak: the doors went on asking about players who had left.
+test('nothing asks about a player who has left', [], () => {
+  const gamepatches = require(path.join(lib, 'gamepatches.js'));
+  const own = gamepatches.gameFixes().find((entry) => entry.game === 'Jailbreak').scripts;
+  const source = 'function module:StartBase(player)\n\tmodule:SetupBase()\n\tfor i, v in pairs(module.Cache) do\n\t\tRunService.Stepped:Connect(function()\n'
+    + '\t\t\tlocal char = player.Character or player.CharacterAdded:Wait()\n\t\t\tlocal hrp = char:FindFirstChild("HumanoidRootPart")\n';
+  const applied = new Set();
+  const fixed = gamepatches.apply(source, applied, own);
+  assert.strictEqual(applied.size, 1);
+  assert.ok(fixed.includes('if #module.Cache == 0 then module:SetupBase() end') && fixed.includes('if not player.Parent then connection:Disconnect() return end') && !fixed.includes(':Wait()'), fixed);
+  assert.strictEqual(gamepatches.apply(fixed, new Set(), own), fixed); // converted again
+});
+
+// --- converting in a process of its own (lib/convertchild.js) ---------------------
+// These start processes: one after the other, after the tests above.
+const convertchild = require(path.join(lib, 'convertchild.js'));
+const later = [];
+const PLACE = Buffer.from('<roblox version="4"><Item class="Workspace" referent="W"><Properties><string name="Name">Workspace</string></Properties>'
+  + '<Item class="Script" referent="S"><Properties><string name="Name">S</string><ProtectedString name="Source">local x = math.clamp(5, 1, 3)</ProtectedString></Properties></Item></Item></roblox>');
+// A union: the converter asks for its mesh.
+const UNION = Buffer.from('<roblox version="4"><Item class="Workspace" referent="W"><Properties><string name="Name">Workspace</string></Properties>'
+  + '<Item class="UnionOperation" referent="U"><Properties><string name="Name">U</string><Content name="AssetId"><url>rbxassetid://123456</url></Content>'
+  + '<Vector3 name="InitialSize"><X>1</X><Y>1</Y><Z>1</Z></Vector3><Vector3 name="size"><X>1</X><Y>1</Y><Z>1</Z></Vector3></Properties></Item></Item></roblox>');
+const temp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'converter-tests-'));
+const child = (name, code) => { const file = path.join(temp, name); fs.writeFileSync(file, code); return file; };
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return false; } };
+const until = async (fn, ms) => { for (const end = Date.now() + ms; Date.now() < end;) { if (fn()) return true; await new Promise((resolve) => setTimeout(resolve, 50)); } return Boolean(fn()); };
+
+later.push(['a place converted in a process of its own comes out the same, from bytes or a path', async () => {
+  const { convert, tryRule, convertModel, restoreValues } = convertchild({ assetBytes: async () => null });
+  const placeconvert = require(path.join(lib, 'placeconvert.js'))({ assetBytes: async () => null });
+  const here = await placeconvert.convert(PLACE, { ownRules: false });
+  const [there, fromPath] = await Promise.all([convert(PLACE, { ownRules: false }), convert(child('place.rbxlx', PLACE), { ownRules: false })]);
+  assert.ok(Buffer.isBuffer(there.bytes) && there.bytes.equals(here.bytes) && fromPath.bytes.equals(here.bytes));
+  assert.deepStrictEqual(there.notes, here.notes);
+  assert.deepStrictEqual(there.scripts, here.scripts);
+  if (apidump.get()) assert.ok((await convertModel(PLACE)).bytes.equals((await require(path.join(lib, 'modelconvert.js')).convert(PLACE)).bytes));
+  const values = await restoreValues(here.bytes, PLACE);
+  assert.ok(Buffer.isBuffer(values.bytes) && Array.isArray(values.restored), JSON.stringify(Object.keys(values)));
+  const tried = await tryRule(PLACE, { id: 'r1', name: 'x', kind: 'script', script: '', find: 'math.clamp', replace: 'clamp', regex: false, when: 'before', games: [] }, {});
+  assert.strictEqual(tried.hits, 1, JSON.stringify(tried));
+}]);
+
+later.push(['started with "node -e": its code is not run again', async () => {
+  const code = `console.log('once'); require(${JSON.stringify(path.join(lib, 'convertchild.js'))})({ assetBytes: async () => null }).convert(Buffer.from(${JSON.stringify(PLACE.toString())}), { ownRules: false }).then((x) => console.log(x.bytes.length > 0));`;
+  const run = require('child_process').spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', timeout: 20000, windowsHide: true });
+  assert.strictEqual(run.stdout.replace(/\r/g, ''), 'once\ntrue\n', run.stdout + run.stderr);
+}]);
+
+later.push(['the converting process asks this one for assets', async () => {
+  const asked = [];
+  await convertchild({ assetBytes: async (id) => { asked.push(String(id)); return Buffer.from('no mesh'); } }).convert(UNION, { ownRules: false });
+  assert.ok(asked.includes('123456'), JSON.stringify(asked));
+}]);
+
+later.push(['what the converter says about a bad file arrives', async () => {
+  const { convert, convertModel } = convertchild({ assetBytes: async () => null });
+  await assert.rejects(convert(Buffer.from('not a place'), {}), (error) => !/converter stopped/.test(error.message) && error.message.length > 5);
+  await assert.rejects(convertModel(Buffer.from('not a model')));
+}]);
+
+later.push(['no second process: converted here; one that dies is an error', async () => {
+  const never = convertchild({ assetBytes: async () => null, file: child('never.js', 'process.exit(1);') });
+  assert.ok((await never.convert(PLACE, { ownRules: false })).bytes.length > 0);
+  const dies = convertchild({ assetBytes: async () => null, file: child('dies.js', "process.on('message', () => process.exit(3)); process.send({ ready: true });") });
+  await assert.rejects(dies.convert(PLACE, {}), /The converter stopped \(exit code 3\)/);
+}]);
+
+later.push(['the converting process ends with the one that started it', async () => {
+  const started = path.join(temp, 'started');
+  const web = child('web.js', `const convertchild = require(${JSON.stringify(path.join(lib, 'convertchild.js'))});
+    // Asked for the mesh: the converter is at work, and waits for an answer that never comes.
+    convertchild({ assetBytes: () => new Promise(() => { require('fs').writeFileSync(${JSON.stringify(started)}, String([...process._getActiveHandles()].map((handle) => handle.pid).find(Boolean))); }) })
+      .convert(Buffer.from(${JSON.stringify(UNION.toString())}), { ownRules: false });`);
+  for (const signal of ['SIGKILL', 'SIGTERM']) {
+    fs.rmSync(started, { force: true });
+    const process_ = require('child_process').spawn(process.execPath, [web], { stdio: 'ignore', windowsHide: true });
+    assert.ok(await until(() => fs.existsSync(started) && fs.readFileSync(started, 'utf8') !== '', 20000), 'it never started');
+    const pid = Number(fs.readFileSync(started, 'utf8'));
+    assert.ok(pid > 0 && alive(pid), `no converter (${pid})`);
+    process_.kill(signal);
+    assert.ok(await until(() => !alive(pid), 10000), `still there after ${signal}`);
+  }
+}]);
+
+(async () => {
+  for (const [name, fn] of later) {
+    try {
+      await fn();
+      passed++;
+    } catch (error) {
+      failures.push(`${name}: ${error.message}`);
+    }
+  }
+  fs.rmSync(temp, { recursive: true, force: true });
+  console.log(`${passed} passed, ${failures.length} failed, ${skipped} skipped${skipped ? ' (no API dumps: --api-dumps <dir>)' : ''}`);
+  for (const failure of failures) console.log(`  FAIL ${failure}`);
+  process.exit(failures.length ? 1 : 0);
+})();

@@ -25,6 +25,7 @@ function rotatedFloat(u) {
 
 // Interleaved big-endian 32-bit values (each byte column stored apart).
 function interleaved32(data, offset, count) {
+  if (offset + 4 * count > data.length) throw new Error('ends early'); // or a damaged file asks for billions
   const values = new Array(count);
   for (let n = 0; n < count; n++) {
     values[n] = ((data[offset + n] << 24) | (data[offset + count + n] << 16) | (data[offset + 2 * count + n] << 8) | data[offset + 3 * count + n]) >>> 0;
@@ -126,7 +127,7 @@ function chunkData(buffer, pos) {
   const body = pos + 16;
   if (compressed === 0) return { data: buffer.subarray(body, body + size), next: body + size };
   const raw = buffer.subarray(body, body + compressed);
-  const data = raw.length >= 4 && raw.readUInt32BE(0) === 0x28b52ffd ? zlib.zstdDecompressSync(raw) : lz4Block(raw, size);
+  const data = raw.length >= 4 && raw.readUInt32BE(0) === 0x28b52ffd ? zlib.zstdDecompressSync(raw, { maxOutputLength: Math.max(1, size) }) : lz4Block(raw, size);
   return { data, next: body + compressed };
 }
 

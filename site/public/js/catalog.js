@@ -48,7 +48,7 @@
       category: p.get('category') || (p.get('keyword') || p.get('q') || p.get('creator') ? 'all' : 'featured'), sub: p.get('sub') || 'all',
       keyword: (p.get('keyword') || p.get('q') || '').replace(/\s+/g, ' ').trim().slice(0, 50),
       creator: (p.get('creator') || '').trim().slice(0, 20), min: p.get('min') || '', max: p.get('max') || '',
-      free: p.get('free') === '1', sort: p.get('sort') || '', era: p.get('era') === 'any' ? 'any' : 'classic',
+      free: p.get('free') === '1', sort: p.get('sort') || '', era: p.get('era') === 'any' || p.get('era') === 'here' ? p.get('era') : 'classic',
       unavailable: p.get('unavailable') === 'show', page: Math.min(400, Math.max(1, parseInt(p.get('page'), 10) || 1)),
     };
     if (OLD_CATEGORIES[s.category]) { s.sub = OLD_CATEGORIES[s.category][1]; s.category = OLD_CATEGORIES[s.category][0]; }
@@ -75,7 +75,7 @@
       if (s.max) q.set('max', s.max);
     }
     if (s.sort) q.set('sort', s.sort);
-    if (s.era === 'any') q.set('era', 'any');
+    if (s.era !== 'classic') q.set('era', s.era);
     if (s.unavailable) q.set('unavailable', 'show');
     if (s.page > 1) q.set('page', String(s.page));
     return q;
@@ -261,8 +261,9 @@
         }));
 
       label('Made');
-      box.appendChild(radioList('era', [['classic', 'Before 2018'], ['any', 'Any year']], state.era, function (value) {
-        change({ era: value, page: 1 });
+      box.appendChild(radioList('era', [['classic', 'Before 2018'], ['any', 'Any year'], ['here', 'On Radon']], state.era, function (value) {
+        // Only clothes are made here.
+        change(value === 'here' && state.category !== 'all' && state.category !== 'clothing' ? { era: value, category: 'clothing', sub: 'all', page: 1 } : { era: value, page: 1 });
       }));
 
       label('Unavailable Items');
@@ -292,7 +293,7 @@
         var text = state.min && state.max ? 'R$ ' + number(state.min) + ' - ' + number(state.max) : state.min ? 'R$ ' + number(state.min) + ' and up' : 'R$ ' + number(state.max) + ' and below';
         list.appendChild(crumb(text, function () { change({ min: '', max: '', page: 1 }); }, 'crumb-filter'));
       }
-      if (state.era === 'any') list.appendChild(crumb('Any year', function () { change({ era: 'classic', page: 1 }); }, 'crumb-filter'));
+      if (state.era !== 'classic') list.appendChild(crumb(state.era === 'here' ? 'Made on Radon' : 'Any year', function () { change({ era: 'classic', page: 1 }); }, 'crumb-filter'));
       if (state.unavailable) list.appendChild(crumb('Unavailable shown', function () { change({ unavailable: false, page: 1 }); }, 'crumb-filter'));
       if (state.keyword) list.appendChild(crumb('“' + state.keyword + '”', function () { $('catalog-q').value = ''; change({ keyword: '', page: 1, sort: '' }); }, 'crumb-filter'));
     }
@@ -391,7 +392,7 @@
     var picture = R.items.picture({ kind: 'asset', id: item.id }, 'item-picture');
     if (item.limited) picture.appendChild(el('span', 'item-tag', 'Limited'));
     var info = el('div', 'item-info');
-    add(info, el('h1', null, item.name), add(el('p', 'item-by'), 'By ', a(R.items.creatorUrl(item.creator), null, item.creator)));
+    add(info, el('h1', null, item.name), add(el('p', 'item-by'), 'By ', a(item.creatorId ? '/users/' + item.creatorId + '/profile' : R.items.creatorUrl(item.creator), null, item.creator)));
 
     var facts = el('dl', 'item-facts');
     function fact(name, value, className) {
@@ -409,7 +410,7 @@
     info.appendChild(row);
 
     if (item.owned && !item.limited) {
-      add(action, a('/my/avatar', 'btn btn-secondary btn-lg', 'Edit Avatar'), el('span', 'item-owned', 'You own this item'));
+      add(action, R.items.wearLink(item, 'btn btn-secondary btn-lg'), signedIn && item.creatorId === Number(me.account.userId) ? a('/develop/configure?id=' + item.id, null, 'Configure') : el('span', 'item-owned', 'You own this item'));
     } else if (item.limited && !item.classic) {
       action.appendChild(el('span', 'item-owned', 'Only limiteds made before 2018 are sold here.'));
     } else if (item.price !== null) {
@@ -429,6 +430,7 @@
     fact('Updated', item.updated && R.dayText(item.updated));
     fact('Description', item.description, 'item-description');
     info.appendChild(facts);
+    if (signedIn && item.creator !== 'Roblox' && item.creatorId !== Number(me.account.userId)) info.appendChild(add(el('div', 'report-line'), R.reportLink({ about: 'item', id: String(item.id) }, item.name)));
     add(page, picture, info);
     root.appendChild(page);
     if (item.limited && item.classic) resellers(root, item, me);
@@ -486,7 +488,7 @@
   }
 
   function moreFrom(root, item, signedIn) {
-    var query = new URLSearchParams({ category: 'all', creator: item.creator, era: 'any', sort: 'favorited' });
+    var query = new URLSearchParams({ category: 'all', creator: item.creator, era: item.creatorId ? 'here' : 'any', sort: 'favorited' });
     R.call('GET', 'catalog/search?' + query).then(function (result) {
       var others = result.ok && Array.isArray(result.data.items) ? result.data.items.filter(function (other) { return other.id !== String(item.id); }).slice(0, 7) : [];
       if (!others.length) return;
@@ -510,14 +512,15 @@
     var status = $('inventory-status');
     R.sideMenu($('inventory-cats'), R.items.CATEGORIES, category, function (key) { return '/users/' + userId + '/inventory?category=' + key; });
     grid.appendChild(R.loadingState());
-    R.getJson('inventory/' + userId + '?category=' + category).then(function (result) {
+    var own = false;
+    R.loadMe().then(function (me) {
+      own = Boolean(me && me.account && String(me.account.userId) === userId);
+      return R.getJson('inventory/' + userId + '?category=' + category + (own ? '&mine=1' : ''));
+    }).then(function (result) {
       grid.textContent = '';
       if (!result.ok || !result.data) { status.textContent = (result.data && result.data.error) || 'Could not load this inventory.'; status.className = 'status-line error'; return; }
       var data = result.data;
-      R.loadMe().then(function (me) {
-        var own = me && me.account && String(me.account.userId) === userId;
-        $('inventory-heading').textContent = own ? 'My Inventory' : data.name + '’s Inventory';
-      });
+      $('inventory-heading').textContent = own ? 'My Inventory' : data.name + '’s Inventory';
       document.title = data.name + '’s Inventory - Radon';
       data.items.forEach(function (item) { grid.appendChild(R.items.card(item, false)); });
       if (!data.items.length) grid.appendChild(el('div', 'empty-state wide', 'Nothing here yet.'));

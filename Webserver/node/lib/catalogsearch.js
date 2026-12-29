@@ -18,6 +18,8 @@
 //   - every keyword or creator search, asked of Roblox once per half hour and
 //     added to the index before the answer;
 //   - items looked up elsewhere (lib/catalog.js itemInfo).
+// Clothes for sale that players here made (lib/userassets.js) are searched
+// with them.
 // Prices follow lib/catalog.js (Roblox's price; off-sale items made before
 // 2018 at a fixed price by type; classic limiteds from the stock here).
 // "Bestselling" counts the copies players here own.
@@ -31,6 +33,7 @@ const catalog = require('./catalog');
 const accounts = require('./accounts');
 const ownership = require('./ownership');
 const limiteds = require('./limiteds');
+const userassets = require('./userassets');
 
 const PER_PAGE = 30;
 const MAX_PAGE = 400;
@@ -220,6 +223,9 @@ function rememberInfo(info) {
   load().set(key, entry);
   saveSoon();
 }
+
+// An asset's type when the list has it, else 0.
+const typeOf = (id) => (load().get(`a${id}`) || {}).type || 0;
 
 // --- asking Roblox -----------------------------------------------------------------
 
@@ -425,13 +431,17 @@ function relevance(entry, needle, tokens) {
 function priceOf(entry, viewer) {
   if (entry.kind === 'bundle') return { price: entry.price, limitedInfo: null };
   if (entry.free) return { price: 0, limitedInfo: null };
+  if (entry.own) return { price: entry.price, limitedInfo: null };
   if (entry.collectible && !entry.limited) return { price: null, limitedInfo: null };
   const info = { id: entry.id.slice(1), typeId: entry.type, robloxPrice: entry.price, created: entry.created, limited: entry.limited };
   const priced = catalog.priced(info, viewer);
   return { price: priced.price, limitedInfo: priced.limitedInfo };
 }
 
-const classic = (entry) => Boolean(entry.created) && entry.created < (entry.kind === 'bundle' ? CLASSIC_BUNDLES_BEFORE : CLASSIC_BEFORE);
+// Made here: entries as in the index, with their price as it is now.
+const ownEntries = (types) => userassets.forSale(types).map((item) => Object.assign(item, { id: `a${item.id}`, kind: 'asset', own: true, creatorType: 'User', favorites: item.sales }));
+
+const classic = (entry) => entry.own || Boolean(entry.created) && entry.created < (entry.kind === 'bundle' ? CLASSIC_BUNDLES_BEFORE : CLASSIC_BEFORE);
 const int = (value, min, max) => {
   const n = Number(value);
   return Number.isInteger(n) && n >= min && n <= max ? n : null;
@@ -452,7 +462,7 @@ function options(query) {
   return {
     category, sub, keyword, creator, min, max, sort,
     free: q.free === '1' || q.free === 'true',
-    era: q.era === 'any' ? 'any' : 'classic',
+    era: ['any', 'here'].includes(q.era) ? q.era : 'classic', // here: only what players here made
     unavailable: q.unavailable === 'show',
     page: int(q.page, 1, MAX_PAGE) || 1,
   };
@@ -465,7 +475,7 @@ async function search(asked, viewer) {
   const o = options(asked);
   const category = CATEGORIES[o.category];
   const sub = Object.assign({}, category.subs[o.sub], { limited: category.limited });
-  if (o.keyword || (o.creator && o.creator.toLowerCase() !== 'roblox')) {
+  if (o.era !== 'here' && (o.keyword || (o.creator && o.creator.toLowerCase() !== 'roblox'))) {
     await Promise.race([liveSearch(o.keyword, o.creator, sub, o.era), new Promise((resolve) => setTimeout(resolve, LIVE_WAIT_MS))]);
   }
   const types = new Set(sub.types);
@@ -474,12 +484,13 @@ async function search(asked, viewer) {
   const creator = o.creator.toLowerCase();
   const sold = o.sort === 'bestselling' ? soldCounts() : null;
   const found = [];
-  for (const entry of load().values()) {
+  for (const entry of [...ownEntries(types), ...load().values()]) {
     if (!types.has(entry.type)) continue;
     if (category.roblox && !entry.roblox) continue;
     if (category.limited && !entry.limited) continue;
     if (sub.gear && entry.gear !== sub.gear) continue;
     if (o.era === 'classic' && !classic(entry) && !entry.free) continue;
+    if (o.era === 'here' && !entry.own) continue;
     if (creator && entry.creator.toLowerCase() !== creator) continue;
     let score = 0;
     if (tokens.length) {
@@ -524,7 +535,7 @@ async function search(asked, viewer) {
     const item = {
       id, kind: entry.kind, name: entry.name, typeId: entry.type,
       typeName: entry.kind === 'bundle' ? 'Package' : catalog.TYPE_NAMES[entry.type] || null,
-      creator: entry.creator, creatorType: entry.creatorType || 'User',
+      creator: entry.creator, creatorType: entry.creatorType || 'User', creatorId: entry.creatorId || null,
       price: price === undefined ? null : price, limited: Boolean(entry.limited), limitedInfo: info || null,
       favorites: entry.favorites || 0, created: entry.created || null,
     };
@@ -551,4 +562,4 @@ function route(sendJson) {
   };
 }
 
-module.exports = { search, options, remember, rememberInfo, status, route, start, CATEGORIES };
+module.exports = { search, options, remember, rememberInfo, typeOf, status, route, start, CATEGORIES };

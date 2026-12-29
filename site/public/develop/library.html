@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Library - Radon</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@300;400;600;700&amp;display=swap">
+<script src="/js/theme.js?v=cc85d94e38"></script>
+<link rel="stylesheet" href="/css/site.css?v=8a5bd6ff9d">
+<link rel="stylesheet" href="/css/develop.css?v=bebf394688">
+<script src="/js/site.js?v=b28458c031" defer></script>
+<script src="/js/dock.js?v=8d827d0757" defer></script>
+<script src="/js/develop-store.js?v=a68a4b0dfd" defer></script>
+<script src="/js/develop-library.js?v=9d31170869" defer></script>
+</head>
+<body data-page="library" data-js="develop-store develop-library" data-css="develop">
+<header class="rbx-header" id="header">
+  <div class="header-row">
+    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/></svg></button>
+    <a class="brand" href="/" aria-label="Radon home"><span class="brand-logo" aria-hidden="true"></span><span class="brand-name">Radon</span></a>
+    <nav class="header-nav" aria-label="Main">
+      <a href="/games">Games</a>
+      <a href="/catalog">Catalog</a>
+      <a href="/develop" aria-current="page">Develop</a>
+      <a href="/robux">R$</a>
+    </nav>
+    <form class="header-search" id="header-search" action="/games" method="get" role="search">
+      <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" role="combobox" aria-expanded="false" aria-controls="search-menu" aria-autocomplete="list">
+      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button>
+      <ul class="search-menu hidden" id="search-menu" role="listbox" aria-label="Search in"></ul>
+    </form>
+    <div class="header-right"><button class="header-icon search-open" id="search-open" type="button" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button><div class="header-account" id="header-account"></div></div>
+  </div>
+</header>
+<nav class="left-col" id="left-col" aria-label="Your pages"></nav>
+
+<main class="container-main dv" id="library-root">
+  <div class="page-head">
+    <form class="catalog-search" id="library-search" role="search">
+      <input type="search" id="library-q" placeholder="Search" aria-label="Search the Library" autocomplete="off" maxlength="60">
+      <select id="library-in" aria-label="Category"></select>
+      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button>
+    </form>
+  </div>
+  <div class="catalog-content">
+    <aside class="search-options" id="search-options" aria-label="Category and filters">
+      <h2>Category</h2>
+      <ul class="cat-menu" id="library-cats"></ul>
+      <h2>Filters</h2>
+      <div class="filters" id="library-filters"></div>
+    </aside>
+    <div class="catalog-results">
+      <div class="breadcrumbs">
+        <button class="btn btn-secondary btn-xs catalog-filters-toggle" id="library-filters-toggle" type="button" aria-controls="search-options" aria-expanded="false">Filters</button>
+        <ul class="crumbs" id="library-crumbs"></ul>
+      </div>
+      <ul class="item-cards" id="library-grid"></ul>
+      <p class="status-line" id="library-status" role="status"></p>
+      <nav class="rbx-pager hidden" id="library-pager" aria-label="Pages"></nav>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <nav class="footer-links" aria-label="Footer">
+    <a href="/games">Games</a>
+    <a href="/catalog">Catalog</a>
+    <a href="/forum">Forum</a>
+    <a href="/download">Download</a>
+    <a href="/help">Help</a>
+    <a href="/my/account#theme">Theme</a>
+    <a href="https://github.com/FilteredAsync/rbx2017-launcher">GitHub</a>
+  </nav>
+  <p class="footer-note">Radon is a fan project. It is not affiliated with or endorsed by Roblox Corporation.</p>
+</footer>
+</body>
+</html>

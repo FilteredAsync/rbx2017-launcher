@@ -5,7 +5,7 @@
 // anything, and the few other calls the chat screens make. The chats are the
 // launcher's and the website's (lib/chat.js).
 //
-// chat.<domain>   GET  v2/get-user-conversations?pageNumber=&pageSize=   (newest first)
+// chat.<domain>   GET  v2/get-user-conversations?pageNumber=&pageSize=   (newest first, one with every friend among them)
 //                 GET  v2/get-conversations?conversationIds=
 //                 GET  v2/get-messages?conversationId=&pageSize=[&exclusiveStartMessageId=]  (newest first)
 //                 GET  v2/multi-get-latest-messages?conversationIds=..&pageSize=
@@ -356,6 +356,8 @@ module.exports = function mobileChat({ sendJson, jsonBody, launcher, baseUrl }) 
     } else if (event.type === 'remove') {
       chatNote(event.removed, 'RemovedFromConversation', c.id);
       for (const id of c.members) chatNote(id, event.gone ? 'ConversationRemoved' : 'ParticipantLeft', c.id);
+    } else if (event.type === 'unlisted') {
+      for (const id of c.members) chatNote(id, 'ConversationRemoved', c.id);
     } else if (event.type === 'rename') {
       for (const id of c.members) chatNote(id, 'ConversationTitleChanged', c.id, { ActorType: 'User', ActorTargetId: by });
     } else if (event.type === 'typing') {

@@ -2,7 +2,8 @@
 // games, their numbers, passes, developer products and earnings, passed on to
 // the game server's lib/creatorapi.js with the visitor's session.
 //
-//   GET  /api/creator/games                      your games and totals
+//   GET  /api/creator/games                      your games, their places and totals
+//   GET  /api/creator/passes, /api/creator/badges   those of all your games
 //   GET  /api/creator/games/<placeId>?range=     one game's numbers (range=1d|7d|30d|90d, or from= and to=)
 //   POST /api/creator/games/<placeId>            {name?, description?, maxPlayers?, access?, price?, onProfile?}
 //   GET|POST /api/creator/games/<placeId>/products   its passes and products; makes one
@@ -114,7 +115,8 @@ async function gameIcon(context, placeId) {
   if (!token) return reply({ error: 'Log in first.' }, 401);
   const mine = await ask(context, 'GET', 'creator/games', { token });
   if (mine.status !== 200) return answer(mine, token);
-  let game = Array.isArray(mine.data.games) ? mine.data.games.find((one) => String(one.placeId) === placeId) : null;
+  const list = Array.isArray(mine.data.games) ? mine.data.games : [];
+  let game = list.concat(...list.map((one) => one.places || [])).find((one) => String(one.placeId) === placeId) || null;
   if (!game) game = (await ask(context, 'GET', `game/${placeId}`, { token })).data.game || null;
   if (!game) return reply({ error: 'That is not one of your games.' }, 404);
   let item = null;
@@ -177,7 +179,7 @@ export async function creatorRoute(context, route) {
   let get = false;
   let fields = null;
   let limit = MAX_BODY;
-  if (route === 'creator/games' || route === 'creator/revenue') get = true;
+  if (/^creator\/(?:games|revenue|passes|badges)$/.test(route)) get = true;
   else if (GAME.test(route)) { get = true; fields = gameFields; }
   else if (PRODUCTS.test(route)) {
     get = true;

@@ -177,6 +177,9 @@ module.exports = function mobileSocial({ page, send, launcher, q, redirect, want
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   };
 
+  // Who a message is from or to: 0 is the server itself (lib/messages.js), null a deleted account.
+  const writer = (userId) => (userId === 0 ? { userId: 0, name: messages.SERVER_NAME } : accounts.byUserId(userId));
+
   function messagesPage(ctx) {
     const who = accounts.fromRequest(ctx.req);
     if (!who) return page(ctx, 'Messages', look.empty('Sign in to the app first.'));
@@ -190,7 +193,7 @@ module.exports = function mobileSocial({ page, send, launcher, q, redirect, want
     else {
       body += `<div class="list">${result.messages.map((m) => {
         const mine = m.from === who.userId;
-        const other = accounts.byUserId(mine ? m.to : m.from);
+        const other = writer(mine ? m.to : m.from);
         return `<a class="line${!mine && !m.read ? ' unread' : ''}" href="/my/messages/?id=${m.id}">${look.face(other ? other.userId : 0)}<span class="t"><b>${escapeHtml(other ? other.name : 'Deleted account')}</b>`
           + `<span class="cut">${escapeHtml(m.subject)}</span></span><span class="side sub">${escapeHtml(when(m.at))}</span></a>`;
       }).join('')}</div>`;
@@ -208,17 +211,17 @@ module.exports = function mobileSocial({ page, send, launcher, q, redirect, want
     if (!m) return page(ctx, 'Messages', look.empty('No such message.<br><br><a href="/my/messages/">Messages</a>'));
     if (m.to === who.userId && !m.read) messages.mark(m.id, who.userId, { read: true });
     const mine = m.from === who.userId;
-    const other = accounts.byUserId(mine ? m.to : m.from);
+    const other = writer(mine ? m.to : m.from);
     const name = other ? other.name : 'Deleted account';
     const subject = m.subject.startsWith('RE: ') ? m.subject : `RE: ${m.subject}`;
     let buttons = '<a class="b grey" href="/my/messages/">Back</a>';
     if (!mine && other) {
       buttons += `<form method="post" action="/my/messages/${m.id}/archive"><input type="hidden" name="archived" value="${m.archived ? '0' : '1'}">`
         + `<button class="b grey">${m.archived ? 'Move to Inbox' : 'Archive'}</button></form>`
-        + `<a class="b" href="/my/messages/?to=${encodeURIComponent(name)}&amp;subject=${encodeURIComponent(subject)}&amp;replyTo=${m.id}">Reply</a>`;
+        + (other.userId ? `<a class="b" href="/my/messages/?to=${encodeURIComponent(name)}&amp;subject=${encodeURIComponent(subject)}&amp;replyTo=${m.id}">Reply</a>` : '');
     }
     return page(ctx, m.subject, `${look.note(ctx)}<h1>${escapeHtml(m.subject)}</h1><div class="list"><div class="line">${look.face(other ? other.userId : 0)}<div class="t">`
-      + `${other ? `<a class="cut" href="/users/${other.userId}/profile">${escapeHtml(name)}</a>` : escapeHtml(name)}<div class="sub">${mine ? 'Sent' : 'Received'} ${escapeHtml(when(m.at))}</div></div></div>`
+      + `${other && other.userId ? `<a class="cut" href="/users/${other.userId}/profile">${escapeHtml(name)}</a>` : escapeHtml(name)}<div class="sub">${mine ? 'Sent' : 'Received'} ${escapeHtml(when(m.at))}</div></div></div>`
       + `<div class="line whole text">${escapeHtml(m.body)}</div></div><div class="btns even">${buttons}</div>`);
   }
 

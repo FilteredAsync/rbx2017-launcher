@@ -1,7 +1,7 @@
 'use strict';
 
 // 3D avatar for the launcher and the website: a 2017 R6 or R15 character with
-// body colors, classic clothing, a face, hats and packages, drawn with
+// body colors, classic clothing, a face, hats, gear and packages, drawn with
 // three.js (renderer/vendor/three.min.js). What each item is made of comes
 // from the web server, which reads it out of the item's model file
 // (/api/launcher/item/<id>, Webserver/node/lib/wearables.js); in the launcher
@@ -11,6 +11,7 @@
 //
 //   const view = Avatar3D.create(canvas)
 //   await view.show({ avatarType: 'R6' | 'R15', bodyColors, assets: [{ id, typeId }] })
+//       pictures: { shirt, pants, tshirt }: clothes that are only a picture yet (the Develop page)
 //   view.rotateBy(radians)          view.snapshot('full' | 'head', size) -> Promise<Blob>
 //
 // Roblox's coordinates are used as they are (Y up, the character faces -Z);
@@ -339,9 +340,11 @@
     return new THREE.Mesh(geometry, material);
   }
 
-  // body: { head: [x, y, z], point(attachment name) -> [x, y, z] or null }
+  // body: { head: [x, y, z], point(attachment name) -> [x, y, z] or null,
+  //         arm: the right arm's meshes, shoulder: what it turns around }
   const R6_BODY = {
     head: HEAD_AT,
+    shoulder: [1, 0.5, 0],
     point(name) {
       const known = ATTACHMENTS[name];
       return known ? partOrigin(known[0]).map((value, k) => value + known[1][k]) : null;
@@ -360,6 +363,19 @@
     }
     object.matrixAutoUpdate = false;
     object.matrix.copy(world);
+  }
+
+  // The tool goes in the right hand, with that arm up, as in a game.
+  function hold(tool, grip, body, onArm) {
+    const turn = translation(...body.shoulder).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2))
+      .multiply(translation(...body.shoulder.map((value) => -value)));
+    tool.matrix.copy(translation(...body.point('RightGripAttachment'))).multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2))
+      .multiply(matrixFrom(grip).invert());
+    for (const object of [tool, ...body.arm, ...onArm]) {
+      if (object.matrixAutoUpdate && object !== tool) object.updateMatrix();
+      object.matrixAutoUpdate = false;
+      object.matrix.premultiply(turn);
+    }
   }
 
   async function headObject(look, at) {
@@ -544,7 +560,7 @@
       object.renderOrder = 3 + n;
       scene.add(object);
     });
-    if (name === 'Torso' && state.tshirt) scene.add(layer(66, 70, 128, 128, { map: canvasTexture(state.tshirt) }, 5));
+    if (name === 'Torso' && state.tshirt) scene.add(layer(2, 70, 128, 128, { map: canvasTexture(state.tshirt) }, 5));
     return compositePicture(scene, size);
   }
 
@@ -592,6 +608,8 @@
     return {
       objects,
       head: at.Head,
+      arm: objects.filter((object, n) => Object.values(parts)[n].limb === 'RightArm'),
+      shoulder: at.RightUpperArm.map((value, k) => value + parts.RightUpperArm.points.RightShoulderRig[k]),
       point(attachment) {
         const name = attachment.replace(/Attachment$/, '');
         const on = ['Head', ...Object.keys(parts)].find((one) => pointsOf(one)[name]);
@@ -624,7 +642,7 @@
       object.position.set(...part.at);
       return object;
     }));
-    return Object.assign({ objects }, R6_BODY);
+    return Object.assign({ objects, arm: [objects[Object.keys(PARTS).indexOf('RightArm')]] }, R6_BODY);
   }
 
   async function build(look) {
@@ -648,6 +666,7 @@
       face: faceItem ? faceImage : undefined,
       head: byKind('head')[0] || null,
     };
+    Object.assign(state, look.pictures);
 
     const root = new THREE.Group();
     const body = look.avatarType === 'R15'
@@ -655,16 +674,23 @@
       : await bodyR6(state, byKind('bodypart').flatMap((entry) => entry.parts));
     body.objects.forEach((object) => root.add(object));
     root.add(await headObject(state, body.head));
-    root.userData.headY = body.head[1];
+    root.userData.head = body.head;
 
     const accessories = await Promise.all(descriptions
       .filter((entry) => entry.item && entry.item.kind === 'accessory' && ACCESSORY_TYPES.has(entry.asset.typeId || 8))
       .map(async (entry) => {
         const object = await accessoryMesh(entry.item);
         if (object) placeAccessory(object, entry.item, body);
-        return object;
+        return object && Object.assign(object, { onArm: /^Right(Shoulder|Grip)Attachment$/.test(entry.item.attachment || '') });
       }));
-    accessories.filter(Boolean).forEach((object) => root.add(object));
+    root.userData.accessories = accessories.filter(Boolean);
+    root.userData.accessories.forEach((object) => root.add(object));
+    const gear = byKind('gear')[0];
+    const tool = gear ? await accessoryMesh(gear) : null;
+    if (tool) {
+      hold(tool, gear.grip, body, root.userData.accessories.filter((object) => object.onArm));
+      root.add(tool);
+    }
     return root;
   }
 
@@ -681,30 +707,107 @@
   // --- the view ---------------------------------------------------------------------------------
 
   function addLights(scene) {
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 0.75));
-    const key = new THREE.DirectionalLight(0xffffff, 0.75);
-    key.position.set(4, 7, -6);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x9a9a9a, 0.5));
+    const key = new THREE.DirectionalLight(0xffffff, 0.8);
+    key.position.set(-2, 7, -7);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0xbfd8ff, 0.25);
-    rim.position.set(-5, 3, 6);
-    scene.add(rim);
+    const side = new THREE.DirectionalLight(0xffffff, 0.15);
+    side.position.set(7, 3, -2);
+    scene.add(side);
   }
 
-  const FRAMES = {
-    full: { target: [0, 0.3, 0], distance: 15, fov: 26 },
-    head: { target: [0, 1.6, 0], distance: 6.2, fov: 26 },
-  };
+  const tangent = (degrees) => Math.tan((degrees * Math.PI) / 360);
+  const VIEW = 26; // the preview's field of view
+  const FLOOR = -3; // where a character's feet are
 
-  // taller: how much higher than R6's the character's head is (R15 bodies
-  // differ in height; their feet are where an R6 character's are).
-  function placeCamera(camera, kind, taller = 0) {
-    const frame = FRAMES[kind] || FRAMES.full;
-    const head = frame === FRAMES.head;
-    const y = frame.target[1] + (head ? taller : taller / 2);
-    camera.fov = frame.fov;
-    camera.position.set(frame.target[0], y + 0.25, -frame.distance * (head ? 1 : 1 + Math.max(0, taller) / 5.4));
-    camera.lookAt(new THREE.Vector3(frame.target[0], y, frame.target[2]));
+  // Every point of the character as it is now, in the scene's coordinates.
+  function eachPoint(character, visit) {
+    const point = new THREE.Vector3();
+    character.updateWorldMatrix(true, true);
+    character.traverse((node) => {
+      const at = node.geometry && node.geometry.attributes.position;
+      for (let i = 0; at && i < at.count; i++) visit(point.fromBufferAttribute(at, i).applyMatrix4(node.matrixWorld));
+    });
+  }
+
+  // How far the character reaches: up, and to any side when it is turned.
+  function reach(character) {
+    const size = { top: 2.6, wide: 2 };
+    eachPoint(character, (point) => {
+      size.top = Math.max(size.top, point.y);
+      size.wide = Math.max(size.wide, Math.hypot(point.x, point.z));
+    });
+    return size;
+  }
+
+  // The preview: from the front, as near as it all fits in. Big wings may
+  // leave the picture a little rather than make the rest small.
+  function placeCamera(camera, size) {
+    const middle = (size.top + FLOOR) / 2;
+    const tall = ((size.top - FLOOR) / 2) * 1.1;
+    camera.fov = VIEW;
+    camera.position.set(0, middle + 0.4, -Math.max(tall, Math.min(size.wide / camera.aspect, tall * 1.6)) / tangent(VIEW) - 1);
+    camera.lookAt(new THREE.Vector3(0, middle, 0));
     camera.updateProjectionMatrix();
+  }
+
+  // Pictures look from where Roblox's own did, from the left and above, 7
+  // studs away; the server draws them from there as well (lib/painter.js,
+  // whose picturework.js finish() is the same square).
+  function fullShot(camera, character, away = 7) {
+    const middle = (character.userData.head[1] + 0.6 + FLOOR) / 2;
+    const eye = new THREE.Vector3(-0.406, 0.406, -0.819).normalize().multiplyScalar(away);
+    camera.position.set(eye.x, middle + eye.y, eye.z);
+    camera.lookAt(new THREE.Vector3(0, middle, 0));
+    camera.updateMatrixWorld(true);
+    const inverse = camera.matrixWorld.clone().invert();
+    const [low, high] = [[0, 0], [0, 0]];
+    let near = false;
+    eachPoint(character, (point) => {
+      point.applyMatrix4(inverse);
+      if (point.z > -1) { near = true; return; }
+      [point.x / -point.z, point.y / -point.z].forEach((value, k) => {
+        low[k] = Math.min(low[k], value);
+        high[k] = Math.max(high[k], value);
+      });
+    });
+    // Very big wings are seen from further away.
+    if (away === 7 && (near || Math.max(-low[0], -low[1], high[0], high[1]) > 1.9)) { fullShot(camera, character, 24); return; }
+    // Usually the middle; more for wings and tall hats, moved no further than needed.
+    const usual = (0.7 * tangent(65) * 7) / away;
+    const half = Math.max(usual, Math.min(usual * 3, Math.max(high[0] - low[0], high[1] - low[1]) * 0.52));
+    const space = half * 0.04;
+    const [x, y] = [0, 1].map((k) => {
+      const [from, to] = [low[k] - space + half, high[k] + space - half];
+      return to > from ? Math.min(to, Math.max(from, 0)) : Math.min(from, Math.max(to, 0));
+    });
+    project(camera, x, y, half);
+  }
+
+  // From the shoulders to the top of the hat; a tall hat gets at most twice
+  // the usual room.
+  function headShot(camera, character) {
+    const head = character.userData.head;
+    const low = head[1] - 1;
+    let top = head[1] + 0.85;
+    for (const object of character.userData.accessories) {
+      const box = new THREE.Box3().setFromObject(object);
+      const size = box.getSize(new THREE.Vector3()).length();
+      if (size < 7 && box.getCenter(new THREE.Vector3()).distanceTo(new THREE.Vector3(...head)) < 3) top = Math.max(top, box.max.y + 0.1);
+    }
+    const tall = Math.min((top - low) * 1.06, 3.4);
+    const at = new THREE.Vector3(head[0], low + tall / 2, head[2]);
+    const turn = (14 * Math.PI) / 180;
+    camera.position.copy(at).add(new THREE.Vector3(-Math.sin(turn), 0.1, -Math.cos(turn)).normalize().multiplyScalar(6));
+    camera.lookAt(at);
+    project(camera, 0, 0, tall / 2 / 6);
+  }
+
+  // The camera shows the square around (x, y), as tangents of the view angle.
+  function project(camera, x, y, half) {
+    const [near, far] = [0.1, 100];
+    camera.projectionMatrix.makePerspective((x - half) * near, (x + half) * near, (y + half) * near, (y - half) * near, near, far);
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }
 
   function create(canvas) {
@@ -726,10 +829,9 @@
     const pivot = new THREE.Group();
     pivot.rotation.y = -0.45;
     scene.add(pivot);
-    const camera = new THREE.PerspectiveCamera(26, 1, 0.1, 100);
-    placeCamera(camera, 'full');
+    const camera = new THREE.PerspectiveCamera(VIEW, 1, 0.1, 100);
     let character = null;
-    const taller = () => (character ? character.userData.headY - HEAD_AT[1] : 0);
+    let size = { top: 2.6, wide: 2 };
     let version = 0;
     let shown = null;
 
@@ -738,7 +840,7 @@
       const height = canvas.clientHeight || 300;
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
-      camera.updateProjectionMatrix();
+      placeCamera(camera, size);
       render();
     }
 
@@ -749,13 +851,15 @@
     async function show(look) {
       const mine = ++version;
       const clean = { avatarType: look.avatarType === 'R15' ? 'R15' : 'R6', bodyColors: Object.assign({}, look.bodyColors), assets: (look.assets || []).map((asset) => ({ id: String(asset.id), typeId: Number(asset.typeId) || 0 })) };
+      if (look.pictures) clean.pictures = look.pictures;
       const object = await build(clean);
       if (mine !== version) { dispose(object); return false; }
       if (character) { pivot.remove(character); dispose(character); }
       character = object;
       shown = clean;
       pivot.add(character);
-      placeCamera(camera, 'full', taller());
+      size = reach(character);
+      placeCamera(camera, size);
       render();
       return true;
     }
@@ -771,17 +875,19 @@
     }
 
     // A PNG of the character (transparent background), full body or head.
-    async function snapshot(kind, size) {
+    async function snapshot(kind, pixels) {
+      if (!character) throw new Error('nothing to draw yet');
       const shot = document.createElement('canvas');
-      shot.width = size;
-      shot.height = size;
+      shot.width = pixels;
+      shot.height = pixels;
       const offscreen = new THREE.WebGLRenderer({ canvas: shot, antialias: true, alpha: true, preserveDrawingBuffer: true });
       offscreen.outputEncoding = THREE.sRGBEncoding;
-      offscreen.setSize(size, size, false);
-      const shotCamera = new THREE.PerspectiveCamera(26, 1, 0.1, 100);
-      placeCamera(shotCamera, kind, taller());
+      offscreen.setSize(pixels, pixels, false);
+      const shotCamera = new THREE.PerspectiveCamera();
       const saved = pivot.rotation.y;
-      pivot.rotation.y = kind === 'head' ? -0.3 : -0.45;
+      pivot.rotation.y = 0;
+      pivot.updateMatrixWorld(true);
+      (kind === 'head' ? headShot : fullShot)(shotCamera, character);
       offscreen.render(scene, shotCamera);
       pivot.rotation.y = saved;
       const blob = await new Promise((resolve) => shot.toBlob(resolve, 'image/png'));

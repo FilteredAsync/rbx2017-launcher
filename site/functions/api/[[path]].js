@@ -10,10 +10,12 @@
 // game page first, so made-up IDs never reach the game server.
 // Signing in and the signed-in pages' data: lib/account.js.
 // The catalog's search: lib/catalog.js. The Develop page's data: lib/creator.js.
+// Things players make and the Library: lib/store.js.
 import { cached, gameServer, json, gameList, allVotes, gamePage, image, release } from '../../lib/edge.js';
 import { accountRoute } from '../../lib/account.js';
 import { catalogRoute } from '../../lib/catalog.js';
 import { creatorRoute } from '../../lib/creator.js';
+import { storeRoute } from '../../lib/store.js';
 
 const WEEK = 7 * 24 * 3600;
 
@@ -42,6 +44,8 @@ export async function onRequest(context) {
   if (catalog) return catalog;
   const creator = await creatorRoute(context, route);
   if (creator) return creator;
+  const store = await storeRoute(context, route);
+  if (store) return store;
   const account = await accountRoute(context, route);
   if (account) return account;
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Use GET.' }, 405);

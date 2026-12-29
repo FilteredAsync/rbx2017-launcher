@@ -17,6 +17,7 @@ const extraFiles = [
       '!RobloxPlayerBeta_tracecandidate.exe',
       '!rbxsig_private.pem',
       '!corescripts-original{,/**}',
+      '!d3d11.dll*', // the game graphics (shaders.js), there only while playing
     ],
   },
 ];

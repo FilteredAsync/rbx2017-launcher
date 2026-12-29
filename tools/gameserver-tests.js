@@ -2,9 +2,10 @@
 
 // Checks what games and their servers ask the website for: player points
 // (lib/points.js), the DataStore size limit, pictures of players, and the
-// place's chat style in the join script. First lib/points.js on its own, then
-// a real server on a port of its own; both in folders of their own. Nothing
-// is asked from Roblox.
+// place's chat style in the join script; and which files a player's game may
+// have (lib/playguard.js, lib/shaders.js). First the libraries on their own,
+// then a real server on a port of its own; both in folders of their own.
+// Nothing is asked from Roblox.
 //   node tools/gameserver-tests.js
 
 const { spawn } = require('child_process');
@@ -84,6 +85,56 @@ async function points(root) {
   check('damaged', [fresh.balance(5, 2003), fs.readdirSync(path.dirname(file)).filter((name) => name.startsWith('points.json.damaged-')).length], [0, 1]);
 }
 
+// --- the files of a player's game ----------------------------------------------------------------
+
+const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+const SHADERS = fs.readFileSync(path.join(NODE, 'shaders', 'radonfx.dll'));
+
+// A zip without compression.
+function zip(files) {
+  const bodies = [];
+  const list = [];
+  let at = 0;
+  for (const [name, bytes] of Object.entries(files)) {
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0);
+    head.writeUInt16LE(name.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt32LE(bytes.length, 20);
+    entry.writeUInt32LE(bytes.length, 24);
+    entry.writeUInt16LE(name.length, 28);
+    entry.writeUInt32LE(at, 42);
+    bodies.push(head, Buffer.from(name), bytes);
+    list.push(entry, Buffer.from(name));
+    at += 30 + name.length + bytes.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt32LE(Buffer.concat(list).length, 12);
+  end.writeUInt32LE(at, 16);
+  return Buffer.concat([...bodies, ...list, end]);
+}
+
+async function gameFiles(root) {
+  const guard = require(path.join(NODE, 'lib', 'playguard.js'));
+  const shaders = require(path.join(NODE, 'lib', 'shaders.js'));
+  require(path.join(NODE, 'lib', 'moderation.js')).settings = () => ({ protection: true });
+  const [exe, dll] = [Buffer.from('MZ game'), Buffer.from('MZ sound')];
+  fs.mkdirSync(path.join(root, 'downloads'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'downloads', 'client-files.zip'), zip({ 'Client/RobloxPlayerBeta.exe': exe, 'Client/fmod.dll': dll, 'Client/content/a.txt': Buffer.from('x') }));
+  check('the DLL of the game graphics', shaders.info(), { sha256: sha256(SHADERS), size: SHADERS.length });
+  check('none', shaders.info(path.join(root, 'nothing.dll')), null);
+
+  const game = { 'RobloxPlayerBeta.exe': sha256(exe), 'fmod.dll': sha256(dll) };
+  const start = async (files) => { const answer = await guard.start({ userId: 77, name: 'Someone' }, { platform: 'win32', files }); return answer.pass ? 'ok' : [answer.error, Boolean(answer.repair)]; };
+  const changed = 'The game files on this PC were changed. Download them again (Settings > Network).';
+  check('the game files, as older launchers say', await start(game), 'ok');
+  check('with our d3d11.dll', await start(Object.assign({ 'd3d11.dll': sha256(SHADERS) }, game)), 'ok');
+  check('with another d3d11.dll', await start(Object.assign({ 'D3D11.dll': sha256(Buffer.from('other')) }, game)), ['The game graphics have changed. Press Play again.', false]);
+  check('changed game files', [await start(Object.assign({}, game, { 'fmod.dll': 'x' })), await start({ 'd3d11.dll': sha256(SHADERS) }), await start(Object.assign({ 'dxgi.dll': sha256(SHADERS) }, game))], [[changed, true], [changed, true], [changed, true]]);
+}
+
 // --- the server -------------------------------------------------------------------------------
 
 async function call(method, route, { headers = {}, json } = {}) {
@@ -122,6 +173,12 @@ async function server(root) {
     // On, the 64-bit Android app stops a game server without FilteringEnabled.
     check('no GUI sized by its contents', [settings.FFlagSizeFromContentsEnabled, settings.DFFlagSizeFromContentsEnabled, settings.FFlagTableLayoutEnabled], [false, false, true]);
 
+    // The game graphics' DLL (lib/shaders.js), before the launcher's own requests.
+    const about = await call('GET', '/api/launcher/shaders');
+    check('game graphics', [about.status, about.data.sha256, about.data.size], [200, sha256(SHADERS), SHADERS.length]);
+    check('its DLL', (await call('GET', about.data.url)).bytes.equals(SHADERS), true);
+    check('only to look at', (await call('POST', '/api/launcher/shaders', { json: {} })).status, 405);
+
     // Pictures: one player with a saved one, one without.
     const signUp = async (name) => (await call('POST', '/api/launcher/login', { json: { name, password: 'test-password', mode: 'signup' } })).data.account.userId;
     const [ann, ben] = [await signUp('AnnPicture'), await signUp('BenPlain')];
@@ -156,6 +213,7 @@ async function server(root) {
   const roots = [makeRoot(), makeRoot()];
   try {
     await points(roots[0]);
+    await gameFiles(roots[0]);
     await server(roots[1]);
   } finally {
     for (const root of roots) fs.rmSync(root, { recursive: true, force: true });

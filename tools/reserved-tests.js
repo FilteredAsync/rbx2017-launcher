@@ -15,7 +15,7 @@ const path = require('path');
 const zlib = require('zlib');
 
 const NODE = path.join(__dirname, '..', 'Webserver', 'node');
-const PORT = Number(process.env.TEST_PORT) || 18427;
+const PORT = Number(process.env.TEST_PORT) || 18428;
 const BASE = `http://127.0.0.1:${PORT}`;
 const KEY = 'reserved-tests-key';
 

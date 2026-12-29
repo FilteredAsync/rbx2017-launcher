@@ -179,7 +179,7 @@
         }));
       }
       if (!post.deleted && me && me.account && post.author.userId !== me.account.userId) {
-        add(actions, button('Report', 'link-button report-link', function () {
+        add(actions, button('Report Abuse', 'link-button report-link', function () {
           R.promptBox({ title: 'Report Post', label: 'What is wrong with it?', long: true, max: 200, yes: 'Report' }).then(function (reason) {
             if (reason !== null) R.call('POST', 'forum/post/' + post.id + '/report', { reason: reason || 'Forum post' }).then(function (result) { said(result, function () { R.feedback('Reported. Thanks.', true); }); });
           });

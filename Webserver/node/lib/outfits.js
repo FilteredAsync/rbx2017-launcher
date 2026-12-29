@@ -118,4 +118,23 @@ function remove(userId, id) {
   return true;
 }
 
-module.exports = { list, get, add, rename, remove, imagePath, MAX_OUTFITS };
+// An item nobody may wear any more (lib/userassets.js) comes out of outfits,
+// one player's or (null) everybody's, with the pictures that show it.
+function takeOff(assetId, userId = null) {
+  const data = load();
+  const item = String(assetId);
+  let changed = false;
+  for (const [user, mine] of Object.entries(data)) {
+    if (!Array.isArray(mine) || (userId !== null && user !== String(userId))) continue;
+    for (const outfit of mine) {
+      if (!outfit || !Array.isArray(outfit.assets) || !outfit.assets.some((asset) => asset && String(asset.id) === item)) continue;
+      outfit.assets = outfit.assets.filter((asset) => !asset || String(asset.id) !== item);
+      const file = imagePath(user, outfit.id);
+      if (file) fs.rmSync(file, { force: true });
+      changed = true;
+    }
+  }
+  if (changed) save(data);
+}
+
+module.exports = { list, get, add, rename, remove, takeOff, imagePath, MAX_OUTFITS };

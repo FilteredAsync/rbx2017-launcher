@@ -9,7 +9,8 @@
 // a window of its own. The helper is DPI aware, so sizes are real pixels.
 // It needs main.js's disable-direct-composition switch, or the game is black.
 //
-//   const embedder = require('./embed')({ log });
+//   const embedder = require('./embed')({ log, onFront });
+//       onFront(front)          while embedded: whether inFront() is true, at first and when it changes
 //   const handle = await embedder.attach(pid, parentHwnd, rect, timeoutMs)  -> child HWND or null
 //   await embedder.move(rect)       rect: { x, y, w, h } in the parent's client area (pixels)
 //   await embedder.release(rect)    a window of its own again, at rect (screen pixels)
@@ -135,12 +136,20 @@ public static class GameWindow {
     if ((GetLong(child, GWL_STYLE).ToInt64() & WS_CHILD) != 0 && GetWindow(parent, 5) != child) SetWindowPos(child, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
 
-  // Keeps the game on top of those (every 250 ms) while it is inside.
+  // Keeps the game on top of those (every 250 ms) while it is inside, and
+  // says whether the two are in front.
   static IntPtr watched = IntPtr.Zero;
+  static int front;
   static System.Threading.Timer watcher;
   public static void Watch(IntPtr child) {
     watched = child;
-    if (watcher == null) watcher = new System.Threading.Timer(_ => { IntPtr c = watched; if (c != IntPtr.Zero && IsWindow(c)) Raise(c); }, null, 250, 250);
+    front = -1;
+    if (watcher == null) watcher = new System.Threading.Timer(_ => { IntPtr c = watched; if (c != IntPtr.Zero && IsWindow(c)) { Raise(c); Tell(Front(c) ? 1 : 0); } }, null, 250, 250);
+  }
+  static void Tell(int now) {
+    if (now == front) return;
+    front = now;
+    Console.Out.WriteLine(now == 1 ? "{\"front\":true}" : "{\"front\":false}");
   }
   public static void Unwatch() { watched = IntPtr.Zero; }
 
@@ -220,7 +229,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 }
 `;
 
-module.exports = function embedder({ log = () => {} } = {}) {
+module.exports = function embedder({ log = () => {}, onFront = () => {} } = {}) {
   let helper = null; // { child, ready: Promise, queue: [] }
   let child = null; // the client's window while embedded (decimal string)
 
@@ -252,6 +261,7 @@ module.exports = function embedder({ log = () => {} } = {}) {
         let data;
         try { data = JSON.parse(line); } catch (error) { continue; }
         if (data.ready) { readyResolve(); continue; }
+        if (data.ok === undefined) { onFront(data.front === true); continue; } // nobody asked
         const next = state.waiting.shift();
         if (next) next.resolve(data);
       }

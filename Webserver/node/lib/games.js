@@ -219,6 +219,31 @@ function allowJoin(gameId, userId) {
   if (!gameId || userId === undefined || userId === null) return;
   prunePasses();
   passes.set(`${gameId} ${userId}`, { expires: Date.now() + PASS_MS, usedAt: null });
+  expect(gameId, userId);
+}
+
+// Players on their way to a server: their launcher got its ticket, or their
+// client was let in, in the last minutes. On a slow PC minutes pass before,
+// between and after the two, so until they arrive (checkJoin) that server must
+// not stop for being empty (dedicated.js). A player who changes their mind is
+// on their way to the other one.
+const EXPECTED_MS = 5 * 60 * 1000;
+const coming = new Map(); // userId -> { gameId, at }
+function expect(gameId, userId) {
+  coming.set(String(userId), { gameId: String(gameId), at: Date.now() });
+}
+
+function expected(gameId) {
+  for (const [userId, entry] of coming) if (Date.now() - entry.at > EXPECTED_MS) coming.delete(userId);
+  return [...coming.values()].filter((entry) => entry.gameId === gameId).length;
+}
+
+// Takes a server that is about to stop off the list, unless somebody is on
+// their way there -> how many are. In one step, so nobody is sent there in between.
+function closeUnlessExpected(gameId) {
+  const count = expected(gameId);
+  if (count === 0) close(gameId);
+  return count;
 }
 
 function sameKey(a, b) {
@@ -243,6 +268,7 @@ function checkJoin(joinKey, userId) {
   const pass = passes.get(`${game.id} ${userId}`);
   if (!pass) return { answer: 'no', game };
   if (pass.usedAt === null) pass.usedAt = Date.now();
+  if ((coming.get(String(userId)) || {}).gameId === game.id) coming.delete(String(userId));
   for (const [key, entry] of joined) if (Date.now() - entry.at > JOINED_MS) joined.delete(key);
   joined.set(String(userId), { placeId: game.placeId, gameId: game.id, at: Date.now() });
   return { answer: 'ok', game };
@@ -280,5 +306,5 @@ async function takeOut(gameId, userId) {
 module.exports = {
   HEARTBEAT_SECONDS, ensureHostKey, checkHostKey, parseAddress,
   register, heartbeat, close, get, list, listAll, resolve, addressText, hostedFrom,
-  allowJoin, checkJoin, byJoinKey, joinedPlace, joinedGame, takeOut,
+  allowJoin, expect, expected, closeUnlessExpected, checkJoin, byJoinKey, joinedPlace, joinedGame, takeOut,
 };

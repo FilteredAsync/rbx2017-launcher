@@ -14,6 +14,7 @@
 //   /studio/template/<id>.png     a game template's picture (lib/studiotemplates.js)
 //   /Data/Upload.ashx?assetid=    Studio uploads the place here when publishing
 //   /studio/api/...               what the two pages call (login, game list, publish)
+// Everything Studio saves besides places is in lib/studioassets.js.
 //
 // The pages talk to Studio through window.external (Studio's RbxWorkspace
 // object): StartGame(ticket, url, script) logs Studio's own HTTP side in with
@@ -460,6 +461,12 @@ pcall(function() game:SetCreatorID(userId, Enum.CreatorType.User) end)
 local history = game:GetService("ChangeHistoryService")
 pcall(function() history:SetEnabled(false) end)
 
+-- Before the load: the Game Explorer reads the place ID as soon as the place is there.
+if placeId > 0 then
+\tpcall(function() game:SetPlaceId(placeId, false) end)
+\tif universeId > 0 then pcall(function() game:SetUniverseId(universeId) end) end
+end
+
 if placeUrl ~= "" then
 \tgame:Load(placeUrl)
 else
@@ -618,7 +625,7 @@ pcall(function() history:SetEnabled(true) end)
   }
 
   // api.roblox.com/universes/get-info and friends: what Studio's Game
-  // Explorer shows for the universe (here: one place, no aliases or products).
+  // Explorer shows of the game. Its names and products: lib/studioassets.js.
   function universeInfo(ctx) {
     // Studio asks by universeId, and sometimes by placeId (the same number here).
     const place = places.get(ctx.queryLower.universeid || ctx.queryLower.placeid);
@@ -633,7 +640,11 @@ pcall(function() history:SetEnabled(true) end)
   function universePlaces(ctx) {
     const place = places.get(ctx.queryLower.universeid);
     if (!place) return sendJson(ctx, 404, { errors: [{ code: 1, message: 'Invalid universe' }] });
-    sendJson(ctx, 200, { FinalPage: true, RootPlace: Number(place.placeId), Places: [{ PlaceId: Number(place.placeId), Name: place.name }], PageSize: 50 });
+    // A game's editors see all its places, the start place first.
+    const root = places.get(places.universeOf(place.placeId)) || place;
+    const all = canEdit(currentAccount(ctx), place) ? [root, ...places.list().filter((one) => one.parentId === root.placeId)] : [place];
+    const first = Number(ctx.queryLower.page || 1) <= 1;
+    sendJson(ctx, 200, { FinalPage: true, RootPlace: Number(all[0].placeId), Places: first ? all.map((one) => ({ PlaceId: Number(one.placeId), Name: one.name })) : [], PageSize: 50 });
   }
 
   // www.roblox.com/places/<id>/settings, read by the Team Create panel.
@@ -935,7 +946,6 @@ pcall(function() history:SetEnabled(true) end)
     [/^studio\/api\/(me|login|logout|games|templates|open|publish|editors)\/?$/i, api],
     [/^studio\/place\/(\d{1,15})\/?$/i, placeDownload],
     [/^game\/edit\.ashx\/?$/i, editScript],
-    [/^data\/upload\.ashx\/?$/i, upload],
     [/^game\/getcurrentuser\.ashx\/?$/i, getCurrentUser],
     [/^login\/requestauth\.ashx\/?$/i, requestAuth],
     [/^login\/negotiate\.ashx(?:\/index\.php)?\/?$/i, negotiate],
@@ -957,8 +967,6 @@ pcall(function() history:SetEnabled(true) end)
     // chat (chat.<domain>, lib/mobilechat.js) is on.
     [/^v2\/chat-settings\/?$/i, (ctx) => sendJson(ctx, 200, { chatEnabled: /^chat\.(?!localhost\.?$)[a-z0-9-]+\./i.test(String(ctx.req.headers['x-forwarded-host'] || ctx.publicHost || ctx.req.headers.host || '').replace(/:\d+$/, '')) })],
     [/^universes\/get-universe-places\/?$/i, universePlaces],
-    [/^universes\/get-aliases\/?$/i, (ctx) => sendJson(ctx, 200, { FinalPage: true, Aliases: [], PageSize: 50 })],
-    [/^developerproducts\/list\/?$/i, (ctx) => sendJson(ctx, 200, { DeveloperProducts: [], FinalPage: true, PageSize: 50 })],
     [/^universes\/(\d{1,15})\/cloudeditenabled\/?$/i, cloudEditEnabled],
     [/^universes\/(\d{1,15})\/enablecloudedit\/?$/i, cloudEditToggle(true)],
     [/^universes\/(\d{1,15})\/disablecloudedit\/?$/i, cloudEditToggle(false)],
@@ -978,5 +986,5 @@ pcall(function() history:SetEnabled(true) end)
     [/^(?:game\/report-stats|analytics\/measurement\.ashx|game\/report-event)\/?$/i, (ctx) => send(ctx, 200, { 'Content-Type': 'text/plain' }, '')],
   ];
 
-  return { routes, placeAsset, mayHavePlaceFile, cloudEditLaunch, openedPlace, sessionCookie };
+  return { routes, placeAsset, mayHavePlaceFile, cloudEditLaunch, openedPlace, sessionCookie, uploadPlace: upload };
 };

@@ -10,9 +10,11 @@
 // Message numbers (seq) count up across all conversations, so "what came
 // after N" is one comparison. Typing is memory only.
 //
-// Rules: you chat with friends. A one-to-one needs the two to be friends
-// (and stops taking messages when they no longer are); anyone in a group can
-// add their own friends; a block between two players keeps them apart.
+// Rules: you chat with friends. Every friend is in your list from the moment
+// you are friends, with or without messages. When the friendship ends, a chat
+// without messages leaves the list and one with messages takes no more.
+// Anyone in a group can add their own friends; a block between two players
+// keeps them apart.
 
 const fs = require('fs');
 const path = require('path');
@@ -24,7 +26,8 @@ const MAX_TEXT = 200;
 const MAX_TITLE = 50;
 const MAX_MEMBERS = 10;
 const MAX_KEPT = 300; // messages kept per conversation
-const MAX_CONVERSATIONS = 200; // per player
+const MAX_GROUPS = 200; // per player
+const NEVER = '1970-01-01T00:00:00+00:00'; // friends since before their chat was made: after every other chat
 const RATE = { count: 20, perMs: 30 * 1000 };
 const TYPING_MS = 6 * 1000;
 
@@ -33,7 +36,7 @@ const sent = new Map(); // userId -> [times]
 const listeners = [];
 
 // Changes, for the phone's realtime connection (lib/mobilechat.js):
-// { type: 'start'|'send'|'add'|'remove'|'rename'|'typing', conversation, by, ... }
+// { type: 'start'|'send'|'add'|'remove'|'rename'|'typing'|'unlisted', conversation, by, ... }
 function onChange(listener) {
   listeners.push(listener);
 }
@@ -104,14 +107,44 @@ function unreadIn(conversation, userId) {
   return conversation.messages.filter((m) => m.seq > seen && m.from !== Number(userId)).length;
 }
 
-// userId's conversations, newest first.
-function list(userId) {
-  return load().conversations.filter((c) => isMember(c, userId)).sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : b.id - a.id));
+// userId's one-to-ones by the other player's ID.
+function onesOf(userId) {
+  const result = new Map();
+  for (const c of load().conversations) if (c.type === 'one' && isMember(c, userId)) result.set(c.members.find((id) => id !== Number(userId)), c);
+  return result;
+}
+
+function makeOne(from, to, updated) {
+  const data = load();
+  const conversation = { id: data.nextId++, type: 'one', title: '', owner: Number(from), members: [Number(from), Number(to)], created: core.isoDate(), updated, read: {}, messages: [] };
+  data.conversations.push(conversation);
+  return conversation;
+}
+
+// userId's conversations, newest first; then the friends they never talked
+// to, by name.
+function list(userId, friendIds = friendsOf().friendIds(userId)) {
+  const names = new Map(require('./accounts').list().map((account) => [account.userId, account.name]));
+  const ones = onesOf(userId);
+  const missing = friendIds.filter((id) => !ones.has(id) && names.has(id));
+  for (const id of missing) ones.set(id, makeOne(userId, id, NEVER));
+  if (missing.length) save();
+  const shown = load().conversations.filter((c) => c.type === 'group' && isMember(c, userId));
+  const title = new Map();
+  for (const [id, c] of ones) {
+    if (!c.messages.length && !friendIds.includes(id)) continue;
+    title.set(c, names.get(id) || '');
+    shown.push(c);
+  }
+  return shown.sort((a, b) => {
+    if (a.updated !== b.updated) return a.updated < b.updated ? 1 : -1;
+    return a.updated === NEVER ? title.get(a).localeCompare(title.get(b)) : b.id - a.id;
+  });
 }
 
 // How many conversations have messages userId hasn't read.
 function unreadCount(userId) {
-  return list(userId).filter((c) => unreadIn(c, userId) > 0).length;
+  return load().conversations.filter((c) => isMember(c, userId) && unreadIn(c, userId) > 0).length;
 }
 
 // Messages of a conversation: { after } newer than a seq, or { before } the
@@ -128,21 +161,30 @@ function canTalk(a, b) {
 }
 
 function roomFor(userId) {
-  return list(userId).length < MAX_CONVERSATIONS;
+  return load().conversations.filter((c) => c.type === 'group' && isMember(c, userId)).length < MAX_GROUPS;
+}
+
+// a and b became friends (lib/friends.js): on top of both lists.
+function befriended(a, b) {
+  const conversation = onesOf(a).get(Number(b)) || makeOne(a, b, NEVER);
+  if (!conversation.messages.length) conversation.updated = core.isoDate();
+  save();
+  emit({ type: 'start', conversation, by: Number(a) });
+}
+
+function unfriended(a, b) {
+  const conversation = onesOf(a).get(Number(b));
+  if (conversation && !conversation.messages.length) emit({ type: 'unlisted', conversation, by: Number(a) });
 }
 
 // -> { conversation } (the one they already have, or a new one) or { error }
 function startOne(from, to) {
   if (!valid(from) || !valid(to)) return { error: 'Guests cannot chat.' };
   if (Number(from) === Number(to)) return { error: 'That is you.' };
-  const data = load();
-  const existing = data.conversations.find((c) => c.type === 'one' && isMember(c, from) && isMember(c, to));
+  const existing = onesOf(from).get(Number(to));
   if (existing) return { conversation: existing };
   if (!canTalk(from, to)) return { error: 'You can only chat with your friends.' };
-  if (!roomFor(from) || !roomFor(to)) return { error: 'Too many chats. Leave some first.' };
-  const now = core.isoDate();
-  const conversation = { id: data.nextId++, type: 'one', title: '', owner: Number(from), members: [Number(from), Number(to)], created: now, updated: now, read: {}, messages: [] };
-  data.conversations.push(conversation);
+  const conversation = makeOne(from, to, core.isoDate());
   save();
   emit({ type: 'start', conversation, by: Number(from) });
   return { conversation };
@@ -204,14 +246,15 @@ function add(id, by, ids) {
 function remove(id, by, who) {
   const conversation = get(id, by);
   if (!conversation) return { error: 'No such chat.' };
+  if (conversation.type !== 'group') return { error: 'Only group chats can be left.' };
   const target = Number(who);
-  if (target !== Number(by) && (conversation.type !== 'group' || conversation.owner !== Number(by))) return { error: 'Only the one who made the group can take people out.' };
+  if (target !== Number(by) && conversation.owner !== Number(by)) return { error: 'Only the one who made the group can take people out.' };
   if (!isMember(conversation, target)) return { ok: true };
   conversation.members = conversation.members.filter((m) => m !== target);
   delete conversation.read[target];
   if (conversation.owner === target) conversation.owner = conversation.members[0] || 0;
   const data = load();
-  const gone = conversation.members.length === 0 || (conversation.type === 'one' && conversation.members.length < 2);
+  const gone = conversation.members.length === 0;
   if (gone) {
     data.conversations = data.conversations.filter((c) => c !== conversation);
     typing.delete(conversation.id);
@@ -322,5 +365,5 @@ function forget(userId) {
 
 module.exports = {
   MAX_TEXT, MAX_TITLE, MAX_MEMBERS, get, list, lastOf, unreadIn, unreadCount, messagesOf, startOne, startGroup,
-  add, remove, rename, send, markRead, setTyping, typingIn, forget, canTalk, onChange,
+  add, remove, rename, send, markRead, setTyping, typingIn, forget, canTalk, befriended, unfriended, onChange,
 };

@@ -139,7 +139,7 @@ module.exports = function mobileAvatar({ send, sendJson, launcher }) {
     const owner = accounts.byUserId(match[1]);
     const typeId = TYPE_NAMES[match[2]];
     if (!owner || !typeId) return sendJson(ctx, 200, { data: [] });
-    const items = await launcher.shop.inventory(owner.userId, TYPE_CATEGORY[typeId]);
+    const items = await launcher.shop.inventory(owner.userId, TYPE_CATEGORY[typeId], viewer(ctx));
     sendJson(ctx, 200, { data: mobileIds.shorten(pageOf(ctx, items.filter((item) => item.typeId === typeId)).map((item) => item.id)) });
   }
 

@@ -96,14 +96,14 @@ definePage('messages', {
     const list = () => go('messages', { folder: this.folder }, { replace: true });
     const tools = add(el('div', 'message-tools'), button('Back', 'btn-secondary btn-sm', list));
     if (!m.mine) {
-      add(tools, button('Reply', 'btn-secondary btn-sm', () => this.write(other.name, m.subject.startsWith('RE: ') ? m.subject : `RE: ${m.subject}`, m.id)),
+      add(tools, other.userId === 0 ? null : button('Reply', 'btn-secondary btn-sm', () => this.write(other.name, m.subject.startsWith('RE: ') ? m.subject : `RE: ${m.subject}`, m.id)),
         button(m.archived ? 'Move to Inbox' : 'Archive', 'btn-secondary btn-sm', async () => {
           const result = await ask(api.talk('POST', `messages/${m.id}/archive`, { archived: !m.archived }));
           if (result.ok) list(); else feedback(result.error);
         }));
     }
     this.root.replaceChildren(add(el('article', 'section-content message-full'), tools, el('h2', null, m.subject),
-      add(el('div', 'message-from'), UI.avatarPicture(other.userId, other.name), add(el('div'), m.mine ? 'To ' : '', a(['profile', { id: String(other.userId) }], 'text-link', other.name), el('div', 'text-secondary', UI.whenText(m.at, true)))),
+      add(el('div', 'message-from'), UI.avatarPicture(other.userId, other.name), add(el('div'), m.mine ? 'To ' : '', other.userId === 0 ? el('b', null, other.name) : a(['profile', { id: String(other.userId) }], 'text-link', other.name), el('div', 'text-secondary', UI.whenText(m.at, true)))),
       el('div', 'message-body', m.body)));
   },
 

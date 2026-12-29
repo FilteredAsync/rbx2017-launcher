@@ -27,6 +27,7 @@ const MAGIC = '<roblox!';
 const SIGNATURE = Buffer.from([0x89, 0xff, 0x0d, 0x0a, 0x1a, 0x0a]);
 const ZSTD_MAGIC = 0xfd2fb528;
 const apidump = require('./apidump');
+const unionmesh = require('./unionmesh');
 
 const T = {
   String: 0x01, Bool: 0x02, Int32: 0x03, Float32: 0x04, Float64: 0x05, UDim: 0x06, UDim2: 0x07, Ray: 0x08,
@@ -1545,9 +1546,15 @@ function fromXml(bytes) {
 // IntValues and CharacterMeshes, CollectionService tags as shared strings, and
 // a newer flag with a sixth number in CustomPhysicalProperties. An animation's
 // event (KeyframeMarker, 2018) becomes the name of its keyframe, when that has
-// none of its own: 2017's KeyframeReached reports that name.
+// none of its own: 2017's KeyframeReached reports that name. Links to assets
+// written with https:// (httpLinks), and links in the newest files' Content
+// values (MeshContent...), which get the name and type the engine knows.
 // -> `bytes` itself when nothing has to change (only changed chunks are new).
 const INT_IN_2017 = new Set(['IntValue', 'IntConstrainedValue', 'CharacterMesh']);
+const UNION_CLASSES = new Set(['UnionOperation', 'NegateOperation', 'PartOperationAsset']);
+// What modelFor2017 may write out of a file's shared strings and newer meshes:
+// a small file can name a big one any number of times.
+const MAX_WRITTEN = 64 * 1024 * 1024;
 const INT64_ENDS = new Set([-(2n ** 63n), 2n ** 63n - 1n]);
 
 // What a 64-bit number is for 2017: the nearest that fits. 0 for a mesh ID
@@ -1558,6 +1565,20 @@ function intFor2017(value, className) {
   return small !== value && (className === 'CharacterMesh' || INT64_ENDS.has(value)) ? 0 : Number(small);
 }
 
+// The engine asks this server for the assets behind http://www.roblox.com
+// links, but Roblox itself for https:// ones, where game servers get nothing:
+// a head or hat then has no shape. text (latin1) -> with http:// links.
+const HTTPS_LINK = /https(:\/\/(?:www\.|assetgame\.)?roblox\.com\/asset\/?\?(?:asset)?(?:version)?id=\d+)/gi;
+const httpLinks = (text) => text.replace(HTTPS_LINK, 'http$1');
+
+// The same for an XML model: only whole <url> values.
+function xmlFor2017(bytes) {
+  if (!bytes.includes('<url>https://')) return bytes;
+  const text = bytes.toString('latin1');
+  const fixed = text.replace(/<url>(https:[^<]{1,200})<\/url>/g, (all, link) => `<url>${httpLinks(link)}</url>`);
+  return fixed === text ? bytes : Buffer.from(fixed, 'latin1');
+}
+
 function modelFor2017(bytes) {
   header(bytes);
   const shared = [];
@@ -1566,6 +1587,18 @@ function modelFor2017(bytes) {
   const names = new Map(); // of keyframes and their markers, by referent
   let keyframeNames = null;
   const changed = new Map(); // chunk -> its new data
+  // value, or '' when there is no more room for it.
+  const allowance = () => {
+    let room = MAX_WRITTEN;
+    return (value) => {
+      if (value.length > room) return '';
+      room -= value.length;
+      return value;
+    };
+  };
+  const takeMesh = allowance();
+  const takeTags = allowance();
+  const meshes = new Map(); // shared string -> the mesh 2017 reads, or null
   for (const part of chunkList(bytes)) {
     if (part.name === 'PRNT' && classes.some((cls) => cls && cls.name === 'KeyframeMarker')) {
       const d = chunkData(bytes, part);
@@ -1589,7 +1622,15 @@ function modelFor2017(bytes) {
     let p = nameAt + nameLength;
     if (part.name === 'INST') {
       const count = d.readUInt32LE(p + 1);
-      classes[d.readUInt32LE(0)] = { name, count, refs: refs(d, p + 5, count) };
+      const standIn = require('./placefile').CLASS_STANDINS.get(name);
+      classes[d.readUInt32LE(0)] = { name: standIn || name, count, refs: refs(d, p + 5, count) };
+      if (standIn) {
+        const w = new Writer();
+        w.bytes(d.subarray(0, 4));
+        w.string(standIn);
+        w.bytes(d.subarray(p));
+        changed.set(part, w.finish());
+      }
       continue;
     }
     const cls = classes[d.readUInt32LE(0)];
@@ -1604,10 +1645,45 @@ function modelFor2017(bytes) {
       const data = w.finish();
       if (!data.equals(d)) changed.set(part, data);
     };
-    if (type === T.Int64 && INT_IN_2017.has(cls.name) && name !== 'SourceAssetId') {
+    // A union's mesh (lib/unionmesh.js): newer versions, and those kept as
+    // shared strings, as the version and the property 2017 reads.
+    // Only the first of each: a class has a property once.
+    if (type === T.String && name === 'MeshData' && UNION_CLASSES.has(cls.name) && !cls.meshes) {
+      const { col } = readValues(type, d, p, cls.count);
+      let newer = false;
+      cls.meshes = Array.from({ length: cls.count }, (_, i) => {
+        const raw = d.subarray(col.starts[i], col.starts[i] + col.lengths[i]);
+        const made = unionmesh.for2017(raw);
+        if (!made || takeMesh(made) === '') return raw;
+        newer = true;
+        return made;
+      });
+      if (!newer) continue;
+      const w = new Writer();
+      w.bytes(d.subarray(0, p));
+      for (const value of cls.meshes) w.string(value);
+      changed.set(part, w.finish());
+    } else if (type === T.SharedString && name === 'MeshData2' && UNION_CLASSES.has(cls.name) && !cls.sharedMeshes) {
+      cls.sharedMeshes = true;
+      let found = false;
+      const values = Array.from(readValues(type, d, p, cls.count).col.v, (key, i) => {
+        if (!meshes.has(key)) meshes.set(key, unionmesh.versionOf(shared[key]) === 2 ? shared[key] : unionmesh.for2017(shared[key]));
+        const value = takeMesh(meshes.get(key) || '');
+        if (value === '') meshes.set(key, null); // nor will it fit later
+        else found = true;
+        return value || (cls.meshes || [])[i] || '';
+      });
+      if (!found) continue;
+      const w = new Writer();
+      w.bytes(d.subarray(0, 4));
+      w.string('MeshData');
+      w.u8(T.String);
+      for (const value of values) w.string(value);
+      changed.set(part, w.finish());
+    } else if (type === T.Int64 && INT_IN_2017.has(cls.name) && name !== 'SourceAssetId') {
       rewrite(T.Int32, (w, v) => w.ints(cls.count, (i) => intFor2017(v[i], cls.name)));
     } else if (type === T.SharedString && name === 'Tags') {
-      rewrite(T.String, (w, v) => { for (const key of v) w.string(shared[key] || ''); });
+      rewrite(T.String, (w, v) => { for (const key of v) w.string(takeTags(shared[key] || '')); });
     } else if (type === T.PhysicalProperties) {
       rewrite(type, (w, v) => {
         for (const value of v) {
@@ -1619,6 +1695,29 @@ function modelFor2017(bytes) {
       const { col } = readValues(type, d, p, cls.count);
       cls.refs.forEach((ref, i) => names.set(ref, d.subarray(col.starts[i], col.starts[i] + col.lengths[i])));
       if (cls.name === 'Keyframe') keyframeNames = { part, cls, start: d.subarray(0, p) };
+    } else if (type === T.Content) {
+      const { CONTENT_NAMES, CHARACTER_MESH_IDS } = require('./placefile');
+      const numbers = cls.name === 'CharacterMesh';
+      const known = (numbers ? CHARACTER_MESH_IDS : CONTENT_NAMES[cls.name] || {})[name];
+      if (!known) continue;
+      const links = readValues(type, d, p, cls.count).col.v.map((value) => httpLinks((value && value.uri) || ''));
+      const w = new Writer();
+      w.bytes(d.subarray(0, 4));
+      w.string(known);
+      w.u8(numbers ? T.Int32 : T.String);
+      if (numbers) w.ints(cls.count, (i) => intFor2017(BigInt((/\d{1,18}/.exec(links[i]) || [0])[0]), cls.name));
+      else for (const link of links) w.string(link);
+      changed.set(part, w.finish());
+    } else if (type === T.String && d.includes('https://', p)) {
+      const { col } = readValues(type, d, p, cls.count);
+      const values = Array.from({ length: cls.count }, (_, i) => d.subarray(col.starts[i], col.starts[i] + col.lengths[i]));
+      const fixed = values.map((value) => (value.length < 200 && value.toString('latin1', 0, 8).toLowerCase() === 'https://' ? Buffer.from(httpLinks(value.toString('latin1')), 'latin1') : value));
+      if (fixed.some((value, i) => value.length !== values[i].length)) {
+        const w = new Writer();
+        w.bytes(d.subarray(0, p));
+        for (const value of fixed) w.string(value);
+        changed.set(part, w.finish());
+      }
     }
   }
   const markers = classes.find((cls) => cls && cls.name === 'KeyframeMarker');
@@ -1675,7 +1774,7 @@ function placeToStore(xml) {
 }
 
 module.exports = {
-  isBinary, read, toXml, fromXml, modelFor2017, parseXml, placeXml, placeToStore, lz4Compress, lz4Decompress, decodeText, apiType, ROTATIONS, T, typeName,
+  isBinary, read, toXml, fromXml, modelFor2017, xmlFor2017, parseXml, placeXml, placeToStore, lz4Compress, lz4Decompress, decodeText, apiType, ROTATIONS, T, typeName,
   // for a quick look through a file without reading all of it (lib/assetobjects.js)
   reader: { chunks: chunkList, chunkData, refs, readValues },
 };

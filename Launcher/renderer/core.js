@@ -288,6 +288,7 @@ async function fillNotifications(list) {
       const result = await ask(api.friendAction(verb, { name: person.name }));
       buttons.replaceChildren(el('span', 'text-secondary', result.ok ? (verb === 'accept' ? 'You are friends now.' : 'Ignored.') : result.error));
       refreshPeople(true);
+      chatDock.friendsChanged();
     };
     row(person, 'wants to be your friend.', ['profile', { id: String(person.userId) }]).append(
       add(buttons, button('Accept', 'btn-primary btn-xs', answer('accept')), button('Ignore', 'btn-secondary btn-xs', answer('decline'))));

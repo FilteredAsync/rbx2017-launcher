@@ -150,6 +150,17 @@ function renderSearchState() {
   ]);
 }
 
+// A game's own list (its page's Missing assets tab).
+function gameAssets(place) {
+  const list = data.missing.filter((asset) => !asset.replaced && (asset.usedBy || []).some((use) => use.placeId === place.placeId));
+  const saved = assetView.game;
+  assetView.game = place.placeId;
+  const rows = list.flatMap(missingRows);
+  assetView.game = saved;
+  return list.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table own-assets' },
+    h('thead', {}, h('tr', {}, ['Asset', 'Game', 'Object', 'Why', 'Search', ''].map((text) => h('th', { class: text && text !== 'Asset' ? 'hide-sm' : null, text })))), h('tbody', {}, rows))) : h('p', { class: 'empty', text: 'Nothing is missing.' });
+}
+
 function renderMissingTable(shown) {
   const rows = $('asset-rows');
   const signature = JSON.stringify([shown.map((asset) => [asset, searchOf(asset.id)]), assetView.type, assetView.game, [...assetView.opened]]);

@@ -31,8 +31,16 @@ browsers that open `https://rbx2017.com/` to `www`.
   sorts and numbered pages over an index of Roblox's catalog that the game
   server fills by itself. Signed-out answers are kept at the edge for 5
   minutes.
-- Develop (`develop.html`, `js/develop*.js`, `lib/creator.js`): the creator
-  dashboard. It uses the shared shell and `css/site.css` too.
+- Develop (`develop.html`, `js/develop*.js`, `css/develop.css`): 2017's
+  Develop page. `lib/creator.js` brings your games, passes, badges and
+  revenue, `lib/store.js` what players upload. `js/develop.js` is the page
+  and a game's own pages, `js/develop-creations.js` the lists and upload
+  forms, `js/develop-worn.js` the figure that wears a picture before it is
+  uploaded. The Library is `develop/library.html`, an item of it
+  `library-item.html` (`/library/<id>`, by `functions/library/`), changing
+  one `develop/configure.html`.
+- `img/shirt-template.png` and `img/pants-template.png`: our own drawings of
+  where the 2017 client reads each side of the body from, 585 x 559.
 - Ads: `/api/ads` hands out the banners made on the /manage page. A page
   without one keeps no empty space. `ADS_CLIENT` is a switched-off hook for
   an outside ad network (`js/site.js`): nothing from outside loads unless it

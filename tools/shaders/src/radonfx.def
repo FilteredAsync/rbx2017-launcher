@@ -1,0 +1,19 @@
+LIBRARY radonfx
+EXPORTS
+  D3D11CreateDevice = _onD3D11CreateDevice@40
+  D3D11CreateDeviceAndSwapChain = onD3D11CreateDeviceAndSwapChain
+  D3D11CoreCreateDevice = onD3D11CoreCreateDevice
+  D3D11CoreCreateLayeredDevice = onD3D11CoreCreateLayeredDevice
+  D3D11CoreGetLayeredDeviceSize = onD3D11CoreGetLayeredDeviceSize
+  D3D11CoreRegisterLayers = onD3D11CoreRegisterLayers
+  D3D11On12CreateDevice = onD3D11On12CreateDevice
+  CreateDirect3D11DeviceFromDXGIDevice = onCreateDirect3D11DeviceFromDXGIDevice
+  CreateDirect3D11SurfaceFromDXGISurface = onCreateDirect3D11SurfaceFromDXGISurface
+  D3DPerformance_BeginEvent = onD3DPerformance_BeginEvent
+  D3DPerformance_EndEvent = onD3DPerformance_EndEvent
+  D3DPerformance_GetStatus = onD3DPerformance_GetStatus
+  D3DPerformance_SetMarker = onD3DPerformance_SetMarker
+  EnableFeatureLevelUpgrade = onEnableFeatureLevelUpgrade
+  OpenAdapter10 = onOpenAdapter10
+  OpenAdapter10_2 = onOpenAdapter10_2
+  CheckEffect = _CheckEffect@12

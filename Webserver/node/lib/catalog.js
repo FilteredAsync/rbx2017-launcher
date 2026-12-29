@@ -9,7 +9,8 @@
 // (OFF_SALE_PRICES); newer off-sale items can't be bought. Limited items made
 // before 2018 sell a small stock here, then between players (lib/limiteds.js).
 // Packages (bundles) give their parts too, so a bought package can be worn
-// part by part.
+// part by part. Clothes that players here made (lib/userassets.js) are sold
+// like the others; their maker gets a share.
 //
 // What a player wore, or kept in an outfit, before buying started counts as
 // theirs: the first time their ownership matters it is all granted at once
@@ -33,6 +34,8 @@ const OFF_SALE_PRICES = {
   41: 150, 42: 150, 43: 150, 44: 150, 45: 150, 46: 150, 47: 150,
 };
 const limitedsOf = () => require('./limiteds');
+const userassets = () => require('./userassets');
+const marketplace = () => require('./marketplace');
 
 const isClassic = (created) => typeof created === 'string' && created !== '' && created < CLASSIC_BEFORE;
 const offSalePrice = (typeId) => (Number.isInteger(OFF_SALE_PRICES[typeId]) ? OFF_SALE_PRICES[typeId] : null);
@@ -99,6 +102,7 @@ async function robloxResalePrice(id) {
 function priced(info, viewer) {
   const robloxPrice = info.robloxPrice !== undefined ? info.robloxPrice : info.price;
   const classic = isClassic(info.created);
+  if (marketplace().isPassHere(info.id)) return { price: null, classic, limitedInfo: null };
   if (info.limited) {
     const next = classic ? limitedsOf().next(info.id, viewer) : null;
     const record = classic ? limitedsOf().summary(info.id) : null;
@@ -117,6 +121,7 @@ function priced(info, viewer) {
 async function itemInfo(assetId) {
   const id = decimalId(assetId);
   if (!id) return null;
+  if (userassets().known(id)) return userassets().catalogInfo(id);
   const cached = loadCache()[id] || null;
   const withName = (info) => (info ? Object.assign({ typeName: TYPE_NAMES[info.typeId] || null }, info, priced(info)) : null);
   if (cached && Date.now() - cached.at < FRESH_MS) return withName(cached.info);
@@ -155,13 +160,13 @@ function grantStarter(userId) {
   for (const outfit of outfits.list(userId)) {
     for (const asset of Array.isArray(outfit.assets) ? outfit.assets : []) ids.add(String(asset.id));
   }
-  ownership.grantAll(userId, [...ids], 'starter');
+  ownership.grantAll(userId, [...ids].filter((id) => !marketplace().isPassHere(id)), 'starter');
 }
 
 function owns(userId, assetId) {
   grantStarter(userId);
   if (limitedsOf().count(userId, assetId) > 0) return true;
-  return ownership.owns(userId, assetId);
+  return ownership.owns(userId, assetId) || ownership.wears(String(userId), String(assetId));
 }
 
 // Buy an asset -> { ok, balance, already } or { error, status, price }.
@@ -175,8 +180,10 @@ async function buyAsset(who, assetId, expected, offSalePrice) {
   // A pass made here can have the number of something on Roblox: it is bought in its game.
   if (require('./creatorstore').isItem(id)) return { error: 'This pass is sold in its game.', status: 400 };
   const info = await itemInfo(id);
+  if (!info && userassets().known(id)) return { error: 'No such item.', status: 404 };
   if (!info) return { error: 'Could not look this item up on Roblox. Try again in a minute.', status: 502 };
   if (!TYPE_NAMES[info.typeId] || info.typeId === 32) return { error: 'This item is not sold here.', status: 400 };
+  if (await marketplace().checkPassHere(id)) return owns(who.userId, id) ? { ok: true, already: true, balance: robux.balance(who.userId) } : { error: 'This item is not sold here.', status: 400 };
   // Limiteds: another copy can always be bought (from the stock, then the cheapest seller).
   if (info.limited) {
     if (!info.classic) return { error: 'Only limiteds made before 2018 are sold here.', status: 400 };
@@ -196,20 +203,24 @@ async function buyAsset(who, assetId, expected, offSalePrice) {
     if (price > 0) robux.credit(who.userId, price, `Refund: ${info.name}`);
     return { error: 'Could not save the purchase. You were not charged.', status: 500 };
   }
+  try { userassets().sold(id, who.userId, price); } catch (error) { core.assetLog(`sale of ${id} for R$ ${price} was not written down: ${error.message}`); }
   return { ok: true, balance: paid.balance };
 }
 
 // Buy a package (bundle: { id, name, price, items: [{ id }] }, from
 // lib/launcherapi.js bundleItems) -> as buyAsset. Its parts are granted too.
-function buyBundle(who, bundle, expected) {
+async function buyBundle(who, bundle, expected) {
   if (!who || !(who.userId > 0)) return { error: 'Sign in to buy items.', status: 401 };
   if (!bundle || bundle.error) return { error: (bundle && bundle.error) || 'No such package.', status: 502 };
-  const parts = bundle.items.map((item) => item.id);
+  await marketplace().checkPassHere(0); // the lists, before anything else is looked at
+  const all = bundle.items.map((item) => item.id);
+  const parts = all.filter((id) => !marketplace().isPassHere(id));
   if (ownership.ownsBundle(who.userId, bundle.id)) {
     ownership.grantAll(who.userId, parts); // packages bought before parts were granted
     return { ok: true, already: true, balance: robux.balance(who.userId) };
   }
   if (bundle.price === null) return { error: 'This package is off sale.', status: 400 };
+  if (parts.length < all.length) return { error: 'This package is not sold here.', status: 400 };
   if (expected !== undefined && expected !== null && Number(expected) !== bundle.price) {
     return { error: `The price is now R$ ${bundle.price}.`, status: 409, price: bundle.price };
   }

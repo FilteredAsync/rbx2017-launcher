@@ -6,11 +6,12 @@
 //   data/creator-items.json  { nextId, items: { "<id>": { kind: "pass"|"product", placeId, name,
 //                              description, price, forSale, icon: "png"|"jpg"|null, by, createdAt,
 //                              updatedAt, sales, revenue } } }
-//   data/creator-sales.json  { sales: [{ id, at, itemId, kind (or "access": lib/gameaccess.js), name, placeId, buyer, owner, price, net, paidAt }] }
+//   data/creator-sales.json  { sales: [{ id, at, itemId, kind (or "access": lib/gameaccess.js, "asset": lib/userassets.js), name, placeId, buyer, owner, price, net, paidAt, dropped }] }
 //   data/creator-icons/<id>.png|jpg
 //
 // Item IDs start at 2100000000: above every asset ID of 2017 and still a
-// number the engine can hold (below 2^31). The same number is the item's
+// number the engine can hold (below 2^31); from 2130000000 on they belong to
+// lib/userassets.js. The same number is the item's
 // product ID and its icon's asset ID, so scripts use it as they would on
 // Roblox (MarketplaceService, UserOwnsGamePassAsync, ProcessReceipt).
 //
@@ -18,7 +19,10 @@
 // the sale (pending until then); the other 30% is the platform's cut and
 // leaves the economy, which is what keeps Robux worth something. An owner
 // buying in their own game gets nothing back, and neither do they for a buyer
-// who is not in that game (accounts made only to send Robux on). A product counts as sold when
+// who is not in that game (accounts made only to send Robux on). Clothes are
+// bought outside of games too: their maker is paid once the buyer has played
+// as much as an invited player has to (lib/robux.js), and gets nothing when that
+// takes a month ("dropped": what it would have been). A product counts as sold when
 // the game has granted it (lib/marketplace.js refunds it otherwise). Items
 // of re-uploaded Roblox games are Roblox's own (lib/marketplace.js) and pay
 // nobody. config/server.json can change it: "creator": { "share": 0.7, "pendingDays": 3 }.
@@ -36,12 +40,13 @@ const ITEMS = path.join(DATA, 'creator-items.json');
 const SALES = path.join(DATA, 'creator-sales.json');
 const ICONS = path.join(DATA, 'creator-icons');
 const FIRST_ID = 2100000000;
-const LAST_ID = 2147483000;
+const LAST_ID = 2129999999;
 const MAX_ITEMS = 100; // per game and kind
 const MAX_PRICE = 1000000;
 const MAX_ICON = 1024 * 1024;
 const KEEP_SALES_MS = 400 * 24 * 3600 * 1000;
 const DAY = 24 * 3600 * 1000;
+const BUYER_WAIT = 30 * DAY; // how long a buyer of clothes has to play that much
 
 let items = null;
 let sales = null;
@@ -72,7 +77,8 @@ function rules() {
   const given = (core.readJsonFile(core.rootPath('config', 'server.json')) || {}).creator || {};
   const share = Number(given.share);
   const days = Number(given.pendingDays);
-  return { share: share >= 0 && share <= 1 ? share : 0.7, pendingDays: days >= 0 && days <= 60 ? days : 3 };
+  const { inviteMinutes, inviteDays } = robux.rules();
+  return { share: share >= 0 && share <= 1 ? share : 0.7, pendingDays: days >= 0 && days <= 60 ? days : 3, buyer: { minutes: inviteMinutes, days: inviteDays, within: BUYER_WAIT / DAY } };
 }
 
 const isItem = (id) => Number(id) >= FIRST_ID && Boolean(loadItems().items[String(Number(id))]);
@@ -236,6 +242,44 @@ function soldAccess(placeId, buyerId, price) {
   saveSales();
 }
 
+// Clothes a player made were bought (lib/userassets.js) -> the maker's part.
+function soldAsset({ id, name, owner, buyer, price }) {
+  if (!(price > 0)) return 0;
+  const net = Number(owner) === Number(buyer) ? 0 : Math.floor(price * rules().share + 1e-6);
+  loadSales().push({
+    id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), itemId: Number(id), kind: 'asset', name,
+    placeId: '', buyer: Number(buyer), owner: Number(owner), price, net, paidAt: null,
+  });
+  saveSales();
+  return net;
+}
+
+// Something was taken down: whoever paid for it in the last days, before its
+// maker was paid, gets their Robux back. -> { sales, net, robux, buyers: [userId] }
+function refund(id) {
+  const back = loadSales().filter((sale) => sale.kind === 'asset' && sale.itemId === Number(id) && !sale.paidAt);
+  if (!back.length) return { sales: 0, net: 0, robux: 0, buyers: [] };
+  // Out of the list and saved first: a crash in between must not pay twice.
+  const before = sales;
+  sales = sales.filter((sale) => !back.includes(sale));
+  try { saveSales(); } catch (error) { sales = before; throw error; }
+  for (const sale of back) if (accounts.byUserId(sale.buyer)) robux.credit(sale.buyer, sale.price, `Refund: ${sale.name}`);
+  return { sales: back.length, net: back.reduce((sum, sale) => sum + sale.net, 0), robux: back.reduce((sum, sale) => sum + sale.price, 0), buyers: back.map((sale) => sale.buyer) };
+}
+
+// Whether a buyer is somebody who plays here, not an account made to send
+// Robux on. true for good once it is.
+const players = new Set();
+function hasPlayed(userId) {
+  if (players.has(userId)) return true;
+  const { inviteMinutes, inviteDays } = robux.rules();
+  const { minutes, days } = require('./analytics').played(userId);
+  if (minutes < inviteMinutes || days < inviteDays) return false;
+  players.add(userId);
+  return true;
+}
+const awaitsBuyer = (sale) => sale.kind === 'asset' && sale.net > 0 && !hasPlayed(sale.buyer);
+
 // Pays what has been pending long enough (every minute, lib/launcherapi.js).
 function payOut() {
   const due = Date.now() - rules().pendingDays * DAY;
@@ -243,6 +287,12 @@ function payOut() {
   const byOwner = new Map();
   for (const sale of list) {
     if (sale.paidAt || Date.parse(sale.at) > due) continue;
+    if (awaitsBuyer(sale)) {
+      if (Date.parse(sale.at) > Date.now() - BUYER_WAIT) continue;
+      require('./userassets').unpaid(sale.itemId, sale.net);
+      sale.dropped = sale.net;
+      sale.net = 0;
+    }
     if (!byOwner.has(sale.owner)) byOwner.set(sale.owner, []);
     byOwner.get(sale.owner).push(sale);
   }
@@ -255,7 +305,7 @@ function payOut() {
     // Marked and saved first: a crash in between must not pay twice.
     for (const sale of group) sale.paidAt = at;
     saveSales();
-    if (total > 0 && accounts.byUserId(owner)) robux.credit(owner, total, group.length === 1 ? `Sold ${group[0].name}` : `${group.length} game sales`);
+    if (total > 0 && accounts.byUserId(owner)) robux.credit(owner, total, group.length === 1 ? `Sold ${group[0].name}` : `${group.length} ${group.every((sale) => sale.kind === 'asset') ? 'item' : 'game'} sales`);
   }
   if (kept.length !== list.length) {
     sales = kept;
@@ -266,4 +316,4 @@ function payOut() {
 const salesOf = (test) => loadSales().filter(test);
 const pendingOf = (userId) => salesOf((sale) => sale.owner === Number(userId) && !sale.paidAt);
 
-module.exports = { playersFrom, rules, isItem, get, info, itemsOf, ownerOf, create, update, icon, sold, soldAccess, payOut, salesOf, pendingOf, FIRST_ID };
+module.exports = { playersFrom, rules, isItem, get, info, itemsOf, ownerOf, create, update, icon, sold, soldAccess, soldAsset, refund, payOut, awaitsBuyer, salesOf, pendingOf, FIRST_ID };

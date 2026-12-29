@@ -5,6 +5,7 @@
 //
 //   accessory  { handle: { size, mesh: {meshId, textureId, scale, offset} | meshPart: {meshId, textureId, size} },
 //                attachment: name | null, attachmentCFrame, legacyPoint }
+//   gear       { handle: as above, grip: how the hand holds it }
 //   shirt      { templateId }            pants { templateId }      tshirt { graphicId }
 //   face       { textureId }             head  { meshType, meshId, scale }
 //   bodypart   { parts: [{ bodyPart, meshId, baseTextureId, overlayTextureId }],     (R6)
@@ -16,6 +17,7 @@
 const modelreader = require('./modelreader');
 
 const ACCESSORY_TYPES = new Set([8, 41, 42, 43, 44, 45, 46, 47]);
+const GEAR = 19;
 const BODY_PARTS = ['Head', 'Torso', 'LeftArm', 'RightArm', 'LeftLeg', 'RightLeg'];
 
 function find(instances, test) {
@@ -30,6 +32,41 @@ function cframe(value) {
   return value && Array.isArray(value.p) && Array.isArray(value.r) ? { p: value.p, r: value.r } : null;
 }
 
+// What a hat's or tool's Handle looks like; mesh or meshPart is missing when
+// it is a plain part.
+function handleOf(handle) {
+  const result = { size: vector(handle.props.size || handle.props.Size, { x: 1, y: 1, z: 1 }) };
+  if (handle.className === 'MeshPart') {
+    result.meshPart = {
+      meshId: modelreader.contentId(handle.props.MeshId || handle.props.MeshID),
+      textureId: modelreader.contentId(handle.props.TextureID || handle.props.TextureId),
+      size: result.size,
+      initialSize: vector(handle.props.InitialSize, null),
+    };
+    return result;
+  }
+  const mesh = find(handle.children, (item) => item.className === 'SpecialMesh' || item.className === 'FileMesh');
+  if (mesh) {
+    result.mesh = {
+      meshType: Number.isFinite(mesh.props.MeshType) ? mesh.props.MeshType : 5,
+      meshId: modelreader.contentId(mesh.props.MeshId),
+      textureId: modelreader.contentId(mesh.props.TextureId),
+      scale: vector(mesh.props.Scale, { x: 1, y: 1, z: 1 }),
+      offset: vector(mesh.props.Offset, { x: 0, y: 0, z: 0 }),
+      vertexColor: vector(mesh.props.VertexColor, { x: 1, y: 1, z: 1 }),
+    };
+  }
+  return result;
+}
+
+function gear(instances) {
+  const tool = find(instances, (item) => item.className === 'Tool');
+  const handle = tool && find(tool.children, (item) => item.name === 'Handle');
+  if (!handle) return null;
+  const look = handleOf(handle);
+  return look.mesh || look.meshPart ? { kind: 'gear', grip: cframe(tool.props.Grip), handle: look } : null;
+}
+
 function accessory(instances) {
   const root = find(instances, (item) => (item.className === 'Accessory' || item.className === 'Hat') && !item.parent)
     || find(instances, (item) => item.className === 'Accessory' || item.className === 'Hat');
@@ -41,32 +78,12 @@ function accessory(instances) {
     legacyPoint: cframe(root.props.AttachmentPoint),
     attachment: null,
     attachmentCFrame: null,
-    handle: { size: vector(handle.props.size || handle.props.Size, { x: 1, y: 1, z: 1 }) },
+    handle: handleOf(handle),
   };
   const attachment = find(handle.children, (item) => item.className === 'Attachment');
   if (attachment) {
     result.attachment = attachment.name;
     result.attachmentCFrame = cframe(attachment.props.CFrame) || { p: [0, 0, 0], r: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
-  }
-  if (handle.className === 'MeshPart') {
-    result.handle.meshPart = {
-      meshId: modelreader.contentId(handle.props.MeshId || handle.props.MeshID),
-      textureId: modelreader.contentId(handle.props.TextureID || handle.props.TextureId),
-      size: result.handle.size,
-      initialSize: vector(handle.props.InitialSize, null),
-    };
-  } else {
-    const mesh = find(handle.children, (item) => item.className === 'SpecialMesh' || item.className === 'FileMesh');
-    if (mesh) {
-      result.handle.mesh = {
-        meshType: Number.isFinite(mesh.props.MeshType) ? mesh.props.MeshType : 5,
-        meshId: modelreader.contentId(mesh.props.MeshId),
-        textureId: modelreader.contentId(mesh.props.TextureId),
-        scale: vector(mesh.props.Scale, { x: 1, y: 1, z: 1 }),
-        offset: vector(mesh.props.Offset, { x: 0, y: 0, z: 0 }),
-        vertexColor: vector(mesh.props.VertexColor, { x: 1, y: 1, z: 1 }),
-      };
-    }
   }
   return result;
 }
@@ -76,6 +93,7 @@ function describe(typeId, bytes) {
   const instances = modelreader.read(bytes);
   if (!instances || instances.length === 0) return null;
   if (ACCESSORY_TYPES.has(typeId)) return accessory(instances);
+  if (typeId === GEAR) return gear(instances);
   if (typeId === 11) {
     const shirt = find(instances, (item) => item.className === 'Shirt');
     return shirt ? { kind: 'shirt', templateId: modelreader.contentId(shirt.props.ShirtTemplate) } : null;

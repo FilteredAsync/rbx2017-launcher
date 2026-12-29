@@ -1,11 +1,15 @@
-// The Develop page (/develop): your games and what they earn, one game's
-// numbers, its passes and developer products, and its settings.
-//   /develop                     your games
-//   /develop?view=revenue         R$ from all your games
+// The Develop page (/develop): what you made, what it earns, and one game's
+// numbers, passes, developer products and settings.
+//   /develop                     your games; ?view=shirts, decals... for the
+//                                other kinds (js/develop-creations.js)
+//   /develop?view=groups          what your groups made
+//   /develop?view=revenue         R$ from everything you sell
 //   /develop?game=<placeId>       a game's overview; &view=analytics|passes|products|settings
 // range=1d|7d|30d|90d, or from= and to= (days), on the pages with numbers.
-// The data is lib/creator.js's /api/creator/...; charts are in
-// js/develop-charts.js, the pass and product dialogs in js/develop-items.js.
+// The Library (/develop/library) and an item's settings (/develop/configure)
+// are pages of their own. The data is lib/creator.js's /api/creator/...;
+// charts are in js/develop-charts.js, the pass and product dialogs in
+// js/develop-items.js.
 (function () {
   'use strict';
 
@@ -13,6 +17,8 @@
   var C = window.DevelopCharts;
   var Items = window.DevelopItems;
   var Promos = window.DevelopPromos;
+  var Creations = window.DevelopCreations;
+  var Store = window.DevelopStore;
   var el = R.el;
   var add = R.add;
   var number = R.number;
@@ -103,7 +109,8 @@
     var isDay = function (value) { return /^\d{4}-\d\d-\d\d$/.test(value || '') && !isNaN(Date.parse(value)); };
     var at = {
       game: game,
-      view: game ? (VIEWS[view] ? view : 'overview') : (view === 'revenue' ? 'revenue' : view === 'ads' ? 'ads' : 'games'),
+      // ?View=11 is how 2017's links name a kind.
+      view: game ? (VIEWS[view] ? view : 'overview') : (view === 'revenue' || view === 'groups' ? view : Creations.viewOf(view || query.get('View')) || 'games'),
       range: RANGES.some(function (entry) { return entry[0] === query.get('range'); }) ? query.get('range') : null,
     };
     if (isDay(from) && isDay(to) && from <= to) { at.from = from; at.to = to; at.range = null; }
@@ -142,7 +149,7 @@
   function mayLeave() { return guard ? guard() : Promise.resolve(true); }
 
   function follow(event) {
-    var link = event.target.closest('a[href^="/develop"]');
+    var link = event.target.closest('a[href="/develop"], a[href^="/develop?"]');
     if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     mayLeave().then(function (yes) {
@@ -352,22 +359,6 @@
     return node;
   }
 
-  // ---- your games ----
-  function topHead(view, side) {
-    var head = el('div', 'c-top');
-    head.appendChild(el('h1', null, 'Develop'));
-    var tabs = el('nav', 'c-tabs');
-    tabs.setAttribute('aria-label', 'Develop');
-    [['games', 'Games'], ['ads', 'Ads'], ['revenue', 'Revenue']].forEach(function (entry) {
-      var link = R.a(address({ view: entry[0] }), null, entry[1]);
-      if (entry[0] === view) link.setAttribute('aria-current', 'page');
-      tabs.appendChild(link);
-    });
-    head.appendChild(tabs);
-    if (side) head.appendChild(side);
-    return head;
-  }
-
   function figure(label, value, more) {
     var box = el('div', 'c-figure');
     add(box, el('span', 'c-label', label), el('b', 'c-value', value));
@@ -375,90 +366,47 @@
     return box;
   }
 
-  function gamesView(at, turn) {
-    var body = el('div');
-    root.textContent = '';
-    add(root, topHead('games'), body);
-
-    function draw(data) {
-      body.textContent = '';
-      if (!data.games.length) { body.appendChild(firstGame()); return; }
-      var totals = panel('c-totals');
-      var playing = figure('Playing now', number(data.totals.playing));
-      var earned = figure('R$ earned in 30 days', money(data.totals.robux30d));
-      earned.classList.add('wide');
-      var pending = figure('Pending', money(data.totals.pending));
-      add(totals, playing, figure('Visits', number(data.totals.visits)), earned, pending);
-      body.appendChild(totals);
-      body.appendChild(gameTable(data.games));
-      ask('creator/revenue?range=30d').then(function (result) {
-        if (turn !== shown || !result.ok) return;
-        earned.querySelector('.c-value').textContent = money(result.data.earned);
-        earned.appendChild(C.spark(result.data.series.map(function (point) { return point.robux; }), 'money'));
-        if (result.data.nextPayout) pending.appendChild(el('span', 'c-under', payoutText(result.data.nextPayout)));
+  // ---- what you made: the lists are in js/develop-creations.js ----
+  function creationsView(at, turn) {
+    // Draws an answer into body, or what is wrong with it. The last answer is
+    // drawn at once, and again only when the new one differs. fresh: only the
+    // new one counts.
+    function draws(load, path, body, draw, fresh) {
+      var before = fresh ? null : kept[path];
+      if (before) draw(before);
+      else if (!fresh) body.appendChild(waiting());
+      load(path).then(function (result) {
+        if (turn !== shown) return;
+        if (result.ok) { if (!before || JSON.stringify(before) !== JSON.stringify(result.data)) draw(result.data); return; }
+        if (before || fresh) return;
+        body.textContent = '';
+        body.appendChild(problem(result, show));
       });
     }
-
-    if (games) draw(games);
-    else body.appendChild(waiting());
-    loadGames().then(function (result) {
-      if (turn !== shown) return;
-      if (result.ok) { draw(result.data); return; }
-      if (!games) { body.textContent = ''; body.appendChild(problem(result, show)); }
+    Creations.show(root, at.view, {
+      ask: function (path, body, draw, fresh) { draws(ask, path, body, draw, fresh); },
+      games: function (body, draw) {
+        draws(loadGames, 'creator/games', body, draw);
+        if (at.view !== 'games') return;
+        var timer = setInterval(function () {
+          if (document.hidden) return;
+          loadGames().then(function (result) { if (turn === shown && result.ok && !body.querySelector('[aria-expanded="true"]')) draw(result.data); });
+        }, LIVE_MS);
+        later(function () { clearInterval(timer); });
+      },
+      ads: function (main) { adsView(main, turn); },
+      promote: promote,
     });
-    var timer = setInterval(function () {
-      if (document.hidden) return;
-      loadGames().then(function (result) { if (turn === shown && result.ok) refreshRows(body, result.data); });
-    }, LIVE_MS);
-    later(function () { clearInterval(timer); });
+  }
+
+  // The dialog for an ad, filled in; then your ads.
+  function promote(kind, id) {
+    Promos.open({ games: games ? games.games : [], sizes: adSizes, target: { kind: kind, id: String(id) }, onSaved: function () { go({ view: 'ads' }); } });
   }
 
   function payoutText(next) {
     var at = Date.parse(next.at);
     return money(next.amount) + (at <= Date.now() + 60000 ? ' any minute now' : ' ' + stamp(next.at).replace(/^(?=[A-Z][a-z]{2} \d)/, 'on ').replace(/^(Today|Tomorrow), /, function (all, day) { return day.toLowerCase() + ' at '; }));
-  }
-
-  // Only the live numbers change while you look at the list.
-  function refreshRows(body, data) {
-    var playing = body.querySelector('.c-totals .c-value');
-    if (playing) playing.textContent = number(data.totals.playing);
-    data.games.forEach(function (game) {
-      var row = body.querySelector('[data-game="' + game.placeId + '"]');
-      if (row) row.querySelector('.playing').textContent = number(game.playing);
-    });
-  }
-
-  function gameTable(list) {
-    var box = panel('c-games');
-    var rows = list.map(function (game) {
-      var row = el('tr');
-      row.dataset.game = game.placeId;
-      var link = R.a(address({ game: game.placeId }), 'c-name');
-      add(link, gamePicture(game), el('span', null, game.name));
-      var votes = game.votes.up + game.votes.down;
-      var rating = el('span', null, votes ? percent(game.votes.up / votes) : 'No votes');
-      if (votes) rating.title = R.plural(votes, 'vote', 'votes');
-      else rating.className = 'c-none';
-      var updated = el('span', null, ago(game.updatedAt));
-      updated.title = stamp(game.updatedAt);
-      add(row, cell(link, 'main'), cell(state(game), 'state'), cell(number(game.playing), 'num playing'),
-        cell(number(game.visits), 'num visits'), cell(rating, 'num rating'), cell(updated, 'updated'));
-      // The whole row opens the game; the link is there for keys and new tabs.
-      row.addEventListener('click', function (event) { if (!event.target.closest('a')) link.click(); });
-      return row;
-    });
-    box.appendChild(table([['Game', 'main'], ['State', 'state'], ['Playing', 'num playing'], ['Visits', 'num visits'], ['Rating', 'num rating'], ['Updated', 'updated']], rows));
-    return box;
-  }
-
-  function firstGame() {
-    var box = panel('c-first');
-    var steps = el('ol');
-    [['Get the launcher', 'Studio comes with it.'], ['Open Studio', 'Start from a template and build.'], ['Publish', 'File, then Publish to Roblox. Your game shows up here.']].forEach(function (step) {
-      add(steps, add(el('li'), el('b', null, step[0]), el('span', null, step[1])));
-    });
-    add(box, el('h2', null, 'Make your first game'), steps, R.a('/download', 'btn btn-green', 'Download the launcher'));
-    return box;
   }
 
   // ---- one game: its menu, then the view ----
@@ -1101,16 +1049,14 @@
     }
   }
 
-  // ---- revenue from all your games ----
   // ---- your ads (User Ads) ----
   var adLimits = { minBid: 10, maxBid: 100000, maxDays: 30 };
   var adSizes = { leaderboard: [728, 90], skyscraper: [160, 600], rectangle: [300, 250] };
   var SIZE_LABEL = { leaderboard: 'Leaderboard', skyscraper: 'Skyscraper', rectangle: 'Rectangle' };
 
   function adStatus(ad) {
-    if (ad.status === 'approved') return ad.running ? ['c-ok', 'Running'] : ['c-ready', 'Ready to run'];
-    if (ad.status === 'rejected') return ['c-no', 'Turned down'];
-    return ['c-wait', 'Waiting'];
+    if (ad.status === 'approved') return ad.running ? el('em', 'dv-on', 'Running') : el('em', null, 'Not running');
+    return ad.status === 'rejected' ? el('em', 'dv-no', 'Turned down') : el('em', 'dv-wait', 'Pending');
   }
 
   function adThumb(ad) {
@@ -1125,16 +1071,13 @@
     return box;
   }
 
-  function adsView(at, turn) {
+  function adsView(main, turn) {
     var body = el('div');
-    root.textContent = '';
-    var make = R.button('Make an ad', 'btn-primary btn-sm', openMake);
-    add(root, topHead('ads', make), body);
+    add(main, add(el('div', 'dv-bar'), R.button('Create an Ad', 'btn-green', openMake)), body);
     // The game shortcut in the make dialog needs the creator's games.
     if (!games) loadGames();
 
     function openMake() {
-      if (!Promos) return;
       Promos.open({ games: games ? games.games : [], sizes: adSizes, onSaved: function (ad) { added(ad); } });
     }
 
@@ -1151,23 +1094,15 @@
     }
 
     function row(ad) {
-      var node = el('tr');
-      var main = el('div', 'c-adrow');
-      var words = el('div', 'c-adwords');
-      add(words, el('span', 'c-adtitle', ad.title), el('span', 'c-admeta', ad.targetName + ' \u00b7 ' + SIZE_LABEL[ad.size]));
-      add(main, adThumb(ad), words);
-      var badge = adStatus(ad);
-      var status = el('span', 'c-badge ' + badge[0], badge[1]);
-      if (ad.status === 'rejected' && ad.reason) status.title = ad.reason;
-      var today = ad.running ? money(ad.bidToday) + ' today' : (ad.status === 'approved' ? 'No bid yet' : '\u2014');
-      var actions = el('div', 'c-actions');
-      if (ad.status === 'approved') actions.appendChild(R.button(ad.running ? 'Bid more' : 'Run', ad.running ? 'btn-secondary btn-xs' : 'btn-primary btn-xs', function () {
-        if (Promos) Promos.run({ ad: ad, limits: adLimits, balance: myRobux, onRan: function (next, left) { if (typeof left === 'number') { myRobux = left; R.refreshMe && R.refreshMe(); } replace(next); } });
-      }));
-      actions.appendChild(R.button('Delete', 'btn-secondary btn-xs', function () { removeAd(ad); }));
-      add(node, cell(main, 'main'), cell(status, 'state'), cell(today, 'today'),
-        cell(number(ad.impressions), 'num'), cell(number(ad.clicks), 'num'), cell(money(ad.spent), 'num'), cell(actions, 'actions'));
-      return node;
+      var run = ad.status === 'approved' ? R.button(ad.running ? 'Bid More' : 'Run', 'btn-secondary btn-xs', function () {
+        Promos.run({ ad: ad, limits: adLimits, balance: myRobux, onRan: function (next, left) { if (typeof left === 'number') { myRobux = left; R.refreshMe(); } replace(next); } });
+      }) : null;
+      return Creations.row({
+        picture: adThumb(ad), name: ad.title,
+        under: [adStatus(ad), ad.status === 'rejected' ? ad.reason : ad.targetName, SIZE_LABEL[ad.size], ad.running ? money(ad.bidToday) + ' today' : null, ad.spent ? money(ad.spent) + ' in all' : null],
+        numbers: [['Shown:', ad.impressions], ['Clicks:', ad.clicks]],
+        actions: [run], menu: [['Delete', function () { removeAd(ad); }]],
+      });
     }
 
     function removeAd(ad) {
@@ -1184,17 +1119,7 @@
       data = answer;
       if (answer.minBid) adLimits = { minBid: answer.minBid, maxBid: answer.maxBid, maxDays: answer.maxDays };
       body.textContent = '';
-      if (!answer.ads.length) {
-        var none = panel('c-first');
-        add(none, el('h2', null, 'Advertise your games'),
-          el('p', null, 'Make a banner for a game, a catalog item or a group, then bid Robux to have it shown. An admin checks each ad first.'),
-          R.button('Make an ad', 'btn-primary', openMake));
-        body.appendChild(none);
-        return;
-      }
-      var box = panel('c-promos');
-      box.appendChild(table([['Ad', 'main'], ['Status', 'state'], ['Today', 'today'], ['Shown', 'num'], ['Clicks', 'num'], ['Spent', 'num'], ['', 'actions']], answer.ads.map(row)));
-      body.appendChild(box);
+      body.appendChild(Creations.rows(answer.ads, row, 'Make a banner for a game, a catalog item or a group, then bid Robux to have it shown. An admin checks each ad first.'));
     }
 
     body.appendChild(waiting());
@@ -1206,10 +1131,11 @@
     });
   }
 
+  // ---- revenue from everything you sell ----
   function revenueView(at, turn) {
     var body = el('div', 'c-stack');
     root.textContent = '';
-    add(root, topHead('revenue', rangePicker(at, '30d', true)), body);
+    add(root, Store.top('revenue'), add(el('div', 'dv-range'), rangePicker(at, '30d', true)), body);
     numbers('creator/revenue?' + rangeQuery(at, '30d'), turn, body, function (data) {
       var top = el('div', 'c-split');
       var chart = panel('c-chart-panel');
@@ -1223,7 +1149,7 @@
       if (plan) pending.appendChild(plan);
       else if (data.nextPayout) pending.appendChild(el('span', 'c-under', 'Next: ' + payoutText(data.nextPayout)));
       add(purse, add(el('div'), el('span', 'c-label', 'Your balance'), el('b', 'c-live-count', money(data.balance))), pending,
-        el('p', 'c-rule', 'You get ' + percent(data.share) + ' of every sale, ' + (days === 1 ? 'a day' : number(days) + ' days') + ' later.'));
+        el('p', 'c-rule', 'You get ' + percent(data.share) + ' of every sale, ' + (days === 1 ? 'a day' : number(days) + ' days') + ' later.' + R.buyerRule(data.buyer)));
       add(top, chart, purse);
       add(body, top, transactions(data));
     });
@@ -1231,20 +1157,24 @@
 
   // What is paid out on which day, when the sales listed are all that is pending.
   function payouts(data, days) {
-    var waitingSales = data.transactions.filter(function (sale) { return sale.status === 'pending'; });
+    var waitingSales = data.transactions.filter(function (sale) { return sale.status === 'pending' || sale.status === 'held'; });
     if (!waitingSales.length || waitingSales.reduce(function (sum, sale) { return sum + sale.net; }, 0) !== data.pending) return null;
     var list = el('ul', 'c-payouts');
     var byDay = [];
+    var held = 0; // from buyers who have hardly played yet
     waitingSales.slice().reverse().forEach(function (sale) {
+      if (sale.status === 'held') { held += sale.net; return; }
       var day = stamp(new Date(Math.max(Date.now(), Date.parse(sale.at) + days * DAY)).toISOString()).split(', ')[0];
       if (!byDay.length || byDay[byDay.length - 1][0] !== day) byDay.push([day, 0]);
       byDay[byDay.length - 1][1] += sale.net;
     });
-    byDay.slice(0, 5).forEach(function (entry) { list.appendChild(add(el('li'), el('span', null, entry[0]), el('span', null, money(entry[1])))); });
+    byDay = byDay.slice(0, held ? 4 : 5);
+    if (held) byDay.push(['New buyers', held]);
+    byDay.forEach(function (entry) { list.appendChild(add(el('li'), el('span', null, entry[0]), el('span', null, money(entry[1])))); });
     return list;
   }
 
-  var STATUS = { pending: 'Pending', paid: 'Paid', refunded: 'Refunded' };
+  var STATUS = { pending: 'Pending', held: 'New buyer', paid: 'Paid', dropped: 'Not paid', refunded: 'Refunded' };
   function transactions(data) {
     var box = panel('c-sales');
     box.appendChild(panelHead('Sales'));
@@ -1261,7 +1191,7 @@
     var rows = list.map(function (sale) {
       var row = el('tr');
       var name = el('div', 'c-sale-name');
-      add(name, el('span', null, sale.item), el('span', 'c-kind', { pass: 'Pass', access: 'Paid game' }[sale.kind] || 'Product'));
+      add(name, el('span', null, sale.item), el('span', 'c-kind', sale.typeName || { pass: 'Pass', access: 'Paid game' }[sale.kind] || 'Product'));
       add(row, cell(stamp(sale.at), 'when'), cell(name, 'main'), cell(sale.gameName, 'game'), cell(money(sale.price), 'num price'),
         cell('−' + number(sale.cut), 'num cut'), cell(money(sale.net), 'num net'), cell(el('span', 'c-status ' + sale.status, STATUS[sale.status] || sale.status), 'status'));
       return row;
@@ -1288,10 +1218,11 @@
       while (stack.firstChild) held.appendChild(stack.firstChild);
     }
     document.title = 'Develop - Radon';
+    root.classList.toggle('dv', !current.game);
     if (current.game) gameView(current, shown);
     else if (current.view === 'revenue') revenueView(current, shown);
-    else if (current.view === 'ads') adsView(current, shown);
-    else gamesView(current, shown);
+    else if (current.view === 'groups') Creations.groups(root);
+    else creationsView(current, shown);
   }
 
   R.pages({

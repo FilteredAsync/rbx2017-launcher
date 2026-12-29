@@ -28,6 +28,11 @@ PERSONAL = {'host-key.txt', 'roblox-api-key.txt', '.roblosecurity', 'client.json
 # come along too, with the games, accounts and saves.
 MOVED_TOO = {'host-key.txt', 'roblox-api-key.txt', 'menu-music.mp3'}
 
+# Of the web server's data a fresh server gets the saves and what was looked up
+# on Roblox. All else is people's (accounts, avatars, messages, purchases, what
+# they made) or this server's own, also files that are new since this list.
+DATA_FOR_ALL = ('datastore-*.json', 'asset-info.json', 'product-info.json')
+
 entries = {}  # name in the zip -> file on disk
 generated = {}  # name in the zip -> bytes made here
 dirs = set()
@@ -66,24 +71,20 @@ def collect(move=False):
 
     library = [] if move else ['Server/content/places/[0-9]*.rbxlx']
     add_tree('Server', exclude=[
+        'Server/wine-RCCService.exe*', # a Linux server makes it itself (lib/rccpatch.js)
         'Server/Regshot-1.9.0', 'Server/battest.bat', 'Server/roblox-auto-patcher.exe', 'Server/gameserver - Copy.lua',
         'Server/content/place.before-localhost.rbxlx', 'Server/content/place.rbxlx.orig', 'Server/content/*.bak',
         'Server/content/places/old', 'Server/content/places/deleted', *library])
     dirs.add(PREFIX + 'Server/content/places/')
     add_tree('Webserver/node', exclude=['Webserver/node/logs', 'Webserver/node/data', 'Webserver/node/node_modules'])
     dirs.add(PREFIX + 'Webserver/node/logs/')
-    personal_data = [] if move else [
-        'Webserver/node/data/places.json',
-        # Studio accounts and the secret behind Studio's edit tokens belong to
-        # this PC; the server makes its own (people log in there again).
-        'Webserver/node/data/accounts.json', 'Webserver/node/data/studio-secret.txt',
-        # Players' avatars and pictures go with their accounts.
-        'Webserver/node/data/avatars.json', 'Webserver/node/data/avatar-images', 'Webserver/node/data/friends.json',
-        # What players did here: warnings and bans, numbers, their passes and sales, ads.
-        'Webserver/node/data/moderation.json', 'Webserver/node/data/analytics', 'Webserver/node/data/creator-items.json',
-        'Webserver/node/data/creator-sales.json', 'Webserver/node/data/points.json', 'Webserver/node/data/creator-icons', 'Webserver/node/data/ads.json', 'Webserver/node/data/ads']
-    add_tree('Webserver/node/data', exclude=[
-        'Webserver/node/data/control.json', 'Webserver/node/data/runner-status.json', *personal_data])
+    if move:
+        add_tree('Webserver/node/data', exclude=['Webserver/node/data/control.json', 'Webserver/node/data/runner-status.json'])
+    else:
+        data = os.path.join(ROOT, 'Webserver', 'node', 'data')
+        for name in sorted(os.listdir(data)) if os.path.isdir(data) else ():
+            if os.path.isfile(os.path.join(data, name)) and any(fnmatch.fnmatch(name, pattern) for pattern in DATA_FOR_ALL):
+                add_file(os.path.join(data, name), 'Webserver/node/data/' + name)
     add_tree('Webserver/www', exclude=['Webserver/www/v1/dump', 'Webserver/www/Error/captures'])
     add_tree('Webserver/bin/apache/certificats')
     for name in ('server.json', 'README.txt'):

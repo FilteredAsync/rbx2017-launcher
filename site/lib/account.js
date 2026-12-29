@@ -16,17 +16,22 @@
 //   GET  /api/my/robux          your R$: how you earn it and the last changes
 //   GET|POST /api/my/avatar, /api/my/outfits...   what you wear, and saved outfits
 //   GET  /api/inventory/<userId>?category=, GET /api/bundle/<id>   a player's items, a package's parts
-//   POST /api/play    {placeId, server?}         -> {ticket, game, name} (202 {starting} while a server starts; {ticket: null} signed out)
+//   POST /api/play    {placeId, server? | private?}  -> {ticket, game, name} (202 {starting} while a server starts; {ticket: null} signed out)
 //   GET  /api/friends   -> {friends: [{userId, name, presence, placeId, gameName, gameId}], requests}
-//   GET  /api/avatar/<userId>   an account's avatar picture (cached 5 minutes)
+//   GET  /api/avatar/<userId>   an account's avatar picture (cached 5 minutes), and
+//        /api/headshot/<userId> the head alone (150 px, /420: large)
 //   POST /api/my/avatar/image   PNG the avatar page drew of you, your new picture
 //   GET  /api/look/<item|asset>/<id>, /api/look/client/<file>   what the 3D avatar is drawn with
 //   GET  /api/friends/all       friends, requests to you and from you
 //   POST /api/friends/<request|accept|decline|cancel|remove>  {userId} or {name}
 //   GET  /api/people?search=    players; GET /api/profile/<userId> a profile
 //   POST /api/profile {bio}, /api/profile/games {placeIds}   your own
-//   GET  /api/following; POST /api/<follow|unfollow|block|unblock|report>  {userId, ...}
-//   GET  /api/game/<placeId>/mine   your vote and passes; POST /api/game/<placeId>/vote {vote}
+//   GET  /api/following; POST /api/<follow|unfollow|block|unblock>  {userId}
+//   POST /api/report {about, id, reason, text}   a player, game, item, group, message... (the game server's lib/abuse.js)
+//   GET  /api/my/private-servers?placeId=        the private servers you may join; POST makes one {placeId, name}
+//   POST /api/my/private-servers/redeem {code}, /api/my/private-servers/<id>/<rename|friends|code|delete|leave>
+//   GET  /api/game/<placeId>/mine   your vote and passes; POST /api/game/<placeId>/vote {vote}, /favorite {on}
+//   GET  /api/my/games          the games you played last and your favorites
 //   GET  /api/announcements     the host's notices (cached a minute)
 //   GET  /api/spots?shape=      one ad banner or null; /api/spots/<id>/image, POST /api/spots/<id>/seen|click
 //   GET|POST /api/groups...     groups (pages public; POST groups/<id>/emblem takes PNG/JPG bytes)
@@ -43,7 +48,8 @@
 // website key (env SITE_KEY, from /manage's Server page; the game server's
 // lib/sitekey.js). Sign-ups pass Cloudflare
 // Turnstile first when TURNSTILE_SITE_KEY and TURNSTILE_SECRET are set.
-import { cached, forget, gameServer, image, json, lookFile, SECURITY_HEADERS, trimGame, trimItems } from './edge.js';
+import { cached, forget, gameServer, image, json, lookFile, SECURITY_HEADERS, trimGame, trimPage } from './edge.js';
+import { madeHere, noSpare, publicOrOwn, thumbOf } from './store.js';
 
 const COOKIE = '__Host-rbx2017';
 const MAX_AGE = 30 * 24 * 3600;
@@ -100,14 +106,15 @@ function visitorHeaders(context) {
 
 // -> { status, data }; status 502 when the game server can't be reached.
 // route: under /api/launcher/, or a whole path when it starts with "/".
-export async function ask(context, method, route, { token = null, body = null } = {}) {
+// stream: JSON passed on as it comes in (lib/store.js).
+export async function ask(context, method, route, { token = null, body = null, stream = null, timeoutMs = 10000 } = {}) {
   const headers = Object.assign({ Accept: 'application/json', 'User-Agent': 'rbx2017-site' }, visitorHeaders(context));
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (body) headers['Content-Type'] = 'application/json';
+  if (body || stream) headers['Content-Type'] = 'application/json';
   try {
     const url = route.startsWith('/') ? `${gameServer(context.env)}${route}` : `${gameServer(context.env)}/api/launcher/${route}`;
     const response = await fetch(url, {
-      method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10000),
+      method, headers, body: stream || (body ? JSON.stringify(body) : undefined), signal: AbortSignal.timeout(timeoutMs), ...(stream ? { duplex: 'half' } : {}),
     });
     let data = null;
     try { data = await response.json(); } catch (error) { data = null; }
@@ -256,7 +263,7 @@ async function me(context) {
   const [who, robux] = await Promise.all([ask(context, 'GET', 'me', { token }), ask(context, 'GET', 'robux', { token })]);
   if (who.status === 401) return reply({ account: null, robux: null, moderation: null, turnstile }, 200, clearedCookie());
   if (who.status !== 200) return reply({ error: who.data.error || 'The game server did not answer.', turnstile }, who.status === 502 ? 502 : 503);
-  return reply({ account: accountOf(who.data), robux: robux.status === 200 ? robuxOf(robux.data) : null, moderation: moderationOf(who.data.moderation), turnstile });
+  return reply({ account: accountOf(who.data), membership: /^(BC|TBC|OBC)$/.test(who.data.membership) ? who.data.membership : null, robux: robux.status === 200 ? robuxOf(robux.data) : null, moderation: moderationOf(who.data.moderation), turnstile });
 }
 
 async function myRobux(context) {
@@ -367,7 +374,7 @@ async function itemPage(context, id) {
     id: String(data.id), name: String(data.name || '').slice(0, 100), description: String(data.description || '').slice(0, 1000),
     typeId: Number(data.typeId) || null, typeName: data.typeName ? String(data.typeName) : null, price: price(data.price),
     limited: Boolean(data.limited), limitedInfo: limitedInfo(data.limitedInfo), classic: Boolean(data.classic),
-    creator: String(data.creator || 'Roblox').slice(0, 60),
+    creator: String(data.creator || 'Roblox').slice(0, 60), creatorId: Number(data.creatorId) > 0 ? Number(data.creatorId) : null, // an account here
     created: data.created ? String(data.created).slice(0, 40) : null, updated: data.updated ? String(data.updated).slice(0, 40) : null,
     owned: typeof data.owned === 'boolean' ? data.owned : null, balance: Number.isFinite(data.balance) ? data.balance : null,
   });
@@ -400,11 +407,13 @@ async function wholeInventory(load) {
 }
 
 // GET /api/inventory/<userId>?category= (or "all"): public, like 2017 profiles.
+// &mine=1: with your session, so your clothes that wait for an admin are listed too.
 async function inventoryPage(context, userId) {
   const category = new URL(context.request.url).searchParams.get('category') || 'hats';
   if (category !== 'all' && !CATEGORY_KEYS.has(category)) return json({ error: 'Unknown category.' }, 400);
-  return cached(context, `/inventory/${userId}?category=${category}`, async () => {
-    const load = (key) => ask(context, 'GET', `inventory?userId=${userId}&category=${encodeURIComponent(key)}`);
+  const token = new URL(context.request.url).searchParams.get('mine') === '1' ? sessionOf(context.request) : null;
+  const produce = async () => {
+    const load = (key) => ask(context, 'GET', `inventory?userId=${userId}&category=${encodeURIComponent(key)}`, { token });
     let result = await load(category);
     // A server that has no "all" yet: put its categories together.
     if (category === 'all' && result.status === 400) result = await wholeInventory(load);
@@ -418,7 +427,10 @@ async function inventoryPage(context, userId) {
       })),
     };
     return { status: 200, type: 'application/json; charset=utf-8', body: JSON.stringify(body), maxAge: 60 };
-  });
+  };
+  if (!token) return cached(context, `/inventory/${userId}?category=${category}`, produce);
+  const own = await produce();
+  return reply(JSON.parse(own.body), own.status);
 }
 
 // GET /api/bundle/<id>: the parts of a package (the avatar page wears them all at once).
@@ -563,7 +575,7 @@ async function adsRoute(context, route) {
 // ---- friends, people, chat and messages (the visitor's own data, passed on) ----
 
 const TALK_ROUTE = /^(?:counts|chat|chat\/(?:start|group)|chat\/\d{1,12}(?:\/(?:send|read|typing|add|remove|leave|rename))?|messages|messages\/\d{1,12}(?:\/(?:read|archive))?)$/;
-const QUERY_KEYS = new Set(['after', 'before', 'folder', 'page', 'search', 'role', 'kind']);
+const QUERY_KEYS = new Set(['after', 'before', 'folder', 'page', 'search', 'role', 'kind', 'placeId']);
 
 function queryOf(request) {
   const params = new URL(request.url).searchParams;
@@ -617,7 +629,9 @@ async function pictureUpload(context, route, types = /^image\/(?:png|jpeg)$/i) {
     const response = await fetch(`${gameServer(context.env)}/api/launcher/${route}`, { method: 'POST', headers, body: bytes, signal: AbortSignal.timeout(20000) });
     let data = {};
     try { data = await response.json(); } catch (error) { data = {}; }
-    if (route === 'avatar/image' && response.ok && /^\d{1,15}$/.test(String(data.userId))) await forget(context, `/avatar/${data.userId}`);
+    if (route.startsWith('avatar/image') && response.ok && /^\d{1,15}$/.test(String(data.userId))) {
+      await Promise.all([`/avatar/${data.userId}`, `/headshot/${data.userId}`, `/headshot/${data.userId}/420`].map((key) => forget(context, key)));
+    }
     return reply(data, response.status >= 500 ? 502 : response.status);
   } catch (error) {
     return reply({ error: 'The game server did not answer. Try again in a minute.' }, 502);
@@ -634,6 +648,7 @@ function lookRoute(context, what) {
   if (!sessionOf(context.request)) return reply({ error: 'Log in first.' }, 401);
   const server = gameServer(context.env);
   const [, kind, id] = /^(item|asset)\/(\d{1,19})$/.exec(what) || [];
+  if (kind === 'item' && madeHere(id)) return madeItem(context, id);
   if (kind === 'item') {
     return cached(context, `/look/${what}`, async () => {
       const result = await ask(context, 'GET', `item/${id}`);
@@ -641,10 +656,18 @@ function lookRoute(context, what) {
       return { status: 200, type: 'application/json; charset=utf-8', body: JSON.stringify({ item: result.data.item || null }), maxAge: 24 * 3600 };
     });
   }
+  if (kind === 'asset' && madeHere(id)) return publicOrOwn(context, id, `asset/?id=${id}`, () => cached(context, `/look/${what}`, () => noSpare(lookFile(`${server}/asset/?id=${id}`, 300))));
   if (kind === 'asset') return cached(context, `/look/${what}`, () => lookFile(`${server}/asset/?id=${id}`, 7 * 24 * 3600));
   const file = what.replace(/^client\//, '');
   if (file === what || !LOOK_FILE.test(file)) return reply({ error: 'No such file.' }, 404);
   return cached(context, `/look/${what}`, () => lookFile(`${server}/content/${file}`, 7 * 24 * 3600));
+}
+
+// Clothes made here may be changed or go, and wait for an admin at first:
+// asked for with the session, and not kept.
+async function madeItem(context, id) {
+  const result = await ask(context, 'GET', `item/${id}`, { token: sessionOf(context.request) });
+  return result.status === 200 ? reply({ item: result.data.item || null }) : reply({ error: 'No such item.' }, result.status >= 500 ? 502 : 404);
 }
 
 // GET /api/game/<placeId>/mine: your own vote, the badges and passes you
@@ -663,8 +686,9 @@ async function gameMine(context, placeId) {
   const hidden = result.data.game;
   return reply({
     owned: Boolean(result.data.owned), price: n(result.data.price),
+    favorite: Boolean(result.data.favorite), favorites: n(result.data.favorites),
     game: hidden ? Object.assign(trimGame(hidden), { private: true, picture: hidden.thumbnail ? `/api/creator/game-icon/${placeId}?v=${encodeURIComponent(hidden.thumbnail)}` : null }) : undefined,
-    page: hidden ? { visits: n(result.data.visits), votes, badges: trimItems(result.data.badges, false), passes: trimItems(result.data.passes, true) } : undefined,
+    page: hidden ? trimPage(result.data, placeId) : undefined,
     votes: { up: n(votes.up), down: n(votes.down), mine: votes.mine === 1 || votes.mine === -1 ? votes.mine : 0 },
     canVote: Boolean(result.data.canVote), badges: have(result.data.badges), passes: have(result.data.passes),
   });
@@ -687,10 +711,15 @@ function socialRoute(context, route) {
   if (route === 'friends/all') return passOn(context, 'GET', 'friends');
   if (/^(?:follow|unfollow|block|unblock|report|profile|profile\/games)$/.test(route)) return passOn(context, 'POST', route);
   if (route === 'following') return passOn(context, 'GET', 'following');
+  if (route === 'my/games') return passOn(context, 'GET', 'my-games');
+  if (route === 'my/private-servers') return passOn(context, method, 'private-servers');
+  if (/^my\/private-servers\/(?:redeem|[0-9a-f]{12}\/(?:rename|friends|code|delete|leave))$/.test(route)) return passOn(context, 'POST', route.slice(3));
   // What you wear and your saved outfits; the pictures are public, like avatars.
   if (route === 'my/avatar/image') {
     if (method !== 'POST') return reply({ error: 'Use POST.' }, 405);
-    return pictureUpload(context, 'avatar/image', /^image\/png$/i);
+    // ?head=1: the head alone, sent after the whole picture.
+    const head = new URL(context.request.url).searchParams.get('head') === '1';
+    return pictureUpload(context, head ? 'avatar/image?head=1' : 'avatar/image', /^image\/png$/i);
   }
   // A new outfit comes with its picture (as base64).
   if (/^my\/(?:avatar|outfits)$/.test(route)) return passOn(context, method, route.slice(3), { limit: route === 'my/outfits' ? 2 * MAX_EMBLEM : MAX_BODY });
@@ -699,9 +728,10 @@ function socialRoute(context, route) {
   let match;
   if ((match = /^outfit-image\/(\d{1,15})\/([0-9a-f]{12})$/.exec(route))) {
     if (method !== 'GET') return reply({ error: 'Use GET.' }, 405);
-    return cached(context, `/${route}`, () => image(`${gameServer(context.env)}/api/launcher/${route}`, 24 * 3600));
+    // With clothes that wait for an admin only its owner gets it.
+    return publicOrOwn(context, match[2], `api/launcher/${route}`, () => cached(context, `/${route}`, () => image(`${gameServer(context.env)}/api/launcher/${route}`, 24 * 3600)));
   }
-  if ((match = /^game\/(\d{1,15})\/(vote|buy|mine)$/.exec(route))) {
+  if ((match = /^game\/(\d{1,15})\/(vote|buy|favorite|mine)$/.exec(route))) {
     return match[2] !== 'mine' ? passOn(context, 'POST', route) : gameMine(context, match[1]);
   }
   if (route === 'announcements') return announcements(context);
@@ -741,10 +771,11 @@ async function playTicket(context) {
   const body = await readBody(request);
   const placeId = body && /^\d{1,15}$/.test(String(body.placeId || '')) ? String(body.placeId) : null;
   const server = body && /^[0-9a-f]{8,64}$/i.test(String(body.server || '')) ? String(body.server).toLowerCase() : null;
+  const privateId = body && /^[0-9a-f]{12}$/.test(String(body.private || '')) ? String(body.private) : null;
   if (!placeId) return reply({ error: 'No such game.' }, 400);
   const token = sessionOf(request);
-  if (!token) return reply({ ticket: null });
-  const result = await ask(context, 'POST', 'join', { token, body: server ? { gameId: server } : { placeId } });
+  if (!token) return privateId ? reply({ error: 'Log in to join a private server.' }, 401) : reply({ ticket: null });
+  const result = await ask(context, 'POST', 'join', { token, body: privateId ? { privateId } : server ? { gameId: server } : { placeId } });
   if (result.status === 401) return reply({ error: 'Your sign-in ran out. Log in again.' }, 401, token ? clearedCookie() : null);
   if (result.status === 202) {
     return reply({ starting: true, message: String(result.data.message || 'Starting a server…').slice(0, 120), retryMs: Math.min(5000, Math.max(1000, Number(result.data.retryMs) || 2000)) }, 202);
@@ -799,15 +830,17 @@ export async function accountRoute(context, route) {
   if ((shop = /^(asset|bundle)-thumb\/(\d{1,15})$/.exec(route))) {
     if (context.request.method !== 'GET' && context.request.method !== 'HEAD') return json({ error: 'Use GET.' }, 405);
     const [, kind, id] = shop;
+    if (kind === 'asset' && madeHere(id)) return thumbOf(context, id);
     const path = kind === 'asset' ? `asset-thumbnail/image?assetId=${id}&width=420&height=420` : `bundle-thumbnail/image?bundleId=${id}&width=420&height=420`;
-    return cached(context, `/${kind}-thumb/${id}`, () => image(`${gameServer(context.env)}/${path}`, 7 * 24 * 3600));
+    return cached(context, `/${kind}-thumb2/${id}`, () => image(`${gameServer(context.env)}/${path}`, 7 * 24 * 3600, true));
   }
-  const match = /^avatar\/(\d{1,15})$/.exec(route);
+  const match = /^avatar\/(\d{1,15})$/.exec(route) || /^headshot\/(\d{1,15})(\/420)?$/.exec(route);
   if (match) {
     if (context.request.method !== 'GET' && context.request.method !== 'HEAD') return json({ error: 'Use GET.' }, 405);
     // Only for signed-in pages, so crawlers don't walk made-up IDs.
     if (!sessionOf(context.request)) return json({ error: 'Sign in first.' }, 401);
-    return cached(context, `/avatar/${match[1]}`, () => image(`${gameServer(context.env)}/api/launcher/picture/${match[1]}`, 300));
+    const head = route.startsWith('headshot/') ? `?head=1${match[2] ? '&size=420' : ''}` : '';
+    return cached(context, `/${route}`, () => image(`${gameServer(context.env)}/api/launcher/picture/${match[1]}${head}`, 300, true));
   }
   return null;
 }

@@ -1,2 +1,3 @@
 # The creator area was called Create until 2.3.0 (older launchers link to it).
 /create /develop 301
+/library /develop/library 301

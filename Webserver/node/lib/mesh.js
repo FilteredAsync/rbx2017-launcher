@@ -644,6 +644,12 @@ function normalizeAsset(bytes) {
     } catch (error) {
       assetLog(`model file not checked: ${error.message}`);
     }
+  } else if (bytes.length >= 8 && bytes.toString('latin1', 0, 8) === '<roblox ') {
+    const model = rbxbinary.xmlFor2017(bytes);
+    if (model !== bytes) {
+      bytes = model;
+      changes.push('model');
+    }
   }
   return { bytes, changes };
 }

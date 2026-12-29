@@ -2,7 +2,8 @@
 
 // Checks what games are told about passes, products and items, and what that
 // lets a player buy (lib/marketplace.js): prices, free things, things without
-// a price, lookups that fail, passes of another universe, and what
+// a price, lookups that fail, passes of another universe, catalog items with
+// the number of a pass, and what
 // lib/gamefixes/ takes off sale or renames. Nothing is asked from Roblox: its
 // answers are made up here. Uses a folder of its own and a clock it can move.
 //   node tools/marketplace-tests.js
@@ -31,6 +32,8 @@ const accounts = require(path.join(lib, 'accounts.js'));
 const ownership = require(path.join(lib, 'ownership.js'));
 const robux = require(path.join(lib, 'robux.js'));
 const marketplace = require(path.join(lib, 'marketplace.js'));
+const avatars = require(path.join(lib, 'avatarstore.js'));
+const catalog = require(path.join(lib, 'catalog.js'));
 
 let passed = 0;
 let failed = 0;
@@ -171,6 +174,28 @@ async function run() {
   check('down, a week later', [seen(await marketplace.assetInfo(501)), seen(await marketplace.assetInfo(502)), seen(await marketplace.assetInfo(507))],
     [['Hat', 30, true, false], ['Free hat', 0, true, true], ['VIP', 150, true, false]]);
   isDown = false;
+
+  // Old things with the number of a pass of a game here: nobody has the pass for them.
+  const old2009 = { ProductId: 0, PriceInRobux: 5, IsForSale: true, Created: '2009-01-01T00:00:00Z' };
+  for (const [id, name] of [[511, 'Shirt 511'], [514, 'Shirt 514'], [516, 'Shirt 516']]) ANSWERS[`assets/${id}/`] = item(id, name, 11, old2009);
+  ANSWERS['assets/515/'] = item(515, 'Free model', 10, { ProductType: null, IsPublicDomain: true });
+  ANSWERS['universes/99/'] = { gamePasses: [515, 516].map((id) => ({ id, productId: 8000 + id, displayName: `Pass ${id}`, price: 400, isForSale: true })) };
+  assets.httpGetJson = async (url) => { const answer = await assets.httpRequest(url); return answer.status === 200 ? JSON.parse(answer.body.toString()) : null; };
+  const place = (universeId) => ({ name: 'Game', file: 'x.rbxlx', enabled: true, version: 1, universeId });
+  fs.writeFileSync(data('places.json'), JSON.stringify({ nextPlaceId: 3000, places: { 2001: place('88'), 2002: place('99') } }));
+  later(11);
+  robux.adjust(buyer.userId, 1000);
+  const fromCatalog = async (id) => { const result = await catalog.buyAsset(buyer, String(id), 5); return result.error || 'bought'; };
+  check('a shirt, and two with the number of a pass', [await fromCatalog(514), await fromCatalog(511), await fromCatalog(516)], ['bought', 'This item is not sold here.', 'This item is not sold here.']);
+  check('their price', [(await catalog.itemInfo('514')).price, (await catalog.itemInfo('511')).price, (await catalog.itemInfo('516')).price], [5, null, null]);
+  const pack = async (...ids) => { const result = await catalog.buyBundle(buyer, { id: `9${ids[0]}`, name: 'Pack', price: 5, items: ids.map((id) => ({ id: String(id) })) }, 5); return result.error || 'bought'; };
+  check('nor in a package', [await pack(514, 516), await pack(514)], ['This package is not sold here.', 'bought']);
+  check('not free in somebody\'s own game', [seen(await marketplace.assetInfo(515, [88])), await buy(515, 0, [88])], [['Free model', 0, false, false], [false, 'NotForSale']]);
+  check('in its own game it is the pass', seen(await marketplace.assetInfo(515, [99])), ['Pass 515', 400, true, false]);
+  avatars.set(buyer.userId, { bodyColors: Object.fromEntries(avatars.COLOR_KEYS.map((key) => [key, 1])), assets: [{ id: '511', typeId: 11, name: 'x' }] }, 'edited');
+  check('worn, it is still not the pass', [ownership.owns(buyer.userId, 511), catalog.owns(buyer.userId, 511), ownership.owns(buyer.userId, 516)], [false, true, false]);
+  check('bought as the pass, it is', [await buy(8511, 40, [88]), ownership.owns(buyer.userId, 511)], [[true, 'Bought'], true]);
+  fs.unlinkSync(data('places.json'));
 
   // Too slow for the game that asks; the answer is there the next time.
   slow = true;

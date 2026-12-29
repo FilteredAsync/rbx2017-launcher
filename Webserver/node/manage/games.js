@@ -1,8 +1,8 @@
 'use strict';
 
-// The games library: the list (filters, sorting, picking several for one
-// change), a game's state as every page shows it, and Upload. One game's page
-// is in game.js.
+// The games library: pictures or a list (filters, sorting, picking several for
+// one change), a game's state as every page shows it, and Upload. One game's
+// page is in game.js.
 
 // --- state of a game ----------------------------------------------------------------------
 
@@ -75,9 +75,10 @@ function liveLine(place) {
   return `${plural(players, 'player')}${servers > 1 ? ` on ${servers} servers` : ''}`;
 }
 
-// --- the list ---------------------------------------------------------------------------------
+// --- the library ------------------------------------------------------------------------------
 
 const games = {
+  look: stored('manageGames') === 'list' ? 'list' : 'pictures',
   text: '',
   state: 'all',
   sort: 'busy',
@@ -107,38 +108,58 @@ function sortGames() {
   games.order = data.places.slice().sort(by).map((place) => place.placeId);
 }
 
+const gameTick = (place) => h('input', {
+  type: 'checkbox', checked: games.selected.has(place.placeId), 'aria-label': `Select ${place.name}`,
+  onclick: (event) => event.stopPropagation(),
+  onchange: (event) => { if (event.target.checked) games.selected.add(place.placeId); else games.selected.delete(place.placeId); renderGames(); },
+});
+// What is wrong, without what the state says already.
+const saidOf = (place, state) => troubleOf(place).filter((text) => text !== 'server error' || state.kind !== 'error');
+const gameTags = (place) => [
+  place.avatarType !== 'R6' && h('span', { class: 'tag', text: place.avatarType === 'choice' ? 'R6 or R15' : 'R15' }),
+  !place.parentId && place.access === 'private' && h('span', { class: 'tag', text: 'Private' }), !place.parentId && place.price > 0 && h('span', { class: 'tag', text: `R$ ${place.price.toLocaleString('en-US')}` })];
+
+// The picture, who plays, its state and the switch.
+function gameTile(place) {
+  const state = gameState(place);
+  const parent = gameOf(place);
+  const said = saidOf(place, state);
+  const players = playersIn(place);
+  const at = `#games/${place.placeId}`;
+  return h('article', { class: `tile ${state.kind}${games.selected.has(place.placeId) ? ' picked' : ''}`, dataset: { id: place.placeId } },
+    h('a', { class: 'tile-pic', href: at, tabIndex: -1, 'aria-hidden': 'true' }, thumb(place, true), players ? h('span', { class: 'tile-players', text: `${players} playing` }) : null),
+    h('label', { class: 'tile-tick' }, gameTick(place)),
+    h('div', { class: 'tile-text' }, h('a', { class: 'tile-name', href: at, text: place.name, title: place.name }),
+      h('div', { class: 'tile-sub', text: parent ? `In ${parent.name}` : place.creator ? `By ${place.creator.name}` : `Place ${place.placeId}` }),
+      gameTags(place).some(Boolean) ? h('div', { class: 'tile-tags' }, gameTags(place)) : null),
+    h('div', { class: 'tile-foot' }, h('span', { class: `state ${said.length ? 'error' : state.kind}`, text: said.length ? capital(said.join(', ')) : state.text, title: said.length ? null : state.title || null }), onlineSwitch(place)));
+}
+
 function gameRow(place) {
   const state = gameState(place);
   const parent = gameOf(place);
   const open = () => { location.hash = `games/${place.placeId}`; };
   const live = (place.servers || []).filter((server) => server.state === 'running').length;
-  const trouble = troubleOf(place);
   const report = reportOf(place.placeId);
-  const pick = h('input', {
-    type: 'checkbox', checked: games.selected.has(place.placeId), 'aria-label': `Select ${place.name}`,
-    onclick: (event) => event.stopPropagation(),
-    onchange: (event) => { if (event.target.checked) games.selected.add(place.placeId); else games.selected.delete(place.placeId); renderGames(); },
-  });
-  // "Error" already says it.
-  const said = trouble.filter((text) => text !== 'server error' || state.kind !== 'error');
+  const said = saidOf(place, state);
   return h('tr', {
     class: `clickable ${place.enabled ? '' : 'off'} ${games.selected.has(place.placeId) ? 'picked' : ''}`,
     dataset: { id: place.placeId },
     tabIndex: 0,
     onclick: open,
   },
-  h('td', { class: 'pick' }, pick),
+  h('td', { class: 'pick' }, gameTick(place)),
   h('td', {}, h('div', { class: 'game-cell' }, thumb(place),
     h('div', { class: 'game-text' },
-      h('div', { class: 'game-name' }, h('span', { text: place.name }), place.avatarType !== 'R6' && h('span', { class: 'tag', text: place.avatarType === 'choice' ? 'R6 or R15' : 'R15' }),
-        !parent && place.access === 'private' && h('span', { class: 'tag', text: 'Private' }), !parent && place.price > 0 && h('span', { class: 'tag', text: `R$ ${place.price.toLocaleString('en-US')}` })),
+      h('div', { class: 'game-name' }, h('span', { text: place.name }), gameTags(place)),
       h('div', { class: 'sub' }, h('span', { text: `Place ${place.placeId}` }), parent && h('span', { text: `in ${parent.name}` }))))),
   h('td', {}, h('span', { class: `state ${state.kind}`, text: state.text, title: state.title || null }),
     live > 1 && h('div', { class: 'state-sub', text: `${live} servers` }),
+    playersIn(place) > 0 && h('div', { class: 'state-sub only-sm', text: `${playersIn(place)} playing` }),
     !place.enabled && place.offByAdmin && h('div', { class: 'state-sub', text: 'By an admin' }),
     said.length > 0 && h('div', { class: 'state-sub bad', text: said.join(', '), title: report && report.convertedAt ? `Converted ${whenIn(report.convertedAt)}` : null })),
-  h('td', { class: 'num' }, playersIn(place) || h('span', { class: 'muted', text: '0' })),
-  h('td', { class: 'hide-sm' }, place.creator ? place.creator.name : h('span', { class: 'muted', text: 'Unknown' })),
+  h('td', { class: 'num hide-sm' }, playersIn(place) || h('span', { class: 'muted', text: '0' })),
+  h('td', { class: 'hide-sm' }, !place.creator ? h('span', { class: 'muted', text: 'Unknown' }) : accountByName(place.creator.name) ? h('span', { onclick: (event) => event.stopPropagation() }, link(place.creator.name, playerHash(place.creator.name), 'plain')) : place.creator.name),
   h('td', { class: 'hide-sm sub nowrap', text: ago(place.updatedAt), title: when(place.updatedAt) }),
   h('td', { class: 'right' }, onlineSwitch(place)));
 }
@@ -159,26 +180,29 @@ function renderGames() {
     badge(button, button.dataset.filter === 'all' ? '' : count || '');
   }
 
-  const rows = $('games-rows');
-  const wanted = shown.map((place) => {
-    const signature = JSON.stringify([place, data.runner.running, games.selected.has(place.placeId), reportOf(place.placeId), gameOf(place) && gameOf(place).name]);
-    const old = rows.querySelector(`tr[data-id="${place.placeId}"]`);
-    if (old && (old.dataset.sig === signature || old.contains(document.activeElement))) return old;
-    const row = gameRow(place);
-    row.dataset.sig = signature;
-    return row;
-  });
-  if (!wanted.length) {
-    const empty = data.places.length ? 'no-match' : 'no-games';
-    if (rows.dataset.empty !== empty) {
-      rows.dataset.empty = empty;
-      rows.replaceChildren(h('tr', {}, h('td', { class: 'empty-cell', colSpan: 7 }, data.places.length ? 'No game matches.'
-        : h('div', { class: 'empty-start' }, h('div', { text: 'No games yet.' }), btn('Upload one', 'primary', () => openUpload())))));
-    }
-  } else {
-    delete rows.dataset.empty;
-    rows.replaceChildren(...wanted);
+  const pictures = games.look === 'pictures';
+  for (const button of document.querySelectorAll('#games-look button')) {
+    button.classList.toggle('active', button.dataset.look === games.look);
+    button.setAttribute('aria-pressed', String(button.dataset.look === games.look));
   }
+  $('games-list').hidden = pictures || !shown.length;
+  $('games-tiles').hidden = !pictures || !shown.length;
+  const box = $(pictures ? 'games-tiles' : 'games-rows');
+  const wanted = shown.map((place) => {
+    const signature = JSON.stringify([place, data.runner.running, games.selected.has(place.placeId), reportOf(place.placeId), gameOf(place) && gameOf(place).name, data.accounts.length]);
+    const old = box.querySelector(`[data-id="${place.placeId}"]`);
+    if (old && (old.dataset.sig === signature || (old.contains(document.activeElement) && document.activeElement.type !== 'checkbox'))) return old;
+    const item = pictures ? gameTile(place) : gameRow(place);
+    item.dataset.sig = signature;
+    return item;
+  });
+  // The box that had the focus may be a new one now.
+  const focus = document.activeElement instanceof HTMLInputElement && box.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
+  box.replaceChildren(...wanted);
+  const same = focus && [...box.querySelectorAll('input')].find((input) => input.getAttribute('aria-label') === focus);
+  if (same) same.focus();
+  $('games-none').hidden = shown.length > 0;
+  paint($('games-none'), String(data.places.length > 0), () => (data.places.length ? 'No game matches.' : h('div', { class: 'empty-start' }, h('div', { text: 'No games yet.' }), btn('Upload one', 'primary', () => openUpload()))));
   const all = $('games-all');
   const shownIds = shown.map((place) => place.placeId);
   all.checked = shownIds.length > 0 && shownIds.every((id) => games.selected.has(id));
@@ -214,6 +238,7 @@ function renderBulk() {
     btn('Restart', 'small', () => bulkRestart(now())),
     btn('Convert again', 'small', () => bulkReconvert(now())),
     h('span', { class: 'grow' }),
+    btn('All', 'small quiet', () => { for (const place of data.places.filter(gameMatches)) games.selected.add(place.placeId); renderGames(); }),
     btn('Clear', 'small quiet', () => { games.selected.clear(); renderGames(); }),
   ]);
 }
@@ -277,6 +302,9 @@ document.addEventListener('DOMContentLoaded', () => {
   $('games-filter').addEventListener('input', () => { games.text = $('games-filter').value; renderGames(); });
   for (const button of document.querySelectorAll('#games-state button')) {
     button.addEventListener('click', () => { games.state = button.dataset.filter; renderGames(); });
+  }
+  for (const button of document.querySelectorAll('#games-look button')) {
+    button.addEventListener('click', () => { games.look = button.dataset.look; store('manageGames', games.look); renderGames(); });
   }
   $('games-sort').addEventListener('change', () => { games.sort = $('games-sort').value; sortGames(); renderGames(); });
   $('games-all').addEventListener('change', () => {

@@ -206,9 +206,9 @@ async function downloadAsset(kind, value) {
 
 // --- Files in the cache --------------------------------------------------------
 
-// Raise it when rbxbinary.modelFor2017 learns more: each cached model file is
-// then checked once again.
-const MODEL_CHECK = 1;
+// Raise it when rbxbinary.modelFor2017 or xmlFor2017 learns more: each cached
+// model file is then checked once again.
+const MODEL_CHECK = 3;
 
 // Repairs a cached file that is not yet what the 2017 engine reads: gzip, a
 // too-new mesh, a model file of a newer Studio. Only once per file: a mesh
@@ -216,7 +216,7 @@ const MODEL_CHECK = 1;
 // tells them apart) are noted in the file's metadata. head: its first 32
 // bytes. -> the new bytes, or null when it stays as it is.
 function repairCached(cachePath, metadataPath, head) {
-  const model = head.toString('latin1', 0, 8) === '<roblox!';
+  const model = ['<roblox!', '<roblox '].includes(head.toString('latin1', 0, 8));
   if (!model && !mesh.needsNormalizing(head)) return null;
   let metadata = core.readJsonFile(metadataPath);
   if (!metadata || Array.isArray(metadata)) metadata = {};

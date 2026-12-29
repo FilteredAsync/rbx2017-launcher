@@ -130,7 +130,8 @@ if [ "$CHECK" = 1 ]; then
   else
     echo "Tunnel:       not set up (--tunnel FILE)"
   fi
-  echo "Game servers: $(pgrep -c -f 'RCCService\.exe' || true) running"
+  # Not the one that draws avatars (lib/painter.js): it hosts place 0.
+  echo "Game servers: $(pgrep -a -f 'RCCService\.exe' | grep -vc -e '-PlaceId:0' || true) running"
   exit 0
 fi
 

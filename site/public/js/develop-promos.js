@@ -95,7 +95,8 @@
   }
 
   // ---- making an ad ----
-  // open({ games: [{placeId, name}], sizes, onSaved(ad) })
+  // open({ games: [{placeId, name}], sizes, target, onSaved(ad) }); target is
+  // what it is for when that is known: { kind, id }.
   function open(options) {
     var form = el('form', 'form cp-form');
     form.noValidate = true;
@@ -124,6 +125,11 @@
       if (mine) mine.parentNode.classList.toggle('hidden', kind.value !== 'game');
     }
     kind.addEventListener('change', kindChanged);
+    if (options.target) {
+      kind.value = options.target.kind;
+      id.value = options.target.id;
+      if (mine && kind.value === 'game') mine.value = options.target.id;
+    }
 
     var picture = bannerField(options.sizes);
 

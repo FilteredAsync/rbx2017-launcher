@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Import Animation</title>
+  <link rel="stylesheet" href="/studio/studio.css">
+</head>
+<body>
+  <div class="publish">
+    <div id="sign-in"></div>
+    <div id="panel" style="display:none">
+      <h2>Import animation</h2>
+      <div class="tiles things clear" id="choices"></div>
+      <form class="fields" id="by-id">
+        <label for="number">Animation ID</label>
+        <input type="text" id="number" class="short" maxlength="15" spellcheck="false"><button type="submit" class="btn">Import</button>
+        <span class="status" id="status"></span>
+      </form>
+    </div>
+  </div>
+
+  <script src="/studio/studio.js"></script>
+  <script>
+  (function () {
+    var $ = Studio.$, make = Studio.make;
+
+    // Studio closes this window and gives the number to whoever asked for it.
+    function pick(id) {
+      if (!Studio.inStudio()) { Studio.status($('status'), 'Open this from Roblox Studio.', 'bad'); return; }
+      try { window.external.ImportAsset(Number(id)); } catch (e) { Studio.status($('status'), 'Studio could not import it.', 'bad'); }
+    }
+
+    function tile(item) {
+      var el = make('a', 'tile');
+      var pic = make('span', 'pic');
+      pic.style.backgroundImage = 'url(/asset-thumbnail/image?assetId=' + item.id + '&width=110&height=110)';
+      el.appendChild(pic);
+      el.appendChild(make('b', '', item.name));
+      el.title = item.name + ' (' + item.id + ')';
+      el.onclick = function () { pick(item.id); };
+      return el;
+    }
+
+    $('by-id').onsubmit = function (event) {
+      event.preventDefault();
+      var match = /(\d{1,15})\s*$/.exec($('number').value);
+      if (match) pick(match[1]);
+      else Studio.status($('status'), 'Type the number of an animation.', 'bad');
+    };
+
+    Studio.signedIn('Log in to import', function () {
+      Studio.show($('panel'), true);
+      Studio.api('GET', '/studio/api/assets?type=animation&taken=1', null, function (error, data) {
+        if (error) { Studio.status($('status'), error, 'bad'); return; }
+        var items = data.items.concat(data.taken);
+        for (var i = 0; i < items.length; i++) $('choices').appendChild(tile(items[i]));
+        if (!items.length) $('choices').appendChild(make('div', 'none', 'You have no animations yet.'));
+      });
+    });
+  }());
+  </script>
+</body>
+</html>

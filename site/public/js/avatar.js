@@ -19,7 +19,7 @@
     ['recent', 'Recent', [['all', 'All Items'], ['wearing', 'Wearing']]],
     ['clothing', 'Clothing', [['hats', 'Hats'], ['hair', 'Hair'], ['face', 'Face'], ['neck', 'Neck'], ['shoulder', 'Shoulder'], ['front', 'Front'], ['back', 'Back'], ['waist', 'Waist'], ['shirts', 'Shirts'], ['pants', 'Pants'], ['tshirts', 'T-Shirts'], ['gear', 'Gear']]],
     ['body', 'Body', [['colors', 'Skin Tone'], ['faces', 'Faces'], ['heads', 'Heads'], ['packages', 'Packages'], ['torsos', 'Torsos'], ['leftarms', 'Left Arms'], ['rightarms', 'Right Arms'], ['leftlegs', 'Left Legs'], ['rightlegs', 'Right Legs']]],
-    ['outfits', 'Outfits', []],
+    ['outfits', 'Costumes', []],
   ];
   // The 2017 client's palette: BrickColor number, color, name.
   var COLORS = [
@@ -105,8 +105,8 @@
           save();
         }));
       });
-      if (avatar.avatarType) left.appendChild(types);
-      if (view) left.appendChild(add(el('p', 'avatar-redraw text-secondary'), "Avatar isn't loading correctly? ", button('Redraw', 'link-button', function () { redraw('Redrawn.'); })));
+      if (avatar.avatarType) picture.appendChild(types);
+      if (view) left.appendChild(add(el('p', 'avatar-redraw text-secondary'), el('span', null, "Avatar isn't loading correctly?"), button('Redraw', 'btn-secondary btn-xs', function () { redraw('Redrawn.'); })));
       var bar = el('nav', 'rbx-tabs');
       bar.setAttribute('aria-label', 'Avatar');
       var subs = el('nav', 'avatar-subs');
@@ -136,11 +136,22 @@
         if (!view) { say(LATER); return Promise.resolve(); }
         var mine = ++drawn;
         say('Drawing…');
-        return view.show(avatar).then(function () { return view.snapshot('full', 420); }).then(function (blob) {
+        var send = function (blob, head) {
+          return fetch('/api/my/avatar/image' + (head ? '?head=1' : ''), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'image/png' }, body: blob })
+            .then(function (response) { return response.ok ? response.json() : Promise.reject(new Error('not saved')); });
+        };
+        return view.show(avatar).then(function () { return Promise.all([view.snapshot('full', 420), view.snapshot('head', 420)]); }).then(function (shots) {
           if (mine !== drawn) return null;
-          return fetch('/api/my/avatar/image', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'image/png' }, body: blob }).then(function (response) {
+          return send(shots[0], false).then(function (sent) {
+            // Servers before 2.4.0 would take the head for the whole avatar.
+            return sent.soon === undefined ? sent : send(shots[1], true);
+          }).then(function (sent) {
             if (mine !== drawn) return;
-            if (response.ok) { R.newAvatar(userId); say(done || 'Saved', 'good'); setTimeout(function () { if (mine === drawn) say(''); }, 2500); } else say("Your picture didn't save. Try Redraw.", 'error');
+            R.newAvatar(userId);
+            say(done || 'Saved', 'good');
+            setTimeout(function () { if (mine === drawn) say(''); }, 2500);
+            // The server is drawing a better one.
+            if (sent.soon) [11000, 26000].forEach(function (after) { setTimeout(function () { if (mine === drawn) R.newAvatar(userId); }, after); });
           });
         }).catch(function () { if (mine === drawn) say("Your picture didn't save. Try Redraw.", 'error'); });
       }
@@ -182,6 +193,18 @@
         save();
       }
 
+      // "Wear It" on an item's page (R.items.wearLink) brings its ID here.
+      function wearChosen() {
+        var id = null;
+        try { id = sessionStorage.getItem('rbx2017.wear'); sessionStorage.removeItem('rbx2017.wear'); } catch (error) { /* nothing to wear */ }
+        if (!/^\d{1,15}$/.test(id || '') || worn(id)) return;
+        R.call('GET', 'item/' + id).then(function (result) {
+          if (!result.ok || !result.data.owned || worn(id)) return;
+          wear({ id: id, typeId: result.data.typeId, name: result.data.name });
+          show();
+        });
+      }
+
       function wearPackage(item) {
         return R.call('GET', 'bundle/' + item.id).then(function (result) {
           var parts = (result.ok ? result.data.items : []).filter(function (p) { return has(BODY, p.typeId); });
@@ -221,7 +244,7 @@
         }
         if (category === 'wearing') { fill(avatar.assets.map(function (asset) { return { id: asset.id, kind: 'asset', name: asset.name, typeId: asset.typeId }; }), 'You are wearing nothing.'); return; }
         grid.appendChild(R.loadingState());
-        R.getJson('inventory/' + userId + '?category=' + category).then(function (result) {
+        R.getJson('inventory/' + userId + '?category=' + category + '&mine=1').then(function (result) {
           if (!grid.isConnected) return;
           if (!result.ok || !result.data) { fill([], 'Could not load your items.'); return; }
           fill(result.data.items.filter(function (item) { return item.kind === 'bundle' || has(SINGLE, item.typeId) || has(ACCESSORIES, item.typeId) || item.typeId === GEAR; }).slice(0, 200), 'You own none of these.');
@@ -342,8 +365,9 @@
 
       if (view) view.resize(); // now that the canvas is on the page
       paint();
-      if (!avatar.hasImage) redraw(); // never drawn, or changed where nothing could draw it
+      if (!avatar.hasImage || avatar.hasHead === false) redraw(); // never drawn, or changed where nothing could draw it
       show();
+      wearChosen();
       // Leaving within half a second of a change still saves it.
       window.addEventListener('pagehide', function () {
         if (!saveTimer) return;

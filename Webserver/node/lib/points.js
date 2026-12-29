@@ -89,4 +89,12 @@ function award(userId, placeId, amount) {
   return { success: true, userGameBalance: after, userBalance: balance(userId), pointsAwarded: after - before };
 }
 
-module.exports = { award, balance, flushAll };
+// The players with the most points in a game -> [{ userId, points }].
+function top(placeId, max = 25) {
+  return Object.entries(load()[gameOf(placeId)] || {})
+    .filter(([userId, points]) => Number(userId) > 0 && points > 0)
+    .sort((a, b) => b[1] - a[1]).slice(0, max)
+    .map(([userId, points]) => ({ userId: Number(userId), points }));
+}
+
+module.exports = { award, balance, top, flushAll };

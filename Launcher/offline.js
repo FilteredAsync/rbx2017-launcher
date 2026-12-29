@@ -25,6 +25,7 @@
 //   await offline.addPlace(file)        -> placeId (the same file is added once)
 
 const crypto = require('crypto');
+const dgram = require('dgram');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -76,6 +77,26 @@ function portFree(port) {
     socket.once('timeout', () => { socket.destroy(); resolve(true); });
     socket.once('error', () => resolve(true));
   });
+}
+
+// The first of a row of UDP ports a game server can have. Windows keeps some
+// to itself (Hyper-V and WSL; others after every restart), often around the
+// usual one; the rest are below the range it picks those from.
+const GAME_PORTS = [53640, 28640, 41640, 17640, 36640];
+function canUse(port) {
+  return new Promise((resolve) => {
+    const socket = dgram.createSocket('udp4');
+    socket.once('error', () => { socket.close(); resolve(false); });
+    socket.bind({ port, exclusive: true }, () => socket.close(() => resolve(true)));
+  });
+}
+async function freeGamePorts(count, firsts = GAME_PORTS) {
+  for (const first of firsts) {
+    let free = true;
+    for (let port = first; free && port < first + count; port++) free = await canUse(port);
+    if (free) return first;
+  }
+  throw new Error('This PC has no free port for a game server. Restart it, then try again.');
 }
 
 module.exports = function offlinePlay({ root, nodeScript, log = () => {} }) {
@@ -154,10 +175,11 @@ module.exports = function offlinePlay({ root, nodeScript, log = () => {} }) {
   async function start({ assetServer, lan = false } = {}) {
     if (server && server.exitCode === null) return;
     if (!(await portFree(80))) throw new Error('Port 80 on this PC is in use (another web server?). Close it, then try again.');
+    const gamePortFirst = await freeGamePorts(2);
     fs.mkdirSync(path.join(data, 'config'), { recursive: true });
     // One game at a time, no server updates, stopped soon after the player leaves.
     fs.writeFileSync(path.join(config, 'dedicated.json'), `${JSON.stringify({
-      autoUpdate: false, updateCheckHours: 0, maxGames: 1, idleStopMinutes: 5, gamePortFirst: 53640, gamePortCount: 2, restartDaily: '',
+      autoUpdate: false, updateCheckHours: 0, maxGames: 1, idleStopMinutes: 5, gamePortFirst, gamePortCount: 2, restartDaily: '',
     }, null, 2)}\n`);
     log('Starting the offline game server...');
     const child = nodeScript(path.join('Webserver', 'node', 'dedicated.js'), [], { env: env(assetServer, lan), stdio: ['pipe', 'pipe', 'pipe'] });
@@ -237,3 +259,4 @@ module.exports = function offlinePlay({ root, nodeScript, log = () => {} }) {
 
 module.exports.keyBlob = keyBlob;
 module.exports.OFFLINE_CLIENT = OFFLINE_CLIENT;
+module.exports.freeGamePorts = freeGamePorts;

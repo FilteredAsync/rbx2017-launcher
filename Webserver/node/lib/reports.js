@@ -1,13 +1,17 @@
 'use strict';
 
 // Player reports (data/reports.json), shown to admins on /manage:
-//   { "reports": [{ "id", "at", "source": "game"|"launcher", "reporterId", "reporterName",
-//                   "reportedId" (null: the game itself), "reportedName", "reason", "text",
+//   { "reports": [{ "id", "at", "source": "game"|"launcher"|"website"|"forum", "reporterId", "reporterName",
+//                   "reportedId" (null: the game itself), "reportedName", "reason",
+//                   "text": what the reporter says about it,
+//                   "title": what it is, "words": the words themselves as this server has them, or null,
+//                   "target": { "kind": "upload"|"item" (Roblox's)|"group", "id" } or null (lib/abuse.js),
 //                   "placeId", "gameName", "jobId", "messages": [lines],
-//                   "status": "open"|"resolved", "resolvedAt", "resolvedBy" }] }
+//                   "status": "open"|"resolved", "resolvedAt", "resolvedBy",
+//                   "outcome": "dismiss"|"uphold"|"warn"|"ban", "outcomeReason", "decision" (lib/inbox.js) }] }
 // From a game: the 2017 client's Report menu (Players:ReportAbuse) goes to
 // the game server, which posts it to /AbuseReport/InGameChatHandler.ashx
-// (routes.js). From the launcher: lib/launcherapi.js. The newest 500 are kept.
+// (routes.js). From the launcher and the website: lib/abuse.js. The newest 500 are kept.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -74,7 +78,7 @@ function cleanText(value) {
   return String(value || '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim().slice(0, MAX_TEXT);
 }
 
-// { source, reporterId, reportedId, reason, text, placeId, gameName, jobId, messages }
+// { source, reporterId, reportedId, reason, text, title, words, target, placeId, gameName, jobId, messages }
 // -> the stored report, or throws with a message for the player (status 429:
 // too many from this player in the last hour).
 function add(fields = {}) {
@@ -97,13 +101,16 @@ function add(fields = {}) {
   const report = {
     id: crypto.randomBytes(6).toString('hex'),
     at: new Date().toISOString(),
-    source: ['launcher', 'forum'].includes(fields.source) ? fields.source : 'game',
+    source: ['launcher', 'website', 'forum'].includes(fields.source) ? fields.source : 'game',
     reporterId,
     reporterName: nameOf(reporterId) || cleanLine(fields.reporterName, 40) || null,
     reportedId,
     reportedName: reportedId === null ? null : nameOf(reportedId),
     reason,
     text,
+    title: cleanLine(fields.title, 200) || null,
+    words: cleanText(fields.words) || null,
+    target: fields.target ? { kind: String(fields.target.kind), id: String(fields.target.id) } : null,
     placeId: usablePlace,
     gameName: gameNameOf(usablePlace) || cleanLine(fields.gameName, 60) || null,
     jobId: /^[\w-]{1,64}$/.test(String(fields.jobId || '')) ? String(fields.jobId) : null,
@@ -124,28 +131,47 @@ function list() {
   }));
 }
 
-// -> the report, or null when there is no such report.
-function resolve(id, byName) {
+// Several at once. given: { outcome, reason, decision }. -> how they were (putBack).
+function resolveMany(ids, byName, given = {}) {
   const all = load();
-  const report = all.find((item) => item.id === String(id));
-  if (!report) return null;
-  report.status = 'resolved';
-  report.resolvedAt = new Date().toISOString();
-  report.resolvedBy = byName ? String(byName) : null;
-  save(all);
-  return report;
+  const wanted = new Set(ids.map(String));
+  const before = [];
+  for (const report of all) {
+    if (!wanted.has(report.id)) continue;
+    before.push(Object.assign({}, report));
+    Object.assign(report, {
+      status: 'resolved', resolvedAt: new Date().toISOString(), resolvedBy: byName ? String(byName) : null,
+      outcome: given.outcome || 'dismiss', outcomeReason: cleanLine(given.reason, MAX_REASON),
+      decision: given.decision ? `${given.decision}:${report.reportedId || 0}` : null,
+    });
+  }
+  if (before.length) save(all);
+  return before;
 }
 
-function remove(id) {
+// -> the report, or null when there is no such report.
+function resolve(id, byName) {
+  return resolveMany([id], byName).length ? load().find((item) => item.id === String(id)) : null;
+}
+
+// -> the removed ones (putBack).
+function removeMany(ids) {
   const before = load();
-  const after = before.filter((item) => item.id !== String(id));
-  if (after.length === before.length) return false;
-  save(after);
-  return true;
+  const wanted = new Set(ids.map(String));
+  const gone = before.filter((item) => wanted.has(item.id));
+  if (gone.length) save(before.filter((item) => !wanted.has(item.id)));
+  return gone;
+}
+const remove = (id) => removeMany([id]).length > 0;
+
+// Undoes resolveMany and removeMany.
+function putBack(before) {
+  const old = new Map(before.map((item) => [item.id, item]));
+  save([...before, ...load().filter((item) => !old.has(item.id))].sort(newestFirst).slice(0, MAX));
 }
 
 function openCount() {
   return load().filter((item) => item.status !== 'resolved').length;
 }
 
-module.exports = { add, list, resolve, remove, openCount, nameOf, MAX_BODY, MAX_TEXT, MAX_REASON };
+module.exports = { add, list, resolve, resolveMany, remove, removeMany, putBack, openCount, nameOf, MAX_BODY, MAX_TEXT, MAX_REASON };

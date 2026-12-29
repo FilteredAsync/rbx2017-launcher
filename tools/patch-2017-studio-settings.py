@@ -32,10 +32,18 @@ server too, instead of failing before any request.
     python tools/patch-2017-studio-settings.py --check         (report only)
     python tools/patch-2017-studio-settings.py --backup <dir>  (copy the exe there first)
 
-The file size never changes. Running it again does nothing once patched.
+The local file is the game client's, but for one flag Studio must not have:
+with DebugLocalRccServerConnection it calls a game server with the password
+"test", and a Team Create server has its own, so it answered "ROBLOX version is
+out of date". The server sends the client's flags to Studio too and switches
+this one off again (lib/routes.js studioAppSettings), but the local file is read
+last: this script takes the flag out of it.
+
+The exe's size never changes. Running it again does nothing once patched.
 Made for Studio 0.299.0.136981; on any other build it refuses rather than guess.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -43,6 +51,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_EXE = os.path.join(ROOT, 'Studio', 'RobloxStudioBeta.exe')
 NUL = bytes(1)
+NOT_FOR_STUDIO = 'FFlagDebugLocalRccServerConnection'
 
 # The sitetest3 test string sits right before the branch's format string:
 # ".sitetest3" + 2 NULs (12 bytes), then the format + 4 NULs (40 bytes).
@@ -85,6 +94,26 @@ def patch(path, check_only=False, backup_dir=None):
     return f'{path}: patched'
 
 
+def fix_flags(exe, check_only=False, backup_dir=None):
+    path = os.path.join(os.path.dirname(exe), 'ClientSettings', 'ClientAppSettings.json')
+    try:
+        with open(path, encoding='utf-8') as handle:
+            flags = json.load(handle)
+    except (OSError, ValueError) as error:
+        return f'{path}: not read ({error})'
+    if NOT_FOR_STUDIO not in flags:
+        return f'{path}: fine'
+    if check_only:
+        return f'{path}: {NOT_FOR_STUDIO} has to go'
+    if backup_dir:
+        os.makedirs(backup_dir, exist_ok=True)
+        shutil.copy2(path, os.path.join(backup_dir, os.path.basename(path)))
+    del flags[NOT_FOR_STUDIO]
+    with open(path, 'w', encoding='utf-8', newline='') as handle:
+        json.dump(flags, handle, separators=(',', ':'))
+    return f'{path}: {NOT_FOR_STUDIO} taken out'
+
+
 def main(argv):
     check_only = '--check' in argv
     backup_dir = None
@@ -95,6 +124,7 @@ def main(argv):
     paths = [arg for arg in argv if not arg.startswith('--')] or [DEFAULT_EXE]
     for path in paths:
         print(patch(path, check_only, backup_dir))
+        print(fix_flags(path, check_only, backup_dir))
 
 
 if __name__ == '__main__':

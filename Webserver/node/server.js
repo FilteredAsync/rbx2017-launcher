@@ -23,6 +23,7 @@ const publicnet = require('./lib/publicnet');
 const sitekey = require('./lib/sitekey');
 const routes = require('./lib/routes');
 const www = require('./lib/www');
+const painter = require('./lib/painter');
 
 const LOG_DIR = path.join(__dirname, 'logs');
 const PID_FILE = path.join(__dirname, 'server.pid');
@@ -319,9 +320,11 @@ async function main() {
   } catch (error) {
     log(`multiplayer: could not create config/host-key.txt (${error.message}); hosting is disabled`);
   }
+  painter.start({ port: config.port, typeOf: routes.typeOf });
 
   const shutdown = () => {
     log('stopping');
+    painter.stop();
     datastore.flushAll();
     points.flushAll();
     try {

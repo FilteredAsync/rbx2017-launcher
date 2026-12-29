@@ -3,7 +3,8 @@
 // The Develop page (the website's creator dashboard), games on profiles and
 // ad banners, under /api/launcher/ (from lib/launcherapi.js):
 //
-//   GET  creator/games                      your games and what they do now
+//   GET  creator/games                      your games and what they do now, with their places
+//   GET  creator/passes, creator/badges     the game passes and badges of all your games
 //   GET  creator/games/<placeId>?range=     one game's numbers (lib/analytics.js)
 //   POST creator/games/<placeId>            {name?, description?, maxPlayers?, access?: "public"|"private", price?, onProfile?}
 //   GET|POST creator/games/<placeId>/products   its game passes and developer products
@@ -23,9 +24,11 @@ const analytics = require('./analytics');
 const creatorstore = require('./creatorstore');
 const gameaccess = require('./gameaccess');
 const gamethumbs = require('./gamethumbs');
+const marketplace = require('./marketplace');
 const moderation = require('./moderation');
 const places = require('./places');
 const robux = require('./robux');
+const userassets = require('./userassets');
 const votes = require('./votes');
 
 const HOUR = 3600 * 1000;
@@ -65,6 +68,31 @@ module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow 
     sales: item.sales || 0, revenue: item.revenue || 0, createdAt: item.createdAt, updatedAt: item.updatedAt,
   });
 
+  // What the lists show besides that: this week's visits (counted per game),
+  // and the game's places, the start place first.
+  function listView(place, playing, shown, week, all) {
+    const placeView = (one) => ({ placeId: one.placeId, name: one.name, thumbnail: gamethumbs.version(one.placeId), start: one.placeId === place.placeId, createdAt: one.createdAt, updatedAt: one.updatedAt });
+    return Object.assign(gameView(place, playing, shown), {
+      visits7: week[place.placeId] || 0, places: [place, ...all.filter((one) => one.parentId === place.placeId)].map(placeView),
+    });
+  }
+
+  // Game passes made here, of all your games, newest first.
+  function passesOf(userId) {
+    const week = Date.now() - 7 * DAY;
+    const sold = new Map();
+    for (const sale of creatorstore.salesOf((entry) => entry.kind === 'pass' && entry.owner === userId && Date.parse(entry.at) >= week)) sold.set(sale.itemId, (sold.get(sale.itemId) || 0) + 1);
+    return gamesOf(userId).flatMap((place) => creatorstore.itemsOf(place.placeId, 'pass')
+      .map((item) => Object.assign(itemView(item), { placeId: place.placeId, gameName: place.name, sales7: sold.get(item.id) || 0 }))).sort((a, b) => b.id - a.id);
+  }
+
+  // Badges belong to a game's Roblox universe; none can be made here.
+  async function badgesOf(userId) {
+    const lists = await Promise.all(gamesOf(userId).map(async (place) => ((await marketplace.universeBadges(place.universeId)) || [])
+      .map((badge) => ({ id: badge.id, name: badge.name, description: badge.description, icon: badge.icon, enabled: Boolean(badge.enabled), placeId: place.placeId, gameName: place.name }))));
+    return lists.flat();
+  }
+
   // Games on a profile, for everyone: those still public and still theirs.
   function profileGames(userId, placeIds) {
     if (!placeIds.length) return [];
@@ -77,7 +105,7 @@ module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow 
   function revenue(userId, query) {
     const range = analytics.rangeOf(query);
     const series = range.buckets.map((at) => ({ t: new Date(at).toISOString(), robux: 0 }));
-    const list = creatorstore.salesOf((sale) => sale.owner === userId && sale.net > 0);
+    const list = creatorstore.salesOf((sale) => sale.owner === userId && (sale.net > 0 || sale.dropped > 0));
     let earned = 0;
     for (const sale of list) {
       const at = Date.parse(sale.at);
@@ -86,16 +114,20 @@ module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow 
       series[Math.floor((at - range.from) / range.step)].robux += sale.net;
     }
     const pending = list.filter((sale) => !sale.paidAt);
-    const { share, pendingDays } = creatorstore.rules();
-    const next = pending[0] ? Date.parse(pending[0].at) + pendingDays * DAY : null;
+    const { share, pendingDays, buyer } = creatorstore.rules();
+    // Held: due, but whoever bought it has hardly played here yet.
+    const due = Date.now() - pendingDays * DAY;
+    const held = new Set(pending.filter((sale) => Date.parse(sale.at) <= due && creatorstore.awaitsBuyer(sale)));
+    const first = pending.find((sale) => !held.has(sale));
+    const statusOf = (sale) => (sale.dropped ? 'dropped' : sale.paidAt ? 'paid' : held.has(sale) ? 'held' : 'pending');
     const library = places.exists() ? places.load().places : {};
     return {
       range: analytics.viewRange(range), balance: robux.balance(userId), pending: pending.reduce((sum, sale) => sum + sale.net, 0),
-      nextPayout: next ? { at: new Date(next).toISOString(), amount: pending[0].net } : null,
-      earned, series, share, pendingDays,
+      nextPayout: first ? { at: new Date(Date.parse(first.at) + pendingDays * DAY).toISOString(), amount: first.net } : null,
+      earned, series, share, pendingDays, buyer,
       transactions: list.slice(-200).reverse().map((sale) => ({
-        at: sale.at, item: sale.name, kind: sale.kind, gameName: library[sale.placeId] ? library[sale.placeId].name : `Place ${sale.placeId}`,
-        price: sale.price, cut: sale.price - sale.net, net: sale.net, status: sale.paidAt ? 'paid' : 'pending',
+        at: sale.at, item: sale.name, kind: sale.kind, typeName: sale.kind === 'asset' ? (userassets.TYPES[(userassets.get(sale.itemId) || {}).type] || {}).name || 'Clothing' : undefined, gameName: sale.kind === 'asset' ? 'Catalog' : library[sale.placeId] ? library[sale.placeId].name : `Place ${sale.placeId}`,
+        price: sale.price, cut: sale.price - sale.net, net: sale.net, status: statusOf(sale),
       })),
     };
   }
@@ -169,7 +201,9 @@ module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow 
 
     if (action === 'creator/games' && method === 'GET') {
       const playing = playersNow();
-      const list = gamesOf(me).map((place) => gameView(place, playing, shown()));
+      const week = analytics.visitsIn(7);
+      const all = places.exists() ? places.list() : [];
+      const list = gamesOf(me).map((place) => listView(place, playing, shown(), week, all));
       const since = analytics.rangeOf({ range: '30d' }).from; // the same days as creator/revenue
       return sendJson(ctx, 200, {
         games: list.sort((a, b) => b.playing - a.playing || b.visits - a.visits || a.name.localeCompare(b.name)),
@@ -181,6 +215,8 @@ module.exports = function creatorApi({ sendJson, sendFile, jsonBody, playersNow 
         share: creatorstore.rules().share, maxOnProfile: accounts.MAX_PROFILE_GAMES,
       });
     }
+    if (action === 'creator/passes' && method === 'GET') return sendJson(ctx, 200, { passes: passesOf(me) });
+    if (action === 'creator/badges' && method === 'GET') return sendJson(ctx, 200, { badges: await badgesOf(me) });
     if (action === 'creator/revenue' && method === 'GET') return sendJson(ctx, 200, revenue(me, ctx.queryLower));
 
     const product = /^creator\/products\/(\d{10})$/.exec(action);

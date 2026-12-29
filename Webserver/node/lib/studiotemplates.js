@@ -6,15 +6,13 @@
 // time somebody asks, and kept in the asset cache (templates/).
 //
 // Roblox has saved most of them again since 2017, so they go through the
-// converter once. That takes seconds, so it runs in a worker thread: the
-// server keeps answering its games.
+// converter once, in a process of its own (lib/convertchild.js).
 //
 // Baseplate is this server's own (studio.js editScriptFor): Roblox's has the
 // look of a later year.
 
 const fs = require('fs');
 const path = require('path');
-const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 
 const TEMPLATES = [
   { id: 0, name: 'Baseplate', type: 'generic' },
@@ -32,48 +30,13 @@ const TEMPLATES = [
   { id: 92721754, name: 'Capture The Flag', type: 'gameplay' },
   { id: 203885589, name: 'Combat', type: 'gameplay' },
 ];
-const CONVERT_MS = 3 * 60 * 1000;
 const PICTURE_AGAIN_MS = 10 * 60 * 1000;
-
-if (!isMainThread && workerData && workerData.template) {
-  // The worker: converts one file. The files its unions need come from the
-  // main thread, which has the asset cache and its queue.
-  const waiting = new Map();
-  let next = 1;
-  parentPort.on('message', ({ id, bytes }) => { waiting.get(id)(bytes ? Buffer.from(bytes) : null); waiting.delete(id); });
-  const assetBytes = (assetId) => new Promise((resolve) => {
-    waiting.set(next, resolve);
-    parentPort.postMessage({ id: next++, assetId });
-  });
-  require('./placeconvert')({ assetBytes }).convert(Buffer.from(workerData.template), { ownRules: false })
-    .then(({ bytes }) => parentPort.postMessage({ bytes }), (error) => parentPort.postMessage({ error: error.message }));
-}
 
 module.exports = function studiotemplates({ assetBytes, httpGet, log = () => {} }) {
   const core = require('./core');
+  const converter = require('./convertchild')({ assetBytes });
   const find = (id) => TEMPLATES.find((template) => template.id === Number(id)) || null;
   const fileOf = (id, extension) => path.join(core.cacheDir('templates'), `${id}.${extension}`);
-
-  function convert(bytes) {
-    return new Promise((resolve, reject) => {
-      const worker = new Worker(__filename, { workerData: { template: bytes } });
-      const timer = setTimeout(() => finish(reject, new Error('it took too long')), CONVERT_MS);
-      function finish(settle, value) {
-        clearTimeout(timer);
-        settle(value);
-        worker.terminate();
-      }
-      worker.on('message', async (message) => {
-        if (message.assetId !== undefined) {
-          const asset = await Promise.resolve(assetBytes(message.assetId)).catch(() => null);
-          worker.postMessage({ id: message.id, bytes: asset });
-        } else if (message.error) finish(reject, new Error(message.error));
-        else finish(resolve, Buffer.from(message.bytes));
-      });
-      worker.on('error', (error) => finish(reject, error));
-      worker.on('exit', () => finish(reject, new Error('the converter stopped')));
-    });
-  }
 
   // One download or conversion at a time per file, whoever asks.
   const busy = new Map();
@@ -94,7 +57,8 @@ module.exports = function studiotemplates({ assetBytes, httpGet, log = () => {} 
         if (core.isFile(file)) return file; // the one from before the update
         throw new Error('it could not be downloaded');
       }
-      if (!core.writeFileAtomic(file, await convert(original))) throw new Error('it could not be saved');
+      const { bytes } = await converter.convert(original, { ownRules: false });
+      if (!core.writeFileAtomic(file, bytes)) throw new Error('it could not be saved');
       log(`template ${find(id).name} converted in ${((Date.now() - started) / 1000).toFixed(1)} s`);
       return file;
     });

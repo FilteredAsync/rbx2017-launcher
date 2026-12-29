@@ -463,7 +463,7 @@ const editor = (() => {
   async function pictures() {
     if (!avatar) return null;
     await preview();
-    const [full, head] = await Promise.all([view.snapshot('full', 420), view.snapshot('head', 150)]);
+    const [full, head] = await Promise.all([view.snapshot('full', 420), view.snapshot('head', 420)]);
     return { full, head };
   }
 
@@ -497,6 +497,18 @@ definePage('avatar', {
 async function refreshPictures(upload, asGuest) {
   const shots = upload ? await editor.pictures().catch(() => null) : null;
   if (!shots) return;
-  const sent = await ask(api.uploadAvatarImage(new Uint8Array(await shots.full.arrayBuffer()), Boolean(asGuest)));
-  if (sent.ok && me && !asGuest) UI.newAvatar(me.account.userId);
+  const send = async (shot, head) => ask(api.uploadAvatarImage(new Uint8Array(await shot.arrayBuffer()), Boolean(asGuest), head));
+  const sent = await send(shots.full, false);
+  if (!sent.ok) return;
+  // Servers before 2.4.0 would take the head for the whole avatar.
+  const later = sent.data && sent.data.soon;
+  if (later !== undefined) await send(shots.head, true);
+  if (!me || asGuest) return;
+  const { userId } = me.account;
+  const show = () => { if (me && me.account.userId === userId) UI.newAvatar(userId); };
+  show();
+  // The server is drawing a better one.
+  clearTimeout(betterPicture);
+  if (later) betterPicture = setTimeout(() => { show(); betterPicture = setTimeout(show, 15000); }, 11000);
 }
+let betterPicture = null;

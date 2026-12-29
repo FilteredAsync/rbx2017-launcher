@@ -6,7 +6,9 @@
 //   - Servers start on demand: when a player joins a game whose servers are
 //     all full (or that has none), the web server asks for a new one
 //     ("start" in data/control.json). A server nobody has played on for
-//     idleStopMinutes stops again. A game with "keep running" always has one.
+//     idleStopMinutes stops again, sooner when the PC is short of memory or
+//     somebody waits for its place (lib/emptyservers.js). A game with "keep
+//     running" always has one.
 //   - Each server has its own job ID; private servers (lib/privateservers.js)
 //     are servers of their own, started the same way. So are the ones a game
 //     reserves (lib/reservedservers.js): they stop after two empty minutes,
@@ -37,7 +39,9 @@ const path = require('path');
 const readline = require('readline');
 const accounts = require('./lib/accounts');
 const core = require('./lib/core');
+const emptyservers = require('./lib/emptyservers');
 const hosting = require('./lib/hosting');
+const painterprocess = require('./lib/painterprocess');
 const places = require('./lib/places');
 const platform = require('./lib/platform');
 const privateservers = require('./lib/privateservers');
@@ -59,7 +63,8 @@ const DEFAULTS = {
   memoryLimitMB: 3000,
   saveWaitSeconds: 10,
   maxGames: 4,
-  idleStopMinutes: 15,
+  idleStopMinutes: 5,
+  keepFreeMB: 1500,
   gamePortFirst: 53640,
   gamePortCount: 20,
   autoUpdate: true,
@@ -202,14 +207,14 @@ class WebServer {
       // server.js removes its PID file only when it shuts itself down.
       try { if ((core.readText(SERVER_PID) || '').trim() === String(pid)) fs.unlinkSync(SERVER_PID); } catch (error) { /* gone */ }
     }
+    painterprocess.stop(); // nor does it get to end the program it draws with
     this.child = null;
   }
 }
 
 // --- games that were set to another Roblox year --------------------------------------------
 
-// Servers of one game starting together share one conversion. One game at a
-// time: the web server answers nothing while it converts.
+// Servers of one game starting together share one conversion.
 const converting = new Map(); // placeId -> Promise
 let lastConversion = Promise.resolve();
 function convertFor2017(placeId, config) {
@@ -437,6 +442,16 @@ class GameSlot {
   idleFor() {
     return this.state === 'running' && !this.restarting && Array.isArray(this.players) && this.players.length === 0
       ? Date.now() - this.idleSince : 0;
+  }
+
+  // Nobody is here and nobody is on their way: it is off the game list then,
+  // and the caller stops it. Otherwise its idle time starts over.
+  async closeIfEmpty() {
+    await this.sample();
+    if (this.idleFor() === 0) return false;
+    if (!this.session || await this.session.closeUnlessExpected()) return true;
+    this.idleSince = Date.now();
+    return false;
   }
 
   report() {
@@ -719,7 +734,7 @@ async function main() {
       await slot.sample().catch(() => {});
       if (slot.idleTooLong()) slot.shutdown('nobody has been editing for a while').catch(() => {});
     }
-    stopIdle();
+    await stopEmpty();
     writeStatus();
   };
 
@@ -770,21 +785,33 @@ async function main() {
     });
   };
 
-  // Servers nobody has played on for idleStopMinutes stop, except the one a
-  // "keep running" game keeps, reserved ones much sooner. A server that keeps
-  // failing to start stops too, unless it is the kept one.
-  const stopIdle = () => {
-    const entries = places.load().places;
-    const idleMs = config.idleStopMinutes * 60 * 1000;
-    for (const slot of live()) {
-      const place = entries[slot.placeId];
-      const kept = place && place.enabled && place.keepRunning === true && !slot.privateId
-        && serversOf(slot.placeId).filter((other) => other !== slot).length === 0;
-      if (kept) continue;
-      if (slot.reserved) {
-        if (slot.idleFor() > reservedservers.EMPTY_STOP_MS) stopServer(slot, null, 'everybody left this reserved server');
-      } else if (idleMs > 0 && slot.idleFor() > idleMs) stopServer(slot, null, `nobody has played for ${config.idleStopMinutes} minutes`);
-      else if (slot.state === 'error' && slot.failures >= 3) stopServer(slot, null, `it failed to start ${slot.failures} times`);
+  // The one server a "keep running" game keeps.
+  const kept = (slot) => {
+    const place = places.load().places[slot.placeId];
+    return Boolean(place && place.enabled && place.keepRunning === true && !slot.privateId
+      && serversOf(slot.placeId).filter((other) => other !== slot).length === 0);
+  };
+
+  // Servers nobody has played on for a while stop (lib/emptyservers.js).
+  const stopEmpty = async () => {
+    const asked = new Set(); // somebody is on their way there
+    for (;;) {
+      const found = emptyservers.next(live().filter((slot) => !asked.has(slot)), { kept, config });
+      if (!found) return;
+      asked.add(found.slot);
+      if (found.slot.state === 'running' && !(await found.slot.closeIfEmpty())) continue;
+      stopServer(found.slot, null, found.why);
+      if (emptyservers.memoryShort(config)) return; // the next look sees what that gave back
+    }
+  };
+
+  // Somebody wants to play and every server there may be is running: the one
+  // nobody has played on longest makes room.
+  const makeRoom = async () => {
+    while (live().length >= config.maxGames) {
+      const slot = emptyservers.longestEmpty(live(), kept);
+      if (!slot) return;
+      if (await slot.closeIfEmpty()) stopServer(slot, null, 'nobody plays here and somebody wants to play another game');
     }
   };
   const startCloudEdit = (id, entries) => {
@@ -892,6 +919,7 @@ async function main() {
           const existing = serversOf(id, privateId);
           if (reserved) for (const slot of existing) slot.idleSince = Date.now(); // someone is on their way
           if (privateId ? existing.length > 0 : existing.some((slot) => slot.state === 'starting' || slot.restarting)) continue;
+          await makeRoom();
           const why = reserved ? 'the game reserved it' : privateId ? `private server "${privates[privateId].name}"` : 'a player is joining';
           const started = startServer(id, privateId, entries, why, reserved ? Number(request.openedBy) || null : null);
           if (started.error) failStart(request, started.error);
@@ -939,7 +967,7 @@ async function main() {
     if (!config.restartDaily) return;
     const at = nextDaily(config.restartDaily);
     dailyTimer = setTimeout(async () => {
-      if (updates.listStaged().some((item) => !item.failed)) {
+      if (config.autoUpdate !== false && updates.listStaged().some((item) => !item.failed)) {
         installUpdates('daily restart');
         return;
       }

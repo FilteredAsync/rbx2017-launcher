@@ -20,6 +20,7 @@
 // check out keeps the converter's old rule (lib/placefile.js).
 
 const { lz4Block } = require('./rbxm');
+const unionmesh = require('./unionmesh');
 
 const MAX_PIECES = 48;
 const MAX_EXACT_PLANES = 48;
@@ -74,40 +75,11 @@ function stringProperties(buffer) {
   return result;
 }
 
-// CSGMDL versions 2 and 4 are XOR-obfuscated with this repeating key.
-const CSGMDL_KEY = [86, 46, 110, 88, 49, 32, 48, 4, 52, 105, 12, 119, 12, 1, 94, 0, 26, 96, 55, 105, 29, 82, 43, 7, 79, 36, 89, 101, 83, 4, 122];
-const VERTEX_BYTES = 84;
-
 // A union asset -> { positions: Float32Array (x, y, z...), indices: Uint32Array }, or null.
 function unionMesh(assetBytes) {
   const properties = stringProperties(assetBytes);
   const asset = properties && (properties.get('PartOperationAsset') || [])[0];
-  const raw = asset && asset.MeshData;
-  if (!raw || raw.length < 50) return null;
-  const data = Buffer.from(raw);
-  for (let i = 0; i < data.length; i++) data[i] ^= CSGMDL_KEY[i % CSGMDL_KEY.length];
-  if (data.toString('latin1', 0, 6) !== 'CSGMDL') return null;
-  const version = data.readUInt32LE(6);
-  if (version !== 2 && version !== 4) return null;
-  let p = 10 + 32; // magic, hash
-  const vertexCount = data.readUInt32LE(p);
-  if (data.readUInt32LE(p + 4) !== VERTEX_BYTES) return null;
-  p += 8;
-  if (p + vertexCount * VERTEX_BYTES + 4 > data.length) return null;
-  const positions = new Float32Array(vertexCount * 3);
-  for (let v = 0; v < vertexCount; v++) {
-    for (let k = 0; k < 3; k++) positions[v * 3 + k] = data.readFloatLE(p + v * VERTEX_BYTES + k * 4);
-  }
-  p += vertexCount * VERTEX_BYTES;
-  const indexCount = data.readUInt32LE(p);
-  p += 4;
-  if (indexCount % 3 !== 0 || p + indexCount * 4 > data.length) return null;
-  const indices = new Uint32Array(indexCount);
-  for (let i = 0; i < indexCount; i++) {
-    indices[i] = data.readUInt32LE(p + i * 4);
-    if (indices[i] >= vertexCount) return null;
-  }
-  return indices.length > 0 ? { positions, indices } : null;
+  return asset && asset.MeshData ? unionmesh.shape(asset.MeshData) : null;
 }
 
 // --- Boxes filling the mesh --------------------------------------------------------
@@ -326,15 +298,20 @@ function boxSharedStrings(text, into = new Set()) {
 function unionInfo(props, boxKeys) {
   const asset = /<Content(?:Id)?\s+name="(?:AssetId|Content)">\s*<ur[il]>[^<]*?(?:rbxassetid:\/\/|[?&]id=)(\d{1,15})/i.exec(props);
   const physics = /<BinaryString\s+name="PhysicsData">([^<]*)<\/BinaryString>/.exec(props);
+  const mesh = /<SharedString\s+name="MeshData2">\s*([^<\s]+)\s*<\/SharedString>/.exec(props);
   const config = /<SharedString\s+name="PhysicalConfigData">\s*([^<\s]+)\s*<\/SharedString>/.exec(props);
   const volume = Number((/<float\s+name="UnscaledVolume">([^<]+)<\/float>/.exec(props) || [])[1]);
   const initial = /<Vector3\s+name="InitialSize">\s*<X>([^<]+)<\/X>\s*<Y>([^<]+)<\/Y>\s*<Z>([^<]+)<\/Z>/.exec(props);
   const box = initial ? Number(initial[1]) * Number(initial[2]) * Number(initial[3]) : 0;
   return {
     assetId: asset ? asset[1] : null,
+    // Which of the file's shared strings is its mesh (newer files; one with an
+    // asset draws that).
+    meshKey: mesh && !asset ? mesh[1] : null,
     physics: physics ? physics[1].replace(/\s+/g, '') : '',
-    // Roblox itself gives it box collision.
-    sourceBox: Boolean(config && boxKeys && boxKeys.has(config[1])),
+    // Roblox itself gives it box collision, or its maker chose that
+    // (CollisionFidelity Box).
+    sourceBox: Boolean(config && boxKeys && boxKeys.has(config[1])) || /<token\s+name="CollisionFidelity">\s*2\s*</.test(props),
     // Not reliable in newer files: many give the box's volume (fill 1) for
     // any shape.
     fill: volume > 0 && box > 0 ? volume / box : null,
@@ -344,10 +321,16 @@ function unionInfo(props, boxKeys) {
 // Whether a union gets a shape built from its mesh: it has no collision data
 // and is not a box in Roblox, or has only the converter's box while it is not
 // a box.
-function wantsShape(info) {
-  return info.assetId !== null && !info.sourceBox
-    && (info.physics === '' || (info.physics === BLOCK_PHYSICS && info.fill !== null && info.fill < 0.999));
-}
+const lacksShape = (info) => !info.sourceBox
+  && (info.physics === '' || (info.physics === BLOCK_PHYSICS && info.fill !== null && info.fill < 0.999));
+// The same, for one whose mesh is an asset.
+const wantsShape = (info) => info.assetId !== null && lacksShape(info);
+
+// A mesh -> PhysicsData (base64), or null.
+const shapeOf = (mesh) => {
+  const boxes = mesh ? shapeBoxes(mesh) : null;
+  return boxes ? physicsData(boxes) : null;
+};
 
 // assetIds (lib/placefile.js unionsNeedingShapes), fetchAsset(id) -> Buffer|null
 // -> Map assetId -> PhysicsData (base64); unions not in it keep the old rule.
@@ -360,9 +343,8 @@ async function buildShapes(assetIds, fetchAsset) {
       const id = ids[next++];
       try {
         const bytes = await fetchAsset(id);
-        const mesh = bytes ? unionMesh(bytes) : null;
-        const boxes = mesh ? shapeBoxes(mesh) : null;
-        if (boxes) shapes.set(id, physicsData(boxes));
+        const shape = bytes ? shapeOf(unionMesh(bytes)) : null;
+        if (shape) shapes.set(id, shape);
       } catch (error) { /* this union keeps the old rule */ }
     }
   };
@@ -370,4 +352,4 @@ async function buildShapes(assetIds, fetchAsset) {
   return shapes;
 }
 
-module.exports = { BLOCK_PHYSICS, boxSharedStrings, unionInfo, wantsShape, buildShapes, unionMesh, shapeBoxes, physicsData };
+module.exports = { BLOCK_PHYSICS, boxSharedStrings, unionInfo, lacksShape, wantsShape, buildShapes, shapeOf, unionMesh, shapeBoxes, physicsData };

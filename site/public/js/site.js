@@ -19,6 +19,7 @@
     search: { s: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2' },
     menu: { s: 'M3.5 6.5h17M3.5 12h17M3.5 17.5h17' },
     up: { s: 'M3.5 10.5h4V20h-4zM7.5 11l3.4-7.2c1.6 0 2.5 1.1 2.3 2.6l-.5 3.1h5.6c1.2 0 2 1.1 1.8 2.2l-1.3 6.6c-.2 1-1 1.7-2 1.7H7.5' },
+    thumb: { f: 'M3 10.5h4V20H3zM8 11l3.2-7.4c1.7 0 2.7 1.2 2.4 2.8l-.5 2.9h5.3c1.3 0 2.2 1.2 1.9 2.4l-1.3 6.6c-.2 1-1.1 1.7-2.1 1.7H8z' },
     down: { s: 'M3.5 10.5h4V20h-4zM7.5 11l3.4-7.2c1.6 0 2.5 1.1 2.3 2.6l-.5 3.1h5.6c1.2 0 2 1.1 1.8 2.2l-1.3 6.6c-.2 1-1 1.7-2 1.7H7.5', turn: true },
     play: { f: 'M7 4.2v15.6L20 12z' },
     prev: { s: 'M15 5l-7 7 7 7' },
@@ -40,6 +41,7 @@
     bell: { s: 'M6 17v-6.5a6 6 0 0 1 12 0V17l1.5 1.5h-15zM10 21h4M12 4.5V3' },
     cog: { s: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 5.7a6.3 6.3 0 1 0 0 12.6 6.3 6.3 0 0 0 0-12.6zM12 2.8v2.9M12 18.3v2.9M2.8 12h2.9M18.3 12h2.9M5.5 5.5l2 2M16.5 16.5l2 2M5.5 18.5l2-2M16.5 7.5l2-2' },
     star: { s: 'M12 3.5l2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9L6.7 20l1.1-6L3.4 9.8l6-.8z' },
+    starred: { f: 'M12 3.5l2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9L6.7 20l1.1-6L3.4 9.8l6-.8z' },
     more: { f: 'M4 10.3h3.4v3.4H4zM10.3 10.3h3.4v3.4h-3.4zM16.6 10.3H20v3.4h-3.4z' },
     close: { s: 'M5.5 5.5l13 13M18.5 5.5l-13 13' },
     check: { s: 'M4.5 12.5l5 5 10-11' },
@@ -50,6 +52,10 @@
     pin: { s: 'M9 3.5h6l-1 6 3.5 4h-11l3.5-4zM12 13.5V21' },
     flag: { s: 'M5.5 21V4h12l-2.5 4.5 2.5 4.5h-12' },
     pencil: { s: 'M4.5 19.5l1-4.5L16 4.5l3.5 3.5L9 18.5zM13.5 7l3.5 3.5' },
+    // Where someone is, white in a colored circle on their picture.
+    'in-online': { f: 'M12 5.5a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8zM5.5 19c0-3.4 2.7-5.2 6.5-5.2s6.5 1.8 6.5 5.2z' },
+    'in-game': { s: 'M7 8h10a3.5 3.5 0 0 1 3.5 3.8l-.4 3.4c-.2 1.7-2.3 2.1-3.3.8L15.6 14H8.4l-1.2 2c-1 1.3-3.1.9-3.3-.8l-.4-3.4A3.5 3.5 0 0 1 7 8zM8.3 9.8v2.6M7 11.1h2.6', f: 'M14.6 10.2h1.8V12h-1.8z' },
+    'in-studio': { s: 'M5 19l7.5-7.5M12 7.5a4 4 0 0 1 5-3L14.8 7l2.2 2.2L19.5 7a4 4 0 0 1-6 4.5' },
     game: { s: 'M3.5 7.5h17v9.5h-17zM8 10v4.5M5.8 12.2h4.4', f: 'M14 10h2v2h-2zM16.5 12.5h2v2h-2z' },
   };
 
@@ -116,6 +122,12 @@
   }
 
   function plural(n, one, many) { return number(n) + ' ' + (n === 1 ? one : many); }
+  // What follows "You get 70%, 3 days later". buyer: { minutes, days, within }, as the server's rules say.
+  function buyerRule(buyer) {
+    if (!buyer || !(buyer.minutes > 0)) return '';
+    var time = buyer.minutes % 60 === 0 ? plural(buyer.minutes / 60, 'hour', 'hours') : buyer.minutes + ' minutes';
+    return ' Clothes only pay when the buyer has played ' + time + ' on ' + plural(buyer.days, 'day', 'days') + '. New players have ' + buyer.within + ' days for that.';
+  }
 
   function slug(name) {
     return String(name || '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'game';
@@ -199,7 +211,9 @@
   }
   function post(path, body) { return call('POST', path, body); }
 
-  function loadGames() {
+  // again: not the answer this page has already.
+  function loadGames(again) {
+    if (again) delete requests.games;
     return getJson('games').then(function (result) {
       var games = result.ok && result.data && Array.isArray(result.data.games) ? result.data.games : null;
       return { games: games, stale: result.stale };
@@ -413,6 +427,25 @@
     });
   }
 
+  // Report Abuse. what: { about, id } (the game server's lib/abuse.js), name: whose or what it is.
+  var REPORT_REASONS = ['Swearing', 'Harassment', 'Sexual content', 'Scamming', 'Exploiting', 'Inappropriate name', 'Other'];
+
+  function report(what, name) {
+    var form = el('form', 'form');
+    var why = el('select');
+    REPORT_REASONS.forEach(function (reason) { why.appendChild(el('option', null, reason)); });
+    var words = input({ rows: 4, max: 500 });
+    add(form, field('What is wrong?', why), field('Tell us more', words));
+    form.addEventListener('submit', function (event) { event.preventDefault(); });
+    confirmBox({ title: 'Report ' + name, body: form, yes: 'Send', className: 'btn-primary' }).then(function (yes) {
+      if (!yes) return;
+      post('report', Object.assign({ reason: why.value, text: words.value }, what)).then(function (result) {
+        feedback(result.ok ? 'Reported. Thanks.' : (result.data.error || 'That did not work.'), result.ok);
+      });
+    });
+  }
+  function reportLink(what, name) { return button('Report Abuse', 'link-button report-link', function () { report(what, name); }); }
+
   // A form's label over its input -> the label node.
   function field(label, input, note) {
     var wrap = el('label', 'field');
@@ -462,6 +495,12 @@
     bar.setAttribute('role', 'img');
     bar.setAttribute('aria-label', label);
     bar.title = label;
+    // On a card: the numbers under the bar.
+    var more = bar.parentNode && bar.parentNode.nextSibling;
+    if (more && more.className === 'game-card-more') {
+      more.querySelector('.up').textContent = total ? short(v.up) : '';
+      more.querySelector('.down').textContent = total ? short(v.down) : '';
+    }
   }
 
   function applyVotes() {
@@ -494,8 +533,11 @@
     card.appendChild(el('span', 'game-card-players', number(game.playing) + ' Playing'));
     var vote = el('span', 'game-card-vote');
     var bar = voteBar(game.placeId);
-    add(vote, icon('up'), bar, icon('down'));
+    add(vote, icon('thumb'), bar, icon('thumb', 'thumb-down'));
     card.appendChild(vote);
+    // With the mouse on it: the votes in color, how many, and whose game it is.
+    card.appendChild(add(el('span', 'game-card-more'), add(el('span', 'game-card-counts'), el('span', 'up'), el('span', 'down')),
+      game.creator ? add(el('span', 'game-card-by'), 'By ', el('span', null, game.creator)) : null));
     paintBar(bar);
     return card;
   }
@@ -704,7 +746,7 @@
   }
 
   // ---- play ----
-  function play(game, serverId) {
+  function play(game, serverId, privateId) {
     // Android phones: the Radon app (tools/build-android-apk.py) takes the
     // 2017 app's own link and picks a server itself.
     var android = /Android/i.test(navigator.userAgent);
@@ -712,7 +754,7 @@
       : 'rbx2017://play/' + game.placeId + '?host=' + encodeURIComponent(GAME_HOST) + (serverId ? '&server=' + serverId : '');
     var body = el('div', 'play-box');
     var spinner = loadingState();
-    var status = el('p', null, android ? game.name : serverId ? 'Joining a server.' : 'Finding a server.');
+    var status = el('p', null, android ? game.name : serverId || privateId ? 'Joining a server.' : 'Finding a server.');
     var help = el('p', 'play-help hidden', android ? 'Nothing happened? You need the Radon app.' : 'Nothing happened? You need the launcher first.');
     var get = a('/download', 'btn btn-green btn-lg hidden', android ? 'Get the app' : 'Download the launcher');
     var inLauncher = a(link, 'btn btn-secondary hidden', 'Open the launcher');
@@ -734,7 +776,7 @@
     // here (signed out, the launcher's own account or a guest).
     function ask(tries) {
       if (!box.open()) return;
-      post('play', { placeId: game.placeId, server: serverId || '' }).then(function (result) {
+      post('play', { placeId: game.placeId, server: serverId || '', private: privateId || '' }).then(function (result) {
         if (!box.open()) return;
         var data = result.data;
         if (result.ok && data.starting && tries < 90) {
@@ -747,7 +789,8 @@
           open(link + '&launch=client');
           return;
         }
-        if (result.ok && data.ticket && data.game) {
+        // Without a direct way in the launcher would look for an open server.
+        if (result.ok && data.ticket && data.game && (!privateId || data.game.connect)) {
           status.textContent = 'Playing as ' + data.name + '.';
           open(link + '&launch=client&ticket=' + data.ticket + '&game=' + encodeURIComponent(data.game.id)
             + (data.game.connect ? '&connect=' + data.game.connect : ''));
@@ -756,7 +799,8 @@
         spinner.classList.add('hidden');
         box.title.textContent = "Couldn't start " + game.name;
         status.textContent = data.error || 'Try again in a minute.';
-        inLauncher.classList.remove('hidden');
+        // It would look for an open server instead of the private one.
+        if (!privateId) inLauncher.classList.remove('hidden');
       });
     }
     ask(0);
@@ -782,17 +826,20 @@
   }
 
   var meLoading = null;
+  var meAsking = false; // on its way: as fresh as it gets
   // -> { account|null, robux|null, moderation|null, turnstile|null, offline? }
   function loadMe(fresh) {
-    if (meLoading && !fresh) return meLoading;
+    if (meLoading && (!fresh || meAsking)) return meLoading;
     var kept = fresh ? null : storedMe();
+    meAsking = !kept;
     meLoading = kept ? Promise.resolve(kept) : fetch('/api/me', { headers: { Accept: 'application/json' }, credentials: 'same-origin' }).then(function (response) {
       return response.json().catch(function () { return null; }).then(function (data) {
+        meAsking = false;
         if (!response.ok || !data) return { account: null, robux: null, turnstile: data && data.turnstile, offline: true };
         storeMe(data);
         return data;
       });
-    }, function () { return { account: null, robux: null, offline: true }; });
+    }, function () { meAsking = false; return { account: null, robux: null, offline: true }; });
     return meLoading;
   }
 
@@ -839,18 +886,24 @@
 
   // Your picture as you last redrew it (js/avatar.js): browsers and the edge
   // keep the old one for up to 5 minutes, so it gets a new address.
-  function avatarUrl(userId) {
+  // head: the head alone, '150' or '420' px.
+  function avatarUrl(userId, head) {
     var drawn = null;
     try { drawn = JSON.parse(sessionStorage.getItem('avatar-drawn')); } catch (error) { drawn = null; }
-    return '/api/avatar/' + userId + (drawn && String(drawn.userId) === String(userId) ? '?v=' + Number(drawn.at) : '');
+    return (head ? '/api/headshot/' : '/api/avatar/') + userId + (head === '420' ? '/420' : '') + (drawn && String(drawn.userId) === String(userId) ? '?v=' + Number(drawn.at) : '');
   }
   function newAvatar(userId) {
-    var old = avatarUrl(userId);
+    var kinds = ['', '150', '420'];
+    var old = kinds.map(function (head) { return avatarUrl(userId, head); });
     try { sessionStorage.setItem('avatar-drawn', JSON.stringify({ userId: String(userId), at: Date.now() })); } catch (error) { return; }
-    document.querySelectorAll('img').forEach(function (img) { if (img.getAttribute('src') === old) img.src = avatarUrl(userId); });
+    document.querySelectorAll('img').forEach(function (img) {
+      var at = old.indexOf(img.getAttribute('src'));
+      if (at >= 0) img.src = avatarUrl(userId, kinds[at]);
+    });
   }
 
-  function avatarPicture(userId, name, className) {
+  // A round picture: the head, or the whole avatar where 2017 showed that.
+  function avatarPicture(userId, name, className, whole) {
     var box = el('span', 'headshot' + (className ? ' ' + className : ''));
     box.appendChild(el('span', 'avatar-letter', String(name || '?').charAt(0).toUpperCase()));
     var img = el('img');
@@ -858,15 +911,17 @@
     img.decoding = 'async';
     img.addEventListener('load', function () { box.classList.add('has-picture'); });
     img.addEventListener('error', function () { img.remove(); });
-    img.src = avatarUrl(userId);
+    img.src = avatarUrl(userId, whole ? '' : className === 'huge' ? '420' : '150');
     box.appendChild(img);
     return box;
   }
 
   // The picture with the dot that says where they are.
-  function personPicture(person, className) {
+  function personPicture(person, className, whole) {
     var wrap = el('span', 'picture-wrap p-' + (person.presence || 'offline') + (className ? ' ' + className : ''));
-    add(wrap, avatarPicture(person.userId, person.name), el('span', 'presence-dot'));
+    var dot = el('span', 'presence-dot');
+    if (ICONS['in-' + person.presence]) dot.appendChild(icon('in-' + person.presence));
+    add(wrap, avatarPicture(person.userId, person.name, className === 'huge' ? className : null, whole), dot);
     return wrap;
   }
 
@@ -900,13 +955,16 @@
     return add(el('span', 'item-price' + (className ? ' ' + className : '')), rbxBadge('small'), said);
   }
 
-  // ---- the bar's search: "x" in Games / Catalog / People / Groups ----
+  // ---- the bar's search: "x" in Games / Players / Catalog / Groups, the page's own kind first ----
   var SEARCH_IN = [
     ['Games', function (q) { return '/games?q=' + encodeURIComponent(q); }],
+    ['Players', function (q) { return '/users/friends?q=' + encodeURIComponent(q.replace(/[^A-Za-z0-9_]/g, '')); }],
     ['Catalog', function (q) { return '/catalog?keyword=' + encodeURIComponent(q); }],
-    ['People', function (q) { return '/users/friends?q=' + encodeURIComponent(q.replace(/[^A-Za-z0-9_]/g, '')); }],
     ['Groups', function (q) { return '/groups?q=' + encodeURIComponent(q); }],
+    ['Library', function (q) { return '/develop/library?search=' + encodeURIComponent(q); }],
   ];
+
+  var SEARCH_FIRST = { catalog: 'Catalog', item: 'Catalog', inventory: 'Catalog', friends: 'Players', profile: 'Players', groups: 'Groups', group: 'Groups', library: 'Library', 'library-item': 'Library' };
 
   function fillSearch() {
     var form = $('header-search');
@@ -917,9 +975,7 @@
     var params = new URLSearchParams(location.search);
     var start = page === 'games' ? params.get('q') : page === 'catalog' ? params.get('keyword') : null;
     if (start) box.value = start;
-    var order = page === 'catalog' || page === 'item' || page === 'inventory' ? [1, 0, 2, 3]
-      : page === 'groups' || page === 'group' ? [3, 0, 1, 2]
-      : page === 'friends' || page === 'profile' ? [2, 0, 1, 3] : [0, 1, 2, 3];
+    var order = SEARCH_IN.slice().sort(function (a, b) { return (b[0] === SEARCH_FIRST[page]) - (a[0] === SEARCH_FIRST[page]); });
     var chosen = 0;
     function draw() {
       var q = box.value.trim();
@@ -928,12 +984,12 @@
       menu.classList.toggle('hidden', !show);
       box.setAttribute('aria-expanded', show ? 'true' : 'false');
       if (!show) { box.removeAttribute('aria-activedescendant'); return; }
-      order.forEach(function (index, i) {
+      order.forEach(function (kind, i) {
         var option = el('li', i === chosen ? 'selected' : null);
         option.id = 'search-in-' + i;
         option.setAttribute('role', 'option');
         option.setAttribute('aria-selected', i === chosen ? 'true' : 'false');
-        add(option, 'Search “', el('b', null, q), '” in ' + SEARCH_IN[index][0]);
+        add(option, 'Search “', el('b', null, q), '” in ' + kind[0]);
         option.addEventListener('mousedown', function (event) { event.preventDefault(); go(i); });
         menu.appendChild(option);
       });
@@ -941,7 +997,7 @@
     }
     function go(i) {
       var q = box.value.trim().slice(0, 60);
-      if (q) location.href = SEARCH_IN[order[i]][1](q);
+      if (q) location.href = order[i][1](q);
     }
     box.addEventListener('input', function () { chosen = 0; draw(); });
     box.addEventListener('focus', draw);
@@ -992,7 +1048,7 @@
       return;
     }
     var user = a(profileUrl(me.account.userId), 'left-col-user');
-    add(user, avatarPicture(me.account.userId, me.account.name), el('span', 'left-col-name', me.account.name));
+    user.appendChild(el('span', 'left-col-name', me.account.name));
     col.appendChild(user);
     var list = el('ul');
     LEFT_PAGES.forEach(function (entry) {
@@ -1010,7 +1066,7 @@
       list.appendChild(item);
     });
     col.appendChild(list);
-    col.appendChild(a('/membership', 'btn btn-secondary btn-sm left-col-bc', 'Builders Club'));
+    col.appendChild(a('/membership', 'btn btn-primary left-col-bc', me.membership ? 'Builders Club' : 'Upgrade Now'));
     if (counts) showCounts(counts);
   }
 
@@ -1051,8 +1107,8 @@
     if (!me || me.offline) return;
     if (!me.account) {
       var page = document.body.dataset.page;
+      if (page !== 'signup') box.appendChild(a('/signup', 'header-link', 'Sign Up'));
       if (page !== 'login') box.appendChild(a(page === 'home' || page === 'signup' ? '/login' : loginUrl(), 'header-link', 'Log In'));
-      if (page !== 'signup') box.appendChild(a('/signup', 'header-link header-signup', 'Sign Up'));
       return;
     }
     var name = a(profileUrl(me.account.userId), 'header-name', me.account.name);
@@ -1123,6 +1179,7 @@
               buttons.textContent = '';
               buttons.appendChild(el('span', 'text-secondary', result.ok ? (verb === 'accept' ? 'You are friends now.' : 'Ignored.') : (result.data.error || 'That did not work.')));
               refreshCounts();
+              if (result.ok) document.dispatchEvent(new Event('friends-changed'));
             });
           }));
         });
@@ -1289,13 +1346,13 @@
 
   window.Rbx = {
     $: $, el: el, add: add, a: a, icon: icon, button: button, field: field, input: input, checkLine: checkLine,
-    number: number, short: short, plural: plural, slug: slug, whenText: whenText, dayText: dayText,
+    number: number, short: short, plural: plural, buyerRule: buyerRule, slug: slug, whenText: whenText, dayText: dayText,
     gameUrl: gameUrl, profileUrl: profileUrl, loginUrl: loginUrl, thumbUrl: thumbUrl, coverFor: coverFor,
     getJson: getJson, call: call, post: post,
     votes: votes, loadGames: loadGames, loadVotes: loadVotes, gamesWithVotes: gamesWithVotes, SORTS: SORTS, sorted: sorted,
     voteBar: voteBar, paintBar: paintBar, gameThumb: gameThumb, gameCard: gameCard, gameRow: gameRow, gameGrid: gameGrid, skeletonCards: skeletonCards,
     sectionHead: sectionHead, scroller: scroller, pageTabs: pageTabs, sideMenu: sideMenu, pager: pager, moreMenu: moreMenu, popover: popover,
-    emptyState: emptyState, loadingState: loadingState, feedback: feedback, offlineAlert: offlineAlert,
+    report: report, reportLink: reportLink, emptyState: emptyState, loadingState: loadingState, feedback: feedback, offlineAlert: offlineAlert,
     openDialog: openDialog, closeDialog: closeDialog, confirmBox: confirmBox, promptBox: promptBox,
     play: play, loadMe: loadMe, storeMe: storeMe, refreshMe: refreshMe, safeNext: safeNext, signedInOnly: signedInOnly, logOut: logOut,
     presenceWord: presenceWord, avatarPicture: avatarPicture, avatarUrl: avatarUrl, newAvatar: newAvatar, personPicture: personPicture, bcTag: bcTag, adminTag: adminTag, BC_NAMES: BC_NAMES,

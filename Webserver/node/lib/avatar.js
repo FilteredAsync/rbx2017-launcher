@@ -151,11 +151,20 @@ function storedCharacter(username, stored, source, placeId = null) {
   return character;
 }
 
+// Looks lib/painter.js is drawing: the engine asks for them by a user ID made
+// up for that one picture.
+const posing = new Map();
+function pose(userId, stored) {
+  posing.set(String(userId), Object.assign(storedCharacter('Guest', stored, 'picture'), { gear: [] }));
+}
+const unpose = (userId) => { posing.delete(String(userId)); };
+
 // Guests wear the guest look; this server's accounts wear the avatar saved in
 // the launcher, or, until they save one, a copy of the Roblox account with
 // the same name (kept as their avatar from then on). Other names (playGame.bat
 // and older launchers) get the Roblox account's current look.
 async function characterFor(localUserId, usernameParam, { placeId = null } = {}) {
+  if (localUserId !== null && posing.has(String(localUserId))) return posing.get(String(localUserId));
   if (localUserId !== null && avatarStore.isGuestId(localUserId)) {
     return storedCharacter(validUsername(usernameParam) ? usernameParam : 'Guest', avatarStore.guest(), 'guest');
   }
@@ -334,5 +343,5 @@ function bodyColorsXml(character) {
 
 module.exports = {
   validUsername, activeUsername, rememberLocalUser, resolveUsername,
-  characterFor, robloxCharacter, bodyColorsUrl, avatarFetchJson, bodyColorsXml, KEPT, BODY_PARTS,
+  characterFor, pose, unpose, robloxCharacter, bodyColorsUrl, avatarFetchJson, bodyColorsXml, KEPT, BODY_PARTS,
 };

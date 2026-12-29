@@ -455,7 +455,7 @@ module.exports = function xboxApi({ send, sendUtf8, sendJson, launcher, sessionC
     if (!who) return fail('NotAuthorized');
     if (q(ctx, 'rqtype').toLowerCase() !== 'purchase' || !/^\d{1,12}$/.test(bundleId)) return fail('InvalidArguments');
     // lib/catalog.js: charges, and grants the package and its parts.
-    const result = catalog.buyBundle(who, await launcher.bundleItems(bundleId), q(ctx, 'expectedPrice'));
+    const result = await catalog.buyBundle(who, await launcher.bundleItems(bundleId), q(ctx, 'expectedPrice'));
     if (result.error) {
       return fail(result.status === 402 ? 'InsufficientFunds' : result.status === 409 ? 'PriceChanged' : result.status === 500 ? 'InternalError' : 'NotForSale');
     }

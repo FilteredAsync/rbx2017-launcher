@@ -14,6 +14,8 @@
 //   killTree(pid)              stops a process (on Windows with its children)
 //   listeningPid(port)         PID of the RCCService listening on that TCP port, or null
 //   processMemoryMB(pid)       its memory in use (working set / resident), or null
+//   ownMemoryMB(pid)           Linux: of that, what is free again when it ends, or null
+//   commandLine(pid)           Linux: its exe and arguments, [] when it is gone
 //   processesNamed(name)       [{ pid, bytes }] of running processes with that exe name
 //   hostsNames(names)          the names to look up for a hosts-file check
 
@@ -37,6 +39,8 @@ function wineEnv(base) {
   const env = Object.assign({}, base || process.env);
   if (env.WINEDEBUG === undefined) env.WINEDEBUG = '-all';
   if (env.WINEDLLOVERRIDES === undefined) env.WINEDLLOVERRIDES = 'mscoree,mshtml=;winemenubuilder.exe=d';
+  // Game graphics: the d3d11.dll next to the game, which then loads Wine's own.
+  if (env.RADON_SHADERS_FILE && !/d3d11/i.test(env.WINEDLLOVERRIDES)) env.WINEDLLOVERRIDES += ';d3d11=n,b';
   return env;
 }
 
@@ -75,10 +79,12 @@ function readText(file) {
   try { return fs.readFileSync(file, 'utf8'); } catch (error) { return null; }
 }
 
-// Linux: the name a process runs under. Wine sets it to the exe's name.
+// Linux: the name a process runs under. Wine sets it to the exe's name (its
+// first 15 letters: rccpatch.js runs RCC from wine-RCCService.exe).
 function processName(pid) {
   const name = readText(`/proc/${pid}/comm`);
-  return name === null ? null : name.trim();
+  if (name === null) return null;
+  return name.trim() === 'wine-RCCService' ? 'RCCService.exe' : name.trim();
 }
 
 function residentBytes(pid) {
@@ -86,6 +92,13 @@ function residentBytes(pid) {
   const match = status && /^VmRSS:\s+(\d+)\s+kB/m.exec(status);
   return match ? Number(match[1]) * 1024 : null;
 }
+
+function ownMemoryMB(pid) {
+  const match = pid && /^RssAnon:\s+(\d+)\s+kB/m.exec(readText(`/proc/${pid}/status`) || '');
+  return match ? Math.round(Number(match[1]) / 1024) : null;
+}
+
+const commandLine = (pid) => (readText(`/proc/${pid}/cmdline`) || '').split('\0').filter(Boolean);
 
 function windowsTasks(filter) {
   const task = spawnSync('tasklist', ['/FI', filter, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
@@ -179,5 +192,5 @@ function hostsNames(names) {
 const HOSTS_FILE = WINDOWS ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts') : '/etc/hosts';
 
 module.exports = {
-  WINDOWS, HOSTS_FILE, spawnExe, wineProblem, wineEnv, killTree, listeningPid, processName, processMemoryMB, processesNamed, hostsNames,
+  WINDOWS, HOSTS_FILE, spawnExe, wineProblem, wineEnv, killTree, listeningPid, processName, processMemoryMB, ownMemoryMB, commandLine, processesNamed, hostsNames,
 };

@@ -187,7 +187,7 @@ function homeFriends(box) {
   // Whoever is around comes first; two rows of nine, as in 2017.
   for (const friend of friends.slice(0, 18)) {
     const presence = UI.presenceOf(friend);
-    const card = add(el('div', 'friend'), add(a(['profile', { id: String(friend.userId) }], 'friend-link'), UI.personPicture(friend), el('span', 'friend-name', friend.name)));
+    const card = add(el('div', 'friend'), add(a(['profile', { id: String(friend.userId) }], 'friend-link'), UI.personPicture(friend, null, true), el('span', 'friend-name', friend.name)));
     if (presence !== 'offline') card.append(el('span', 'friend-status', UI.presenceWord(friend)));
     if (presence === 'game' && onlineGame(friend)) card.append(button('Join', 'btn-green btn-xs', () => joinPerson(friend)));
     card.title = `${friend.name}, ${UI.presenceWord(friend)}`;

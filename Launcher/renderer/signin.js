@@ -169,7 +169,7 @@ async function signedIn(account, created) {
   if (account.moderation !== undefined) showModeration(account.moderation);
   else checkModeration();
   const data = await editor.load(account.account);
-  refreshPictures(Boolean(data && !data.hasImage), false);
+  refreshPictures(Boolean(data && (!data.hasImage || data.hasHead === false)), false);
 }
 
 async function playAsGuest(place) {
@@ -178,7 +178,7 @@ async function playAsGuest(place) {
   friendData = null;
   enterShell(place);
   const data = await editor.load(null);
-  refreshPictures(Boolean(data && !data.hasImage), true);
+  refreshPictures(Boolean(data && (!data.hasImage || data.hasHead === false)), true);
 }
 
 // Into the pages, from the start or the log in screen.

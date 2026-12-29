@@ -7,7 +7,7 @@
 const Themes = window.LauncherThemes;
 let customThemes = []; // checked packs, oldest first
 
-const themePanel = settingsPanel('theme', 'Theme', { show: () => showTheme() });
+const themePanel = settingsPanel('theme', 'Theme', { show: () => { showTheme(); showGraphics(); } });
 const themeBox = settingsPart(themePanel, 'Theme');
 const themeGrid = themeBox.appendChild(el('div', 'theme-grid'));
 themeGrid.setAttribute('role', 'group');

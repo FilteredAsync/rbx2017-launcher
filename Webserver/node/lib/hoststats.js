@@ -25,6 +25,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+const painterprocess = require('./painterprocess');
 const platform = require('./platform');
 
 const INTERVAL_MS = 10 * 1000;
@@ -208,6 +209,12 @@ const listDir = (dir) => {
 // hwmon drivers that report the CPU's own temperature.
 const CPU_HWMON = /^(k10temp|zenpower|coretemp|cpu_thermal|soc_thermal|acpitz)$/;
 
+// The running game servers; the program that draws avatars is none.
+function gameServers() {
+  const painting = painterprocess.pid();
+  return platform.processesNamed('RCCService.exe').filter((item) => item.pid !== painting);
+}
+
 function linuxProbe() {
   const out = { t: Date.now() };
   const sensors = [];
@@ -248,7 +255,7 @@ function linuxProbe() {
     nics++;
   }
   if (nics) Object.assign(out, { rx, tx, nics });
-  const rcc = platform.processesNamed('RCCService.exe');
+  const rcc = gameServers();
   out.rcc = rcc.length;
   out.rccRam = rcc.reduce((sum, item) => sum + item.bytes, 0);
   return out;
@@ -388,4 +395,4 @@ function read(since) {
   };
 }
 
-module.exports = { start, read };
+module.exports = { start, read, gameServers };

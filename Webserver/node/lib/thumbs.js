@@ -9,11 +9,19 @@
 //   /asset-thumbnail/image, /avatar-thumbnail/image, /headshot-thumbnail/image
 // Roblox retired these; each is answered with a PNG from thumbnails.roblox.com,
 // kept in cache/thumbs so it is fetched once.
+//
+// Things to wear and packages (itemPicture): Roblox leaves a wide empty border
+// around them, so theirs are made from its 700 px picture with the border cut
+// off, in 420 and 150 px (<kind>-<id>-cut-<size>.png). Packages show today's
+// hair and clothes on Roblox; lib/painter.js draws them as they are, where it
+// can (bundle-<id>-figure-<size>.png). Pictures fetched before that stay in use
+// until the better one is there, which is made in the background, one after the other.
 
 const fs = require('fs');
 const path = require('path');
 const core = require('./core');
 const assets = require('./assets');
+const picturework = require('./picturework');
 
 // The sizes thumbnails.roblox.com accepts for each kind.
 const SIZES = {
@@ -98,9 +106,122 @@ async function download(kind, id, size) {
   return { ok: true, bytes: image.body };
 }
 
-// -> { ok: true, bytes } or { ok: false, message }
-async function thumbnail(kind, id, width, height) {
+// --- items ------------------------------------------------------------------------
+
+// Hats and accessories, shirts, pants, heads, gear, body parts. Not faces and
+// T-shirts: how big they are and where they sit is part of the picture.
+const CUT_TYPES = new Set([8, 11, 12, 17, 19, 27, 28, 29, 30, 31, 41, 42, 43, 44, 45, 46, 47]);
+const ITEM_SIZES = [420, 150];
+const LATER_PAUSE_MS = 1500; // between two pictures made in the background
+const MAX_LATER = 400;
+const MAX_NOW = 3;
+const RETRY_MS = 6 * 3600 * 1000;
+
+const itemFile = (kind, id, how, size) => path.join(core.cacheDir('thumbs'), `${kind}-${id}-${how}-${size}.png`);
+
+function kept(file) {
+  try {
+    const bytes = fs.readFileSync(file);
+    return bytes.length > 0 ? bytes : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Draws a package: { on(): boolean, draw(bundleId): Promise<PNG bytes | null> }.
+let figures = null;
+function setFigures(painter) { figures = painter; }
+
+async function makeCut(kind, id) {
+  const source = await limited(() => download(kind, id, kind === 'bundle' ? '420x420' : '700x700'));
+  if (!source.ok) return null;
+  // At most as many pixels as Roblox's picture has, or it would be blurry.
+  return picturework.cut(source.bytes, ITEM_SIZES, { most: kind === 'bundle' ? 1.4 : 2 });
+}
+
+async function makeFigure(kind, id) {
+  const bytes = await figures.draw(id);
+  return bytes ? picturework.small(bytes, ITEM_SIZES) : null;
+}
+
+const makers = { cut: makeCut, figure: makeFigure };
+const failed = new Map(); // what could not be made -> when
+
+async function makeItem(kind, id, how) {
+  const key = `${kind}-${id}-${how}`;
+  let pending = inflight.get(key);
+  if (!pending) {
+    pending = makers[how](kind, id).catch(() => null).finally(() => inflight.delete(key));
+    inflight.set(key, pending);
+  }
+  const made = await pending;
+  if (!made) {
+    if (failed.size > 5000) failed.clear();
+    failed.set(key, Date.now());
+    return null;
+  }
+  ITEM_SIZES.forEach((size, i) => core.writeFileAtomic(itemFile(kind, id, how, size), made[i]));
+  return made;
+}
+
+const triedLately = (kind, id, how) => Date.now() - (failed.get(`${kind}-${id}-${how}`) || 0) < RETRY_MS;
+
+let makingNow = 0;
+// One line of what is made later for each way: `${kind}-${id}` -> [kind, id].
+const later = { cut: new Map(), figure: new Map() };
+const lineRuns = {};
+function makeLater(kind, id, how) {
+  const line = later[how];
+  if (line.size >= MAX_LATER || triedLately(kind, id, how)) return;
+  line.set(`${kind}-${id}`, [kind, id]);
+  if (lineRuns[how]) return;
+  lineRuns[how] = true;
+  const next = async () => {
+    const [key, job] = line.entries().next().value;
+    await makeItem(...job, how).catch(() => null);
+    line.delete(key);
+    if (line.size === 0) { lineRuns[how] = false; return; }
+    setTimeout(next, LATER_PAUSE_MS).unref();
+  };
+  setTimeout(next, 200).unref();
+}
+
+// An item's picture -> { ok, bytes, soon } (soon: a better one is being made),
+// or null when it is to come as it is on Roblox. type: its asset type, 0 when
+// nobody asked for it yet.
+async function itemPicture(kind, id, size, type) {
+  const [w, h] = size.split('x').map(Number);
+  if (w !== h || w > 420 || (kind === 'asset' ? !CUT_TYPES.has(type) : kind !== 'bundle')) return null;
+  const at = w > ITEM_SIZES[1] ? 0 : 1;
+  const file = (how) => itemFile(kind, id, how, ITEM_SIZES[at]);
+  const figure = kind === 'bundle' ? kept(file('figure')) : null;
+  if (figure) return { ok: true, bytes: figure };
+  const better = kind === 'bundle' && Boolean(figures && figures.on()) && !triedLately(kind, id, 'figure');
+  if (better) makeLater(kind, id, 'figure');
+  const cut = kept(file('cut'));
+  if (cut) return { ok: true, bytes: cut, soon: better };
+  if (triedLately(kind, id, 'cut')) return null;
+  // A page full of items whose pictures are from before: a few are made while
+  // the page waits, the others later.
+  const old = makingNow >= MAX_NOW ? [size, '420x420', '150x150'].map((one) => kept(path.join(core.cacheDir('thumbs'), `${kind}-${id}-${one}.png`))).find(Boolean) : null;
+  if (old) {
+    makeLater(kind, id, 'cut');
+    return { ok: true, bytes: old, soon: true };
+  }
+  makingNow++;
+  try {
+    const made = await makeItem(kind, id, 'cut');
+    return made ? { ok: true, bytes: made[at], soon: better } : null;
+  } finally {
+    makingNow--;
+  }
+}
+
+// -> { ok: true, bytes, soon } or { ok: false, message }
+async function thumbnail(kind, id, width, height, type = 0) {
   const size = pickSize(kind, width, height);
+  const item = await itemPicture(kind, id, size, type);
+  if (item) return item;
   const file = path.join(core.cacheDir('thumbs'), `${kind}-${id}-${size}.png`);
   const missing = `${file}.missing`;
   try {
@@ -132,4 +253,4 @@ async function thumbnail(kind, id, width, height) {
   return { ok: true, bytes: result.bytes };
 }
 
-module.exports = { thumbnail, pickSize };
+module.exports = { thumbnail, pickSize, setFigures };

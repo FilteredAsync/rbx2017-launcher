@@ -51,11 +51,15 @@ const chatDock = (() => {
     if (focus) find.focus();
   }
 
+  let askedLists = 0; // an answer that comes in after a newer one's is old
+  let shownList = 0;
   async function loadList() {
     const mine = owner;
     if (!mine) return;
+    const number = ++askedLists;
     const got = await ask(api.talk('GET', 'chat'));
-    if (owner !== mine) return;
+    if (owner !== mine || number < shownList) return;
+    shownList = number;
     listError = got.ok ? '' : got.error;
     if (got.ok) {
       loaded = true;
@@ -70,24 +74,21 @@ const chatDock = (() => {
     drawList();
   }
 
-  // Your chats; with a name typed, those and the friends you have no chat with yet.
+  // Your chats, every friend among them; with a name typed, only those with it.
   function drawList() {
     if (!listOpen) return;
     const q = find.value.trim().toLowerCase();
     const has = (name) => name.toLowerCase().includes(q);
     const shown = convos.filter((c) => !q || has(c.title) || c.members.some((m) => !m.self && has(m.name)));
-    const known = new Set(convos.filter((c) => c.type === 'one').map((c) => (c.members.find((m) => !m.self) || {}).userId));
-    const others = (friendData ? friendData.friends : []).filter((friend) => !known.has(friend.userId) && (q ? has(friend.name) : loaded && !convos.length));
-    drawPart(listBox, [q, loaded, listError, shown.map((c) => [c.id, c.title, c.unread, c.last, c.members.map((m) => m.presence)]), others.map((f) => [f.userId, f.presence]), windows.map((w) => w.id)], (box) => {
+    drawPart(listBox, [q, loaded, listError, shown.map((c) => [c.id, c.title, c.unread, c.last, c.members.map((m) => [m.presence, UI.presenceWord(m)])]), windows.map((w) => w.id)], (box) => {
       for (const convo of shown) {
-        const last = convo.last ? `${convo.last.mine ? 'You: ' : convo.type === 'group' ? `${convo.last.name}: ` : ''}${convo.last.text}` : 'No messages yet';
+        const last = convo.last ? `${convo.last.mine ? 'You: ' : convo.type === 'group' ? `${convo.last.name}: ` : ''}${convo.last.text}` : convo.type === 'group' ? 'No messages yet' : UI.presenceWord(partner(convo));
         const row = chatRow(partner(convo), convo.title, last, () => open(convo.id));
         row.classList.toggle('unread', Boolean(convo.unread));
         if (windows.some((win) => win.id === convo.id)) row.setAttribute('aria-current', 'true');
         row.append(add(el('span', 'chat-item-side'), convo.last ? el('time', null, dayShort(convo.last.at)) : null, convo.unread ? el('span', 'menu-count', convo.unread) : null));
         box.append(row);
       }
-      for (const friend of others) box.append(chatRow(friend, friend.name, UI.presenceWord(friend), () => startWith(friend.userId)));
       if (!box.firstChild) box.append(el('p', 'chat-none', listError || (!loaded ? 'Loading…' : q ? 'Nobody by that name.' : 'Add friends to chat with them.')));
     });
   }
@@ -397,5 +398,8 @@ const chatDock = (() => {
   setInterval(() => { if (awake() && (listOpen || windows.length)) loadList(); }, CHAT_LIST_MS);
   setInterval(() => { if (awake()) windows.forEach(refresh); }, CHAT_OPEN_MS);
 
-  return { root, identity, open, startWith, openList: () => { if (owner) showList(true); } };
+  // A friend more or less: the list and the open windows show it at once.
+  const friendsChanged = () => { if (listOpen || windows.length) loadList(); };
+
+  return { root, identity, open, startWith, friendsChanged, openList: () => { if (owner) showList(true); } };
 })();

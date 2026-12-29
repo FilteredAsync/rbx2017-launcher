@@ -143,6 +143,11 @@ doesn't come up (4 starts or 3 minutes) the old files go back.
   through `/proc/<pid>/mem` by the server that started RCC
   (`Webserver/node/lib/rccpatch.js`), same bytes as the `.ps1` scripts.
   `RCCService.exe` itself is not changed.
+- Game servers run from `Server/wine-RCCService.exe`, a copy the server makes
+  itself: its sections start on whole file pages, so Linux shares the program
+  between all of them (13 to 16 MB less each). `RCCService.exe` is used when it
+  is another program than the one this was checked with, or the copy does not
+  start. Both run under the name `RCCService.exe` or `wine-RCCService` in `ps`.
 - `/etc/hosts` lists each name twice, with and without the final dot
   (`api.localhost.`): RCC asks for the dotted form and glibc only matches it
   to a dotted entry.

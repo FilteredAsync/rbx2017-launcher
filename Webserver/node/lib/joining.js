@@ -323,9 +323,10 @@ async function joinTicket(centralUrl, request, token, { onWait = null, cancelled
 // username works only on servers with "allowNamedJoins" (otherwise the
 // player becomes a guest). exe: another client that talks to
 // http://localhost./ (the launcher's offline play, Launcher/offline.js).
+// extraEnv: more for the client's environment (Launcher/shaders.js).
 // closeWindow: see askToClose. stop() returns at once; "exited" resolves when
 // the client is gone, up to CLOSE_GRACE_MS later.
-async function joinGame({ centralUrl, username, ticket = null, name = null, game, log = console.log, dryRun = false, exe: localExe = null, closeWindow = null }) {
+async function joinGame({ centralUrl, username, ticket = null, name = null, game, log = console.log, dryRun = false, exe: localExe = null, closeWindow = null, extraEnv = {} }) {
   if (process.platform !== 'win32' && !LINUX) throw new Error('the 2017 client runs on Windows, and on Linux with Wine');
   const exe = localExe || CLIENT_EXE;
   if (!core.isFile(exe)) throw new Error(`The game client is missing (${exe}). If your antivirus removed it, restore it, or download the game files again (Settings > Network).`);
@@ -388,11 +389,11 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
     // Linux: "wine RobloxPlayerBetaDirect.exe ..." in the client's own prefix;
     // Wine keeps the PID, so stop() and the exit code are the client's.
     child = LINUX
-      ? platform.spawnExe(direct ? direct.exe : exe, args, { cwd: path.dirname(exe), stdio: 'ignore', env: require('./clientwine').env() })
+      ? platform.spawnExe(direct ? direct.exe : exe, args, { cwd: path.dirname(exe), stdio: 'ignore', env: require('./clientwine').env(Object.assign({}, process.env, extraEnv)) })
       : spawn(direct ? direct.exe : exe, args, {
         cwd: path.dirname(exe),
         stdio: 'ignore',
-        env: isolatedEnv(),
+        env: Object.assign(isolatedEnv(), extraEnv),
       });
   } catch (error) {
     // Windows refuses some files at once (spawn UNKNOWN: blocked, damaged or

@@ -51,7 +51,7 @@ function personCard(person, buttons = [], line = '') {
   const words = add(el('span', 'person-words'), el('span', 'person-name', person.name), line ? el('span', 'text-secondary', line) : null,
     el('span', `person-where${UI.presenceOf(person) === 'game' ? ' in-game' : ''}`, UI.presenceWord(person)));
   const link = Number(person.userId) > 0 ? a(['profile', { id: String(person.userId) }], 'person-link') : el('span', 'person-link'); // guests have no profile
-  const card = add(el('div', 'person-card'), add(link, UI.personPicture(person), words));
+  const card = add(el('div', 'person-card'), add(link, UI.personPicture(person, '', true), words));
   const row = buttons.filter(Boolean);
   if (row.length) card.append(add(el('div', 'person-buttons'), ...row));
   return card;
@@ -74,6 +74,7 @@ async function friendAction(verb, person) {
   friendData = result.data;
   showCounts({});
   updatePage();
+  chatDock.friendsChanged();
   return result.data;
 }
 
@@ -188,7 +189,7 @@ async function reportPlayer(person) {
   form.addEventListener('submit', (event) => event.preventDefault());
   if (!await UI.confirmBox({ title: `Report ${person.name}`, body: form, yes: 'Send', className: 'btn-primary' })) return;
   if (!why.value) { feedback('Not sent: pick a reason.'); return; }
-  const result = await ask(api.reportPlayer({ userId: person.userId, reason: why.value, text: words.value.trim() }));
+  const result = await ask(api.reportPlayer({ userId: person.userId, reason: why.value, text: [person.about, words.value.trim()].filter(Boolean).join('\n') }));
   feedback(result.ok ? 'Reported. Thanks.' : result.error, result.ok);
 }
 
@@ -290,7 +291,7 @@ definePage('profile', {
 
     if (person.self && friendData && friendData.friends.length) {
       panel.append(add(el('section', 'section'), UI.sectionHead(`Friends (${friendData.friends.length})`, ['friends']),
-        add(el('div', 'section-content friends-row'), ...friendData.friends.slice(0, 9).map((friend) => add(el('div', 'friend'), add(a(['profile', { id: String(friend.userId) }], 'friend-link'), UI.personPicture(friend), el('span', 'friend-name', friend.name)))))));
+        add(el('div', 'section-content friends-row'), ...friendData.friends.slice(0, 9).map((friend) => add(el('div', 'friend'), add(a(['profile', { id: String(friend.userId) }], 'friend-link'), UI.personPicture(friend, null, true), el('span', 'friend-name', friend.name)))))));
     }
     this.groups(panel.appendChild(el('div')), person);
 

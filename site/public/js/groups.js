@@ -60,6 +60,8 @@
       var q = $('groups-q').value.trim();
       var section = $('groups-results');
       section.classList.toggle('hidden', !q);
+      $('groups-popular').classList.toggle('hidden', Boolean(q));
+      R.loadMe().then(function (me) { $('groups-mine').classList.toggle('hidden', Boolean(q) || !me || !me.account); });
       if (!q) return;
       var grid = $('groups-results-grid');
       grid.textContent = '';
@@ -155,7 +157,8 @@
       add(card, emblem(group, 'big'), words, actions);
       if (group.shout) {
         add(card, add(el('div', 'group-shout'), R.avatarPicture(group.shout.by.userId, group.shout.by.name),
-          add(el('div'), el('p', null, group.shout.text), add(el('span', 'text-secondary'), group.shout.by.name + ', ' + R.whenText(group.shout.at, true)))));
+          add(el('div'), el('p', null, group.shout.text), add(el('span', 'text-secondary'), group.shout.by.name + ', ' + R.whenText(group.shout.at, true))),
+          me && group.shout.by.userId !== me.account.userId ? R.reportLink({ about: 'shout', id: String(group.id) }, 'this shout') : null));
       }
       root.appendChild(card);
 
@@ -176,7 +179,8 @@
     function about(panel, group) {
       var box = add(el('section', 'section'), el('h2', null, 'Description'));
       add(box, add(el('div', 'section-content'), el('p', 'about-text' + (group.description ? '' : ' text-secondary'), group.description || 'No description.'),
-        group.imported ? null : el('p', 'text-secondary', 'Made ' + R.dayText(group.created))));
+        group.imported ? null : el('p', 'text-secondary', 'Made ' + R.dayText(group.created)),
+        me && group.owner.userId !== me.account.userId ? add(el('div', 'report-line'), R.reportLink({ about: 'group', id: String(group.id) }, group.name)) : null));
       panel.appendChild(box);
       if (group.games && group.games.length) {
         var games = add(el('section', 'section'), el('h2', null, 'Games'));
@@ -265,8 +269,11 @@
         if (!result.ok || !result.data.posts.length) { panel.appendChild(R.emptyState(result.ok ? 'No posts yet.' : (result.data.error || 'Could not load the wall.'))); return; }
         result.data.posts.forEach(function (post) {
           var words = add(el('div', 'post-words'), a(R.profileUrl(post.from.userId), 'text-link', post.from.name), el('p', 'about-text', post.text), el('span', 'text-secondary', R.whenText(post.at, true)));
-          list.appendChild(add(el('li', 'wall-post'), R.avatarPicture(post.from.userId, post.from.name), words,
-            post.canDelete ? R.moreMenu([['Delete', function () { act('wall/' + post.id + '/delete', {}, 'Post deleted.'); }]], 'More') : null));
+          var more = [
+            post.canDelete ? ['Delete', function () { act('wall/' + post.id + '/delete', {}, 'Post deleted.'); }] : null,
+            me && post.from.userId !== me.account.userId ? ['Report Abuse', function () { R.report({ about: 'post', id: String(group.id), postId: post.id }, post.from.name + '’s post'); }] : null,
+          ].filter(Boolean);
+          list.appendChild(add(el('li', 'wall-post'), R.avatarPicture(post.from.userId, post.from.name), words, more.length ? R.moreMenu(more, 'More') : null));
         });
       });
     }

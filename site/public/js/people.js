@@ -12,9 +12,9 @@
     var words = el('span', 'person-words');
     add(words, el('span', 'person-name', person.name), line ? el('span', 'text-secondary', line) : null);
     if (person.presence === 'game' && person.online && person.online.placeId) {
-      add(words, el('span', 'person-where in-game', R.presenceWord(person)));
+      add(words, el('span', 'person-where in-game', 'Playing ' + R.presenceWord(person)));
     } else add(words, el('span', 'person-where', R.presenceWord(person)));
-    add(link, R.personPicture(person), words);
+    add(link, R.personPicture(person, null, true), words);
     card.appendChild(link);
     if (buttons && buttons.length) {
       var row = el('div', 'person-buttons');
@@ -39,7 +39,7 @@
       if (!yes) return { ok: false, data: {} };
       return R.call('POST', 'friends/' + verb, { userId: String(person.userId) }).then(function (result) {
         R.feedback(result.ok ? DONE[verb](result.data) : (result.data.error || 'That did not work.'), result.ok);
-        if (result.ok) R.refreshCounts();
+        if (result.ok) { R.refreshCounts(); document.dispatchEvent(new Event('friends-changed')); }
         return result;
       });
     });
@@ -47,10 +47,12 @@
 
   function joinButton(person) {
     if (person.presence !== 'game' || !person.online || !person.online.placeId || !person.online.gameId) return null;
-    return button('Join', 'btn-green btn-sm', function () {
+    return button('Join Game', 'btn-green btn-sm', function () {
       R.play({ placeId: person.online.placeId, name: person.online.gameName || 'the game' }, person.online.gameId);
     });
   }
+
+  function chatButton(person) { return a('/chat?with=' + person.userId, 'btn btn-secondary btn-sm', 'Chat'); }
 
   function askButton(person, after) {
     if (person.friendStatus === 'FriendRequestReceived') {
@@ -68,6 +70,12 @@
     return ask;
   }
 
+  // Under a long list, 18 to a page.
+  var PER_PAGE = 18;
+  function pages(where, total, page, go) {
+    if (total > PER_PAGE) where.appendChild(R.pager(page, Math.ceil(total / PER_PAGE), function (to) { go(to); window.scrollTo(0, 0); }));
+  }
+
   // ---- my friends: Friends | Following | Followers | Requests ----
   function friendsPage() {
     var root = $('friends-root');
@@ -76,28 +84,31 @@
       if (!me) return;
       var data = null;
       var follows = null;
+      var shownPage = {};
       var asked = new URLSearchParams(location.search).get('q');
 
       function draw(key) {
         root.textContent = '';
         var tabs = R.pageTabs([
-          ['friends', 'Friends', data.friends.length], ['following', 'Following', follows ? follows.following.length : 0],
-          ['followers', 'Followers', follows ? follows.followers.length : 0], ['requests', 'Requests', data.incoming.length],
+          ['friends', 'Friends'], ['following', 'Following'], ['followers', 'Followers'], ['requests', 'Requests'],
         ]);
         root.appendChild(tabs.bar);
         Object.keys(tabs.panels).forEach(function (name) { root.appendChild(tabs.panels[name]); });
 
+        head(tabs.panels.friends, 'Friends', data.friends);
         fill(tabs.panels.friends, data.friends, 'No friends yet. Find players with the search above.', function (person) {
-          return [joinButton(person), a('/chat?with=' + person.userId, 'btn btn-secondary btn-sm', 'Chat'),
+          return [joinButton(person), chatButton(person),
             R.moreMenu([['Send Message', '/my/messages?to=' + encodeURIComponent(person.name)],
               ['Unfriend', function () { friendAction('remove', person).then(reload); }]], 'More for ' + person.name)].filter(Boolean);
         });
         if (follows) {
+          head(tabs.panels.following, 'Following', follows.following);
           fill(tabs.panels.following, follows.following, 'You don’t follow anyone.', function (person) {
             return [joinButton(person), button('Unfollow', 'btn-secondary btn-sm', function () {
               R.post('unfollow', { userId: String(person.userId) }).then(function (r) { if (!r.ok) R.feedback(r.data.error || 'That did not work.'); reload(); });
             })].filter(Boolean);
           });
+          head(tabs.panels.followers, 'Followers', follows.followers);
           fill(tabs.panels.followers, follows.followers, 'Nobody follows you yet.', function (person) {
             return person.following ? [] : [button('Follow', 'btn-secondary btn-sm', function () {
               R.post('follow', { userId: String(person.userId) }).then(function (r) { if (!r.ok) R.feedback(r.data.error || 'That did not work.'); reload(); });
@@ -105,6 +116,7 @@
           });
         }
         var requests = tabs.panels.requests;
+        head(requests, 'Friend Requests', data.incoming, data.incoming.length > 1 ? button('Ignore All', 'btn-secondary btn-xs btn-more', ignoreAll) : null);
         fill(requests, data.incoming, 'No friend requests.', function (person) {
           return [
             button('Ignore', 'btn-secondary btn-sm', function () { friendAction('decline', person).then(reload); }),
@@ -112,7 +124,7 @@
           ];
         }, 'halves');
         if (data.outgoing.length) {
-          requests.appendChild(el('h2', null, 'Sent'));
+          requests.appendChild(el('h2', 'grid-head', 'Sent'));
           var sent = requests.appendChild(el('div', 'person-grid'));
           data.outgoing.forEach(function (person) {
             sent.appendChild(personCard(person, [button('Take Back', 'btn-secondary btn-sm', function () { friendAction('cancel', person).then(reload); })]));
@@ -122,10 +134,33 @@
         draw.tabs = tabs;
       }
 
+      function head(panel, title, list, tool) {
+        var words = el('h2', tool ? null : 'grid-head', title + ' (' + number(list.length) + ')');
+        panel.appendChild(tool ? add(el('div', 'container-header'), words, tool) : words);
+      }
       function fill(panel, list, empty, buttonsFor, className) {
         if (!list.length) { panel.appendChild(R.emptyState(empty)); return; }
-        var grid = panel.appendChild(el('div', 'person-grid' + (className ? ' ' + className : '')));
-        list.forEach(function (person) { grid.appendChild(personCard(person, buttonsFor(person))); });
+        var box = panel.appendChild(el('div'));
+        // The page you were on, also after an answer took somebody off the list.
+        function show(page) {
+          page = Math.min(page, Math.ceil(list.length / PER_PAGE));
+          shownPage[empty] = page;
+          box.textContent = '';
+          var grid = box.appendChild(el('div', 'person-grid' + (className ? ' ' + className : '')));
+          list.slice((page - 1) * PER_PAGE, page * PER_PAGE).forEach(function (person) { grid.appendChild(personCard(person, buttonsFor(person))); });
+          pages(box, list.length, page, show);
+        }
+        show(shownPage[empty] || 1);
+      }
+      function ignoreAll() {
+        R.confirmBox({ title: 'Ignore All', text: 'Ignore all ' + number(data.incoming.length) + ' friend requests?', yes: 'Ignore All', className: 'btn-primary' }).then(function (yes) {
+          if (!yes) return;
+          R.call('POST', 'friends/decline', { all: true }).then(function (result) {
+            if (!result.ok) R.feedback(result.data.error || 'That did not work.');
+            R.refreshCounts();
+            reload();
+          });
+        });
       }
 
       function load(key) {
@@ -142,16 +177,22 @@
         $('friends-heading').textContent = 'Search Results';
         root.textContent = '';
         root.appendChild(R.loadingState());
+        var page = 1;
         R.call('GET', 'people?search=' + encodeURIComponent(q.replace(/[^A-Za-z0-9_]/g, ''))).then(function (result) {
-          root.textContent = '';
-          var back = a('/users/friends', 'btn btn-secondary btn-sm', 'My Friends');
-          var people = (result.data.people || []).filter(function (person) { return !person.self; });
-          add(root, add(el('div', 'container-header'), el('h2', null, result.ok ? 'People named “' + q + '”' : 'People'), back));
-          if (!result.ok || !people.length) { root.appendChild(R.emptyState(result.ok ? 'Nobody found.' : (result.data.error || 'Could not search.'))); return; }
-          var grid = root.appendChild(el('div', 'person-grid'));
-          people.slice(0, 60).forEach(function (person) {
-            grid.appendChild(personCard(person, [joinButton(person), askButton(person, function () {})].filter(Boolean)));
-          });
+          var people = result.data.people || [];
+          if (!result.ok || !people.length) { root.textContent = ''; root.appendChild(R.emptyState(result.ok ? 'Nobody found.' : (result.data.error || 'Could not search.'))); return; }
+          function show() {
+            root.textContent = '';
+            var first = (page - 1) * PER_PAGE;
+            root.appendChild(el('p', 'result-line', number(first + 1) + ' - ' + number(Math.min(first + PER_PAGE, people.length)) + ' of ' + R.plural(people.length, 'Result', 'Results')));
+            var grid = root.appendChild(el('div', 'person-grid'));
+            people.slice(first, first + PER_PAGE).forEach(function (person) {
+              var friend = person.friendStatus === 'Friend';
+              grid.appendChild(personCard(person, [joinButton(person), friend ? chatButton(person) : askButton(person, function () {})].filter(Boolean), friend ? 'You are friends' : person.self ? 'You' : null));
+            });
+            pages(root, people.length, page, function (to) { page = to; show(); });
+          }
+          show();
         });
       }
 
@@ -168,23 +209,6 @@
   }
 
   // ---- a profile: the header card, then About | Creations ----
-  var REPORT_REASONS = ['Swearing', 'Harassment', 'Sexual content', 'Scamming', 'Exploiting', 'Inappropriate name', 'Other'];
-
-  function report(person) {
-    var form = el('form', 'form');
-    var why = el('select');
-    REPORT_REASONS.forEach(function (reason) { why.appendChild(el('option', null, reason)); });
-    var words = R.input({ rows: 4, max: 500 });
-    add(form, R.field('What is wrong?', why), R.field('Tell us more', words));
-    form.addEventListener('submit', function (event) { event.preventDefault(); });
-    R.confirmBox({ title: 'Report ' + person.name, body: form, yes: 'Send', className: 'btn-primary' }).then(function (yes) {
-      if (!yes) return;
-      R.post('report', { userId: String(person.userId), reason: why.value, text: words.value }).then(function (result) {
-        R.feedback(result.ok ? 'Reported. Thanks.' : (result.data.error || 'That did not work.'), result.ok);
-      });
-    });
-  }
-
   function profilePage() {
     var match = /^\/users\/(\d{1,15})\/profile/.exec(location.pathname);
     var root = $('profile-root');
@@ -256,14 +280,14 @@
           add(actions, button('Accept', 'btn-primary', function () { friendAction('accept', person).then(again); }), button('Ignore', 'btn-secondary', function () { friendAction('decline', person).then(again); }));
         } else add(actions, button('Add Friend', 'btn-secondary', function () { friendAction('request', person).then(again); }));
         var join = joinButton(person);
-        if (join) { join.className = 'btn btn-green'; join.textContent = 'Join Game'; add(actions, join); }
+        if (join) { join.className = 'btn btn-green'; add(actions, join); }
         var more = [[person.following ? 'Unfollow' : 'Follow', act(person.following ? 'unfollow' : 'follow', person.following ? 'You no longer follow ' + person.name + '.' : 'You follow ' + person.name + ' now.')],
           ['Trade Items', '/my/trades?with=' + person.userId]];
         if (status === 'Friend') more.push(['Unfriend', function () { friendAction('remove', person).then(again); }]);
         more.push(['Block', function () {
           R.confirmBox({ title: 'Block ' + person.name, text: 'They can’t message, chat or trade with you.', yes: 'Block', className: 'btn-primary' }).then(function (yes) { if (yes) act('block', person.name + ' is blocked.')(); });
         }]);
-        more.push(['Report', function () { report(person); }]);
+        more.push(['Report Abuse', function () { R.report({ about: 'player', id: String(person.userId) }, person.name); }]);
         card.appendChild(R.moreMenu(more, 'More for ' + person.name));
       }
       card.appendChild(actions);
@@ -282,7 +306,7 @@
       if (person.previousNames && person.previousNames.length) {
         foot.appendChild(add(el('span', 'text-secondary'), 'Past usernames: ', person.previousNames.join(', ')));
       }
-      if (me && !person.self) foot.appendChild(button('Report', 'link-button report-link', function () { report(person); }));
+      if (me && !person.self) foot.appendChild(R.reportLink({ about: 'player', id: String(person.userId) }, person.name));
       if (foot.firstChild) box.appendChild(foot);
       section.appendChild(box);
       panel.appendChild(section);
@@ -290,13 +314,15 @@
       panel.appendChild(wearing(person));
       if (person.self) panel.appendChild(friendsRow());
       groupsRow(panel.appendChild(el('div')), person);
+      favoritesRow(panel.appendChild(el('div')), person);
 
       var stats = el('section', 'section');
       var visits = (person.games || []).reduce(function (sum, game) { return sum + (game.visits || 0); }, 0);
       stats.appendChild(el('h2', null, 'Statistics'));
       var list = el('dl', 'section-content stat-row');
       add(list, add(el('div'), el('dt', null, 'Join Date'), el('dd', null, person.joinedAt ? R.dayText(person.joinedAt) : '-')),
-        add(el('div'), el('dt', null, 'Place Visits'), el('dd', null, number(visits))));
+        add(el('div'), el('dt', null, 'Place Visits'), el('dd', null, number(visits))),
+        typeof person.forumPosts === 'number' ? add(el('div'), el('dt', null, 'Forum Posts'), el('dd', null, number(person.forumPosts))) : null);
       stats.appendChild(list);
       panel.appendChild(stats);
     }
@@ -311,10 +337,10 @@
       });
     }
 
-    // Their picture on the left, some of what they own on the right.
+    // Their picture on the left, what they have on on the right.
     function wearing(person) {
       var section = el('section', 'section');
-      section.appendChild(R.sectionHead('Avatar', '/users/' + person.userId + '/inventory', 'Inventory'));
+      section.appendChild(R.sectionHead('Currently Wearing', '/users/' + person.userId + '/inventory', 'Inventory'));
       var box = el('div', 'section-content profile-avatar');
       var picture = el('div', 'profile-avatar-picture');
       var img = el('img');
@@ -325,25 +351,30 @@
       var items = el('div', 'profile-items');
       add(box, picture, items);
       section.appendChild(box);
-      var shown = [];
-      var wanted = ['hats', 'hair', 'faces', 'shirts', 'gear'];
-      (function next() {
-        if (shown.length >= 8 || !wanted.length) {
-          if (!shown.length) items.appendChild(el('p', 'text-secondary', 'No items yet.'));
-          return;
-        }
-        R.getJson('inventory/' + person.userId + '?category=' + wanted.shift()).then(function (result) {
-          (result.ok && result.data ? result.data.items || [] : []).slice(0, 8 - shown.length).forEach(function (item) {
-            shown.push(item.id);
-            var url = R.items.pageUrl(item);
-            var link = url ? a(url) : el('span');
-            link.title = item.name || '';
-            link.appendChild(R.items.picture(item, 'profile-item'));
-            items.appendChild(link);
-          });
-          next();
+      // Eight at a time, dots to see the rest.
+      var worn = person.wearing || [];
+      var dots = el('div', 'profile-dots');
+      function show(page) {
+        items.textContent = '';
+        worn.slice(page * 8, page * 8 + 8).forEach(function (item) {
+          var link = a(R.items.pageUrl(item));
+          link.title = item.name || '';
+          link.appendChild(R.items.picture(item, 'profile-item'));
+          items.appendChild(link);
         });
-      })();
+        dots.textContent = '';
+        for (var i = 0; worn.length > 8 && i * 8 < worn.length; i++) dots.appendChild(dot(i, page));
+        if (dots.firstChild) items.appendChild(dots);
+      }
+      function dot(i, page) {
+        var node = el('button', i === page ? 'on' : null);
+        node.type = 'button';
+        node.setAttribute('aria-label', 'Items ' + (i * 8 + 1) + ' and on');
+        node.addEventListener('click', function () { show(i); });
+        return node;
+      }
+      show(0);
+      if (!worn.length) items.appendChild(el('p', null, 'No items.'));
       return section;
     }
 
@@ -355,10 +386,18 @@
         section.appendChild(R.sectionHead('Friends (' + friends.length + ')', '/users/friends'));
         var row = section.appendChild(el('div', 'section-content friends-row'));
         friends.slice(0, 9).forEach(function (friend) {
-          row.appendChild(add(el('div', 'friend'), add(a(R.profileUrl(friend.userId), 'friend-link'), R.personPicture(friend), el('span', 'friend-name', friend.name))));
+          row.appendChild(add(el('div', 'friend'), add(a(R.profileUrl(friend.userId), 'friend-link'), R.personPicture(friend, null, true), el('span', 'friend-name', friend.name))));
         });
       });
       return section;
+    }
+
+    function favoritesRow(section, person) {
+      if (!(person.favorites || []).length) { section.remove(); return; }
+      R.gamesWithVotes().then(function (result) {
+        var games = person.favorites.map(function (id) { return (result.games || []).filter(function (game) { return game.placeId === id; })[0]; }).filter(Boolean);
+        if (games.length) section.replaceWith(R.gameRow('Favorite Games', games)); else section.remove();
+      });
     }
 
     function groupsRow(section, person) {
@@ -408,9 +447,9 @@
         var box = el('div', 'section-content creation-slide');
         var words = el('div', 'creation-words');
         add(words, a(R.gameUrl(game), 'creation-name', game.name), el('p', 'about-text', game.description || ''),
-          add(el('dl', 'stat-row'), add(el('div'), el('dt', null, 'Playing'), el('dd', null, number(game.playing))), add(el('div'), el('dt', null, 'Visits'), el('dd', null, R.short(game.visits)))),
-          button('Play', 'btn-green', function () { R.play(game); }));
-        add(box, add(a(R.gameUrl(game)), R.gameThumb(game, 'creation-picture')), words);
+          add(el('div', 'creation-foot'), add(el('dl', 'stat-row'), add(el('div'), el('dt', null, 'Playing'), el('dd', null, number(game.playing))), add(el('div'), el('dt', null, 'Visits'), el('dd', null, number(game.visits)))),
+            button('Play', 'btn-green btn-lg', function () { R.play(game); })));
+        add(box, add(a(R.gameUrl(game), 'creation-side'), R.gameThumb(game, 'creation-picture')), words);
         if (games.length > 1) {
           [['prev', 'Previous game', games.length - 1], ['next', 'Next game', 1]].forEach(function (way) {
             var arrow = el('button', 'slide-arrow ' + way[0]);
@@ -463,6 +502,6 @@
     load();
   }
 
-  R.people = { card: personCard, friendAction: friendAction, report: report };
+  R.people = { card: personCard, friendAction: friendAction };
   R.pages({ friends: friendsPage, profile: profilePage });
 })();

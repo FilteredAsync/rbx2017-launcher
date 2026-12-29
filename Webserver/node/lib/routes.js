@@ -32,8 +32,10 @@ const ownership = require('./ownership');
 const robux = require('./robux');
 const missingassets = require('./missingassets');
 const creatorstore = require('./creatorstore');
+const userassets = require('./userassets');
 const gameaccess = require('./gameaccess');
 const moderation = require('./moderation');
+const chatlines = require('./chatlines');
 const places = require('./places');
 const anticheat = require('./anticheat');
 const playguard = require('./playguard');
@@ -44,10 +46,14 @@ const reservedservers = require('./reservedservers');
 const publicnet = require('./publicnet');
 const restorevalues = require('./restorevalues');
 // Converting places for the 2017 engine, with a report per game (lib/placeconvert.js).
+// The converting itself runs in a process of its own (lib/convertchild.js).
 const placeconvert = require('./placeconvert')({ assetBytes, log: (line) => console.log(`[converter] ${line}`) });
+const converter = require('./convertchild')({ assetBytes });
 const convertsettings = require('./convertsettings');
 const social = require('./social');
+const painter = require('./painter');
 const thumbs = require('./thumbs');
+const catalogsearch = require('./catalogsearch');
 const www = require('./www');
 
 // --- Response helpers --------------------------------------------------------
@@ -366,6 +372,8 @@ async function assetEndpoint(ctx) {
   // always sends universeId=0).
   let namedUniverse = null;
   if (assetId === null && assetVersionId === null && assetName !== null && assetName !== '') {
+    // Named in Studio's Game Explorer (lib/studioassets.js).
+    if (studioassets.named(ctx, assetName, placeOf(ctx))) return;
     const override = assets.findOverride(`named/${assetName}`);
     if (override !== null) {
       return sendOverride(ctx, override);
@@ -398,6 +406,9 @@ async function assetEndpoint(ctx) {
       assetVersionId = null;
     }
   }
+
+  // Something a player made here (lib/userassets.js).
+  if (assetId !== null && userassets.known(assetId)) return storefiles.asset(ctx, assetId);
 
   // The hosted place (1818, or the place ID of any listed game) is the local
   // place file, never the unrelated Roblox asset with that number. Only for
@@ -530,6 +541,10 @@ async function legacyBodyPart(ctx, assetId) {
 // An asset's bytes from the cache, downloading it first if needed (meshes
 // converted for the 2017 client, gzip undone). null if Roblox has none.
 async function assetBytes(assetId) {
+  if (userassets.known(assetId)) { // made here: what everybody may have
+    const found = userassets.file(assetId);
+    return found ? fs.readFileSync(found.file) : null;
+  }
   const cachePath = path.join(core.cacheDir('assets'), `id-${assetId}.bin`);
   try {
     if (fs.statSync(cachePath).size > 0) {
@@ -878,7 +893,8 @@ function joinCheck(ctx) {
 
 // POST /game/chat?key=<game server's key> {userId, text}: what a player just
 // said in a game (lib/chatwatch.js). Bad words become flags and strikes
-// (lib/moderation.js); nothing else is kept. The answer names the players to
+// (lib/moderation.js), with the lines around them (lib/chatlines.js). "open": the
+// same line again, as one everybody could read. The answer names the players to
 // take out: a strike can end in a ban on the spot.
 async function gameChat(ctx) {
   if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
@@ -886,7 +902,7 @@ async function gameChat(ctx) {
   if (!game) return sendJson(ctx, 403, { error: 'Only game servers can do that.' });
   const body = await jsonBody(ctx);
   const userId = /^-?\d{1,15}$/.test(String(body.userId || '')) ? Number(body.userId) : 0;
-  if (userId && typeof body.text === 'string') moderation.say(userId, body.text.slice(0, 1000), { source: 'game', placeId: game.placeId });
+  if (userId && typeof body.text === 'string') chatlines[body.open === true ? 'heard' : 'said'](game, userId, body.text.slice(0, 1000));
   return sendJson(ctx, 200, { kick: userId > 0 ? moderation.kicks([userId]) : [] });
 }
 
@@ -1375,8 +1391,8 @@ async function socialRequest(ctx) {
 
 // The figure games show for a player without a picture: the guest look when a
 // launcher has drawn it here, else a plain one.
-function defaultFigure(ctx) {
-  const picture = avatarStore.imageFor('-1') || fs.readFileSync(path.join(__dirname, 'default-figure.png'));
+function defaultFigure(ctx, head) {
+  const picture = (head ? avatarStore.headFor('-1') : avatarStore.imageFor('-1')) || fs.readFileSync(path.join(__dirname, 'default-figure.png'));
   send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' }, picture);
 }
 
@@ -1386,7 +1402,7 @@ function defaultFigure(ctx) {
 // the name when that one answers 404.
 function thumbnailRoute(kind, { figure = false } = {}) {
   return async (ctx) => {
-    const noPicture = (message) => (figure ? defaultFigure(ctx) : fail(ctx, 404, message));
+    const noPicture = (message) => (figure ? defaultFigure(ctx, kind === 'headshot') : fail(ctx, 404, message));
     const q = ctx.queryLower;
     const pick = (...names) => { for (const name of names) if (q[name] !== undefined && q[name] !== '') return String(q[name]); return undefined; };
     const names = kind === 'asset' ? ['aid', 'assetid', 'id'] : kind === 'bundle' ? ['bundleid', 'id'] : ['userid', 'id'];
@@ -1399,8 +1415,9 @@ function thumbnailRoute(kind, { figure = false } = {}) {
     }
     // Players of this server: their picture is the one the launcher saved
     // with their avatar (guests and new players get the default figure).
+    // &head=1: their head in the same place, for the launcher's small pictures.
     if (kind === 'avatar' || kind === 'headshot') {
-      const local = avatarStore.imageFor(raw);
+      const local = kind === 'headshot' || q.head === '1' ? avatarStore.headFor(raw, parseInt(pick('width', 'x', 'w') || '', 10) || 0) : avatarStore.imageFor(raw);
       if (local) return send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' }, local);
       // An account here has no Roblox picture under its user ID.
       if (avatarStore.isGuestId(raw) || accounts.byUserId(raw)) return noPicture('No picture saved for this player yet');
@@ -1419,13 +1436,17 @@ function thumbnailRoute(kind, { figure = false } = {}) {
       const icon = creatorstore.icon(id);
       return icon ? sendFile(ctx, icon.file, { 'Content-Type': icon.type, 'Cache-Control': 'public, max-age=300' }) : fail(ctx, 404, 'No picture');
     }
+    // Something a player made here (lib/userassets.js).
+    if (kind === 'asset' && userassets.known(id)) return storefiles.thumbnail(ctx, id);
     // A game pass ID (the purchase prompt shows the ID's asset thumbnail): its icon.
     if (kind === 'asset') id = marketplace.passIcon(id) || id;
     const width = parseInt(pick('wd', 'width', 'x', 'w') || '', 10) || 0;
     const height = parseInt(pick('ht', 'height', 'y', 'h') || '', 10) || width;
-    const result = await thumbs.thumbnail(kind, id, width, height);
+    const type = kind === 'asset' ? typeOf(id) : 0;
+    const result = await thumbs.thumbnail(kind, id, width, height, type);
     if (!result.ok) return noPicture(result.message);
-    send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }, result.bytes);
+    // soon: a better one is being made.
+    send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': `public, max-age=${result.soon ? 600 : 86400}` }, result.bytes);
   };
 }
 
@@ -1506,6 +1527,12 @@ function clientAppSettings(ctx) {
   send(ctx, 200, jsonNoStore, JSON.stringify(CLIENT_APP_SETTINGS));
 }
 
+// Studio's own, on top of those: with that flag it calls a Team Create server
+// with the wrong password (tools/patch-2017-studio-settings.py).
+function studioAppSettings(ctx) {
+  send(ctx, 200, jsonNoStore, JSON.stringify({ FFlagDebugLocalRccServerConnection: false }));
+}
+
 // www/Setting/QuietGet/RCCServiceRCCService/index.php
 function rccSettings(ctx) {
   const settings = {
@@ -1531,6 +1558,14 @@ function rccSettings(ctx) {
     // DataStore values as big as on Roblox in 2017 (64 KB by default, which a
     // park in Theme Park Tycoon 2 outgrows in minutes).
     DFIntDataStoreMaxValueSize: 262144,
+    // Sounds from this file size on are played from the file instead of
+    // unpacked whole (512000 by default): an elevator of songs takes 30 MB
+    // less. Not lower: every playing one then costs half a megabyte itself.
+    DFIntMinSoundStreamSizeBytes: 100000,
+    // Threads that download assets (30 by default): 5 MB less, and the assets
+    // come from this server.
+    FIntContentProviderThreadPoolSize: 2,
+    DFIntContentProviderThreadPoolSize: 2,
   };
   for (const name of FEATURE_FLAGS) {
     settings[`FFlag${name}`] = true;
@@ -1572,7 +1607,8 @@ async function gameStartInfo(ctx) {
 // GET  /api/games                    the online games (public)
 // POST /api/games/register           {key, name, placeId, address} -> {id}
 // POST /api/games/<id>/heartbeat     {key}   keep the game listed
-// POST /api/games/<id>/close         {key}   remove it
+// POST /api/games/<id>/close         {key}   remove it -> {ok}; with unlessExpected: true only when
+//                                            nobody is on their way there -> {ok, expected}
 // The key may also be sent as an X-Host-Key header.
 
 function sendJson(ctx, status, value) {
@@ -1641,6 +1677,7 @@ async function gamesApi(ctx, match) {
     return games.heartbeat(id) ? sendJson(ctx, 200, { ok: true }) : sendJson(ctx, 404, { error: 'unknown game; register again' });
   }
   if (action === 'close') {
+    if (body.unlessExpected === true) return sendJson(ctx, 200, { ok: true, expected: games.closeUnlessExpected(id) });
     games.close(id);
     return sendJson(ctx, 200, { ok: true });
   }
@@ -1757,17 +1794,20 @@ async function convertUpload(ctx, query, place = null) {
     if (universeId === null) return { error: `could not find the universe of Roblox place ${query.fromplace}` };
   }
   try {
-    const converted = await placeconvert.convert(bytes, { universeId, steps: convertsettings.stepsFor(place), placeId: place ? place.placeId : null });
+    const converted = await converter.convert(bytes, { universeId, steps: convertsettings.stepsFor(place), placeId: place ? place.placeId : null });
     return { bytes: converted.bytes, notes: converted.notes, universeId, original: bytes, converted };
   } catch (error) {
     return { error: error.message };
   }
 }
 
-// A model (Studio's Toolbox inserts it) through the same converter -> its XML,
-// which 2017 Studio reads.
-async function convertModelFile(bytes) {
-  return placeconvert.convertModel(bytes);
+// Converting takes a while: what was saved meanwhile (from Studio, an upload)
+// must not be replaced by a conversion of the version before it.
+function savedMeanwhile(ctx, before) {
+  const latest = places.get(before.placeId);
+  if (latest && latest.version === before.version) return false;
+  sendJson(ctx, latest ? 409 : 404, { error: latest ? 'This game got a new version in the meantime. Try again.' : 'no such place' });
+  return true;
 }
 
 async function placesApi(ctx, match) {
@@ -1823,6 +1863,7 @@ async function placesApi(ctx, match) {
       if (error.busy) return sendJson(ctx, 409, { error: PLACE_FILE_BUSY });
       throw error;
     }
+    if (!place) return sendJson(ctx, 404, { error: 'no such place' }); // deleted meanwhile
     places.set2017(placeId);
     places.storeOriginal(placeId, converted.original, place.version);
     placeconvert.stored(placeId, converted.converted, places.filePath(place));
@@ -1841,10 +1882,11 @@ async function placesApi(ctx, match) {
     const original = places.originalFile(current, placeId);
     let result;
     try {
-      result = await placeconvert.convert(fs.readFileSync(original || places.filePath(current)), { universeId: current.universeId || null, steps: convertsettings.stepsFor(current), placeId });
+      result = await converter.convert(original || places.filePath(current), { universeId: current.universeId || null, steps: convertsettings.stepsFor(current), placeId });
     } catch (error) {
       return sendJson(ctx, 400, { error: `could not convert the place again: ${error.message}` });
     }
+    if (savedMeanwhile(ctx, current)) return undefined;
     const notes = original ? result.notes : [...result.notes, '(converted from the stored file: no original upload kept for this version)'];
     let place;
     try {
@@ -1867,10 +1909,11 @@ async function placesApi(ctx, match) {
     const current = places.get(placeId);
     let result;
     try {
-      result = restorevalues.restoreValues(fs.readFileSync(places.filePath(current)), upload.bytes);
+      result = await converter.restoreValues(places.filePath(current), upload.bytes);
     } catch (error) {
       return sendJson(ctx, 400, { error: `could not read the place files: ${error.message}` });
     }
+    if (savedMeanwhile(ctx, current)) return undefined;
     const lists = { restored: result.restored, stillZero: result.stillZero, otherInt64: result.otherInt64 };
     if (result.restored.length === 0) return sendJson(ctx, 200, Object.assign({ place: current, notes: [] }, lists));
     const fileName = String(query.name || 'the original file').replace(/[\x00-\x1f]/g, '').slice(0, 100);
@@ -2422,14 +2465,29 @@ function badgeRoute(ctx, match) {
 // Roblox Studio 2017: login, start page, editing and publishing (lib/studio.js).
 const studio = require('./studio')({ send, sendUtf8, sendFile, sendJson, jsonBody, sign, assetBytes });
 const launcher = require('./launcherapi')({ send, sendJson, sendFile, jsonBody, assetBytes });
+// An asset's type (8 hat, 11 shirt...) when it is known here, else 0.
+const typeOf = (id) => launcher.knownType(id) || catalogsearch.typeOf(id);
+// Package pictures: a grey figure with what is in the package (lib/painter.js).
+thumbs.setFigures({
+  on: painter.on,
+  draw: async (id) => {
+    const bundle = await launcher.bundleItems(id);
+    return bundle.error ? null : painter.figure({ ids: bundle.items });
+  },
+});
 // The Android app (lib/mobile.js).
 // A join waits for the player's old connection to go (launcher.clientJoin).
 const sendWhenGone = (ctx, ...answer) => (ctx.oldGone ? ctx.oldGone.then(() => send(ctx, ...answer)) : send(ctx, ...answer));
 const mobile = require('./mobile')({ send: sendWhenGone, sendUtf8, sendJson, launcher, sessionCookie: studio.sessionCookie });
 // The Xbox One app, rebuilt for Windows (lib/xbox.js).
 const xbox = require('./xbox')({ send, sendUtf8, sendJson, launcher, sessionCookie: studio.sessionCookie });
+// Files of what players make (lib/userassets.js).
+userassets.setAssetBytes(assetBytes);
+const storefiles = require('./storefiles')({ send, sendFile, fail, fileEtag, notModified, redirectToCopy, playerOf: launcher.playerOf, askingServer });
+// What Studio saves besides places, and the Game Explorer (lib/studioassets.js).
+const studioassets = require('./studioassets')({ send, sendFile, sendJson, jsonBody, askingServer, studio });
 // Studio's Toolbox: free models from before 2018 and the player's inventory (lib/toolbox.js).
-const toolbox = require('./toolbox')({ send, sendUtf8, launcher, assetBytes, convertModel: convertModelFile });
+const toolbox = require('./toolbox')({ send, sendUtf8, launcher, assetBytes, convertModel: require('./convertchild')({ assetBytes }).convertModel, ownFile: storefiles.bytesFor });
 
 // --- Route table ---------------------------------------------------------------------
 // Matched case-insensitively against the path without the leading "/".
@@ -2438,19 +2496,22 @@ const toolbox = require('./toolbox')({ send, sendUtf8, launcher, assetBytes, con
 const opt = '(?:/index\\.php)?/?';
 const ROUTES = [
   [/^ide\/clienttoolbox\.aspx/i, toolbox.page],
+  [/^ide\/toolbox\/file\/?$/i, toolbox.upload],
+  ...studioassets.routes,
   ...studio.routes,
+  ...require('./shaders').routes({ sendJson, sendFile }),
   ...launcher.routes,
   ...mobile.routes,
   ...xbox.routes,
   [/^api\/games(?:\/([a-z0-9]+)(?:\/([a-z]+))?)?\/?$/i, gamesApi],
   [/^api\/thumbnails\/(\d{1,15})\/?$/i, thumbnailsApi],
-  [/^api\/catalog\/(search|status)\/?$/i, require('./catalogsearch').route(sendJson)],
+  [/^api\/catalog\/(search|status)\/?$/i, catalogsearch.route(sendJson)],
   [/^play\/(\d{1,15})\/?$/i, sharePage],
   [/^api\/places\/(\d{1,15})\/versions(?:\/(\d{1,15}-\d{8}T\d{6}\.rbxlx?)\/restore)?\/?$/i, placeVersionsApi],
   [/^api\/places(?:\/(\d{1,15})(?:\/([a-z-]+))?)?\/?$/i, placesApi],
   [/^api\/places\/(\d{1,15})\/servers\/([0-9a-f]{16,32})\/(restart|stop)\/?$/i, placeServerApi],
   [/^api\/private-servers\/([0-9a-f]{12})\/?$/i, privateServerAdminApi],
-  ...require('./manageapi')({ send, sendJson, sendFile, jsonBody, placeconvert }).routes,
+  ...require('./manageapi')({ send, sendJson, sendFile, jsonBody, placeconvert: converter }).routes,
   [/^download\/((?:client|studio|offline)-files(?:-\d{4})?(?:\.(?:zip|json|tar\.zst)|-from-[0-9a-f]{12}\.tar\.zst))$/i, downloadsRoute],
   [/^download\/menu-music\.mp3$/i, menuMusicRoute],
   [/^download\/(roblox-logo(?:-tagline)?\.png)$/i, launcherLogoRoute],
@@ -2507,6 +2568,7 @@ const ROUTES = [
   // flags for its own groups (e.g. /Setting/QuietGet/RCCService/), {} otherwise.
   [/^setting\/quietget\/rccservice[^/]*\/?$/i, rccSettings],
   [/^setting\/quietget\/clientappsettings\/?$/i, clientAppSettings],
+  [/^setting\/quietget\/studioappsettings\/?$/i, studioAppSettings],
   [/^setting\/quietget\/[^/]+\/?$/i, fixed('application/json; charset=utf-8', '{}', { 'Cache-Control': 'no-store' })],
   [new RegExp(`^device/initialize${opt}$`, 'i'), deviceInitialize],
   [new RegExp(`^v1\\.1/game-start-info${opt}$`, 'i'), gameStartInfo],
@@ -2542,4 +2604,4 @@ const ROUTES = [
 // page for anything else it opens there.
 const MOBILE_ROUTES = mobile.pageRoutes;
 
-module.exports = { ROUTES, MOBILE_ROUTES, stopBanned, NEXT: mobile.NEXT, upgrade: mobile.upgrade, isMobile: mobile.isMobile, mobileNotHere: mobile.notHerePage, send, sendFile, sign };
+module.exports = { ROUTES, MOBILE_ROUTES, stopBanned, typeOf, NEXT: mobile.NEXT, upgrade: mobile.upgrade, isMobile: mobile.isMobile, mobileNotHere: mobile.notHerePage, send, sendFile, sign };

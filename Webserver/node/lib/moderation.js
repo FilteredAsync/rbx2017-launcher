@@ -5,7 +5,9 @@
 //   { users: { "<userId>": { strikes: [{ id, at, points, category, flagId }], level,
 //                            sanctions: [{ id, type: "warn"|"ban", at, until, reason, note, text, by,
 //                                          acknowledged, liftedAt, liftedBy }] } },
-//     flags: [{ id, at, userId, name, source, placeId, text, filtered, category, severity, points, count, status }],
+//     flags: [{ id, at, userId, name, source, placeId, text, filtered, category, severity, points, count, status,
+//               lines (the chat around it while it waits: lib/chatlines.js),
+//               by, decidedAt, outcome: "dismiss"|"uphold"|"warn"|"ban", reason, decision (lib/inbox.js) }],
 //     appeals: [{ id, at, userId, sanctionId, text, status, answer, by, answeredAt }],
 //     settings: { ... } }
 //
@@ -32,6 +34,7 @@ const FILE = path.join(DATA, 'moderation.json');
 const DAY = 24 * 3600 * 1000;
 const MAX_FLAGS = 2000;
 const MAX_OPEN_EACH = 20; // open flags of one player
+const LINES_DAYS = 7;     // the chat around a flag nobody looked at
 const MAX_APPEALS = 1000;
 const MAX_APPEAL = 1000;
 const DISCORD = 'https://discord.gg/wSc6drqbkJ';
@@ -160,19 +163,24 @@ function clean(text) {
 }
 
 // A player's text on its way to others -> the text to show.
-// where: { source: "game"|"chat"|"message"|"forum"|"group"|"profile"|"name"|"game page", placeId }
+// where: { source: "game"|"chat"|"message"|"forum"|"group"|"profile"|"name"|"game page", placeId,
+//          caught(flag): called when it became a flag }
 function say(userId, text, where = {}) {
   const result = filter(text);
   if (result.severity >= 2) {
-    try { note(userId, text, result, where); } catch (error) { /* censored all the same */ }
+    try {
+      const flag = note(userId, text, result, where);
+      if (flag && where.caught) where.caught(flag);
+    } catch (error) { /* censored all the same */ }
   }
   return result.text;
 }
 
 // A name nobody may take (accounts, groups): with a bad word or a link in it,
-// also one written into it (Fuck_You, xXShitXx).
+// also one written into it (Fuck_You, xXShitXx). Radon signs the moderators' messages.
 function badName(name) {
   const text = String(name || '');
+  if (/^radon$/i.test(text.trim())) return true;
   const apart = text.replace(/[_\d.-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
   return filter(text).changed || filter(apart).changed;
 }
@@ -216,7 +224,7 @@ function addFlag(id, fields) {
   if (flag === mine[0]) {
     // Enough of theirs to look at: the newest one counts the rest and shows the worst.
     Object.assign(flag, { count: (flag.count || 1) + 1, lastAt: now(), points: flag.points + points });
-    if (fields.severity > flag.severity) Object.assign(flag, { text: fields.text || '', filtered: fields.filtered || '', category: fields.category, severity: fields.severity });
+    if (fields.severity > flag.severity) Object.assign(flag, { text: fields.text || '', filtered: fields.filtered || '', category: fields.category, severity: fields.severity, lines: undefined });
   } else {
     data.flags.unshift(flag);
     while (data.flags.length > MAX_FLAGS) {
@@ -232,6 +240,21 @@ function addFlag(id, fields) {
   if (punished) save();
   else saveSoon();
   return flag;
+}
+
+// The chat around an open flag (lib/chatlines.js). Goes with the decision.
+function keepLines(id, lines) {
+  const flag = load().flags.find((item) => item.id === id && item.status === 'open');
+  if (!flag) return;
+  flag.lines = lines;
+  saveSoon();
+}
+
+function dropOldLines() {
+  const oldest = Date.now() - LINES_DAYS * DAY;
+  const old = load().flags.filter((flag) => flag.lines && flag.lines.length && flag.lines.every((line) => !(Date.parse(line.at) >= oldest)));
+  for (const flag of old) delete flag.lines;
+  if (old.length) saveSoon();
 }
 
 // --- strikes and the ladder ---------------------------------------------------------------
@@ -336,7 +359,7 @@ function appeal(userId, sanctionId, text) {
 
 // --- admins (/manage) ----------------------------------------------------------------------
 
-// { action: "warn"|"ban"|"unban"|"clear-strikes", days, reason, note }
+// { action: "warn"|"ban"|"unban"|"clear-strikes", days, reason, note, text: what it is for }
 function act(userId, body, by) {
   const account = accountOf(userId);
   if (!account) return { error: 'No such player.', status: 404 };
@@ -347,12 +370,11 @@ function act(userId, body, by) {
     if (body.action === 'ban' && account.admin) return { error: 'Take away admin first.', status: 409 };
     const days = body.days === null || body.days === undefined || body.days === '' ? null : Number(body.days);
     if (body.action === 'ban' && days !== null && !(days > 0 && days <= 3650)) return { error: 'How many days?', status: 400 };
-    addSanction(entry, { type: body.action, days: days || 0, reason, note: body.note, by });
+    addSanction(entry, { type: body.action, days: days || 0, reason, note: body.note, text: body.text, by });
   } else if (body.action === 'unban') {
     for (const sanction of entry.sanctions) if (running(sanction)) Object.assign(sanction, { liftedAt: now(), liftedBy: by });
   } else if (body.action === 'clear-strikes') {
-    entry.strikes = [];
-    entry.level = -1;
+    Object.assign(entry, { strikes: [], level: -1, clearedAt: now() });
   } else return { error: 'Unknown action.', status: 400 };
   save();
   return user(userId);
@@ -388,7 +410,8 @@ function namer() {
 }
 
 function flagView(flag, name = nameOf) {
-  const { words, ...rest } = flag;
+  const { words, lines, ...rest } = flag;
+  if (lines) rest.lines = lines.map((line) => Object.assign({ name: name(line.userId) }, line));
   return Object.assign(rest, { name: flag.userId > 0 ? name(flag.userId) : flag.name, gameName: gameName(flag.placeId) });
 }
 
@@ -398,6 +421,7 @@ function appealView(item, name = nameOf) {
 }
 
 function overview() {
+  dropOldLines();
   const data = load();
   const sanctions = [];
   for (const [userId, entry] of Object.entries(data.users)) {
@@ -407,8 +431,8 @@ function overview() {
   }
   sanctions.sort((a, b) => b.at.localeCompare(a.at));
   const name = namer();
-  // What still needs an answer first, however old.
-  const openFirst = (list) => [...list.filter((item) => item.status === 'open'), ...list.filter((item) => item.status !== 'open')].slice(0, 300);
+  // Everything that still needs an answer, then the newest of the rest.
+  const openFirst = (list) => [...list.filter((item) => item.status === 'open'), ...list.filter((item) => item.status !== 'open').slice(0, 300)];
   return {
     flags: openFirst(data.flags).map((flag) => flagView(flag, name)),
     appeals: openFirst(data.appeals).map((item) => appealView(item, name)),
@@ -416,6 +440,7 @@ function overview() {
     counts: counts(),
     settings: data.settings,
     reasons: REASON_LIST,
+    reasonOf: REASONS,
   };
 }
 
@@ -425,33 +450,81 @@ function counts() {
 }
 
 // Takes a flag's strike back, and lifts what it brought when that was automatic
-// and the points no longer reach it.
+// and the points no longer reach it. -> what it changed (putBack), or null.
 function dropStrike(flag, by) {
   const entry = userEntry(flag.userId);
-  const before = entry.strikes.length;
+  const strikes = entry.strikes.filter((item) => item.flagId === flag.id);
+  if (!strikes.length) return null;
+  const change = { strikes, level: entry.level, lifted: [] };
   entry.strikes = entry.strikes.filter((item) => item.flagId !== flag.id);
-  if (entry.strikes.length === before) return;
-  const { ladder } = load().settings;
-  const step = stepFor(livePoints(entry), ladder);
-  if (step >= entry.level) return;
+  const step = stepFor(livePoints(entry), load().settings.ladder);
+  if (step >= entry.level) return change;
   entry.level = step;
   for (const sanction of entry.sanctions) {
     if (sanction.by === 'Automatic' && !sanction.liftedAt && !sanction.acknowledged && Date.parse(sanction.at) >= Date.parse(flag.at) - 1000) {
       Object.assign(sanction, { liftedAt: now(), liftedBy: by });
+      change.lifted.push(sanction.id);
     }
   }
+  return change;
+}
+
+const DECIDED = ['status', 'by', 'decidedAt', 'outcome', 'reason', 'decision', 'lines'];
+
+// Several flags at once. given: { outcome, reason, decision } from lib/inbox.js.
+// -> { changes: for putBack } or { error }.
+function decideFlags(ids, action, by, given = {}) {
+  if (action !== 'uphold' && action !== 'dismiss') return { error: 'Unknown action.', status: 400 };
+  const known = new Map(load().flags.map((flag) => [flag.id, flag]));
+  const flags = [...new Set(ids.map(String))].map((id) => known.get(id));
+  if (flags.includes(undefined)) return { error: 'That flag is gone.', status: 404 };
+  const at = now();
+  const changes = flags.map((flag) => {
+    const change = { id: flag.id, userId: flag.userId, at, was: Object.fromEntries(DECIDED.filter((key) => key in flag).map((key) => [key, flag[key]])) };
+    change.strike = action === 'dismiss' && flag.status !== 'dismissed' ? dropStrike(flag, by) : null;
+    delete flag.lines;
+    Object.assign(flag, {
+      status: action === 'dismiss' ? 'dismissed' : 'upheld', by, decidedAt: at, outcome: given.outcome || action, reason: oneLine(given.reason, 100),
+      decision: given.decision ? `${given.decision}:${flag.userId}` : null,
+    });
+    return change;
+  });
+  save();
+  return { changes };
 }
 
 function decideFlag(id, action, by) {
-  const flag = load().flags.find((item) => item.id === String(id));
-  if (!flag) return { error: 'That flag is gone.', status: 404 };
-  if (action !== 'uphold' && action !== 'dismiss') return { error: 'Unknown action.', status: 400 };
-  if (action === 'dismiss' && flag.status !== 'dismissed') dropStrike(flag, by);
-  flag.status = action === 'dismiss' ? 'dismissed' : 'upheld';
-  flag.by = by;
-  save();
-  return { flag: flagView(flag), counts: counts() };
+  const result = decideFlags([id], action, by);
+  return result.error ? result : { flag: flagView(load().flags.find((flag) => flag.id === String(id))), counts: counts() };
 }
+
+// Undoes decideFlags, and the warning or ban given with it. Leaves alone what
+// happened since: a flag decided again, strikes that were cleared.
+function putBack(changes, given = null) {
+  const data = load();
+  if (given && data.users[String(Number(given.userId))]) {
+    const entry = userEntry(given.userId);
+    entry.sanctions = entry.sanctions.filter((item) => item.id !== given.id);
+    data.appeals = data.appeals.filter((item) => item.sanctionId !== given.id);
+  }
+  for (const { id, userId, at, was, strike } of changes.slice().reverse()) {
+    const flag = data.flags.find((item) => item.id === id);
+    if (flag && flag.decidedAt !== at) continue;
+    if (flag) {
+      for (const key of DECIDED) delete flag[key];
+      Object.assign(flag, was);
+    }
+    if (!strike || !data.users[String(userId)]) continue;
+    const entry = userEntry(userId);
+    if (entry.clearedAt && entry.clearedAt >= at) continue;
+    entry.strikes = [...entry.strikes, ...strike.strikes].sort((a, b) => b.at.localeCompare(a.at));
+    entry.level = Math.max(entry.level, strike.level);
+    for (const sanction of entry.sanctions) if (strike.lifted.includes(sanction.id)) Object.assign(sanction, { liftedAt: null, liftedBy: null });
+  }
+  save();
+}
+
+const flagsById = (ids) => { const wanted = new Set(ids.map(String)); return load().flags.filter((flag) => wanted.has(flag.id)); };
 
 function decideAppeal(id, action, answer, by) {
   const item = load().appeals.find((entry) => entry.id === String(id));
@@ -464,6 +537,11 @@ function decideAppeal(id, action, answer, by) {
     if (sanction && !sanction.liftedAt) Object.assign(sanction, { liftedAt: now(), liftedBy: by, acknowledged: true });
   }
   save();
+  // The notice shows the answer, but it is gone once lifted, or read before.
+  const notice = state(item.userId);
+  if (item.answer && !(notice && notice.id === item.sanctionId)) {
+    require('./messages').sendFromServer(item.userId, `Your appeal was ${item.status}`, item.answer);
+  }
   return { appeal: appealView(item), counts: counts() };
 }
 
@@ -528,6 +606,6 @@ function forget(userId) {
 }
 
 module.exports = {
-  say, clean, filter, badName, activeBan, state, banText, acknowledge, appeal, act, user, overview, counts, decideFlag, decideAppeal,
+  say, clean, filter, badName, activeBan, state, banText, acknowledge, appeal, act, user, overview, counts, decideFlag, decideFlags, putBack, flagsById, decideAppeal, keepLines, dropOldLines,
   settings, setSettings, test, kicks, cheating, forget, REASON_LIST, DISCORD,
 };

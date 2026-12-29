@@ -3,7 +3,8 @@
 // One game (#games/<id>/<tab>): overview, servers, converter report, log,
 // settings and its file (replace, previous versions, icon, delete).
 
-const TABS = ['overview', 'servers', 'report', 'log', 'settings', 'files'];
+const TABS = ['overview', 'settings', 'files', 'assets', 'log'];
+const OLD_TABS = { servers: 'overview', report: 'files' };   // older links
 const AVATARS = { R6: 'R6', R15: 'R15', choice: 'Player choice' }; // lib/places.js AVATAR_TYPES
 const CHAT_STYLES = { ClassicAndBubble: 'Window and bubbles', Classic: 'Window only', Bubble: 'Bubbles only' }; // lib/places.js CHAT_STYLES
 const game = {
@@ -26,29 +27,42 @@ function renderGame(full) {
   const parent = gameOf(place);
   const meta = h('div', { class: 'meta' }, h('span', { text: `Place ${place.placeId}` }), h('span', { text: `Version ${place.version}` }),
     !parent && place.access === 'private' && h('span', { text: 'Private' }), !parent && place.price > 0 && h('span', { text: `R$ ${place.price.toLocaleString('en-US')}` }),
-    parent ? h('span', {}, 'In ', link(parent.name, `games/${parent.placeId}`)) : place.creator && h('span', { text: `By ${place.creator.name}` }));
-  paint($('game-head'), JSON.stringify([place.name, place.placeId, place.version, place.thumbnail, place.enabled, place.offByAdmin, place.access, place.price, state, liveLine(place), place.creator, parent && parent.name]), () => [
+    parent ? h('span', {}, 'In ', link(parent.name, `games/${parent.placeId}`)) : place.creator && h('span', {}, 'By ', accountByName(place.creator.name) ? link(place.creator.name, playerHash(place.creator.name)) : place.creator.name));
+  paint($('game-head'), JSON.stringify([data.accounts.length, place.name, place.placeId, place.version, place.thumbnail, place.enabled, place.offByAdmin, place.access, place.price, state, liveLine(place), place.creator, parent && parent.name]), () => [
     h('button', { type: 'button', class: 'thumb-edit', title: 'Change the icon', onclick: () => pick('thumb-file', place) }, thumb(place, true)),
     h('div', { class: 'head-text' }, h('h1', { text: place.name }), meta,
       h('div', { class: 'online' },
-        h('label', { class: 'inline check' }, onlineSwitch(place), h('span', { text: place.enabled ? 'Online' : 'Offline' })),
         state.kind !== 'off' && h('span', { class: `state ${state.kind}`, text: state.text, title: state.title || null }),
         liveLine(place) && h('span', { class: 'muted', text: liveLine(place) }),
         !place.enabled && place.offByAdmin && h('span', { class: 'muted', text: 'Turned off by an admin' }))),
+    h('div', { class: 'head-actions' },
+      h('label', { class: 'power' }, onlineSwitch(place), place.enabled ? 'Online' : 'Offline'),
+      btn('Restart', '', () => restartGame(place), { disabled: !(place.servers || []).length }),
+      btn('Replace file', '', () => pick('replace-file', place)),
+      iconBtn('more', 'More', (event) => openMenu(event.currentTarget, [
+        { label: 'Convert again', run: () => reconvert(place) },
+        { label: 'Change icon', run: () => pick('thumb-file', place) },
+        { label: 'Fix zeroed numbers', run: () => pick('restore-file', place) },
+        !parent && { label: 'Add a subplace', run: () => openUpload(place.placeId) },
+        { label: 'Copy place ID', run: () => copyText(place.placeId, 'Place ID copied') },
+        { label: 'Delete game', danger: true, run: () => deleteGame(place) },
+      ]), { 'aria-haspopup': 'menu' })),
   ]);
   for (const tab of document.querySelectorAll('#game-tabs a')) {
     tab.href = `#games/${place.placeId}/${tab.dataset.tab}`;
     tab.classList.toggle('active', tab.dataset.tab === game.tab);
-    const counts = { report: (() => { const report = reportOf(place.placeId); return report ? (report.errors || '') : ''; })(), servers: (place.servers || []).length || '' };
-    badge(tab, counts[tab.dataset.tab] || '', tab.dataset.tab === 'report' ? 'bad' : null);
+    const report = reportOf(place.placeId);
+    const counts = { files: report ? report.errors : 0, assets: data.missing.filter((asset) => !asset.replaced && (asset.usedBy || []).some((use) => use.placeId === place.placeId)).length };
+    badge(tab, counts[tab.dataset.tab] || '', tab.dataset.tab === 'files' ? 'bad' : null);
   }
   for (const pane of document.querySelectorAll('section[data-view="game"] .pane')) pane.hidden = pane.dataset.pane !== game.tab;
   if (game.tab === 'overview') paintOverview(place);
-  if (game.tab === 'servers') $('pane-servers').replaceChildren(...serversPane(place));
-  if (game.tab === 'report') paintReport(place);
+  if (game.tab === 'assets') paint($('pane-assets'), JSON.stringify([place.placeId, data.missing, data.search && Object.values(data.search.assets).map((entry) => entry.state)]), () => gameAssets(place));
   if (game.tab === 'log') paintLog(place);
   if (game.tab === 'files') {
-    $('pane-files').replaceChildren(...filePane(place));
+    paintFile(place);
+    paintReport(place);
+    paintGameSteps(place);
     if (versionsKey !== `${place.placeId}:${place.version}`) loadVersions(place);
   }
   if (game.tab === 'settings' && (full || !$('pane-settings').firstChild || $('pane-settings').dataset.id !== place.placeId)) {
@@ -57,50 +71,35 @@ function renderGame(full) {
   }
 }
 
-// Overview: the facts, and what needs a look.
+// Overview: its servers and who is on them, what is wrong, the facts.
 function paintOverview(place) {
   const report = reportOf(place.placeId);
   const missing = data.missing.filter((asset) => !asset.replaced && (asset.usedBy || []).some((use) => use.placeId === place.placeId));
-  const reports = data.reports.filter((item) => item.placeId === place.placeId && item.status === 'open');
-  const errors = data.overview ? data.overview.errors.filter((line) => line.placeId === place.placeId).slice(0, 4) : [];
-  // The game's places: its start place first, then its subplaces.
+  const cases = waiting().filter((item) => item.kind === 'player' && [...item.reports, ...item.flags].some((entry) => String(entry.placeId) === place.placeId));
+  const about = data.reports.filter((report) => String(report.placeId) === place.placeId);
+  const reports = [about.filter((report) => report.status === 'open').length, about.filter((report) => report.status !== 'open').length];
+  const errors = data.overview ? data.overview.errors.filter((line) => line.placeId === place.placeId) : [];
   const root = gameOf(place) || place;
   const family = [root, ...subplacesOf(root)];
-  const signature = JSON.stringify([place, report, missing.map((asset) => [asset.id, asset.usedBy]), reports.map((item) => item.id), errors, data.runner.running,
-    family.map((member) => [member.placeId, member.name, playersIn(member)])]);
+  const signature = JSON.stringify([place, report, missing.length, cases.map((item) => item.key), errors.slice(0, 5), reports, data.runner.running, data.accounts.length, family.map((member) => [member.placeId, member.name, playersIn(member)])]);
   paint($('pane-overview'), signature, () => {
     const fact = (label, value) => [h('dt', { text: label }), h('dd', {}, value)];
-    const card = (title, body, action) => h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', { text: title }), action || null), h('div', { class: 'card-body' }, body));
-    const servers = (place.servers || []).filter((server) => server.state === 'running').length;
-    const reportBody = !report ? h('p', { class: 'muted', text: 'No report yet.' })
-      : h('div', { class: 'checks' },
-        h('span', { class: `check-chip ${report.loads === false ? 'bad' : 'good'}`, text: report.loads === false ? "Doesn't load" : 'Loads' }),
-        h('span', { class: `check-chip ${report.errors ? 'bad' : ''}`, text: plural(report.errors, 'error') }),
-        h('span', { class: `check-chip ${report.warnings ? 'warn' : ''}`, text: plural(report.warnings, 'warning') }),
-        report.convertedAt && h('span', { class: 'muted', text: `Converted ${ago(report.convertedAt)}` }));
-    return [
-      h('div', { class: 'overview-grid' },
-        h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', { text: 'About' }), link('Edit', `games/${place.placeId}/settings`, 'more')), place.description ? h('p', { class: 'about', text: place.description }) : null, h('dl', { class: 'facts' },
-          fact('Avatars', AVATARS[place.avatarType] || 'R6'),
-          fact('Players', `${playersIn(place)} now, ${place.maxPlayers} per server`),
-          fact('Servers', servers ? `${servers} running` : 'None running'),
-          fact('Added', when(place.createdAt)),
-          fact('Changed', when(place.updatedAt)))),
-        h('div', { class: 'overview-side' },
-          card('Places', h('ul', { class: 'mini-list' }, family.map((member) => h('li', {},
-            h('span', {}, member.placeId === place.placeId ? member.name : link(member.name, `games/${member.placeId}`)),
-            h('small', { text: member === root ? 'Start' : member.placeId })))),
-          btn('Add', 'small', () => openUpload(root.placeId))),
-          card('Converter', reportBody, link('Report', `games/${place.placeId}/report`, 'more')),
-          card('Missing assets', missing.length
-            ? h('ul', { class: 'mini-list whole' }, missing.slice(0, 4).map((asset) => h('li', { title: asset.name || null }, h('span', { text: firstObject(asset.usedBy.find((use) => use.placeId === place.placeId)) }), h('small', { text: asset.id }))))
-            : h('p', { class: 'muted', text: 'None asked for.' }), missing.length ? link(`All ${missing.length}`, `assets/missing/${place.placeId}`, 'more') : null),
-          card('Reports', reports.length
-            ? h('ul', { class: 'mini-list' }, reports.slice(0, 3).map((item) => h('li', {}, h('span', { text: item.reportedName || 'The game' }), h('small', { text: item.reason || '' }))))
-            : h('p', { class: 'muted', text: 'No open reports.' }), reports.length ? link('Open', `reports/game/${place.placeId}`, 'more') : null))),
-      errors.length ? card('Recent errors', h('div', { class: 'log-lines' }, errors.map((line) => h('div', { class: 'log-line bad' }, h('span', { class: 'at', text: line.at.slice(11, 16) }), h('span', { text: line.text })))),
-        link('Log', `games/${place.placeId}/log`, 'more')) : null,
-    ];
+    const line = (kind, title, sub, label, hash) => h('div', { class: `todo-line ${kind}` }, h('div', { class: 'grow' }, title, sub ? h('small', { text: sub, title: sub }) : null), link(label, hash));
+    const look = [
+      report && report.loads === false ? line('bad', "Doesn't load", null, 'Report', `games/${place.placeId}/files`) : null,
+      report && report.errors ? line('bad', plural(report.errors, 'converter error'), null, 'Report', `games/${place.placeId}/files`) : null,
+      errors.length ? line('bad', plural(errors.length, 'logged error'), errors[0].text, 'Log', `games/${place.placeId}/log`) : null,
+      cases.length ? line('warn', `${cases.length} to decide`, cases.map((item) => (item.userId === null ? 'The game itself' : item.name)).join(', '), 'Inbox', `inbox/game/${place.placeId}`) : null,
+      missing.length ? line('', plural(missing.length, 'missing asset'), missing.slice(0, 3).map((asset) => asset.name || asset.id).join(', '), 'Show', `games/${place.placeId}/assets`) : null,
+    ].filter(Boolean);
+    return h('div', { class: 'game-cols' },
+      h('div', {}, serversPane(place)),
+      h('div', { class: 'game-side' },
+        look.length ? h('div', {}, h('h2', { text: 'To look at' }), look) : null,
+        family.length > 1 ? h('div', {}, h('h2', { text: 'Places' }), h('ul', { class: 'mini-list' }, family.map((member) => h('li', {},
+          h('span', {}, member.placeId === place.placeId ? member.name : link(member.name, `games/${member.placeId}`)), h('small', { text: member === root ? 'Start' : playersIn(member) ? plural(playersIn(member), 'player') : 'Empty' }))))) : null,
+        h('div', {}, h('h2', { text: 'About' }), place.description ? h('p', { class: 'about-text', text: place.description }) : null, h('dl', { class: 'facts' },
+          fact('Players per server', String(place.maxPlayers)), fact('Avatars', AVATARS[place.avatarType] || 'R6'), fact('Added', day(place.createdAt)), fact('Changed', ago(place.updatedAt)), fact('Reports', h('span', { class: 'spaced' }, reports[0] ? link(`${reports[0]} waiting`, `inbox/game/${place.placeId}`) : null, reports[1] ? link(`${reports[1]} decided`, `inbox/done/game/${place.placeId}`) : null, reports[0] + reports[1] ? null : 'None'))))));
   });
 }
 
@@ -114,11 +113,12 @@ async function loadReport(place) {
   } catch (error) {
     game.report = { placeId: place.placeId, value: undefined, error: error.message, loading: false };
   }
-  if (game.id === place.placeId && game.tab === 'report') paintReport(place);
+  if (game.id === place.placeId && game.tab === 'files') paintReport(place);
 }
 
 function paintReport(place) {
-  const pane = $('pane-report');
+  const pane = $('game-report');
+  if (!pane) return;
   if (game.report.placeId !== place.placeId) {
     pane.dataset.sig = '';
     pane.replaceChildren(h('p', { class: 'empty', text: 'Loading' }));
@@ -126,7 +126,7 @@ function paintReport(place) {
     return;
   }
   const report = game.report.value;
-  paint(pane, JSON.stringify([report, game.report.error, game.reportFilter, game.reportText]), () => {
+  keepFocus(pane, () => paint(pane, JSON.stringify([report, game.report.error, game.reportFilter, game.reportText]), () => {
     if (game.report.error) return h('p', { class: 'empty', text: game.report.error });
     if (!report) {
       return h('div', { class: 'empty-start padded' }, h('div', { text: 'No report yet.' }),
@@ -142,8 +142,7 @@ function paintReport(place) {
     shown.sort((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3));
     const seg = h('div', { class: 'seg' }, [['all', 'All', issues.length], ['error', 'Errors', count('error')], ['warning', 'Warnings', count('warning')], ['info', 'Info', count('info')]]
       .map(([key, label, n]) => h('button', { type: 'button', class: game.reportFilter === key ? 'active' : '', onclick: () => { game.reportFilter = key; paintReport(place); } }, label, h('span', { class: 'n', text: n || '' }))));
-    const search = h('input', { type: 'search', class: 'search', placeholder: 'Find', value: game.reportText, 'aria-label': 'Find an issue' });
-    search.addEventListener('input', () => { game.reportText = search.value; paintReport(place); search.focus(); });
+    const search = findBox('Find an issue', game.reportText, (value) => { game.reportText = value; paintReport(place); });
     return [
       h('div', { class: 'card report-top' },
         h('div', { class: 'checks' },
@@ -151,8 +150,7 @@ function paintReport(place) {
           checks.scripts !== undefined && h('span', { class: 'check-chip', text: plural(Number(checks.scripts) || 0, 'script') }),
           h('span', { class: `check-chip ${checks.scriptsFailed ? 'bad' : ''}`, text: `${Number(checks.scriptsFailed) || 0} don't compile` }),
           h('span', { class: `check-chip ${checks.runErrors ? 'bad' : ''}`, text: plural(Number(checks.runErrors) || 0, 'run error') })),
-        h('div', { class: 'muted small' }, `Converted ${whenIn(report.convertedAt)}`, report.converterVersion ? `, converter ${report.converterVersion}` : ''),
-        btn('Convert again', 'small', () => reconvert(place))),
+        h('div', { class: 'muted small' }, `Converted ${whenIn(report.convertedAt)}`, report.converterVersion ? `, converter ${report.converterVersion}` : '')),
       h('div', { class: 'toolbar' }, seg, h('span', { class: 'grow' }), search),
       shown.length
         ? h('div', { class: 'table-wrap' }, h('table', { class: 'table issues' },
@@ -164,7 +162,7 @@ function paintReport(place) {
             h('td', { text: issue.message || '' }))))))
         : h('p', { class: 'empty', text: issues.length ? 'Nothing matches.' : 'No issues.' }),
     ];
-  });
+  }));
 }
 
 async function reconvert(place) {
@@ -223,48 +221,43 @@ function paintLog(place) {
   if (follow) out.scrollTop = out.scrollHeight;
 }
 
+// One server of a game, from its page or the list on Server.
+const serverUrl = (place, server) => `/api/places/${place.placeId}/servers/${server.jobId}`;
+const shortJob = (server) => `#${server.jobId.slice(0, 6)}`;
+const canRestart = (server) => !/^r/.test(server.privateId || '');
+const restartServer = (place, server) => act(() => change('POST', `${serverUrl(place, server)}/restart`, '{}'), `Restarting ${shortJob(server)}`, `${shortJob(server)} is restarting`);
+async function stopServer(place, server) {
+  const players = Array.isArray(server.players) ? server.players.length : 0;
+  if (players && !await ask(`Stop ${shortJob(server)}?`, `${plural(players, 'player')} will be saved and sent back to the launcher.`, 'Stop', true)) return;
+  act(() => change('POST', `${serverUrl(place, server)}/stop`, '{}'), `Stopping ${shortJob(server)}`, `${shortJob(server)} stopped`);
+}
+
 function serversPane(place) {
   const servers = place.servers || [];
   const parts = [];
-  const restartAll = btn('Restart all', 'small', () => act(() => change('POST', `/api/places/${place.placeId}/restart`, '{}'),
-    `Restarting ${place.name}`, 'Restarting. Players were saved first.'));
-  restartAll.disabled = !servers.length;
-  parts.push(h('div', { class: 'pane-head' }, h('h2', { text: servers.length ? plural(servers.length, 'server') : 'Servers' }), restartAll));
-
+  parts.push(h('h2', { text: servers.length ? plural(servers.length, 'server') : 'Servers' }));
   if (!servers.length) {
     const text = !place.enabled ? 'The game is offline.'
       : !data.runner.running ? 'Waiting for the always-on server.'
         : place.keepRunning ? 'Starting one.' : 'None running. One starts when someone joins.';
-    parts.push(h('p', { class: 'empty', text }));
+    parts.push(h('div', { class: 'card' }, h('p', { class: 'empty', text })));
   }
-  const cards = h('div', { class: 'srv-grid' });
-  for (const server of servers) {
+  if (servers.length) parts.push(h('div', { class: 'card rows' }, servers.map((server) => {
     const players = Array.isArray(server.players) ? server.players : null;
-    const short = server.jobId.slice(0, 6);
-    const base = `/api/places/${place.placeId}/servers/${server.jobId}`;
     const running = server.state === 'running';
-    cards.append(h('div', { class: 'card srv' },
-      h('div', { class: 'srv-top' },
-        h('code', { text: `#${short}`, title: `Job ${server.jobId}${server.address ? `, ${server.address}` : ''}` }),
-        h('span', { class: `state ${running ? 'live' : server.state === 'error' ? 'error' : 'busy'}`, text: running ? 'Running' : capital(server.state) }),
-        h('span', { class: 'grow' }),
-        // One a game reserved only ever stops (lib/reservedservers.js).
-        !/^r/.test(server.privateId || '') && btn('Restart', 'small', () => act(() => change('POST', `${base}/restart`, '{}'), `Restarting #${short}`, `#${short} is restarting`)),
-        btn('Stop', 'small', async () => {
-          if (players && players.length && !await ask(`Stop #${short}?`, `${plural(players.length, 'player')} will be saved and sent back to the launcher.`, 'Stop', true)) return;
-          act(() => change('POST', `${base}/stop`, '{}'), `Stopping #${short}`, `#${short} stopped`);
-        })),
-      server.privateId && h('div', { class: 'srv-private' }, icon('lock'), server.privateName || 'Private server'),
-      server.state === 'error' && h('div', { class: 'srv-error', text: server.lastError || 'It did not start.' }),
-      running && (players && players.length
-        ? h('div', { class: 'chips' }, players.map((name) => h('a', { class: 'chip', href: `#${playerHash(name)}`, text: name })))
-        : h('div', { class: 'muted', text: players ? `Empty${server.idleSince ? ` for ${duration(Date.now() - Date.parse(server.idleSince))}` : ''}` : 'Busy' })),
-      running && h('div', { class: 'srv-foot' },
-        h('span', { text: `${players ? players.length : '?'} / ${server.maxPlayers || place.maxPlayers} players` }),
-        server.memoryMB && h('span', { text: `${server.memoryMB} MB` }),
-        server.startedAt && h('span', { text: `Up ${duration(Date.now() - Date.parse(server.startedAt))}` }))));
-  }
-  if (servers.length) parts.push(cards);
+    return h('div', { class: 'srv-line' },
+      h('div', { class: 'srv-meta' },
+        h('b', { class: running ? null : 'state-word', text: running ? `${players ? players.length : '?'} of ${server.maxPlayers || place.maxPlayers}` : capital(server.state) }),
+        server.privateId ? h('span', { class: 'tag', text: server.privateName || 'Private server' }) : null,
+        running && server.startedAt ? h('span', { text: `Up ${duration(Date.now() - Date.parse(server.startedAt))}` }) : null,
+        running && server.memoryMB ? h('span', { text: `${server.memoryMB} MB` }) : null,
+        h('code', { text: shortJob(server), title: `Job ${server.jobId}` })),
+      h('div', { class: 'btn-row' },
+        canRestart(server) && btn('Restart', 'small', () => restartServer(place, server)),
+        btn('Stop', 'small', () => stopServer(place, server))),
+      server.state === 'error' ? h('div', { class: 'srv-error people', text: server.lastError || 'It did not start.' }) : null,
+      running && players && players.length ? h('div', { class: 'people' }, players.map((name) => h('a', { class: 'person', href: `#${playerHash(name)}` }, facePic(name), name))) : null);
+  })));
 
   if (place.teamCreate) {
     const edit = place.cloudEdit;
@@ -382,7 +375,25 @@ function settingsForm(place) {
   return form;
 }
 
-function filePane(place) {
+// The report and the steps are drawn by themselves, so searching or picking
+// there goes on while the file above them changes.
+function paintFile(place) {
+  const pane = $('pane-files');
+  if (pane.dataset.id !== place.placeId) {
+    pane.dataset.id = place.placeId;
+    pane.replaceChildren(h('div', { id: 'game-file' }),
+      h('div', { class: 'game-part' }, h('div', { class: 'home-head' }, h('h2', { text: 'Converter' }), btn('Convert again', '', () => reconvert(place))), h('div', { id: 'game-report' })),
+      h('details', { class: 'notes', open: stepsOpen, ontoggle: (event) => { stepsOpen = event.target.open; } }, h('summary', { id: 'game-steps-title' }), h('div', { id: 'game-steps' })));
+  }
+  $('game-steps-title').textContent = `Steps for this game${place.converter ? ` (${Object.keys(place.converter).length} of its own)` : ''}`;
+  const job = replacing && replacing.placeId === place.placeId ? replacing : null;
+  const fixed = restoreResult && restoreResult.placeId === place.placeId ? restoreResult : null;
+  const signature = JSON.stringify([place.file, place.fileSize, place.version, place.versionSource, place.uploadedFrom, place.createdAt, place.updatedAt, place.notes, versions.placeId === place.placeId && versions,
+    fixed && [fixed.file, fixed.restored, fixed.stillZero], job && [job.phase, job.file && [job.file.name, job.file.size], job.error, job.result, job.phase === 'ready' && [playersIn(place), (place.servers || []).length]]]);
+  paint($('game-file'), signature, () => filePart(place));
+}
+
+function filePart(place) {
   const fact = (label, value) => [h('dt', { text: label }), h('dd', {}, value)];
   const parts = [h('div', { class: 'split wide-left file-split' },
     h('div', { class: 'stack' }, replaceCard(place), versionsList(place)),
@@ -393,25 +404,28 @@ function filePane(place) {
       place.uploadedFrom && place.uploadedFrom !== place.versionSource ? fact('Uploaded from', place.uploadedFrom) : [],
       fact('Added', when(place.createdAt)),
       fact('Changed', when(place.updatedAt))),
-    h('div', { class: 'file-acts' },
-      btn('Convert again', 'quiet', () => reconvert(place)),
-      link(place.converter ? 'Converter: own settings' : 'Converter settings', `games/converter/${place.placeId}`, 'btn quiet'),
-      btn('Fix zeroed numbers', 'quiet', () => pick('restore-file', place), { title: 'Fill IntValues that are 0 from the original place file' }),
-      btn('Change icon', 'quiet', () => pick('thumb-file', place)))))];
+    ))];
   if (restoreResult && restoreResult.placeId === place.placeId) parts.push(restoreCard(restoreResult));
   if (place.notes && place.notes.length) {
     parts.push(h('details', { class: 'notes' }, h('summary', { text: `Conversion notes (${place.notes.length})` }), h('pre', { text: place.notes.join('\n') })));
   }
-  parts.push(h('div', { class: 'danger-zone' },
-    h('div', {}, h('b', { text: 'Delete this game' }), h('p', { text: `Saves are kept, and place ${place.placeId} is never given to another game.` })),
-    btn('Delete', 'danger', async () => {
-      const subs = subplacesOf(place).length;
-      const orphans = subs === 1 ? ' Its subplace becomes a game of its own, offline.' : subs ? ` Its ${subs} subplaces become games of their own, offline.` : '';
-      if (!await ask(`Delete ${place.name}?`, `The file moves to places\\deleted. Saves and the icon stay, and place ${place.placeId} is never reused.${orphans}`, 'Delete', true)) return;
-      const done = await act(() => change('DELETE', `/api/places/${place.placeId}`), `Deleting ${place.name}`, `${place.name} deleted`);
-      if (done) location.hash = 'games';
-    })));
-  return parts.filter(Boolean);
+  return parts;
+}
+
+let stepsOpen = false;       // the converter steps on the File tab are unfolded
+
+async function restartGame(place) {
+  const players = playersIn(place);
+  if (players && !await ask(`Restart ${place.name}?`, `${players === 1 ? '1 player is' : `${players} players are`} saved and can join again right away.`, 'Restart')) return;
+  act(() => change('POST', `/api/places/${place.placeId}/restart`, '{}'), `Restarting ${place.name}`, 'Restarting');
+}
+
+async function deleteGame(place) {
+  const subs = subplacesOf(place).length;
+  const orphans = subs === 1 ? ' Its subplace becomes a game of its own, offline.' : subs ? ` Its ${subs} subplaces become games of their own, offline.` : '';
+  if (!await ask(`Delete ${place.name}?`, `The file moves to places\\deleted. Saves and the icon stay, and place ${place.placeId} is never reused.${orphans}`, 'Delete', true)) return;
+  const done = await act(() => change('DELETE', `/api/places/${place.placeId}`), `Deleting ${place.name}`, `${place.name} deleted`);
+  if (done) location.hash = 'games';
 }
 
 let pendingPlace = null;     // which game the hidden file inputs are for
@@ -561,7 +575,7 @@ function versionsList(place) {
     h('h2', { text: 'Previous versions' }),
     h('div', { class: 'card list' }, versions.list.map((version) => h('div', { class: 'list-row' },
       h('div', { class: 'text' }, h('b', { text: when(version.savedAt) }), h('small', { text: size(version.size) })),
-      btn('Restore', 'small', () => restoreVersion(place, version))))));
+      btn('Restore', 'small', () => restoreVersion(placeById(place.placeId) || place, version))))));
 }
 
 async function restoreVersion(place, version, undo) {
@@ -594,7 +608,7 @@ views.game = {
     const [id, tab] = args;
     const switched = game.id !== id;
     game.id = id;
-    game.tab = TABS.includes(tab) ? tab : 'overview';
+    game.tab = TABS.includes(tab) ? tab : OLD_TABS[tab] || 'overview';
     if (switched) {
       $('pane-settings').dataset.id = '';
       $('pane-log').replaceChildren();
@@ -605,7 +619,7 @@ views.game = {
     renderGame(switched);
   },
   render(what) {
-    if (['places', 'overview', 'missing', 'reports'].includes(what)) renderGame(false);
+    if (['places', 'overview', 'missing', 'reports', 'moderation'].includes(what)) renderGame(false);
   },
   tick(current) {
     if (current === 'game' && game.tab === 'log' && placeById(game.id)) loadGameLog(placeById(game.id));

@@ -1,0 +1,120 @@
+// Radon's game graphics: shared by all parts of the DLL. README.md says how it works.
+#pragma once
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <d3d11.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <algorithm>
+#include <initializer_list>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+enum Level { Off, Low, Medium, High, Rays };
+extern const char* const kLevels[5]; // their names in the settings file
+
+// What the game draws with a shader (kinds.txt knows them by checksum).
+enum Kind : uint8_t {
+  Other, Sky, Water, Sign, Shade, Blob,       // pixel shaders: Shade is the game's own corner shade, Blob its shadows under players
+  Neon, Mirror, Metal, Polished, Plastic,     // surfaces that glow or shine
+  Still, Moving, Ground,                      // vertex shaders: parts that stand still, parts with their own places, terrain
+};
+
+template <class T> void drop(T*& p) { if (p) { p->Release(); p = nullptr; } }
+
+// --- calls.cpp: the game's device and what it is drawing now
+extern ID3D11Device* gDevice;
+extern ID3D11DeviceContext* gContext;
+extern bool gInside;  // our own calls: not to be looked at
+extern bool gBroken;  // something does not work on this card: leave the picture alone until the level changes
+
+// The game's constants for the whole picture, as its shaders have them.
+struct GameBlock {
+  float view[4][4];
+  float right[4], up[4], back[4], camera[4], ambient[4], sun[4], sunDirection[4], backLight[4];
+  float fog[4], fogColor[4], lightBorder[4], lightMap[4][4], fade[4], outline[4], blob[3][4];
+};
+static_assert(sizeof(GameBlock) == 384, "the size of the game's block");
+
+struct Frame {
+  GameBlock game;
+  ID3D11Resource *color, *depth;
+  UINT width, height, samples;
+  ID3D11ShaderResourceView* light; // the game's light around the camera (3D)
+};
+extern Frame gFrame;
+void hook(ID3D11Device* device, ID3D11DeviceContext* context);
+
+// --- passes.cpp: our picture
+struct Tex {
+  ID3D11Texture2D* t = nullptr;
+  ID3D11ShaderResourceView* s = nullptr;
+  ID3D11UnorderedAccessView* u = nullptr;
+  ID3D11RenderTargetView* r = nullptr;
+  UINT w = 0, h = 0;
+  bool make(UINT width, UINT height, DXGI_FORMAT format, UINT bind, UINT samples = 1);
+  void free();
+};
+bool prepare();     // textures for this level and size; false when there is nothing to draw with
+void draw();        // everything, between the world and what is see-through
+void beforeWater(); // keeps what lies under water
+ID3D11PixelShader* signShader(); // for signs after draw(); nullptr: draw() did nothing
+void signsDone();
+bool effectSight(); // before the first one of a frame
+void runEffect(ID3D11ComputeShader* code, Tex& in, Tex& out);
+ID3D11Buffer* effectFacts(); // all an effect gets to know besides the pictures
+void freePictures();
+void forgetDevice(); // the game made itself a new one
+
+// --- sun.cpp: shadows. The game's own draws once more, seen from the sun
+struct SunBlock {
+  float row[3][3][4]; // for each of the pictures: the world to its u, v and depth
+  float info[3][4];   // one pixel in studs, its whole depth in studs, half its size in studs, 1 when it is there
+};
+extern bool gFlat; // this game has no shadows (hlsl/sunny.hlsl): it gets none from us
+extern SunBlock gSun;
+extern ID3D11ShaderResourceView* gSunMap;
+void sunNewFrame();
+void sunSaw(ID3D11VertexShader* shader, Kind shape, Kind surface, UINT count, UINT start, INT base); // one of the game's draws
+void sunConstants(ID3D11Buffer* buffer, const void* data, UINT bytes); // the game fills a constant buffer
+void sunWrote(ID3D11Resource* resource);                               // the game changes something
+void sunDraw();
+bool sunShines(); // there were shadows in the last frame
+bool sunMark(ID3D11RenderTargetView* mask, ID3D11DepthStencilView* depth); // what shines or glows
+void sunFree();
+
+// --- effects.cpp: players' own effects
+void effectsRun(Tex*& picture, Tex*& other);
+void effectsFree();
+struct EffectWish { std::string file; float sliders[8]; };
+void effectsSet(const std::vector<EffectWish>& wishes); // from the settings file
+void effectsStatus(std::string& out);
+
+// --- settings.cpp
+extern int gLevel;
+extern float gStrength;
+bool settingsStart(); // false: nobody asked for us, stay out of the way
+void settingsCard(ID3D11Device* device, const char* problem); // "card": too old for all this
+void settingsLook();  // now and then: did the file change?
+void settingsChanged(); // write the status file again
+std::wstring wide(const std::string& text);
+
+// --- small things
+#ifdef RADONFX_TESTS
+void testStart();
+bool testWanted();
+void testDevice();
+void note(const char* format, ...);
+void tick(const char* name);
+void testFrameStart();
+void testFrameEnd();
+IDXGIAdapter* testCard();
+#else
+inline void note(const char*, ...) {}
+inline void tick(const char*) {}
+inline void testFrameStart() {}
+inline void testFrameEnd() {}
+#endif

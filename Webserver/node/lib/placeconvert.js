@@ -127,13 +127,6 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
     return { hits: result.hits, error: result.error, samples: result.samples };
   }
 
-  // A model (Studio's Toolbox inserts it) through the same converter, for
-  // 2017 Studio -> its XML.
-  async function convertModel(bytes) {
-    const input = rbxbinary.placeXml(bytes);
-    return placefile.convertPlace(input.xml, { unionShapes: await unionShapes(input.xml) }).output;
-  }
-
   const queue = [];
   let checking = false;
 
@@ -184,5 +177,5 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
     return report;
   }
 
-  return { convert, tryRule, convertModel, stored, unionShapes };
+  return { convert, tryRule, stored, unionShapes };
 };

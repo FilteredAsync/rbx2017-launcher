@@ -53,8 +53,9 @@ function prune() {
 
 // --- the game files ------------------------------------------------------------------------
 
-// { name in lower case -> bytes } of the programs in the Client folder of a zip.
-async function programsInZip(file) {
+// { name in lower case -> bytes } of the files in a zip whose path matches:
+// the pattern's first group is the name.
+async function filesInZip(file, pattern) {
   const handle = await fs.promises.open(file, 'r');
   try {
     const read = async (at, length) => {
@@ -71,7 +72,7 @@ async function programsInZip(file) {
     for (let at = 0; at + 46 <= list.length && list.readUInt32LE(at) === 0x02014b50;) {
       const nameLength = list.readUInt16LE(at + 28);
       const name = list.toString('utf8', at + 46, at + 46 + nameLength);
-      const match = /^Client\/([^/]+\.(?:exe|dll))$/i.exec(name);
+      const match = pattern.exec(name);
       if (match) {
         const start = list.readUInt32LE(at + 42);
         const head = await read(start, 30);
@@ -98,7 +99,7 @@ function knownFiles() {
   if (known.key !== key) {
     known = {
       key,
-      hashes: programsInZip(file).then((programs) => {
+      hashes: filesInZip(file, /^Client\/([^/]+\.(?:exe|dll))$/i).then((programs) => {
         const hashes = {};
         for (const [name, bytes] of Object.entries(programs)) hashes[name] = crypto.createHash('sha256').update(bytes).digest('hex');
         return Object.keys(hashes).length ? hashes : null;
@@ -111,10 +112,13 @@ function knownFiles() {
   return known.hashes;
 }
 
-// The first of a player's files that is not ours, or null.
+// The first of a player's files that is not ours, or null. d3d11.dll is there
+// with the game graphics on, and has to be this server's (lib/shaders.js).
 async function changedFile(files) {
-  const ours = await knownFiles();
-  if (!ours) return null;
+  const game = await knownFiles();
+  if (!game) return null;
+  const shaders = require('./shaders').info();
+  const ours = Object.assign({}, game, { 'd3d11.dll': shaders ? shaders.sha256 : null });
   const given = Object.entries(files && typeof files === 'object' ? files : {}).slice(0, 10);
   if (!given.some(([name]) => /\.exe$/i.test(name))) return 'the game';
   const other = given.find(([name, hash]) => ours[name.toLowerCase()] !== String(hash));
@@ -138,6 +142,7 @@ async function start(identity, body) {
     const changed = await changedFile(body.files);
     if (changed) {
       log(`${identity.name} (${identity.userId}): ${changed} is not the one from this server`);
+      if (required() && changed.toLowerCase() === 'd3d11.dll') return { error: 'The game graphics have changed. Press Play again.' };
       if (required()) return { error: 'The game files on this PC were changed. Download them again (Settings > Network).', repair: true };
     }
   }
@@ -196,4 +201,4 @@ function problem(userId) {
 
 const kicks = (userIds) => userIds.map((userId) => ({ userId, reason: problem(userId) })).filter((entry) => entry.reason);
 
-module.exports = { start, beat, exempt, problem, kicks, required, knownFiles, EVERY_SECONDS };
+module.exports = { start, beat, exempt, problem, kicks, required, knownFiles, filesInZip, EVERY_SECONDS };

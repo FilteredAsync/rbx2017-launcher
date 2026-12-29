@@ -135,7 +135,9 @@ function xmlEscape(text) {
 const INT32_MAX = 2147483647n;
 
 // XML model with just the CharacterMeshes whose IDs fit the 2017 engine's
-// 32-bit properties. Returns { xml, kept, skipped }.
+// 32-bit properties. One of only zeros is of a package made for R15 alone: the
+// engine would paint some other texture over the body, so it goes too.
+// Returns { xml, kept, skipped }.
 function characterMeshXml(meshes) {
   let xml = '<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
     + ' xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">\n'
@@ -144,6 +146,7 @@ function characterMeshXml(meshes) {
   let skipped = 0;
   meshes.forEach((mesh) => {
     const ids = [mesh.meshId, mesh.baseTextureId, mesh.overlayTextureId];
+    if (ids.every((id) => id === 0n)) return;
     if (ids.some((id) => id < 0n || id > INT32_MAX)) {
       skipped++;
       return;
@@ -186,7 +189,7 @@ function bodyPartXml(buffer) {
 
   const meshes = model.filter((one) => one.className === 'CharacterMesh').slice(0, 1).map((one) => {
     const ids = ['MeshId', 'BaseTextureId', 'OverlayTextureId'].map((name) => [name, String(one.props[name] || 0)]);
-    if (ids.some(([, id]) => !/^\d+$/.test(id) || BigInt(id) > INT32_MAX)) return '';
+    if (ids.some(([, id]) => !/^\d+$/.test(id) || BigInt(id) > INT32_MAX) || ids.every(([, id]) => Number(id) === 0)) return '';
     return item('CharacterMesh', `${text('Name', one.name)}<token name="BodyPart">${Number(one.props.BodyPart) || 0}</token>`
       + ids.map(([name, id]) => `<int name="${name}">${id}</int>`).join(''));
   }).join('');

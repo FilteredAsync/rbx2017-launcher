@@ -254,7 +254,7 @@ button opens it). Changes need the host key (config\host-key.txt).
   - Servers start on demand: a game that is online gets a server when the
     first player joins it (the launcher shows "Starting a server..."), and
     more servers when those are full ("Players per server" under Edit). A
-    server nobody has played on for idleStopMinutes (default 15) stops again,
+    server nobody has played on for idleStopMinutes (default 5) stops again,
     so a game nobody plays has no server. Tick "Keep one server running"
     under Edit to have one up all the time. Each server is listed under its
     game with its own Restart and Stop.
@@ -309,8 +309,13 @@ Server-wide settings, config\dedicated.json (every field optional):
                                    reserves for a group of players, like
                                    Cube Cavern's dungeons, get half of them
                                    at most and stop after 2 empty minutes
-      "idleStopMinutes": 15,       stop a server nobody has played on this
-                                   long; 0 = never
+      "idleStopMinutes": 5,        stop a server nobody has played on this
+                                   long; 0 = never. It starts again in a few
+                                   seconds when someone joins. When maxGames
+                                   run, an empty one makes room for a player
+                                   who wants another game
+      "keepFreeMB": 1500,          with less memory free than this, empty
+                                   servers stop after 1 minute; 0 = off
       "memoryLimitMB": 3000,       per game; 0 = no limit (an RCC can use 4096)
       "healthCheckSeconds": 60,
       "failedChecksBeforeRestart": 3,

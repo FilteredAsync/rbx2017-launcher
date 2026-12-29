@@ -20,7 +20,8 @@
 //   GET  avatar           (session) -> the account's avatar
 //   POST avatar           (session) {bodyColors, assets: [{id}]} -> saves it
 //   POST avatar/copy      (session) copies the Roblox account with the same name
-//   POST avatar/image     (session, or ?guest=1) PNG the launcher drew of the avatar
+//   POST avatar/image     (session, or ?guest=1) PNG the launcher drew of the avatar,
+//                         then with ?head=1 the one of its head -> {soon: a better one is drawn}
 //   GET  catalog          ?category=&keyword=&cursor= -> items (featured list without a keyword)
 //   GET  bundle/<id>      the items in a package
 //   GET  item-info/<id>   an item's page: price (null off sale), type, creator, owned
@@ -50,7 +51,8 @@
 //   POST game/<placeId>/vote   (session) {vote: 1 | -1 | 0} -> {votes}
 //   GET  robux            (session) your Robux: {balance, earn, history}
 //                         (lib/robux.js); also gives the daily bonus
-//   GET  picture/<userId> an account's saved avatar picture (PNG), for the website
+//   GET  picture/<userId> an account's saved avatar picture (PNG), for the website;
+//                         ?head=1 the head alone (&size=420 large, else 150 px)
 //   GET  counts, chat..., messages...   chat and private messages (lib/talkapi.js)
 //   GET|POST groups...   groups (lib/groupapi.js)
 //   GET|POST membership..., limiteds..., trades...   Builders Club, limiteds, trades (lib/economyapi.js)
@@ -58,6 +60,7 @@
 //   GET|POST login/..., account/..., moderation/...   2-step verification, linked accounts,
 //                        a new username, warnings and bans (lib/accountapi.js)
 //   GET|POST creator..., profile/games, ads...   the Develop page, games on profiles, banners (lib/creatorapi.js)
+//   GET|POST|DELETE user-assets..., library...   things players make, the Library (lib/storeapi.js)
 //
 // The session is the token from login, sent as "Authorization: Bearer ...",
 // the same accounts and sessions Studio uses (lib/accounts.js).
@@ -99,9 +102,14 @@ const robux = require('./robux');
 const catalog = require('./catalog');
 const analytics = require('./analytics');
 const creatorstore = require('./creatorstore');
+const userassets = require('./userassets');
+const favorites = require('./favorites');
+const forums = require('./forums');
+const points = require('./points');
 const gameaccess = require('./gameaccess');
 const moderation = require('./moderation');
 const playguard = require('./playguard');
+const painter = require('./painter');
 
 const TICKET_MS = 5 * 60 * 1000;
 const tickets = new Map();
@@ -190,6 +198,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   const forumApi = require('./forumapi')({ sendJson, jsonBody });
   const accountApi = require('./accountapi')({ send, sendJson, jsonBody });
   const creatorApi = require('./creatorapi')({ sendJson, sendFile, jsonBody, playersNow });
+  const storeApi = require('./storeapi')({ sendJson, jsonBody });
   function account(ctx) {
     const who = accounts.fromRequest(ctx.req);
     if (who) try { analytics.seen(who.userId, ctx); } catch (error) { /* only numbers */ }
@@ -444,6 +453,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     const online = onlinePlayers();
     try { analytics.minute(online); } catch (error) { /* only numbers */ }
     try { gameaccess.played(online, creatorstore.soldAccess); } catch (error) { /* next minute */ }
+    try { userassets.finishTakeDowns(); } catch (error) { /* next minute */ }
     try { creatorstore.payOut(); } catch (error) { /* next minute */ }
     try {
       const library = libraryPlaces();
@@ -739,6 +749,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       players,
       playing: players.length,
     };
+    if (viewer && server.members.includes(viewer.userId)) result.member = true;
     if (mine) Object.assign(result, { code: server.code, members: server.members.length });
     return result;
   }
@@ -816,6 +827,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   }
 
   async function assetDetails(id) {
+    // Made here (lib/userassets.js): its maker can rename it.
+    if (userassets.known(id)) { const item = userassets.get(id); return item ? { typeId: item.type, name: item.name } : null; }
     const known = details()[String(id)];
     if (known) return known;
     const data = await assets.httpGetJson(`https://economy.roblox.com/v2/assets/${id}/details`, 10000);
@@ -827,6 +840,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   // An asset's type (8 hat, 27 torso...) if it was looked up before, as all
   // that players own or wear is; 0 if not.
   function knownType(id) {
+    if (userassets.known(id)) return (userassets.get(id) || { type: 0 }).type;
     const info = details()[String(id)];
     return info ? info.typeId : 0;
   }
@@ -843,8 +857,13 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       if (found) avatarStore.set(who.userId, saved, 'roblox-copy');
     }
     for (const asset of saved.assets) rememberDetails(asset.id, asset.typeId, asset.name);
-    return { account: who, avatarType: saved.avatarType === 'R15' ? 'R15' : 'R6', bodyColors: saved.bodyColors, assets: saved.assets, source: saved.source || 'edited', hasImage: avatarStore.imageIsCurrent(who.userId) };
+    return { account: who, avatarType: saved.avatarType === 'R15' ? 'R15' : 'R6', bodyColors: saved.bodyColors, assets: saved.assets, source: saved.source || 'edited', hasImage: avatarStore.imageIsCurrent(who.userId), hasHead: avatarStore.hasHead(who.userId) };
   }
+
+  const worn = (userId) => ((avatarStore.get(userId) || {}).assets || []);
+  // Among these is something that waits for an admin: pictures of it are not for others yet.
+  const anyWaits = (assets) => assets.some((asset) => userassets.known(asset.id) && !userassets.file(asset.id));
+  const wearsWaiting = (userId) => anyWaits(worn(userId));
 
   // Checks what the editor sends: known, wearable items, at most one of each
   // kind (three hats, ten accessories in all).
@@ -857,8 +876,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     for (const item of wanted) {
       const id = core.decimal(String(item && item.id));
       if (id === null || id === '0' || result.some((asset) => asset.id === id)) continue;
-      const info = await assetDetails(id);
-      if (!info) return { error: `Could not look up item ${id} on Roblox. Try again in a minute.` };
+      const info = userassets.known(id) && !userassets.file(id, who) ? null : await assetDetails(id);
+      if (!info) return { error: userassets.known(id) ? 'One of these items is gone. Take it off first.' : `Could not look up item ${id} on Roblox. Try again in a minute.` };
       const typeId = info.typeId;
       if (!ACCESSORY_TYPES.has(typeId) && !SINGLE_TYPES.has(typeId) && typeId !== GEAR_TYPE) return { error: `"${info.name}" cannot be worn in this version of Roblox.` };
       const count = (counts.get(typeId) || 0) + 1;
@@ -891,7 +910,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     const current = await describeAvatar(who);
     const replaced = new Set(bundle.items.map((item) => item.typeId));
     const assets = current.assets.filter((asset) => !replaced.has(asset.typeId)).concat(bundle.items);
-    if (ownership.ownsBundle(who.userId, bundle.id)) ownership.grantAll(who.userId, bundle.items.map((item) => item.id));
+    if (ownership.ownsBundle(who.userId, bundle.id)) ownership.grantAll(who.userId, bundle.items.map((item) => item.id).filter((id) => !marketplace.isPassHere(id)));
     const cleaned = await cleanAvatar({ bodyColors: current.bodyColors, assets }, who);
     if (cleaned.error) return cleaned;
     avatarStore.set(who.userId, cleaned.avatar, 'edited');
@@ -947,8 +966,9 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
 
   // GET inventory: what a player owns, by category (CATEGORIES keys, or
   // "packages", "gear"), newest first. Game passes and other non-catalog IDs
-  // in data/ownership.json are left out.
-  async function inventory(userId, categoryKey) {
+  // in data/ownership.json are left out. viewer: who looks; clothes that wait
+  // for an admin are only listed for their maker.
+  async function inventory(userId, categoryKey, viewer = null) {
     catalog.grantStarter(userId);
     const out = [];
     if (categoryKey === 'packages' || categoryKey === 'all') {
@@ -967,6 +987,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     for (const id of ids) {
       if (seen.has(id) || out.length >= 300) continue;
       seen.add(id);
+      if (userassets.known(id) && !userassets.file(id, viewer)) continue;
       const info = await assetDetails(id);
       if (!info || !catalog.TYPE_NAMES[info.typeId] || info.typeId === 32) continue;
       if (types && !types.includes(info.typeId)) continue;
@@ -1044,6 +1065,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     } else if (classic && !bundle) {
       item.price = CLASSIC_IDS.has(String(item.id)) ? 0 : catalog.offSalePrice(item.typeId);
     }
+    if (!bundle && marketplace.isPassHere(item.id)) item.price = null; // lib/catalog.js does not sell it
     if (!bundle && item.typeId) rememberDetails(item.id, item.typeId, item.name);
     return item;
   }
@@ -1087,7 +1109,19 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     });
   }
 
+  // Clothes that players here made and sell come before Roblox's.
   async function search(categoryKey, keyword, cursor, classicOnly) {
+    const category = CATEGORIES[categoryKey];
+    const words = keyword.toLowerCase().split(/\s+/).filter(Boolean);
+    const ours = !category || cursor || !(category.types || []).some((type) => userassets.CLOTHES.has(type)) ? [] : userassets.forSale(new Set(category.types))
+      .filter((item) => words.every((word) => `${item.name} ${item.creator}`.toLowerCase().includes(word))).slice(0, 30)
+      .map((item) => ({ id: item.id, kind: 'asset', name: item.name, typeId: item.type, creator: item.creator, price: item.price, created: item.created }));
+    const result = await searchRoblox(categoryKey, keyword, cursor, classicOnly);
+    if (!ours.length) return result;
+    return result.error ? { items: ours, nextCursor: null } : Object.assign({}, result, { items: ours.concat(result.items) });
+  }
+
+  async function searchRoblox(categoryKey, keyword, cursor, classicOnly) {
     const category = CATEGORIES[categoryKey];
     if (!category) return { error: 'Unknown category.', status: 400 };
     if (category.fromPackages) return partsFromPackages(category, keyword, cursor, classicOnly);
@@ -1144,20 +1178,31 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     const price = product.isFree ? 0 : product.isForSale && Number.isInteger(product.priceInRobux) ? product.priceInRobux : null;
     const result = { id: String(id), name: String(data.name || ''), description: String(data.description || ''), price, items };
     bundleCache.set(id, result);
+    if (bundleCache.size > 2000) bundleCache.delete(bundleCache.keys().next().value);
     return result;
   }
 
   // --- items for the 3D preview (lib/wearables.js) --------------------------------------------
 
-  const WEARABLE_FORMAT = 2; // 2: R15 parts
+  // 2: R15 parts, 3: gear, and meshes of the newest files (the others are as in 2).
+  const WEARABLE_FORMAT = 3;
+  const wearableStays = (cached) => cached.format === WEARABLE_FORMAT
+    || (cached.format === 2 && cached.typeId !== 19 && Boolean(cached.item) && !JSON.stringify(cached.item).includes('"meshId":null'));
   const wearableCache = new Map();
 
-  async function wearable(id) {
+  async function wearable(id, viewer = null) {
+    if (userassets.known(id)) { // made here: may be renamed, approved or taken down at any time
+      const found = userassets.file(id, viewer);
+      const made = found && userassets.get(id);
+      if (!made) return { error: 'No such item.', status: 404 };
+      return { format: WEARABLE_FORMAT, id: String(id), typeId: made.type, name: made.name, item: wearables.describe(made.type, fs.readFileSync(found.file)) };
+    }
     if (wearableCache.has(id)) return wearableCache.get(id);
     const file = path.join(core.cacheDir('wearables'), `${id}.json`);
     const cached = core.readJsonFile(file);
-    if (cached && cached.format === WEARABLE_FORMAT) {
+    if (cached && wearableStays(cached)) {
       wearableCache.set(id, cached);
+      if (wearableCache.size > 2000) wearableCache.delete(wearableCache.keys().next().value);
       return cached;
     }
     const info = await assetDetails(id);
@@ -1202,6 +1247,10 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   async function friendsRoute(ctx, who, verb) {
     if (!verb) return sendJson(ctx, 200, friendSummary(who));
     const body = await jsonBody(ctx);
+    if (verb === 'decline' && body.all === true) {
+      friends.declineAll(who.userId);
+      return sendJson(ctx, 200, Object.assign({ became: null }, friendSummary(who)));
+    }
     const other = friendTarget(body);
     if (!other) {
       const typed = body.name !== undefined ? String(body.name).trim() : '';
@@ -1391,7 +1440,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
 
   async function route(ctx, match) {
     const action = (match[1] || '').toLowerCase();
-    const method = ctx.method;
+    const method = ctx.method === 'HEAD' ? 'GET' : ctx.method; // send() leaves the body out
 
     if (action === 'login' && method === 'POST') {
       const body = await jsonBody(ctx);
@@ -1410,7 +1459,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     }
     if (action === 'me' && method === 'GET') {
       const who = needAccount(ctx);
-      if (who) sendJson(ctx, 200, { account: who, moderation: moderation.state(who.userId) });
+      if (who) sendJson(ctx, 200, { account: who, membership: require('./membership').tierOf(who.userId), moderation: moderation.state(who.userId) });
       return;
     }
     if (action === 'join' && method === 'POST') {
@@ -1423,6 +1472,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       if (chosen.starting) return sendJson(ctx, 202, { starting: true, message: chosen.message || 'Starting a server…', retryMs: 1000 });
       const identity = who ? { name: who.name, userId: who.userId, guest: false } : guestIdentity();
       noteJoin(chosen.game.id, identity.name);
+      games.expect(chosen.game.id, identity.userId);
       return sendJson(ctx, 200, Object.assign({ ticket: newTicket(identity, chosen.game.id), game: gameFor(chosen.game) }, identity));
     }
     // The launcher's protection against executors (lib/playguard.js), guests' too.
@@ -1461,6 +1511,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     }
     if (accountApi.handles(action)) return accountApi.route(ctx, account(ctx), action, method);
     if (creatorApi.handles(action)) return creatorApi.route(ctx, account(ctx), action, method);
+    if (storeApi.handles(action)) return storeApi.route(ctx, account(ctx), action, method);
     if (groupApi.handles(action)) return groupApi.route(ctx, account(ctx), action, method);
     if (economyApi.handles(action)) return economyApi.route(ctx, account(ctx), action, method);
     if (forumApi.handles(action)) return forumApi.route(ctx, account(ctx), action, method);
@@ -1487,9 +1538,11 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     // a made-up ID costs a file lookup, never a Roblox one).
     const picture = /^picture\/(\d{1,15})$/.exec(action);
     if (picture && method === 'GET') {
-      const image = accounts.byUserId(picture[1]) ? avatarStore.imageFor(picture[1]) : null;
+      // ?head=1: the head alone, 150 px (&size=420: large).
+      const { head, size } = ctx.queryLower;
+      const image = accounts.byUserId(picture[1]) ? (head === '1' ? avatarStore.headFor(picture[1], size === '420' ? 420 : 150) : avatarStore.imageFor(picture[1])) : null;
       if (!image) return sendJson(ctx, 404, { error: 'No picture saved for this player yet.' });
-      return send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=300' }, image);
+      return send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': `public, max-age=${painter.soon(picture[1]) ? 5 : 300}` }, image);
     }
     if (action === 'robux' && method === 'GET') {
       const who = needAccount(ctx);
@@ -1514,20 +1567,11 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       return sendJson(ctx, 200, profileOf(accounts.profile(other.userId), who));
     }
     if (action === 'report' && method === 'POST') {
+      // A player, a game, a group, a message... (lib/abuse.js).
       const who = needAccount(ctx);
       if (!who) return;
-      const body = await jsonBody(ctx);
-      const other = friendTarget(body);
-      if (!other) return sendJson(ctx, 404, { error: 'No such player.' });
-      if (other.userId === who.userId) return sendJson(ctx, 400, { error: "You can't report yourself." });
-      const reason = String(body.reason || '').trim();
-      if (!reason) return sendJson(ctx, 400, { error: 'Pick a reason.' });
-      try {
-        require('./reports').add({ source: 'launcher', reporterId: who.userId, reportedId: other.userId, reason, text: String(body.text || '') });
-      } catch (error) {
-        return sendJson(ctx, 429, { error: error.message });
-      }
-      return sendJson(ctx, 200, { ok: true });
+      const answer = await require('./abuse').report(who, await jsonBody(ctx));
+      return sendJson(ctx, answer.status, answer.body);
     }
     if (action === 'announcements' && method === 'GET') {
       // The host's notices (lib/announcements.js), for every launcher.
@@ -1572,14 +1616,23 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       if (!guest && !who) return;
       const declared = Number(ctx.req.headers['content-length']);
       if (Number.isFinite(declared) && declared > AVATAR_IMAGE_LIMIT) return sendJson(ctx, 413, { error: 'the picture is too big' });
-      // Anyone may draw the shared guest picture, but only once it is missing.
-      if (guest && avatarStore.imageFor('-1')) return sendJson(ctx, 200, { ok: true, kept: true });
-      const result = avatarStore.saveImage(guest ? 'guest' : who.userId, await ctx.body(AVATAR_IMAGE_LIMIT));
-      return sendJson(ctx, result.error ? 400 : 200, result.error || guest ? result : { ok: true, userId: who.userId });
+      const id = guest ? 'guest' : who.userId;
+      // ?head=1: the picture of the head, sent after the whole one.
+      const head = ctx.queryLower.head === '1';
+      const kept = () => sendJson(ctx, 200, { ok: true, kept: true, soon: false, userId: guest ? undefined : who.userId });
+      // Anyone may draw the shared guest picture, but only once it is missing;
+      // and what lib/painter.js drew of this look is better.
+      if ((guest && (head ? avatarStore.hasHead('-1') : avatarStore.imageFor('-1'))) || painter.current(id)) return kept();
+      const bytes = await ctx.body(AVATAR_IMAGE_LIMIT);
+      // A picture is for everybody: none while they wear something that waits for an admin.
+      if (!guest && wearsWaiting(who.userId)) return kept();
+      const result = head ? await avatarStore.saveHead(id, bytes) : avatarStore.saveImage(id, bytes);
+      // soon: a better one is drawn in a moment.
+      return sendJson(ctx, result.error ? 400 : 200, result.error ? result : { ok: true, soon: painter.on(), userId: guest ? undefined : who.userId });
     }
     if (action === 'guest-avatar' && method === 'GET') {
       const look = avatarStore.guest();
-      return sendJson(ctx, 200, { bodyColors: look.bodyColors, assets: look.assets, hasImage: Boolean(avatarStore.imageFor('-1')) });
+      return sendJson(ctx, 200, { bodyColors: look.bodyColors, assets: look.assets, hasImage: Boolean(avatarStore.imageFor('-1')), hasHead: avatarStore.hasHead('-1') });
     }
     if (action === 'catalog' && method === 'GET') {
       const q = ctx.queryLower;
@@ -1593,13 +1646,14 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     }
     const item = /^item\/(\d{1,19})$/.exec(action);
     if (item && method === 'GET') {
-      const result = await wearable(item[1]);
+      const result = await wearable(item[1], userassets.known(item[1]) ? account(ctx) : null);
       if (result.error) return sendJson(ctx, result.status || 502, { error: result.error });
       return sendJson(ctx, 200, result);
     }
     const itemPage = /^item-info\/(\d{1,15})$/.exec(action);
     if (itemPage && method === 'GET') {
       const info = await catalog.itemInfo(itemPage[1]);
+      if (userassets.known(itemPage[1]) && !(info && userassets.file(itemPage[1], account(ctx)))) return sendJson(ctx, 404, { error: 'No such item.' });
       if (!info) return sendJson(ctx, 502, { error: 'Could not look this item up on Roblox. Try again in a minute.' });
       if (!info.typeName) return sendJson(ctx, 404, { error: 'This is not a catalog item.' });
       const who = account(ctx);
@@ -1615,7 +1669,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       if (!who) return;
       const body = await jsonBody(ctx);
       const result = body.kind === 'bundle'
-        ? catalog.buyBundle(who, /^\d{1,12}$/.test(String(body.id)) ? await bundleItems(String(body.id)) : null, body.price)
+        ? await catalog.buyBundle(who, /^\d{1,12}$/.test(String(body.id)) ? await bundleItems(String(body.id)) : null, body.price)
         : await catalog.buyAsset(who, body.id, body.price, CLASSIC_IDS.has(String(body.id)) ? 0 : undefined);
       if (result.error) return sendJson(ctx, result.status || 400, { error: result.error, price: result.price });
       return sendJson(ctx, 200, { ok: true, already: Boolean(result.already), balance: result.balance });
@@ -1626,7 +1680,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       if (!owner) return sendJson(ctx, 404, { error: 'No such player.' });
       const categoryKey = String(ctx.queryLower.category || 'hats');
       if (!['all', 'packages', 'gear'].includes(categoryKey) && !CATEGORIES[categoryKey]) return sendJson(ctx, 400, { error: 'Unknown category.' });
-      return sendJson(ctx, 200, { userId: Number(owner.userId), name: owner.name, category: categoryKey, items: await inventory(owner.userId, categoryKey) });
+      return sendJson(ctx, 200, { userId: Number(owner.userId), name: owner.name, category: categoryKey, items: await inventory(owner.userId, categoryKey, account(ctx)) });
     }
     if (action === 'account/password' && method === 'POST') {
       const body = await jsonBody(ctx);
@@ -1650,9 +1704,15 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
 
   // --- a game's page: votes, badges, game passes ----------------------------------------------
 
-  // Answers game/<placeId>[/vote|/buy]; false when the action is not one.
+  // Answers game/<placeId>[/vote|/buy|/favorite] and my-games; false when the action is not one.
   async function gameRoute(ctx, action, method) {
-    const match = /^game\/(\d{1,15})(?:\/(vote|buy))?$/.exec(action);
+    // Home's rows: place IDs, newest first.
+    if (action === 'my-games' && method === 'GET') {
+      const who = needAccount(ctx);
+      if (!who) return undefined;
+      return sendJson(ctx, 200, { recent: analytics.recentGames(who.userId, 18), favorites: favorites.list(who.userId).slice(0, 100) });
+    }
+    const match = /^game\/(\d{1,15})(?:\/(vote|buy|favorite))?$/.exec(action);
     if (!match) return false;
     const place = places.exists() ? places.get(match[1]) : null;
     if (!place) return sendJson(ctx, 404, { error: 'There is no game with that place ID.' });
@@ -1666,6 +1726,14 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     const viewer = account(ctx);
     const problem = gameaccess.check(place.placeId, viewer);
     if (problem && problem.reason !== 'buy') return sendJson(ctx, problem.status, { error: problem.error, reason: problem.reason });
+    if (match[2] === 'favorite') {
+      if (method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
+      const who = needAccount(ctx);
+      if (!who) return undefined;
+      const on = (await jsonBody(ctx)).on === true;
+      if (favorites.isFavorite(place.placeId, who.userId) !== on) favorites.toggle(place.placeId, who.userId);
+      return sendJson(ctx, 200, { favorite: on, favorites: favorites.count(place.placeId) });
+    }
     if (match[2] === 'vote') {
       if (method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
       const who = needAccount(ctx);
@@ -1692,6 +1760,11 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     return {
       placeId: place.placeId,
       visits: analytics.visits(place.placeId),
+      createdAt: place.createdAt || null, updatedAt: place.updatedAt || null,
+      allowGear: place.allowGear === true,
+      favorites: favorites.count(place.placeId),
+      favorite: Boolean(userId && favorites.isFavorite(place.placeId, userId)),
+      leaders: points.top(place.placeId).map((entry) => Object.assign(entry, { name: (accounts.byUserId(entry.userId) || {}).name })).filter((entry) => entry.name),
       votes: votes.of(place.placeId, userId),
       canVote: Boolean(viewer && !problem),
       price, owned: Boolean(price && !problem),
@@ -1714,13 +1787,15 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   // adds Studio and "launcher open".
   function personFor(person, viewer, context) {
     const self = Boolean(viewer && viewer.userId === person.userId);
+    // Read once for a whole list.
+    if (viewer && !context.friends) Object.assign(context, { friends: friends.load(), follows: follows.load() });
     return Object.assign({
       userId: person.userId,
       name: person.name,
       admin: Boolean(person.admin),
       self,
-      friendStatus: viewer && !self ? friends.status(viewer.userId, person.userId) : null,
-      following: Boolean(viewer && !self && follows.isFollowing(viewer.userId, person.userId)),
+      friendStatus: viewer && !self ? friends.status(viewer.userId, person.userId, context.friends) : null,
+      following: Boolean(viewer && !self && follows.isFollowing(viewer.userId, person.userId, context.follows)),
     }, presenceOf(person.userId, person.name, context));
   }
 
@@ -1738,6 +1813,10 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       membership: require('./membership').tierOf(found.userId),
       previousNames: found.previousNames,
       games: creatorApi.profileGames(found.userId, found.games),
+      forumPosts: forums.postCount(found.userId),
+      favorites: favorites.list(found.userId).slice(0, 18),
+      wearing: worn(found.userId).filter((asset) => !userassets.known(asset.id) || userassets.file(asset.id)).slice(0, 16)
+        .map((asset) => ({ id: asset.id, name: (userassets.get(asset.id) || asset).name })),
     });
   }
 
@@ -1770,8 +1849,11 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       const file = outfits.imagePath(image[1], image[2]);
       let bytes = null;
       try { bytes = file ? fs.readFileSync(file) : null; } catch (error) { bytes = null; }
-      if (!bytes) return sendJson(ctx, 404, { error: 'no picture' });
-      return send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=86400' }, bytes);
+      const outfit = bytes && outfits.get(image[1], image[2]);
+      const waits = outfit && anyWaits(outfit.assets);
+      const who = waits ? account(ctx) : null;
+      if (!outfit || (waits && !(who && who.userId === Number(image[1])))) return sendJson(ctx, 404, { error: 'no picture' });
+      return send(ctx, 200, { 'Content-Type': 'image/png', 'Cache-Control': waits ? 'private, no-store' : 'max-age=86400' }, bytes);
     }
     if (action === 'outfits' && method === 'GET') {
       const who = needAccount(ctx);
@@ -1878,8 +1960,10 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       buy: async (who, body) => (body.kind === 'bundle'
         ? catalog.buyBundle(who, /^\d{1,12}$/.test(String(body.id)) ? await bundleItems(String(body.id)) : null, body.price)
         : catalog.buyAsset(who, body.id, body.price, CLASSIC_IDS.has(String(body.id)) ? 0 : undefined)),
-      itemInfo: async (id) => {
+      // {}: nothing this player may see (what waits for an admin, or was turned down).
+      itemInfo: async (id, who) => {
         const info = await catalog.itemInfo(id);
+        if (userassets.known(id) && !(info && userassets.file(id, who))) return {};
         return info ? Object.assign({}, info, { price: priceHere(info) }) : null;
       },
     },

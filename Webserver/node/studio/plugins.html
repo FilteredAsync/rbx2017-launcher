@@ -1,0 +1,125 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Plugins</title>
+  <link rel="stylesheet" href="/studio/studio.css">
+</head>
+<body>
+  <div class="publish">
+    <div id="sign-in"></div>
+    <div id="panel" style="display:none">
+      <h2>Plugins</h2>
+      <div class="status line" id="status"></div>
+      <div class="rows" id="rows"></div>
+    </div>
+  </div>
+
+  <script src="/studio/studio.js"></script>
+  <script>
+  (function () {
+    var $ = Studio.$, make = Studio.make;
+    var mine = [];
+    var timer = null;
+    var shown = '';
+
+    // What this Studio has: { "<id>": { AssetVersion, Enabled } }
+    function installed() {
+      var found = {};
+      try { found = JSON.parse(window.external.GetInstalledPlugins() || '{}') || {}; } catch (e) { found = {}; }
+      return found;
+    }
+
+    function look() { return JSON.stringify([mine, installed()]); }
+
+    function say(message, kind) { Studio.status($('status'), message, kind); }
+
+    function button(label, className, action) {
+      var el = make('button', 'btn ' + className, label);
+      el.type = 'button';
+      el.onclick = action;
+      return el;
+    }
+
+    function install(plugin, again) {
+      say((again ? 'Updating ' : 'Installing ') + plugin.name + '\u2026');
+      clearTimeout(timer);
+      timer = setTimeout(function () { done(false, plugin.id); }, 30000);
+      waiting = plugin;
+      try { window.external.InstallPlugin(Number(plugin.id), plugin.version); } catch (e) { done(false, plugin.id); }
+    }
+
+    // Studio says when a plugin is there.
+    var waiting = null;
+    function done(ok, id) {
+      if (!waiting || String(id) !== waiting.id) return;
+      clearTimeout(timer);
+      var name = waiting.name;
+      waiting = null;
+      render();
+      if (ok) say(name + ' is installed. It starts with the next window you open.', 'good');
+      else say(name + ' could not be installed. See the Output window.', 'bad');
+    }
+    try { window.external.PluginInstallComplete.connect(done); } catch (e) { /* not in Studio */ }
+
+    function row(plugin, has) {
+      var el = make('div', 'row clear');
+      var pic = make('span', 'pic square');
+      pic.style.backgroundImage = 'url(/asset-thumbnail/image?assetId=' + plugin.id + '&width=110&height=110)';
+      el.appendChild(pic);
+      var act = make('div', 'act');
+      if (!has) act.appendChild(button('Install', 'edit', function () { install(plugin); }));
+      else {
+        if (plugin.version > has.AssetVersion) act.appendChild(button('Update', 'edit', function () { install(plugin, true); }));
+        act.appendChild(button(has.Enabled ? 'Turn Off' : 'Turn On', '', function () {
+          try { window.external.SetPluginEnabled(Number(plugin.id), !has.Enabled); } catch (e) { /* shown as it is */ }
+          render();
+          say(plugin.name + (has.Enabled ? ' is off' : ' is on') + ' from the next window on.', 'good');
+        }));
+        act.appendChild(button('Remove', '', function () {
+          try { window.external.UninstallPlugin(Number(plugin.id)); } catch (e) { /* shown as it is */ }
+          render();
+          say(plugin.name + ' was removed.', 'good');
+        }));
+      }
+      el.appendChild(act);
+      var text = make('div', 'text');
+      text.appendChild(make('b', '', plugin.name));
+      text.appendChild(make('span', has && has.Enabled ? 'live' : '', !has ? 'Not installed' : has.Enabled ? 'Installed' : 'Turned off'));
+      text.appendChild(make('span', '', plugin.description || (plugin.updatedAt ? 'Updated ' + Studio.timeAgo(plugin.updatedAt) : 'ID ' + plugin.id)));
+      el.appendChild(text);
+      return el;
+    }
+
+    function render() {
+      var have = installed();
+      shown = look();
+      var rows = $('rows');
+      var known = {};
+      rows.innerHTML = '';
+      for (var i = 0; i < mine.length; i++) {
+        known[mine[i].id] = true;
+        rows.appendChild(row(mine[i], have[mine[i].id]));
+      }
+      for (var id in have) if (!known[id] && /^\d+$/.test(id)) rows.appendChild(row({ id: id, name: 'Plugin ' + id, version: 0 }, have[id]));
+      if (!rows.childNodes.length) rows.appendChild(make('div', 'none', 'No plugins yet. Right-click a script or folder in the Explorer and pick Publish as Plugin.'));
+    }
+
+    function load() {
+      Studio.api('GET', '/studio/api/assets?type=plugin', null, function (error, data) {
+        if (error) { say(error, 'bad'); return; }
+        mine = data.items;
+        // Only when something changed: a list built anew swallows the click that brought the focus.
+        if (look() !== shown) render();
+      });
+    }
+
+    Studio.signedIn('Log in to see your plugins', function () {
+      Studio.show($('panel'), true);
+      load();
+      window.onfocus = load;
+    });
+  }());
+  </script>
+</body>
+</html>

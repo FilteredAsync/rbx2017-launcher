@@ -23,9 +23,11 @@
 // unions saved in the newer CSG format, and Luau syntax the lowering left
 // (continue in a repeat loop, anything it could not parse).
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const luacompat = require('./luacompat');
+const unionmesh = require('./unionmesh');
 const unionshapes = require('./unionshapes');
 const gamepatches = require('./gamepatches');
 const attributes = require('./attributes');
@@ -459,15 +461,28 @@ function collisionGroupsText(data) {
 
 function convertProperties(className, props, options, counts) {
   let out = props;
+  // Text (a script's, or a string's) is none of these properties, whatever it holds.
+  const texts = [];
+  out = out.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, (text) => `<![CDATA[${texts.push(text) - 1}]]>`);
   const api = options.api || null;
 
   // 2017 unions carry their geometry in ChildData/MeshData or load it from
   // AssetId; newer ones keep it only in shared strings (ChildData2/MeshData2).
+  // Their mesh is written the way 2017 reads it (lib/unionmesh.js), and one
+  // without collision data gets a shape made from it.
+  let ownShape;
   if ((className === 'UnionOperation' || className === 'NegateOperation')
-    && /<SharedString\s+name="(?:ChildData2|MeshData2)">/.test(out)
-    && !/<BinaryString\s+name="ChildData">\s*[^<\s]/.test(out)
     && !/<Content\s+name="(?:AssetId|Content)">\s*<ur[il]>[^<]*\d/.test(out)) {
-    counts.newCsg++;
+    const info = unionshapes.unionInfo(out, options.boxCollisionKeys);
+    const inside = [...out.matchAll(/<BinaryString\s+name="MeshData">\s*([^<\s][^<]*)/g)].map((match) => match[1].replace(/\s+/g, '')).pop() || '';
+    const mesh = options.sharedMeshes.of(info.meshKey, inside);
+    if (mesh) {
+      if (mesh.value !== inside) {
+        out = `<BinaryString name="MeshData">${mesh.value}</BinaryString>${out.replace(/<BinaryString\s+name="MeshData">[^<]*<\/BinaryString>/g, '')}`;
+        counts.unionMeshes++;
+      }
+      if (className === 'UnionOperation' && stepOn(options, 'unionShapes') && unionshapes.lacksShape(info)) ownShape = mesh.shape();
+    } else if (inside === '' && /<SharedString\s+name="(?:ChildData2|MeshData2)">/.test(out) && !/<BinaryString\s+name="ChildData">\s*[^<\s]/.test(out)) counts.newCsg++;
   }
 
   // Union collision. The 2017 engine loads a union's asset only to draw it;
@@ -483,11 +498,11 @@ function convertProperties(className, props, options, counts) {
   // frames and hollow unions solid boxes.
   if (className === 'UnionOperation') {
     const info = unionshapes.unionInfo(out, options.boxCollisionKeys);
-    const shape = stepOn(options, 'unionShapes') && options.unionShapes && unionshapes.wantsShape(info) ? options.unionShapes.get(info.assetId) : undefined;
+    const shape = ownShape || (stepOn(options, 'unionShapes') && options.unionShapes && unionshapes.wantsShape(info) ? options.unionShapes.get(info.assetId) : undefined);
     const box = info.physics === '' && (info.sourceBox || (info.fill !== null && info.fill >= BOX_COLLISION_FILL));
     const physics = shape || (box ? unionshapes.BLOCK_PHYSICS : null);
     if (physics) {
-      out = out.replace(/(?:\r?\n[ \t]*)?<BinaryString\s+name="PhysicsData">[^<]*<\/BinaryString>/, '');
+      out = out.replace(/(?:\r?\n[ \t]*)?<BinaryString\s+name="PhysicsData">[^<]*<\/BinaryString>/g, '');
       out = out.replace(/(\r?\n[ \t]*)?(<\/?[A-Za-z]+[\s>])/, (match, lead, tag) => `${lead || ''}<BinaryString name="PhysicsData">${physics}</BinaryString>${lead || ''}${tag}`);
       if (shape) counts.unionShapes++;
       else if (info.sourceBox) counts.unionBoxes++;
@@ -672,6 +687,7 @@ function convertProperties(className, props, options, counts) {
     if (out !== before) counts.aspectRatios++;
   }
 
+  if (texts.length > 0) out = out.replace(/<!\[CDATA\[(\d+)\]\]>/g, (match, i) => texts[i]);
   if (SCRIPT_CLASSES.has(className)) {
     const name = xmlUnescape((/<string\s+name="Name">([^<]*)<\/string>/.exec(out) || [])[1] || className);
     out = out.replace(/(<ProtectedString\s+name="Source">)([\s\S]*?)(<\/ProtectedString>)/, (match, open, body, close) => {
@@ -715,7 +731,8 @@ function partClassesOf(api) {
 // it has: an Actor (parallel Luau, 2021) is a Model holding scripts that games
 // find by name (Defenders Legacy's zone workers); a ViewportFrame a Frame
 // without its picture, which menus still reach into.
-const CLASS_STANDINS = new Map([['Actor', 'Model'], ['WorldModel', 'Model'], ['ViewportFrame', 'Frame']]);
+// An IntersectOperation is a union by another rule: its asset or mesh is one.
+const CLASS_STANDINS = new Map([['Actor', 'Model'], ['WorldModel', 'Model'], ['ViewportFrame', 'Frame'], ['IntersectOperation', 'UnionOperation']]);
 
 // Wrapping lists: 2017's UIListLayout has no Wraps, so its items ran on in
 // one line. They become UIGridLayouts whose cells take the size of the first
@@ -999,7 +1016,7 @@ function convertPlace(input, options) {
   }
   const counts = {
     robloxLinks: 0, thumbnails: 0, gameAssets: 0, contentIds: 0, fonts: 0, droppedProperties: 0, intValues: 0,
-    attributes: 0, attributeSets: 0, attributeValues: 0, attributesInUse: false, wrappingLists: 0, sharedStrings: 0, newCsg: 0, compoundAssignments: 0, materials: 0, unionCollision: 0, unionBoxes: 0, unionShapes: 0, filteringEnabled: 0, aspectRatios: 0, pgsSolver: 0, streaming: 0, oldGui: 0, terrainCells: 0, gamePatches: new Set(),
+    attributes: 0, attributeSets: 0, attributeValues: 0, attributesInUse: false, wrappingLists: 0, sharedStrings: 0, newCsg: 0, compoundAssignments: 0, materials: 0, unionCollision: 0, unionBoxes: 0, unionShapes: 0, unionMeshes: 0, filteringEnabled: 0, aspectRatios: 0, pgsSolver: 0, streaming: 0, oldGui: 0, terrainCells: 0, gamePatches: new Set(),
     compatScripts: 0, compatChanges: new Map(), madeFolders: new Map(), standIns: new Map(), chatSetAside: 0, coreGuiSetAside: 0, localizationTables: 0, playerModule: false,
     gameAssetNames: new Set(), unsupportedThumbnails: new Set(), luauScripts: [], unknownClasses: new Map(),
     keptLinks: 0, bigNumbers: [], bodyColors: 0, collisionGroups: 0, tags: 0, movement: null, guiScripts: [],
@@ -1012,7 +1029,8 @@ function convertPlace(input, options) {
   if (options.boxCollisionKeys === undefined) options.boxCollisionKeys = boxCollisionKeys(input);
   if (stepOn(options, 'gamePatches')) options.gameFixes = options.gameFixes || gamepatches.forPlace(input).scripts;
   if (stepOn(options, 'assetLinks')) options.comparedLinks = comparedLinks(input);
-  options.sharedTags = sharedTags(input);
+  options.sharedTags = sharedStrings(input, 'Tags');
+  options.sharedMeshes = sharedMeshes(input);
   const output = [];
   // Classes of the open <Item>s (as written out), across pieces; a model's
   // top-level items have no parent and are left as they are.
@@ -1027,8 +1045,15 @@ function convertPlace(input, options) {
   const fileAttributes = stepOn(options, 'attributes');
   // Attributes in the file (kept as folders) or set by a script: GetChildren
   // then leaves out the __2017Attributes folders (lib/luacompat.js).
-  const attributeUse = fileAttributes ? /AttributesSerialize">[^<]|:SetAttribute\s*\(/ : /:SetAttribute\s*\(/;
-  counts.attributesInUse = [...pieces(input)].some((piece) => attributeUse.test(piece.toString('latin1')));
+  const usesAttributes = (text) => {
+    if (/:SetAttribute\s*\(/.test(text)) return true;
+    if (!fileAttributes) return false;
+    for (const [, value] of text.matchAll(/AttributesSerialize">\s*(?:<!\[CDATA\[\s*)?([A-Za-z0-9+/=][A-Za-z0-9+/=\s]*)/g)) {
+      try { if (attributes.forScripts(attributes.decode(value)).length > 0) return true; } catch (error) { /* unreadable: none are made */ }
+    }
+    return false;
+  };
+  counts.attributesInUse = [...pieces(input)].some((piece) => usesAttributes(piece.toString('latin1')));
   // Newer properties the file has: scripts setting them are guarded.
   counts.newerProperties = new Set();
   const standIns = stepOn(options, 'standIns');
@@ -1073,7 +1098,8 @@ function convertPlace(input, options) {
       openItems.push(className);
       return match;
     });
-    text = text.replace(/(<Item\s+class="([^"]+)"[^>]*>\s*<Properties>)([\s\S]*?)(<\/Properties>)/g, (match, open, className, props, close) => {
+    text = replaceItems(text, (match, open, className, original, close) => {
+      let props = original;
       const wide = INT_VALUE_CLASSES[className] ? wideInt(className, props) : null;
       if (wide !== null) {
         counts.bigNumbers.push({ referent: (/referent="([^"]+)"/.exec(open) || [])[1], note: wide.note });
@@ -1081,18 +1107,26 @@ function convertPlace(input, options) {
         className = wide.className;
         props = wide.props;
       }
+      // Studio writes some binary values as CDATA, other tools all of them, or
+      // leave the tag empty. Other CDATA (a script's text) is passed over.
+      if (props.includes('<BinaryString')) {
+        props = props.replace(/<!\[CDATA\[[\s\S]*?\]\]>|(<BinaryString\s+name="[^"]*")(?:\s*(\/>)|>\s*<!\[CDATA\[([A-Za-z0-9+/=\s]*)\]\]>\s*<\/BinaryString>)/g,
+          (all, tag, empty, value) => (tag === undefined ? all : `${tag}>${empty ? '' : value}</BinaryString>`));
+      }
       if (known !== null && !known.has(className)) counts.unknownClasses.set(className, (counts.unknownClasses.get(className) || 0) + 1);
       // Attributes -> Value objects in a __2017Attributes child (lib/attributes.js).
       let attributeItems = '';
-      const serialized = /<BinaryString\s+name="AttributesSerialize">([^<]+)<\/BinaryString>/.exec(props);
+      const [, serialized] = [...props.matchAll(/<!\[CDATA\[[\s\S]*?\]\]>|<BinaryString\s+name="AttributesSerialize">([^<]+)<\/BinaryString>/g)].find((found) => found[1] !== undefined) || [];
       // A model's scale (Model:ScaleTo, 2023) as an attribute for the GetScale stand-in.
       const scale = className === 'Model' ? /<float\s+name="ScaleFactor">([^<]+)<\/float>/.exec(props) : null;
       if (fileAttributes && (serialized || (scale && Number(scale[1]) !== 1))) {
         try {
-          const list = serialized ? attributes.decode(serialized[1]) : [];
+          const all = serialized ? attributes.decode(serialized) : [];
+          if (all.length > 0) counts.attributeSets++;
+          const list = attributes.forScripts(all);
           if (scale && Number(scale[1]) !== 1 && Number.isFinite(Number(scale[1]))) list.push({ name: '__2017Scale', type: 'number', value: Number(scale[1]) });
           attributeItems = attributes.items(list);
-          if (list.length > 0) { counts.attributeSets++; counts.attributeValues += list.length; }
+          counts.attributeValues += list.length;
         } catch (error) {
           // unreadable: dropped as before
         }
@@ -1138,11 +1172,12 @@ function convertPlace(input, options) {
         counts.movement = movement;
         children += movementScriptItem(movement);
       }
-      return converted === props && children === '' && wide === null ? match : open + converted + close + children;
+      return converted === original && children === '' && wide === null ? match : open + converted + close + children;
     });
     output.push(Buffer.from(text, 'latin1'));
   }
   if (!filtering) counts.guiScripts = []; // they run then
+  options.sharedMeshes.addList(output);
   nameObjects(output, [...counts.bigNumbers, ...counts.guiScripts]);
   return { output: output.length === 1 ? output[0] : Buffer.concat(output), counts, summary: summarize(counts, options) };
 }
@@ -1175,9 +1210,9 @@ function unionsNeedingShapes(input) {
   const boxKeys = boxCollisionKeys(input);
   for (const piece of pieces(input)) {
     const text = piece.toString('latin1');
-    for (const match of text.matchAll(/<Item\s+class="UnionOperation"[^>]*>\s*<Properties>([\s\S]*?)<\/Properties>/g)) {
+    for (const match of text.matchAll(/<Item\s+class="(?:Union|Intersect)Operation"[^>]*>\s*<Properties>([\s\S]*?)<\/Properties>/g)) {
       const info = unionshapes.unionInfo(match[1], boxKeys);
-      if (unionshapes.wantsShape(info)) assetIds.add(info.assetId);
+      if (info.assetId !== null && unionshapes.wantsShape(info)) assetIds.add(info.assetId);
     }
   }
   return assetIds;
@@ -1217,6 +1252,41 @@ function pieces(input) {
   return result;
 }
 
+// text with every item's properties given to change(match, open, className,
+// properties, close), as String.replace does. A script's text can hold place
+// XML: it is neither an item nor the end of one.
+function replaceItems(text, change) {
+  const start = /<!\[CDATA\[|<Item\s+class="([^"]+)"[^>]*>\s*<Properties>/g;
+  const [close, cdataOpen, cdataClose] = ['</Properties>', '<![CDATA[', ']]>'];
+  const out = [];
+  let from = 0;
+  let cdata = 0; // the next one, from where it was last looked for; -1: no more
+  for (let found = start.exec(text); found; found = start.exec(text)) {
+    if (found[1] === undefined) {
+      const end = text.indexOf(cdataClose, start.lastIndex);
+      if (end < 0) break;
+      start.lastIndex = end + cdataClose.length;
+      continue;
+    }
+    let at = start.lastIndex;
+    let end = text.indexOf(close, at);
+    for (;;) {
+      if (cdata >= 0 && cdata < at) cdata = text.indexOf(cdataOpen, at);
+      if (end < 0 || cdata < 0 || cdata > end) break;
+      at = text.indexOf(cdataClose, cdata) + cdataClose.length;
+      if (at < cdataClose.length) return out.join('') + text.slice(from); // never ends
+      if (end < at) end = text.indexOf(close, at);
+    }
+    if (end < 0) break;
+    const props = text.slice(start.lastIndex, end);
+    out.push(text.slice(from, found.index), change(found[0] + props + close, found[0], found[1], props, close));
+    from = end + close.length;
+    start.lastIndex = from;
+  }
+  out.push(text.slice(from));
+  return out.join('');
+}
+
 // Whether position "at" is inside a CDATA section (scanning from "from",
 // which is not): -1 when it is not, else where that section ends (null: never).
 function cdataAround(input, from, at) {
@@ -1231,25 +1301,104 @@ function cdataAround(input, from, at) {
   }
 }
 
-// CollectionService tags. Newer files store them as shared strings, which are
-// dropped below; 2017 keeps them in the object. -> Map(key -> tags as base64)
-// of the shared strings a Tags property names.
-function sharedTags(input) {
-  const property = Buffer.from('<SharedString name="Tags">', 'latin1');
+// Newer files store CollectionService tags and the meshes of unions as shared
+// strings, which are dropped below; 2017 keeps them in the object. -> Map(key ->
+// value as base64) of the shared strings the property `name` names.
+function sharedStrings(input, name) {
+  const property = Buffer.from(`<SharedString name="${name}">`, 'latin1');
   const entry = Buffer.from('<SharedString md5="', 'latin1');
   const keys = new Set();
   for (let at = input.indexOf(property); at >= 0; at = input.indexOf(property, at + property.length)) {
     keys.add(input.toString('latin1', at + property.length, input.indexOf(0x3c, at + property.length)).trim());
   }
-  const tags = new Map();
+  const values = new Map();
   for (let at = keys.size > 0 ? input.indexOf(entry) : -1; at >= 0; at = input.indexOf(entry, at + entry.length)) {
     const key = input.toString('latin1', at + entry.length, input.indexOf(0x22, at + entry.length));
     if (!keys.has(key)) continue;
     const start = input.indexOf(0x3e, at) + 1;
     const value = input.toString('latin1', start, input.indexOf(0x3c, start)).replace(/\s+/g, '');
-    if (value !== '') tags.set(key, value);
+    if (value !== '') values.set(key, value);
   }
-  return tags;
+  return values;
+}
+
+// Where text (a Buffer) is next, at or after from, but not inside a CDATA
+// section (a script may hold place XML); -1: nowhere.
+function outsideText(input, text, from = 0) {
+  for (let at = input.indexOf(text, from); at >= 0; at = input.indexOf(text, from)) {
+    const end = cdataAround(input, from, at);
+    if (end === -1) return at;
+    if (end === null) return -1;
+    from = end;
+  }
+  return -1;
+}
+// Where a real <Item class="..."> starts, or -1.
+const itemAt = (input, className) => outsideText(input, Buffer.from(`<Item class="${className}"`, 'latin1'));
+
+// The meshes of unions kept in the file. A place holds each once, in
+// CSGDictionaryService, and its unions name it, as 2017's own places do; a
+// model (no Workspace) holds them in the unions themselves.
+//   of(key, inside) a union's mesh: the shared string `key`, or what its own
+//       MeshData says (base64, or '') -> { value: what that should say,
+//       shape(): the PhysicsData of its shape (base64), or null }, or null when
+//       there is none 2017 can draw
+//   addList(output) puts them in a place's list (newer files have it, empty)
+const MAX_OWN_MESHES = 64 * 1024 * 1024; // in a model
+const MAX_LISTED_MESHES = 256 * 1024 * 1024; // in a place
+function sharedMeshes(input) {
+  const strings = sharedStrings(input, 'MeshData2');
+  const listed = itemAt(input, 'Workspace') >= 0;
+  const list = new Map(); // name in the list -> mesh
+  const made = new Map();
+  let room = listed ? MAX_LISTED_MESHES : MAX_OWN_MESHES;
+  const read = (id, text) => {
+    if (!made.has(id)) {
+      const raw = Buffer.from(text, 'base64');
+      const version = unionmesh.versionOf(raw);
+      const mesh = version === 2 ? raw : unionmesh.for2017(raw);
+      let shape;
+      made.set(id, mesh && {
+        mesh,
+        old: version === 2,
+        shape: () => {
+          if (shape === undefined) shape = unionshapes.shapeOf(unionmesh.shape(mesh));
+          return shape;
+        },
+      });
+    }
+    return made.get(id);
+  };
+  return {
+    of(key, inside) {
+      const own = inside !== '';
+      const entry = own ? read(crypto.createHash('md5').update(inside).digest('hex'), inside) : read(`shared ${key}`, strings.get(key) || '');
+      if (!entry) return null;
+      const { mesh, shape } = entry;
+      if (own && entry.old) return { value: inside, shape };
+      if (listed && !entry.name) entry.name = `CSGK${crypto.createHash('md5').update(mesh).digest('hex')}`;
+      const { name } = entry;
+      if (!listed || !list.has(name)) {
+        if (mesh.length > room) return null;
+        room -= mesh.length;
+      }
+      if (!listed) return { value: mesh.toString('base64'), shape };
+      list.set(name, mesh);
+      return { value: Buffer.from(name, 'latin1').toString('base64'), shape };
+    },
+    addList(output) {
+      if (list.size === 0) return;
+      const items = [...list.values()].map((mesh, i) => Buffer.from(`<Item class="BinaryStringValue" referent="RBX2017MESH${i + 1}"><Properties><string name="Name">MeshData</string><BinaryString name="Value">${mesh.toString('base64')}</BinaryString></Properties></Item>`, 'latin1'));
+      const put = (i, at, before, after) => { output[i] = Buffer.concat([output[i].subarray(0, at), Buffer.from(before), ...items, Buffer.from(after), output[i].subarray(at)]); };
+      for (let i = 0; i < output.length; i++) {
+        const at = itemAt(output[i], 'CSGDictionaryService');
+        const end = at < 0 ? -1 : output[i].indexOf('</Properties>', at, 'latin1');
+        if (end >= 0) return put(i, end + '</Properties>'.length, '', '');
+      }
+      const last = output.length - 1;
+      put(last, output[last].lastIndexOf('</roblox>'), '<Item class="CSGDictionaryService" referent="RBX2017MESH0"><Properties><string name="Name">CSGDictionaryService</string></Properties>', '</Item>');
+    },
+  };
 }
 
 // <SharedStrings> sections (newer places; the 2017 engine has none), with
@@ -1261,7 +1410,7 @@ function dropSharedStrings(input, counts) {
   const kept = [];
   let from = 0;
   for (;;) {
-    const start = input.indexOf(open, from);
+    const start = outsideText(input, open, from);
     const end = start < 0 ? -1 : input.indexOf(close, start + open.length);
     if (end < 0) break;
     for (let at = input.indexOf(entry, start + open.length); at >= 0 && at < end; at = input.indexOf(entry, at + entry.length)) {
@@ -1299,6 +1448,7 @@ function summarize(counts, options) {
   changed(counts.attributes - counts.attributeSets, 'attribute sets removed (unreadable)');
   changed(counts.sharedStrings, 'shared strings removed');
   changed(counts.compoundAssignments, 'compound assignments (x += 1) written out');
+  changed(counts.unionMeshes, 'unions with a newer kind of mesh -> 2017\'s');
   changed(counts.unionShapes, 'unions given collision shaped like them (made from their mesh; 2017 cannot read their newer collision data)');
   changed(counts.unionBoxes, 'unions given the box collision they have in Roblox');
   changed(counts.unionCollision, 'unions given box collision (no mesh to shape it from)');
@@ -1390,4 +1540,4 @@ async function universeForPlace(placeId) {
   }
 }
 
-module.exports = { convertPlace, unionsNeedingShapes, universeForPlace, convertUrl, expandCompound, fontEnum, scriptsOf, pieces, ENGINE_TARGETS };
+module.exports = { convertPlace, unionsNeedingShapes, universeForPlace, convertUrl, expandCompound, fontEnum, scriptsOf, pieces, ENGINE_TARGETS, CONTENT_NAMES, CHARACTER_MESH_IDS, CLASS_STANDINS };

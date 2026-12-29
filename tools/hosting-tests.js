@@ -1,7 +1,8 @@
 'use strict';
 
 // Checks how game servers are started (lib/hosting.js): the job ID, and what
-// runs before the game's own scripts. A small stand-in answers for RCC and
+// runs before the game's own scripts; the copy of RCCService.exe for Wine
+// (lib/rccpatch.js) and which empty servers stop (lib/emptyservers.js). A small stand-in answers for RCC and
 // keeps what it is sent. Then a game's settings on /manage (chat, anti-cheat),
 // the old "player data" (Player:LoadNumber and so on) and joins of a player whose
 // old connection is still open, on a real server on a port of its own; both in
@@ -123,6 +124,10 @@ async function starting(root) {
   const team = await start('fedcba9876543210', { saveUrl: 'http://localhost./save' });
   check('Team Create runs no game scripts', [team.includes('ProcessReceipt'), team.includes('randomseed'), team.includes('SizeFromContents'), team.includes('start(2001')], [false, false, false, true]);
 
+  // Downloaded files are not kept in memory beside what RCC made of them.
+  const cache = script.indexOf('"ContentProvider"):SetCacheSize(8)');
+  check('a small content cache, before the place loads', cache > 0 && cache < script.indexOf('start(2001'), true);
+
   // --- a player's old connection ---
   const takeOut = async (userId, limit = 3000, job = '0123456789abcdef') => { const from = Date.now(); const took = await hosting.takeOutPlayer(rcc.port, job, userId, limit); return [took !== null, Date.now() - from]; };
   const nobody = await takeOut(5);
@@ -156,6 +161,58 @@ async function starting(root) {
   listed(at, '127.0.0.1');
   check('never listed', [games.list(), games.listAll()].map((list) => [list.length, /rcc|64989/.test(JSON.stringify(list))]), [[1, false], [1, false]]);
 
+  // Somebody on their way keeps an empty server alive: from the ticket on, not
+  // for ever, and only the server they chose last.
+  const lobby = 'c1'.repeat(8);
+  const other = 'd2'.repeat(8);
+  games.expect(lobby, 5);
+  games.allowJoin(lobby, 6);
+  games.allowJoin(other, 7);
+  games.expect(other, 8);
+  const joinKey = 'ab'.repeat(16);
+  games.register({ address: '127.0.0.1:53640', placeId: 2001, jobId: lobby, name: 'x', joinKey }, '127.0.0.1');
+  const expected = () => [lobby, other, 'e3'.repeat(8)].map(games.expected);
+  check('players on their way', expected(), [2, 2, 0]);
+  games.allowJoin(lobby, 5);
+  games.allowJoin(lobby, 8);
+  check('one server each', expected(), [3, 1, 0]);
+  games.checkJoin(joinKey, 5);
+  games.checkJoin(joinKey, 6);
+  check('arrived', expected(), [1, 1, 0]);
+  check('it stays while somebody comes', [games.closeUnlessExpected(lobby), games.get(lobby) !== null], [1, true]);
+  const now = Date.now;
+  Date.now = () => now() + 4.9 * 60 * 1000;
+  const slow = expected();
+  Date.now = () => now() + 5.1 * 60 * 1000;
+  check('a slow PC, and one that never comes', [slow, expected()], [[1, 1, 0], [0, 0, 0]]);
+  Date.now = now;
+  games.register({ address: '127.0.0.1:53640', placeId: 2001, jobId: lobby, name: 'x', joinKey }, '127.0.0.1');
+  check('else it is off the list at once', [games.closeUnlessExpected(lobby), games.get(lobby)], [0, null]);
+
+  // Saves of a game nobody plays are read from its file again, never lost.
+  const datastore = require(path.join(NODE, 'lib', 'datastore.js'));
+  const later = Date.now() + 60 * 60 * 1000;
+  const file = path.join(datastore.DATA_DIR, 'datastore-2002.json');
+  const store = (key, value) => datastore.handle(value === undefined ? 'getv2' : 'set', { placeId: '2002', type: 'standard', scope: 'global', key: 's', target: key },
+    value === undefined ? { 'qkeys[0].scope': 'global', 'qkeys[0].target': key, 'qkeys[0].key': 's' } : { value });
+  const got = (key) => (store(key).data[0] || {}).Value;
+  store('a', '1');
+  datastore.dropUnused(later);
+  check('not written yet: it stays', [got('a'), fs.existsSync(file)], ['1', false]);
+  datastore.flushAll();
+  datastore.dropUnused();
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"1"', '"2"'));
+  check('in use: it stays', got('a'), '1');
+  datastore.dropUnused(later);
+  check('unused: read again', got('a'), '2');
+  fs.rmSync(file);
+  fs.mkdirSync(path.join(file, 'x'), { recursive: true }); // it can't be written
+  store('a', '3');
+  datastore.flushAll();
+  datastore.dropUnused(later);
+  check('not saved: it stays', got('a'), '3');
+  fs.rmSync(file, { recursive: true });
+
   // --- a game's settings ---
   const places = require(path.join(NODE, 'lib', 'places.js'));
   const style = (id) => places.get(id).chatStyle;
@@ -165,6 +222,107 @@ async function starting(root) {
   places.update(2001, { chatStyle: 'Bubble"' });
   places.update(2001, { name: 'Renamed' });
   check('chat, kept', [style(2001), places.chatStyleOf(places.load().places[2001]), places.chatStyleOf(null)], ['Classic', 'Classic', 'ClassicAndBubble']);
+}
+
+// --- RCC itself --------------------------------------------------------------------------------
+
+// A made-up program: two sections that do not start on a page, one without
+// data, a debug entry and a key.
+function madeUpExe(key = 'BgIAAA' + 'k'.repeat(194), last = 7) {
+  const data = Buffer.alloc(0x400 + 0x600 + 0x200);
+  const pe = 0x80;
+  data.write('MZ', 0, 'latin1');
+  data.writeUInt32LE(pe, 0x3c);
+  data.write('PE\0\0', pe, 'latin1');
+  data.writeUInt16LE(3, pe + 6);
+  data.writeUInt16LE(0xe0, pe + 20);
+  const optional = pe + 24;
+  data.writeUInt32LE(0x1000, optional + 32);
+  data.writeUInt32LE(0x200, optional + 36);
+  data.writeUInt32LE(0x400, optional + 60);
+  data.writeUInt32LE(0x1234, optional + 64);
+  data.writeUInt32LE(0x2010, optional + 144); // the debug entry, in the second section
+  data.writeUInt32LE(28, optional + 148);
+  [['.text', 0x1000, 0x600, 0x400], ['.rdata', 0x2000, 0x200, 0xa00], ['.bss', 0x3000, 0, 0]].forEach(([name, rva, size, from], i) => {
+    const at = optional + 0xe0 + i * 40;
+    data.write(name, at, 'latin1');
+    data.writeUInt32LE(rva, at + 12);
+    data.writeUInt32LE(size, at + 16);
+    data.writeUInt32LE(from, at + 20);
+  });
+  data.write(key, 0x500, 'latin1');
+  data.writeUInt32LE(0xa80, 0xa00 + 0x10 + 24); // where its data is in the file
+  data[data.length - 1] = last;
+  return data;
+}
+
+async function rccItself(root) {
+  const rccpatch = require(path.join(NODE, 'lib', 'rccpatch.js'));
+  const plain = madeUpExe();
+  const made = rccpatch.align(plain);
+  const table = 0x80 + 24 + 0xe0;
+  const section = (i) => [made.readUInt32LE(table + i * 40 + 16), made.readUInt32LE(table + i * 40 + 20)];
+  check('every section on a page of its own', [section(0), section(1), section(2), made.length], [[0x1000, 0x1000], [0x1000, 0x2000], [0, 0], 0x3000]);
+  check('the same bytes in them', [made.subarray(0x1000, 0x1600).equals(plain.subarray(0x400, 0xa00)), made.subarray(0x2000, 0x2028).equals(plain.subarray(0xa00, 0xa28)), made[0x21ff], made.subarray(0x1600, 0x2000).every((byte) => byte === 0)], [true, true, 7, true]);
+  check('what the header says of it', [made.readUInt32LE(0x80 + 24 + 36), made.readUInt32LE(0x80 + 24 + 60), made.readUInt32LE(0x80 + 24 + 64), made.readUInt32LE(0x2010 + 24)], [0x1000, 0x1000, 0, 0x2080]);
+  const known = rccpatch.fingerprint(plain);
+  check('known with a key of the server\'s own', [rccpatch.fingerprint(madeUpExe('BgIAAA' + 'z'.repeat(194))) === known, rccpatch.fingerprint(madeUpExe(undefined, 8)) === known], [true, false]);
+
+  const exe = path.join(root, 'Server', 'RCCService.exe');
+  fs.writeFileSync(exe, plain);
+  const files = () => fs.readdirSync(path.join(root, 'Server')).filter((name) => /exe/i.test(name));
+  check('another program is left alone', [rccpatch.sharedExe(exe), files()], [exe, ['RCCService.exe']]);
+  fs.writeFileSync(exe, madeUpExe('BgIAAA' + 'y'.repeat(194)));
+  fs.utimesSync(exe, 1, 1);
+  const copy = rccpatch.sharedExe(exe, known);
+  check('a copy beside it', [path.dirname(copy), files().length, fs.readFileSync(copy).length, fs.readFileSync(copy).includes('y'.repeat(194))], [path.dirname(exe), 2, 0x3000, true]);
+  fs.writeFileSync(exe, plain); // an update
+  check('made again for a new one', [rccpatch.sharedExe(exe, known), fs.readFileSync(copy).equals(made), fs.readFileSync(exe).equals(plain)], [copy, true, true]);
+  rccpatch.dropShared(exe);
+  check('not after it failed to start', rccpatch.sharedExe(exe, known), exe);
+  check('no program there', rccpatch.sharedExe(path.join(root, 'none.exe')), path.join(root, 'none.exe'));
+
+  // One that is killed (out of memory) has a signal and no exit code.
+  const { rccReady, howEnded } = require(path.join(NODE, 'lib', 'hosting.js'));
+  const nobodyThere = 18424;
+  const end = async (run) => {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+    const from = Date.now();
+    const ready = rccReady(child, nobodyThere);
+    await wait(100);
+    run(child);
+    return [await ready, howEnded(child), Date.now() - from < 5000];
+  };
+  check('killed while it starts: noticed at once', await end((child) => child.kill('SIGKILL')), [false, 'killed by SIGKILL', true]);
+}
+
+// --- empty servers -------------------------------------------------------------------------------
+
+function emptyServers() {
+  const { next, longestEmpty, memoryShort } = require(path.join(NODE, 'lib', 'emptyservers.js'));
+  const MIN = 60 * 1000;
+  const slot = (name, idle, more = {}) => Object.assign({ name, state: 'running', failures: 0, reserved: false, idleFor: () => idle }, more);
+  const config = { idleStopMinutes: 5, keepFreeMB: 1500 };
+  const kept = (one) => one.name === 'kept';
+  const pick = (slots, freeMB = 8000, own = {}) => { const found = next(slots, { kept, config: Object.assign({}, config, own), freeMB }); return found && found.slot.name; };
+  const slots = [slot('played', 0), slot('kept', 90 * MIN), slot('short', 1.5 * MIN), slot('long', 3 * MIN)];
+  check('five minutes', [pick(slots), pick([...slots, slot('old', 5.1 * MIN)])], [null, 'old']);
+  check('never', pick([slot('old', 500 * MIN)], 100, { idleStopMinutes: 0 }), null);
+  check('memory is short: the longest empty one', [pick(slots, 1400), pick(slots.slice(0, 2), 100), pick([slot('new', 0.9 * MIN)], 100), pick(slots, 1400, { keepFreeMB: 0 })], ['long', null, null, null]);
+  check('reserved ones have their own time', [pick([slot('r', 1.9 * MIN, { reserved: true })], 100), pick([slot('r', 2.1 * MIN, { reserved: true })])], [null, 'r']);
+  check('does not start', [pick([slot('bad', 0, { state: 'error', failures: 3 })]), pick([slot('bad', 0, { state: 'error', failures: 2 })])], ['bad', null]);
+  check('room for another game', [longestEmpty(slots, kept).name, longestEmpty([slot('just left', 5000), slots[0], slots[1]], kept)], ['long', null]);
+  // What the avatar painter takes comes back by itself: no server stops for it.
+  const painterprocess = require(path.join(NODE, 'lib', 'painterprocess.js'));
+  const [real, free] = [painterprocess.memoryMB, os.freemem];
+  os.freemem = () => 1300 * 1048576;
+  painterprocess.memoryMB = () => 250;
+  check('memory with the painter at work', memoryShort(config), false);
+  painterprocess.memoryMB = () => 0;
+  check('and without it', memoryShort(config), true);
+  painterprocess.memoryMB = real;
+  os.freemem = free;
+  check('short of memory', [memoryShort(config, 1499), memoryShort(config, 1500), memoryShort({ keepFreeMB: 0 }, 1)], [true, false, false]);
 }
 
 // --- the server ---------------------------------------------------------------------------------
@@ -194,7 +352,24 @@ async function withServer(root, run) {
   }
 }
 
+// A launcher's join, step by step, while the runner would like to stop the server.
+async function onTheWay() {
+  const host = { 'X-Host-Key': KEY };
+  const [jobId, joinKey] = ['b7'.repeat(8), 'cd'.repeat(16)];
+  await call('POST', '/api/games/register', { headers: host, json: { address: '127.0.0.1:53640', placeId: 2001, jobId, name: 'x', joinKey } });
+  const mayStop = async () => { const answer = await call('POST', `/api/games/${jobId}/close`, { headers: host, json: { unlessExpected: true } }); return [answer.status, answer.data.expected]; };
+  const joined = await call('POST', '/api/launcher/join', { json: { placeId: 2001, guest: true } });
+  check('a ticket', [joined.status, joined.data.game && joined.data.game.id], [200, jobId]);
+  check('with a ticket it stays', await mayStop(), [200, 1]);
+  const launched = await call('GET', `/game/placelauncher.ashx?gameId=${jobId}&ticket=${joined.data.ticket}&connect=direct`);
+  check('let in', [launched.data.status, await mayStop()], [2, [200, 1]]);
+  const arrived = await call('GET', `/game/join-check?key=${joinKey}&userId=${joined.data.userId}`);
+  check('arrived: it may stop, and is off the list', [arrived.text, await mayStop(), (await call('POST', '/api/launcher/join', { json: { gameId: jobId, guest: true } })).status], ['ok', [200, 0], 404]);
+}
+
 async function settings() {
+  const flags = JSON.parse((await call('GET', '/Setting/QuietGet/RCCServiceRCCService/')).text);
+  check('memory settings of RCC', ['DFIntMinSoundStreamSizeBytes', 'FIntContentProviderThreadPoolSize', 'DFIntContentProviderThreadPoolSize'].map((name) => flags[name]), [100000, 2, 2]);
   const save = async (json) => (await call('POST', '/api/places/2001', { headers: { 'X-Host-Key': KEY }, json })).data.place;
   check('chat, on /manage', (await save({ chatStyle: 'Classic' })).chatStyle, 'Classic');
   const cheat = (await save({ anticheat: { teleport: 'watch' } })).anticheat;
@@ -333,7 +508,9 @@ async function typedNames() {
   const roots = [makeRoot(), makeRoot()];
   try {
     await starting(roots[0]);
-    await withServer(roots[1], async () => { await settings(); await playerData(); await foreignLetters(); await oldConnections(); await wait(1500); });
+    await rccItself(roots[0]);
+    emptyServers();
+    await withServer(roots[1], async () => { await onTheWay(); await settings(); await playerData(); await foreignLetters(); await oldConnections(); await wait(1500); });
     fs.writeFileSync(path.join(roots[1], 'config', 'assets.json'), JSON.stringify({ allowNamedJoins: true }));
     await withServer(roots[1], async () => { check('after a restart', (await player(2001, 5)).text, saved(13)); await typedNames(); });
   } finally {

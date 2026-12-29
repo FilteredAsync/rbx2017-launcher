@@ -20,9 +20,10 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 const TAB_OF = {
   games: 'games', game: 'games',
   catalog: 'catalog', item: 'catalog',
-  develop: 'develop',
+  develop: 'develop', configure: 'develop', library: 'develop', 'library-item': 'develop',
+  robux: 'robux',
 };
-const TABS = [['games', '/games', 'Games'], ['catalog', '/catalog', 'Catalog'], ['develop', '/develop', 'Develop']];
+const TABS = [['games', '/games', 'Games'], ['catalog', '/catalog', 'Catalog'], ['develop', '/develop', 'Develop'], ['robux', '/robux', 'R$']];
 
 const line = (d) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 const MENU = line('M3.5 6.5h17M3.5 12h17M3.5 17.5h17');
@@ -34,7 +35,7 @@ const HEAD = `<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="manifest" href="/site.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@300;400;600;700&amp;display=swap">`;
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@300;400;600;700&amp;display=swap">`;
 
 function head(js, css) {
   return [HEAD, '<script src="/js/theme.js"></script>', '<link rel="stylesheet" href="/css/site.css">',

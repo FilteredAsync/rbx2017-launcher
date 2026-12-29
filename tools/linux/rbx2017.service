@@ -34,6 +34,8 @@ RestartSec=5
 KillMode=mixed
 TimeoutStopSec=180
 LimitNOFILE=65536
+# Out of memory: only what the system ends goes (the converter first), not everything.
+OOMPolicy=continue
 StandardInput=null
 
 [Install]
