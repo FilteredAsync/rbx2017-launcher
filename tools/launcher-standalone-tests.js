@@ -105,6 +105,20 @@ module.exports = ({ test, folder }) => {
     }
   });
 
+  test('a player folder Windows cannot name is no reason not to start', () => {
+    const folderOf = require(path.join(LAUNCHER, 'folders.js'));
+    const app = { getPath: (name) => { if (name === 'desktop') throw new Error("Failed to get 'desktop' path"); return `C:\\${name}`; } };
+    assert.strictEqual(folderOf(app, 'desktop'), '');
+    assert.strictEqual(folderOf(app, 'documents'), 'C:\\documents');
+    const packed = JSON.parse(fs.readFileSync(path.join(LAUNCHER, 'package.json'), 'utf8')).build.files;
+    const tracked = fs.readFileSync(path.join(__dirname, '..', '.gitignore'), 'utf8').split(/\r?\n/);
+    for (const name of fs.readdirSync(LAUNCHER).filter((one) => one.endsWith('.js'))) {
+      assert.ok(!/getPath\('(desktop|documents|downloads|music|pictures|videos)'\)/.test(fs.readFileSync(path.join(LAUNCHER, name), 'utf8')), name);
+      assert.ok(tracked.includes(`!/Launcher/${name}`), `${name} is ignored by git`);
+      assert.ok(name.startsWith('linux') || packed.includes(name), `${name} is not packed`); // tools/linux/build-launcher.sh adds those
+    }
+  });
+
   test('standalone on Linux: Radon Studio is an entry of its own, and goes again', () => {
     const dir = folder({ 'x.AppImage': '' });
     const run = (standalone) => spawnSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(LAUNCHER, 'linux.js'))}).registerLinks({ scheme: 'radon-test', name: 'Radon Player', root: ${JSON.stringify(dir)}, standalone: ${standalone} })`],

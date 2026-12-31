@@ -59,6 +59,7 @@
       "guard.js",
       "shaders.js",
       "dlss.js",
+      "folders.js",
       "effects/**/*",
       "exeicon.js",
       "offline.js",

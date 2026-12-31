@@ -35,6 +35,7 @@
 !/Launcher/logsender.js
 !/Launcher/scrub.js
 !/Launcher/installmode.js
+!/Launcher/folders.js
 !/Launcher/standalone.js
 !/Launcher/gamefiles.js
 !/Launcher/tailscale.js

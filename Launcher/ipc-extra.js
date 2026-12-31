@@ -80,7 +80,7 @@ module.exports.register = ({ ipcMain, account, shell, send }) => {
     const { app, dialog, BrowserWindow } = require('electron');
     const pick = await dialog.showSaveDialog(BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0], {
       title: 'Save your backup codes',
-      defaultPath: path.join(app.getPath('documents'), 'Radon backup codes.txt'),
+      defaultPath: path.join(require('./folders')(app, 'documents'), 'Radon backup codes.txt'),
       filters: [{ name: 'Text', extensions: ['txt'] }],
     });
     if (pick.canceled || !pick.filePath) return { canceled: true };

@@ -20,6 +20,7 @@ const bootstrapper = require('./bootstrapper');
 const { LINK_SCHEME, linkIn, linkPlay } = require('./playlink');
 const launcherPages = require('./interface');
 const installMode = require('./installmode');
+const folderOf = require('./folders');
 
 // Settings, themes, music and the log stay where they were when this was the
 // "RobloxClient Launcher" (up to 2.2.0). First, before anything opens them.
@@ -186,7 +187,7 @@ function installKind() {
     if (TEST_COPY) fs.mkdirSync(startMenu, { recursive: true });
     const studioIcon = path.join(path.dirname(process.execPath), 'studio.ico');
     installModule = installMode({
-      file: path.join(ROOT, 'config', 'install.ini'), exe: process.execPath, startMenu, desktop: TEST_COPY ? '' : app.getPath('desktop'),
+      file: path.join(ROOT, 'config', 'install.ini'), exe: process.execPath, startMenu, desktop: TEST_COPY ? '' : folderOf(app, 'desktop'),
       studioIcon: fs.existsSync(studioIcon) ? studioIcon : '', shell: app.isPackaged && process.platform === 'win32' ? shell : null, appId: APP_ID, log: logger('launcher'),
     });
   }
@@ -1422,7 +1423,7 @@ function registerThemeIpc() {
     const name = `${pack.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'theme'}.radontheme.json`;
     const pick = await dialog.showSaveDialog(win, {
       title: 'Export a theme',
-      defaultPath: path.join(app.getPath('documents'), name),
+      defaultPath: path.join(folderOf(app, 'documents'), name),
       filters: [{ name: 'Theme pack', extensions: ['json'] }],
     });
     if (pick.canceled || !pick.filePath) return { canceled: true };
@@ -1444,7 +1445,7 @@ function registerThemeIpc() {
 function registerIpc() {
   gameShaders().register({
     ipcMain, dialog, window: () => win, serverUrl: () => account.serverUrl(),
-    documents: () => app.getPath('documents'), isPlaying: () => playSession !== null,
+    documents: () => folderOf(app, 'documents'), isPlaying: () => playSession !== null,
   });
   // Programs come from the built-in server, whatever address the page names.
   const programsFrom = (centralUrl) => (fixedServer() ? account.serverUrl() : centralUrl);
