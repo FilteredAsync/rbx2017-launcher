@@ -121,8 +121,27 @@ local function lookOf(object)
 	local holder, folders, stroke, fill, text, image
 
 	-- What stands in for a property of the object: "own" keeps what the game set.
+	-- The look folder keeps it too: a clone made by the game has the folder, and
+	-- the stand-ins instead of its own values.
+	local function keep(property)
+		if not holder then return end
+		local value, kept = look.own[property], holder:FindFirstChild(property)
+		if value == nil then
+			if kept then kept:Destroy() end
+			return
+		end
+		if not kept then
+			kept = Instance.new(type(value) == "number" and "NumberValue" or "Color3Value")
+			kept.Name = property
+			kept.Parent = holder
+		end
+		if kept.Value ~= value then kept.Value = value end
+	end
 	local function lend(property, value)
-		if look.own[property] == nil then look.own[property] = object[property] end
+		if look.own[property] == nil then
+			look.own[property] = object[property]
+			keep(property)
+		end
 		if object[property] ~= value then object[property] = value end
 	end
 	local function giveBack(...)
@@ -130,6 +149,7 @@ local function lookOf(object)
 			if look.own[property] ~= nil then
 				object[property] = look.own[property]
 				look.own[property] = nil
+				keep(property)
 			end
 		end
 	end
@@ -144,7 +164,17 @@ local function lookOf(object)
 	local function open()
 		holder = object:FindFirstChild("SpecialServiceLook")
 		if holder then
-			holder:ClearAllChildren()
+			for _, kept in ipairs(holder:GetChildren()) do
+				if not kept:IsA("Folder") then
+					-- (What the game has set on the clone since then counts.)
+					local now = object[kept.Name]
+					local lent = now == HIDDEN or kept.Name == "BorderSizePixel" and now == 0 or kept.Name:find("^TextStroke")
+					if lent and look.own[kept.Name] == nil then look.own[kept.Name] = kept.Value end
+				else
+					kept:Destroy()
+				end
+			end
+			for property in pairs(look.own) do keep(property) end
 		else
 			local before, scripts = {}, false
 			for _, child in ipairs(object:GetChildren()) do
@@ -281,7 +311,10 @@ local function lookOf(object)
 	listen(object.Changed, function(property)
 		if busy or property == "AbsolutePosition" or property == "Position" or property == "Parent" or property == "Name" then return end
 		-- The game set one of the properties that are lent.
-		if look.own[property] ~= nil then look.own[property] = object[property] end
+		if look.own[property] ~= nil then
+			look.own[property] = object[property]
+			keep(property)
+		end
 		look.draw()
 	end)
 	if object:IsA("GuiButton") then

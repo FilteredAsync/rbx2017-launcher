@@ -129,7 +129,7 @@ end)`,
     name: 'Beam', group: 'In the world', base: 'Instance',
     into: 'BasePart Attachment', pick: 'Select two parts or attachments first.',
     about: 'A curved band of color between two attachments. It leaves each one along its red arrow.',
-    nothing: 'Brightness LightEmission LightInfluence Texture TextureLength TextureMode TextureSpeed ZOffset',
+    nothing: 'Brightness LightInfluence TextureSpeed ZOffset',
     members: `
 Attachment0: Instance = nil -- Where it starts.
 Attachment1: Instance = nil -- Where it ends.
@@ -141,6 +141,10 @@ CurveSize0: number = 0 -- How far it bends at the start.
 CurveSize1: number = 0 -- How far it bends at the end.
 Segments: number = 10 -- Straight pieces it is made of, up to 30.
 FaceCamera: bool = false -- Always turns its wide side to the player.
+Texture: string =  -- A picture along the beam, its top at Attachment0. It stands still.
+TextureMode: Enum.TextureMode = Stretch -- Stretch: the picture TextureLength times. Wrap and Static: one every TextureLength studs.
+TextureLength: number = 1 -- See TextureMode.
+LightEmission: number = 0 -- At 1 the picture is left out, and the beam is see-through instead.
 Enabled: bool = true -- Off: nothing is drawn.`,
     examples: [{
       title: 'A rainbow between two parts', where: 'part', code: `

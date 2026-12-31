@@ -332,9 +332,13 @@ click.MouseHoverLeave:Connect(<span class="lk">function</span>()
 <tr id="Beam.CurveSize1"><td><code>CurveSize1</code></td><td><code>number</code></td><td><code>0</code></td><td>How far it bends at the end.</td></tr>
 <tr id="Beam.Segments"><td><code>Segments</code></td><td><code>number</code></td><td><code>10</code></td><td>Straight pieces it is made of, up to 30.</td></tr>
 <tr id="Beam.FaceCamera"><td><code>FaceCamera</code></td><td><code>bool</code></td><td><code>false</code></td><td>Always turns its wide side to the player.</td></tr>
+<tr id="Beam.Texture"><td><code>Texture</code></td><td><code>string</code></td><td><code>""</code></td><td>A picture along the beam, its top at Attachment0. It stands still.</td></tr>
+<tr id="Beam.TextureMode"><td><code>TextureMode</code></td><td><code>TextureMode</code></td><td><code>Stretch</code></td><td>Stretch: the picture TextureLength times. Wrap and Static: one every TextureLength studs.</td></tr>
+<tr id="Beam.TextureLength"><td><code>TextureLength</code></td><td><code>number</code></td><td><code>1</code></td><td>See TextureMode.</td></tr>
+<tr id="Beam.LightEmission"><td><code>LightEmission</code></td><td><code>number</code></td><td><code>0</code></td><td>At 1 the picture is left out, and the beam is see-through instead.</td></tr>
 <tr id="Beam.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: nothing is drawn.</td></tr>
 </table>
-<p class="sc-note">Scripts can set these, but nothing happens: Brightness, LightEmission, LightInfluence, Texture, TextureLength, TextureMode, TextureSpeed, ZOffset.</p>
+<p class="sc-note">Scripts can set these, but nothing happens: Brightness, LightInfluence, TextureSpeed, ZOffset.</p>
 <div class="sc-example"><h4>A rainbow between two parts <span class="sc-what">Script in a part</span></h4>
 <pre class="sc-code"><code><span class="lk">local</span> part = script.Parent
 part.Anchored = <span class="lk">true</span>

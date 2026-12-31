@@ -170,17 +170,39 @@ end}
 
 -- == Beam ==
 
+-- A picture is shown by flat images, one for each side of a piece. They hold a
+-- whole picture each, are as wide at both ends, and don't add light: a beam
+-- with a picture that needs more is one color that shows half through.
 behaviours.Beam = {client = function()
-	local values, pieces, from, to, eye = nil, {}, nil, nil, nil
+	local values, pieces, from, to, eye, picture, faint = nil, {}, nil, nil, nil, nil, nil
 	local part = {}
 	local function clear()
-		for _, piece in ipairs(pieces) do piece:Destroy() end
+		for _, piece in ipairs(pieces) do
+			for _, side in ipairs(piece) do side:Destroy() end
+		end
 		pieces, from, to = {}, nil, nil
 	end
 	function part.update(now)
 		clear()
 		values = now
+		faint = now.Texture ~= ""
+		picture = faint and now.LightEmission < 0.95 and math.abs(now.Width0 - now.Width1) <= math.max(now.Width0, now.Width1) / 2
 		drawing(part, now.Enabled and now.Attachment0 ~= nil and now.Attachment1 ~= nil)
+	end
+	local function make(share)
+		local piece = {}
+		for i = 1, picture and not values.FaceCamera and 2 or 1 do
+			local side = draw(picture and "ImageHandleAdornment" or "BoxHandleAdornment", "Beam")
+			if picture then side.Image = values.Texture end
+			local t = along(values.Transparency, share)
+			side.Adornee = workspace.Terrain
+			side.ZIndex = 0
+			side.Color3 = along(values.Color, share)
+			side.Transparency = faint and not picture and 1 - (1 - t) / 2 or t
+			side.Parent = screen
+			piece[i] = side
+		end
+		return piece
 	end
 	function part.draw()
 		local a = placeOf(values.Attachment0)
@@ -192,37 +214,56 @@ behaviours.Beam = {client = function()
 		local camera = workspace.CurrentCamera.CoordinateFrame.p
 		if a == from and b == to and (not values.FaceCamera or camera == eye) then return end
 		from, to, eye = a, b, camera
-		local count = math.max(1, math.min(30, math.floor(values.Segments)))
 		-- A cubic curve that leaves along each attachment's X axis.
 		local p0, p3 = a.p, b.p
 		local p1, p2 = p0 + a.rightVector * values.CurveSize0, p3 - b.rightVector * values.CurveSize1
+		local count = values.Segments
+		if picture then
+			local times = values.TextureLength
+			if values.TextureMode.Name ~= "Stretch" then times = (p3 - p0).magnitude / math.max(times, 0.01) end
+			if values.CurveSize0 == 0 and values.CurveSize1 == 0 then count = 1 end
+			count = math.max(count, math.floor(times + 0.5))
+		end
+		count = math.max(1, math.min(30, math.floor(count)))
+		for i = count + 1, #pieces do
+			for _, side in ipairs(pieces[i]) do side:Destroy() end
+			pieces[i] = nil
+		end
 		local function point(t)
 			local s = 1 - t
 			return p0 * (s * s * s) + p1 * (3 * s * s * t) + p2 * (3 * s * t * t) + p3 * (t * t * t)
 		end
 		local before = p0
 		for i = 1, count do
+			local share = (i - 0.5) / count
 			local piece = pieces[i]
 			if not piece then
-				piece = draw("BoxHandleAdornment", "Beam")
-				piece.Adornee = workspace.Terrain
-				piece.ZIndex = 0
-				piece.Color3 = along(values.Color, (i - 0.5) / count)
-				piece.Transparency = along(values.Transparency, (i - 0.5) / count)
-				piece.Parent = screen
+				piece = make(share)
 				pieces[i] = piece
 			end
 			local here = point(i / count)
 			local length = (here - before).magnitude
 			if length > 0.001 then
 				local middle, way = (before + here) / 2, (here - before).unit
-				local up = values.FaceCamera and (camera - middle) or a.upVector
-				local side = way:Cross(up)
-				side = side.magnitude > 0.001 and side.unit or way:Cross(Vector3.new(1, 0, 0)).unit
+				-- Its width goes along the attachments' Y axes.
+				local side = values.FaceCamera and way:Cross(camera - middle) or a.upVector:lerp(b.upVector, share)
+				side = side - way * side:Dot(way)
+				if side.magnitude < 0.001 then side = way:Cross(a.rightVector) end
+				if side.magnitude < 0.001 then side = way:Cross(Vector3.new(way.Z, way.X, way.Y)) end
+				side = side.unit
 				local top = side:Cross(way).unit
-				local width = values.Width0 + (values.Width1 - values.Width0) * (i - 0.5) / count
-				piece.CFrame = CFrame.new(middle.X, middle.Y, middle.Z, side.X, top.X, -way.X, side.Y, top.Y, -way.Y, side.Z, top.Z, -way.Z)
-				piece.Size = Vector3.new(width, 0.05, length + 0.02)
+				local width = values.Width0 + (values.Width1 - values.Width0) * share
+				if picture then
+					-- An image looks along its -Z axis.
+					for k, image in ipairs(piece) do
+						local s, z = k == 1 and side or side * -1, k == 1 and top * -1 or top
+						image.CFrame = CFrame.new(middle.X, middle.Y, middle.Z, s.X, -way.X, z.X, s.Y, -way.Y, z.Y, s.Z, -way.Z, z.Z)
+						image.Size = Vector2.new(width, length + 0.02)
+					end
+				else
+					piece[1].CFrame = CFrame.new(middle.X, middle.Y, middle.Z, side.X, top.X, -way.X, side.Y, top.Y, -way.Y, side.Z, top.Z, -way.Z)
+					piece[1].Size = Vector3.new(width, 0.05, length + 0.02)
+				end
 			end
 			before = here
 		end

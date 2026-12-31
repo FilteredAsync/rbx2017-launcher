@@ -142,6 +142,12 @@ check('sentences end', pages.flatMap((item) => [item.about, ...item.notes, ...it
 check('the module is plain ASCII', /[^\x00-\x7f]/.test(service.source()), false);
 check('and is not too big for a script', service.source().length < 199999, true);
 
+// A beam of a place file keeps its picture, as either Studio wrote it.
+const beam = (content) => /name="Value">([^<]*)</.exec(require(path.join(LIB, 'specialservice', 'fromplace.js')).convert('Beam', '<Item class="Beam" referent="A">',
+  `<Content name="Texture${content}</Content><float name="TextureLength">12.5</float><string name="Name">Beam</string>`, null).props)[1];
+check('the picture of a beam', [beam('"><url>rbxassetid://5</url>'), beam('Content"> <uri>rbxassetid://5</uri> '), beam('"><null></null>')],
+  ['Radon:Beam; Texture=rbxassetid://5; TextureLength=12.5', 'Radon:Beam; Texture=rbxassetid://5; TextureLength=12.5', 'Radon:Beam; TextureLength=12.5']);
+
 const page = spawnSync(process.execPath, [path.join(__dirname, 'build-scripting-page.js'), '--check'], { encoding: 'utf8', windowsHide: true });
 check('the website has it', page.stdout.trim(), 'up to date');
 

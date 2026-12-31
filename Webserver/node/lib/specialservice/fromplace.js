@@ -82,8 +82,10 @@ function convert(className, open, props, api) {
   const texts = [`Radon:${className}`];
   let children = '';
   for (const member of CLASSES.get(className)) {
-    const found = new RegExp(`<([\\w]+)\\s+name="${member.name}">([\\s\\S]*?)</\\1>`).exec(props);
+    // (A newer Studio keeps a picture as TextureContent.)
+    const found = new RegExp(`<([\\w]+)\\s+name="${member.name}(?:Content)?">([\\s\\S]*?)</\\1>`).exec(props);
     if (!found) continue;
+    if (found[1] === 'Content') found[2] = (/<ur[il]>([^<]*)</.exec(found[2]) || [])[1] || '';
     if (member.type === 'Instance') {
       const target = found[2].trim();
       if (target === '' || target === 'null' || target === 'nil') continue;
