@@ -5,7 +5,9 @@
 // steps (bootstrapper.js), website links (playlink.js), what an interrupted
 // update leaves (cleanup.js), closing the game (Webserver/node/lib/joining.js,
 // with a small Node program in place of the game), the game graphics
-// (shaders.js, guard.js) and offline play's game port (offline.js).
+// (shaders.js, guard.js) and offline play's game port (offline.js). More are in
+// launcher-more-tests.js, the logs in launcher-log-tests.js, an install without
+// the launcher's window in launcher-standalone-tests.js.
 //
 //   node tools/launcher-tests.js
 //
@@ -27,6 +29,8 @@ const { parseLink, linkIn, linkPlay } = require(path.join(LAUNCHER, 'playlink.js
 const { restoreKept } = require(path.join(LAUNCHER, 'cleanup.js'));
 const { closeClient } = require(path.join(__dirname, '..', 'Webserver', 'node', 'lib', 'joining.js'));
 const gameShaders = require(path.join(LAUNCHER, 'shaders.js'));
+const { gitId } = require(path.join(LAUNCHER, 'dlss.js'));
+const gameMenu = require(path.join(__dirname, '..', 'Webserver', 'node', 'lib', 'gamemenu.js'));
 const guard = require(path.join(LAUNCHER, 'guard.js'));
 const { freeGamePorts } = require(path.join(LAUNCHER, 'offline.js'));
 const platform = require(path.join(__dirname, '..', 'Webserver', 'node', 'lib', 'platform.js'));
@@ -387,21 +391,34 @@ test('a game with no window to ask is killed without waiting', async () => {
 
 // A launcher with its app data, a game folder and a server that has a DLL.
 // has: the server's DLL (null: an older server); asked counts its requests.
-function graphics({ has = 'dll one', check = async () => null } = {}) {
+// idle: the server wants it next to every game; rows: this client's menu has ours.
+// helper: the program for DLSS there, null: none; card: this PC can do it.
+function graphics({ has = 'dll one', check = async () => null, idle = undefined, rows = false, helper = null, card = false, able = '' } = {}) {
   const root = folder({ 'Client/RobloxPlayerBeta.exe': 'game' });
   const world = { has, asked: [], dir: path.join(root, 'data'), exe: path.join(root, 'Client', 'RobloxPlayerBeta.exe'), dll: path.join(root, 'Client', 'd3d11.dll'), url: 'http://server.test' };
   const answer = (status, bytes) => ({ ok: status === 200, status, json: async () => JSON.parse(bytes), arrayBuffer: async () => Buffer.from(bytes) });
   const fetchFile = async (url) => {
     world.asked.push(url.replace(world.url, ''));
     if (world.has === null) return answer(404, '{"error":"unknown launcher request"}');
-    if (url.endsWith('/api/launcher/shaders')) return answer(200, JSON.stringify({ sha256: sha256(Buffer.from(world.has)), size: world.has.length, url: '/download/radonfx.dll?v=1' }));
+    if (url.endsWith('/api/launcher/shaders')) return answer(200, JSON.stringify({ sha256: sha256(Buffer.from(world.has)), size: world.has.length, url: '/download/radonfx.dll?v=1', idle, dlss: helper && { sha256: sha256(Buffer.from(helper)), size: helper.length, url: '/download/radondlss.exe?v=1' } }));
+    if (url.includes('radondlss.exe')) return answer(200, helper);
+    assert.notStrictEqual(url, NVIDIA.url, 'main.js has another way for NVIDIA\'s file');
     return answer(200, world.sends || world.has);
   };
-  world.open = () => { world.it = gameShaders({ dir: world.dir, check, fetchFile }); return world.it; };
+  world.nvidia = ['their ', 'file'];
+  const NVIDIA = { url: 'https://nvidia.test/nvngx_dlss.dll', size: 10, id: gitId(Buffer.from('their file')) };
+  const fetchNvidia = async (url) => {
+    world.asked.push(url);
+    return Object.assign(answer(200, ''), { body: (async function* parts() { for (const part of world.nvidia) yield Buffer.from(part); }()) });
+  };
+  const dlss = { card: async () => card, check: async () => able, nvidia: NVIDIA, fetchNvidia };
+  world.picks = 0;
+  world.open = () => { world.it = gameShaders({ dir: world.dir, check, fetchFile, exe: () => world.exe, hasRows: () => rows, onPick: () => { world.picks += 1; }, dlss }); return world.it; };
   world.open();
   world.there = () => (fs.existsSync(world.dll) ? fs.readFileSync(world.dll, 'utf8') : null);
   world.game = () => fs.readFileSync(path.join(world.dir, 'game.txt'), 'utf8').trim().split('\n');
   world.prepare = (url = world.url) => world.it.prepare({ url, exe: world.exe });
+  world.say = (text) => fs.writeFileSync(path.join(world.dir, 'game.txt.status'), text);
   return world;
 }
 const LATE = { code: 0, seconds: 900, stopped: false };
@@ -411,7 +428,7 @@ const EFFECT = '// name: Warm\n// author: Somebody\n// slider: Heat | 0 | 2 | 0.
 test('game graphics: off by default, and then nothing is asked or placed', async () => {
   const world = graphics();
   assert.strictEqual(world.it.info().level, 'off');
-  assert.deepStrictEqual(await world.prepare(), { sha256: null, env: {}, note: null });
+  assert.deepStrictEqual(await world.prepare(), { sha256: null, env: {}, note: null, menu: { level: 'off', rate: 60 } });
   assert.deepStrictEqual(world.asked, []);
   assert.strictEqual(world.there(), null);
 });
@@ -426,7 +443,7 @@ test('game graphics: the DLL is fetched once, there while a game runs, gone afte
   assert.ok(ready.env.RADON_SHADERS_FILE.endsWith('game.txt'));
   assert.strictEqual(ready.note, null);
   assert.strictEqual(world.there(), 'dll one');
-  assert.deepStrictEqual(world.game(), ['level=high', 'strength=0.50']);
+  assert.deepStrictEqual(world.game(), ['level=high', 'rate=60', 'strength=0.50']);
   assert.strictEqual(world.asked.length, 3); // only asked whether it is still the same
   // A change while it runs goes to the game, and "Off" too.
   await world.it.set({ level: 'off' }, world.url);
@@ -557,6 +574,194 @@ test('game graphics: the key goes one level up and round again', async () => {
   assert.strictEqual(world.it.active(), false);
 });
 
+// --- DLSS -------------------------------------------------------------------------
+
+const RTX = { helper: 'our helper', card: true };
+const dlssRows = (world) => world.game().filter((row) => /^(dlss|model)=/.test(row));
+
+test('DLSS: only offered with a card for it', async () => {
+  const world = graphics({ helper: 'our helper' });
+  await world.it.set({ dlss: '4' }, world.url);
+  assert.strictEqual(world.it.info().dlss, null);
+  assert.deepStrictEqual(await world.prepare(), { sha256: null, env: {}, note: null, menu: { level: 'off', rate: 60 } });
+  assert.deepStrictEqual(world.asked, []);
+  await assert.rejects(world.it.set({ dlss: '5' }), /Unknown/);
+});
+
+test('DLSS: the file from NVIDIA only comes when the player says so, then it is on without a level', async () => {
+  const world = graphics(RTX);
+  await world.it.set({ dlss: '4.5' }, world.url);
+  assert.deepStrictEqual(world.it.info().dlss, { model: '4.5', file: false, loading: null, problem: '' });
+  assert.deepStrictEqual(world.asked, ['/api/launcher/shaders', '/download/radonfx.dll?v=1', '/download/radondlss.exe?v=1']);
+  assert.strictEqual((await world.prepare()).sha256, null); // nothing to do yet
+  const info = await world.it.getDlssFile();
+  assert.deepStrictEqual(info.dlss, { model: '4.5', file: true, loading: null, problem: '' });
+  assert.strictEqual(fs.readFileSync(path.join(world.dir, 'dlss', 'nvngx_dlss.dll'), 'utf8'), 'their file');
+  assert.strictEqual(fs.readFileSync(path.join(world.dir, 'dlss', 'radondlss.exe'), 'utf8'), 'our helper');
+  const ready = await world.prepare();
+  assert.strictEqual(ready.sha256, sha256(Buffer.from('dll one')));
+  assert.strictEqual(world.game()[0], 'level=off');
+  assert.strictEqual(dlssRows(world).length, 2);
+  assert.ok(dlssRows(world)[0].endsWith('radondlss.exe'));
+  assert.strictEqual(dlssRows(world)[1], 'model=4.5');
+  assert.strictEqual(world.it.active(), false); // F8 is for the levels
+  world.say('card=Some Card\nlevel=off\ndlss=memory\n');
+  assert.strictEqual(world.it.info().playing.dlss, 'memory');
+  await world.it.set({ dlss: 'off' }, world.url);
+  assert.deepStrictEqual(dlssRows(world), []);
+  world.it.ended(LATE);
+  assert.strictEqual(world.there(), null);
+  await world.it.set({ dlss: '4' }, world.url); // both are here: no second download
+  assert.deepStrictEqual(dlssRows(world)[1], 'model=4');
+  assert.strictEqual(world.asked.filter((url) => url.includes('nvidia')).length, 1);
+  assert.strictEqual(world.open().info().dlss, null); // not looked for a card yet
+  assert.ok((await world.prepare(null)).sha256); // offline play
+});
+
+test('DLSS: a wrong file or none, a server without it, a card that cannot', async () => {
+  const bad = graphics(RTX);
+  await bad.it.set({ dlss: '4' }, bad.url);
+  bad.nvidia = ['other file'];
+  assert.match((await bad.it.getDlssFile()).dlss.problem, /did not download right/);
+  bad.nvidia = ['much longer', ' than it should be'];
+  assert.match((await bad.it.getDlssFile()).dlss.problem, /did not download right/);
+  assert.strictEqual(bad.it.info().dlss.file, false);
+  assert.strictEqual((await bad.prepare()).sha256, null);
+  const old = graphics({ card: true });
+  await old.it.set({ dlss: '4' }, old.url);
+  assert.match(old.it.info().dlss.problem, /server does not have DLSS/);
+  const weak = graphics({ ...RTX, able: 'Your card cannot do DLSS.' });
+  await weak.it.set({ dlss: '4' }, weak.url);
+  assert.match((await weak.it.getDlssFile()).dlss.problem, /cannot do/);
+  assert.strictEqual((await weak.prepare()).sha256, null);
+  assert.deepStrictEqual(dlssRows(weak), []);
+});
+
+test('DLSS: two games that close right away turn it off too', async () => {
+  const world = graphics(RTX);
+  await world.it.set({ dlss: '4' }, world.url);
+  await world.it.getDlssFile();
+  await world.prepare();
+  assert.match(world.it.ended(CRASH), /next game runs without/);
+  assert.match((await world.prepare()).note, /closed right away/);
+  world.it.ended(LATE);
+  await world.prepare();
+  assert.match(world.it.ended(CRASH), /off now/);
+  assert.strictEqual(world.it.info().dlss.model, 'off');
+});
+
+// --- the rows in the game's own menu ------------------------------------------------
+
+const IDLE = { has: 'dll RADON MENU 1', idle: true, rows: true };
+const idles = process.platform === 'win32'; // only there
+
+test('the game\'s menu: the DLL is there with the shaders off too, and says nothing about it', async () => {
+  const world = graphics(IDLE);
+  const ready = await world.prepare();
+  assert.strictEqual(ready.note, null);
+  assert.deepStrictEqual(ready.menu, { level: 'off', rate: 60 });
+  assert.strictEqual(world.there(), idles ? IDLE.has : null);
+  assert.strictEqual(ready.sha256, idles ? sha256(Buffer.from(IDLE.has)) : null);
+  assert.strictEqual(world.it.active(), false); // F8 stays the player's
+  world.it.ended(LATE);
+  assert.strictEqual(world.there(), null);
+});
+
+test('the game\'s menu: nothing extra with an older server, game or DLL, or none', async () => {
+  for (const other of [{ idle: undefined }, { idle: false }, { rows: false }, { has: 'dll one' }, { has: null }]) {
+    const world = graphics({ ...IDLE, ...other });
+    assert.deepStrictEqual(await world.prepare(), { sha256: null, env: {}, note: null, menu: { level: 'off', rate: 60 } });
+    assert.strictEqual(world.there(), null);
+    assert.strictEqual(world.it.info().problem, '');
+  }
+  const world = graphics(IDLE); // somebody else's: guard.js ends the game, but nobody hears of our shaders
+  fs.writeFileSync(world.dll, 'another program');
+  assert.deepStrictEqual([(await world.prepare()).note, world.there()], [null, 'another program']);
+});
+
+test('the game\'s menu: one early crash with the shaders off, and that DLL stays away until it is wanted', async () => {
+  if (!idles) return;
+  const world = graphics(IDLE);
+  await world.prepare();
+  assert.strictEqual(world.it.ended(CRASH), null);
+  assert.strictEqual(world.it.info().note, '');
+  world.open();
+  assert.strictEqual((await world.prepare()).sha256, null);
+  world.it.ended(LATE);
+  world.has += ' two'; // another one gets its chance
+  assert.notStrictEqual((await world.prepare()).sha256, null);
+  world.it.ended(CRASH);
+  await world.it.set({ level: 'low' }, world.url);
+  assert.notStrictEqual((await world.prepare()).sha256, null);
+});
+
+test('the game\'s menu: a pick there is the launcher\'s setting at once', async () => {
+  if (!idles) return;
+  const world = graphics(IDLE);
+  await world.prepare();
+  world.say('card=Some Card\nlevel=off\nasked=off\nrate=60\npicks=0\n');
+  assert.deepStrictEqual([world.it.info().level, world.it.info().rate, world.picks], ['off', 60, 0]);
+  world.say('card=Some Card\nlevel=medium\nproblem=memory\nasked=high\nrate=144\npicks=2\n');
+  const info = world.it.info();
+  assert.deepStrictEqual([info.level, info.rate, info.playing.level, world.picks], ['high', 144, 'medium', 1]);
+  assert.deepStrictEqual(world.game(), ['level=high', 'rate=144', 'strength=1.00']);
+  assert.strictEqual(world.it.active(), true);
+  // The same status again is not a pick, so what is changed here stays.
+  await world.it.set({ level: 'low', rate: 240 }, world.url);
+  assert.deepStrictEqual([world.it.info().level, world.it.info().rate], ['low', 240]);
+  assert.deepStrictEqual(world.game().slice(0, 2), ['level=low', 'rate=240']);
+  // One right before a change here is not lost.
+  world.say('card=Some Card\nlevel=low\nasked=low\nrate=0\npicks=3\n');
+  await world.it.set({ strength: 0.5 }, world.url);
+  assert.deepStrictEqual(world.game(), ['level=low', 'rate=0', 'strength=0.50']);
+  // Nonsense is no setting.
+  world.say('asked=ultra\nrate=1000\npicks=4\n');
+  assert.deepStrictEqual([world.it.info().level, world.it.info().rate], ['low', 0]);
+  assert.strictEqual(world.it.ended({ ...LATE, menu: { level: 'low', rate: 0 } }), null);
+  assert.strictEqual(world.open().info().rate, 0);
+  await assert.rejects(world.it.set({ rate: 75 }), /Unknown/);
+});
+
+test('the game\'s menu: without the DLL its picks come when the game closed', async () => {
+  const world = graphics({ rows: true });
+  await world.it.set({ rate: 120 }, world.url);
+  assert.deepStrictEqual((await world.prepare()).menu, { level: 'off', rate: 120 });
+  world.it.ended({ ...LATE, menu: { level: 'rays', rate: 120 } });
+  assert.deepStrictEqual([world.it.info().level, world.it.info().rate], ['rays', 120]);
+  // Changed here while it ran: that is newer than what the game started with.
+  await world.prepare();
+  await world.it.set({ rate: 240 }, world.url);
+  world.it.ended({ ...LATE, menu: { level: 'low', rate: 144 } });
+  assert.deepStrictEqual([world.it.info().level, world.it.info().rate], ['low', 240]);
+  // Game files without the rows have no limit to set.
+  assert.strictEqual(graphics().it.info().rate, null);
+});
+
+test('the game\'s menu: what the client keeps', () => {
+  const root = folder();
+  const [file, copy] = ['a/settings.xml', 'a/copy.xml'].map((name) => path.join(root, name));
+  gameMenu.put([file, copy], { level: 'off', rate: 60 });
+  assert.strictEqual(fs.existsSync(file), false); // as the client starts anyway
+  gameMenu.put([file, copy], { level: 'rays', rate: 0 });
+  assert.deepStrictEqual(gameMenu.read(file), { level: 'rays', rate: 0 });
+  assert.strictEqual(fs.existsSync(copy), false);
+  const own = '<roblox>\n\t<Item class="UserGameSettings" referent="RBX0">\n\t\t<Properties>\n\t\t\t<string name="CompletedTutorials">Jumping,RadonRate60,</string>\n\t\t\t<float name="MasterVolume">0.3</float>\n\t\t</Properties>\n\t</Item>\n</roblox>';
+  fs.writeFileSync(file, own);
+  fs.writeFileSync(copy, own.replace(/\t\t\t<string.*\n/, ''));
+  gameMenu.put([file, copy], { level: 'high', rate: 144 });
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), own.replace('Jumping,RadonRate60,', 'Jumping,RadonRate144,RadonShadersHigh,'));
+  assert.deepStrictEqual(gameMenu.read(copy), { level: 'high', rate: 144 });
+  assert.match(fs.readFileSync(copy, 'utf8'), /MasterVolume/);
+  // Half a file is not ours to mend.
+  fs.writeFileSync(file, own.slice(0, 150));
+  gameMenu.put([file], { level: 'low', rate: 60 });
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), own.slice(0, 150));
+  assert.strictEqual(gameMenu.read(file), null);
+  assert.strictEqual(gameMenu.read(path.join(root, 'none.xml')), null);
+  assert.strictEqual(gameMenu.hasRows(file), false);
+  assert.strictEqual(gameMenu.hasRows(path.join(root, 'none.exe')), false);
+});
+
 test('effects: what their head says', () => {
   assert.deepStrictEqual(gameShaders.readEffect(EFFECT), { name: 'Warm', author: 'Somebody', sliders: [{ name: 'Heat', min: 0, max: 2, value: 0.5 }] });
   assert.strictEqual(gameShaders.readEffect('float3 effect(float2 uv) { return 0; }', 'my file').name, 'my file');
@@ -587,7 +792,7 @@ test('effects: import, sliders, a broken one, import again, remove', async () =>
   const [{ id }] = own();
   world.it.setEffect(id, { values: [99] });
   assert.strictEqual(own()[0].sliders[0].value, 2); // within its ends
-  assert.deepStrictEqual(world.game().slice(2), [`effect=${path.join(world.dir, 'effects', `${id}.hlsl`)}`, 'slider=2'].map((row) => (process.platform === 'linux' ? row.replace(/^effect=(.*)/, (all, file) => `effect=Z:${file.replace(/\//g, '\\')}`) : row)));
+  assert.deepStrictEqual(world.game().slice(3), [`effect=${path.join(world.dir, 'effects', `${id}.hlsl`)}`, 'slider=2'].map((row) => (process.platform === 'linux' ? row.replace(/^effect=(.*)/, (all, file) => `effect=Z:${file.replace(/\//g, '\\')}`) : row)));
   // Brought in again: the same one, with its sliders where they were.
   await world.it.importEffect(path.join(files, 'a.hlsl'));
   assert.deepStrictEqual(own().map((effect) => [effect.id, effect.on, effect.sliders[0].value]), [[id, true, 2]]);
@@ -613,7 +818,7 @@ test('effects: what the game says about them', async () => {
   const say = (text) => fs.writeFileSync(path.join(world.dir, 'game.txt.status'), text);
   say('card=Some Card\nlevel=high\nproblem=memory\neffect=comic.hlsl (3,5-9): error X3004: undeclared identifier \'x\'\neffect=../x.hlsl ok\n');
   let info = world.it.info();
-  assert.deepStrictEqual(info.playing, { card: 'Some Card', level: 'high', problem: 'memory' });
+  assert.deepStrictEqual(info.playing, { card: 'Some Card', level: 'high', problem: 'memory', dlss: '' });
   assert.strictEqual(info.effects[0].problem, 'Line 3: undeclared identifier \'x\'');
   world.it.ended(LATE);
   assert.strictEqual(world.it.info().playing, null);
@@ -653,6 +858,10 @@ test('offline play takes another game port when the usual one is taken', async (
     await assert.rejects(freeGamePorts(2, [28976]), /no free port/);
   } finally { held.close(); }
 });
+
+require('./launcher-more-tests.js')({ test, folder, server, install, fakeUi, sleep });
+require('./launcher-log-tests.js')({ test, folder });
+require('./launcher-standalone-tests.js')({ test, folder });
 
 (async () => {
   let failed = 0;

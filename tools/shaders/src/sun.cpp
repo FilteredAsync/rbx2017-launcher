@@ -59,9 +59,14 @@ static std::vector<uint8_t> gConstantData;
 static const UINT MOST_CONSTANTS = 4096;
 
 void sunConstants(ID3D11Buffer* buffer, const void* data, UINT bytes) {
-  if (gLevel < Medium || bytes > MOST_CONSTANTS) return;
+  if ((gLevel < Medium && !dlssWanted()) || bytes > MOST_CONSTANTS) return;
   if (gConstants.size() > 512) gConstants.clear();
   gConstants[buffer].data.assign((const uint8_t*)data, (const uint8_t*)data + bytes);
+}
+
+const std::vector<uint8_t>* sunConstantsOf(ID3D11Buffer* buffer) {
+  auto found = gConstants.find(buffer);
+  return found == gConstants.end() ? nullptr : &found->second.data;
 }
 
 void sunWrote(ID3D11Resource* resource) {
@@ -378,7 +383,7 @@ void sunDraw() {
 ID3D11PixelShader* markShader(Kind surface); // passes.cpp
 
 bool sunMark(ID3D11RenderTargetView* mask, ID3D11DepthStencilView* depth) {
-  if (!ready() || !fill(gView, &gFrame.game, sizeof(GameBlock))) return false;
+  if (!ready() || !fill(gView, &gFrame.drawn, sizeof(GameBlock))) return false;
   upload();
   float nothing[4] = {};
   gContext->ClearRenderTargetView(mask, nothing);

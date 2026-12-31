@@ -34,6 +34,7 @@
           <a data-page="games" role="link" tabindex="0">Games</a>
           <a data-page="catalog" role="link" tabindex="0">Catalog</a>
           <a data-site="/develop" role="link" tabindex="0">Develop</a>
+          <a data-page="robux" role="link" tabindex="0">ROBUX</a>
         </nav>
         <form class="header-search" id="header-search" role="search">
           <input type="search" id="search-box" placeholder="Search" aria-label="Search" maxlength="50" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="search-menu">
@@ -85,16 +86,20 @@
     <p id="loading-by"></p>
     <div class="loading-dots" aria-hidden="true"><i></i><i></i><i></i></div>
     <p id="loading-status" role="status"></p>
+    <p class="hidden" id="loading-detail"></p>
     <progress class="hidden" id="loading-bar" max="1"></progress>
-    <div class="button-row">
+    <div class="button-row" id="loading-buttons">
       <button type="button" class="btn btn-secondary" id="loading-cancel">Cancel</button>
       <button type="button" class="btn btn-secondary hidden" id="loading-log">Open Launcher Log</button>
     </div>
   </section>
 
   <audio id="music" preload="auto"></audio>
+  <script src="fresh.js"></script>
   <script src="vendor/three.min.js"></script>
   <script src="avatar3d.js"></script>
+  <script src="i18n.js"></script>
+  <script src="icons.js"></script>
   <script src="ui.js"></script>
   <script src="core.js"></script>
   <script src="games.js"></script>
@@ -108,6 +113,7 @@
   <script src="avatareditor.js"></script>
   <script src="themepack.js"></script>
   <script src="settings.js"></script>
+  <script src="general.js"></script>
   <script src="themes.js"></script>
   <script src="graphics.js"></script>
   <script src="music.js"></script>

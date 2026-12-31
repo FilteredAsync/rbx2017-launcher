@@ -10,7 +10,7 @@
 
   // In 2017's order; the names are lib/library.js's.
   var CATEGORIES = ['models', 'decals', 'audio', 'meshes', 'animations'];
-  var BY = [['all', 'Everyone'], ['players', 'Players here'], ['roblox', 'Roblox, until 2017']];
+  var BY = [['all', T('Everyone')], ['players', T('Players here')], ['roblox', T('Roblox, until 2017')]];
   var MAX_PAGE = 40; // as far as the game server goes
 
   // ---- addresses ----
@@ -45,12 +45,12 @@
     var picture = S.picture(item, 'item-card-thumb');
     var name = el('div', 'item-card-name', item.name);
     name.title = item.name;
-    if (item.creator.userId) picture.appendChild(el('span', 'item-tag', 'Radon'));
+    if (item.creator.userId) picture.appendChild(el('span', 'item-tag', T('Radon')));
     if (item.type === 3) {
       picture.appendChild(S.playButton('/api/library/' + item.id + '/sound', item.name));
       if (item.seconds) picture.appendChild(el('span', 'dv-length', S.clock(item.seconds)));
     }
-    return add(node, add(link, picture, name), add(el('div', 'item-card-label'), 'By ', maker(item)), item.own ? el('div', 'item-owned', 'Owned') : R.priceNode(0));
+    return add(node, add(link, picture, name), add(el('div', 'item-card-label'), Lang.fill(T('By {0}'), maker(item))), item.own ? el('div', 'item-owned', T('Owned')) : R.priceNode(0));
   }
 
   // ---- the list ----
@@ -110,11 +110,11 @@
         by.appendChild(add(el('li'), add(el('label'), radio, entry[1])));
       });
       var form = el('form', 'filter-inline');
-      var name = R.input({ max: 50, value: state.creator, placeholder: 'Name', label: 'Creator', autocomplete: 'off' });
+      var name = R.input({ max: 50, value: state.creator, placeholder: T('Name'), label: T('Creator'), autocomplete: 'off' });
       form.addEventListener('submit', function (event) { event.preventDefault(); change({ creator: name.value.trim(), page: 1 }); });
-      var go = R.button('Go', 'btn-secondary btn-xs');
+      var go = R.button(T('Go'), 'btn-secondary btn-xs');
       go.type = 'submit';
-      add(box, el('div', 'filter-label', 'Made by'), by, el('div', 'filter-label', 'Creator'), add(form, name, go));
+      add(box, el('div', 'filter-label', T('Made by')), by, el('div', 'filter-label', T('Creator')), add(form, name, go));
     }
 
     function drawCrumbs() {
@@ -145,15 +145,15 @@
         node.addEventListener('click', function () { change({ page: target }); window.scrollTo(0, 0); });
         nav.appendChild(node);
       }
-      arrow('prev', 'Previous page', page - 1, page <= 1);
-      nav.appendChild(el('span', null, 'Page ' + page));
-      arrow('next', 'Next page', page + 1, !more);
+      arrow('prev', T('Previous page'), page - 1, page <= 1);
+      nav.appendChild(el('span', null, T('Page {0}', page)));
+      arrow('next', T('Next page'), page + 1, !more);
     }
 
     function draw() {
       words.value = state.search;
       inside.value = state.category;
-      document.title = S.KINDS[state.category].many + ' - Radon Library';
+      document.title = Lang.title(S.KINDS[state.category].many + ' - ' + T('Library') + ' - Radon');
       S.stopSound();
       drawCategories();
       drawFilters();
@@ -173,13 +173,13 @@
         grid.textContent = '';
         status.textContent = '';
         if (!result.ok) {
-          status.textContent = result.status === 502 && !result.data.error ? 'The game server isn’t answering. Try again in a minute.' : result.data.error || 'Could not load this.';
+          status.textContent = result.status === 502 && !result.data.error ? T('The game server isn’t answering. Try again in a minute.') : result.data.error || T('Could not load this.');
           status.className = 'status-line error';
           drawPager(state.page, false);
           return;
         }
         result.data.items.forEach(function (item) { grid.appendChild(card(item)); });
-        if (!result.data.items.length) status.textContent = 'Nothing found.';
+        if (!result.data.items.length) status.textContent = T('Nothing found.');
         drawPager(result.data.page, result.data.more);
       });
     }
@@ -195,7 +195,7 @@
     Promise.all([R.call('GET', 'library/' + match[1]), R.loadMe()]).then(function (results) {
       root.textContent = '';
       if (results[0].ok) drawItem(root, results[0].data.item, results[1]);
-      else root.appendChild(R.emptyState(results[0].data.error || 'This item could not be found.'));
+      else root.appendChild(R.emptyState(results[0].data.error || T('This item could not be found.')));
     });
   }
 
@@ -203,16 +203,16 @@
     var kind = S.kindOf(item.type) || 'models';
     var signedIn = Boolean(me && me.account);
     var mine = signedIn && item.creator.userId === Number(me.account.userId);
-    document.title = item.name + ' - Radon';
+    document.title = Lang.title(item.name + ' - Radon');
     var crumbs = el('ul', 'crumbs item-crumbs');
-    [['Library', '/develop/library'], [S.KINDS[kind].many, address({ category: kind })]].forEach(function (pair) { crumbs.appendChild(add(el('li'), a(pair[1], null, pair[0]))); });
+    [[T('Library'), '/develop/library'], [S.KINDS[kind].many, address({ category: kind })]].forEach(function (pair) { crumbs.appendChild(add(el('li'), a(pair[1], null, pair[0]))); });
 
     var page = el('section', 'section-content item-page');
     var picture = S.picture(item, 'item-picture');
     var info = el('div', 'item-info');
-    var by = add(el('p', 'item-by'), 'By ', maker(item));
+    var by = add(el('p', 'item-by'), Lang.fill(T('By {0}'), maker(item)));
     add(info, el('h1', null, item.name), by);
-    if (item.status === 'pending') info.appendChild(add(el('p', 'dv-state'), S.stateNode(item), ' Others see it after an admin has looked at it.'));
+    if (item.status === 'pending') info.appendChild(add(el('p', 'dv-state'), S.stateNode(item), ' ' + T('Others see it after an admin has looked at it.')));
 
     var row = el('div', 'item-buy');
     var action = el('div', 'item-action');
@@ -221,13 +221,13 @@
     if (item.type === 3 && item.file) info.appendChild(S.player(item.file, item.name, item.seconds));
     function drawAction() {
       action.textContent = '';
-      if (mine) { action.appendChild(a('/develop/configure?id=' + item.id, 'btn btn-secondary btn-lg', 'Configure')); return; }
-      if (!signedIn) { action.appendChild(a(R.loginUrl(), 'btn btn-green btn-lg', 'Get')); return; }
-      var button = R.button(item.own ? 'Remove' : 'Get', (item.own ? 'btn-secondary' : 'btn-green') + ' btn-lg', function () {
+      if (mine) { action.appendChild(a('/develop/configure?id=' + item.id, 'btn btn-secondary btn-lg', T('Configure'))); return; }
+      if (!signedIn) { action.appendChild(a(R.loginUrl(), 'btn btn-green btn-lg', T('Get'))); return; }
+      var button = R.button(item.own ? T('Remove') : T('Get'), (item.own ? 'btn-secondary' : 'btn-green') + ' btn-lg', function () {
         button.disabled = true;
         R.call(item.own ? 'DELETE' : 'POST', 'library/' + item.id + '/take').then(function (result) {
           button.disabled = false;
-          if (!result.ok) { R.feedback(result.data.error || 'That did not work. Try again.'); return; }
+          if (!result.ok) { R.feedback(result.data.error || T('That did not work. Try again.')); return; }
           item.own = !item.own;
           item.taken = Math.max(0, item.taken + (item.own ? 1 : -1));
           drawAction();
@@ -235,7 +235,7 @@
         });
       });
       action.appendChild(button);
-      if (item.own) action.appendChild(el('span', 'item-owned', 'In Studio it is in your Toolbox.'));
+      if (item.own) action.appendChild(el('span', 'item-owned', T('In Studio it is in your Toolbox.')));
     }
 
     var facts = el('dl', 'item-facts');
@@ -245,15 +245,15 @@
       facts.appendChild(add(el('div'), el('dt', null, name), dd));
       return dd;
     }
-    fact('Type', item.typeName);
-    var taken = fact('Taken', number(item.taken));
-    if (item.type === 3 && item.seconds) fact('Length', S.clock(item.seconds));
-    if (item.width) fact('Size', item.width + ' x ' + item.height);
-    fact('Created', item.created && R.dayText(item.created));
-    fact('Updated', item.updated && R.dayText(item.updated));
-    if (item.scripts !== null) fact('Scripts', number(item.scripts));
+    fact(T('Type'), item.typeName);
+    var taken = fact(T('Taken'), number(item.taken));
+    if (item.type === 3 && item.seconds) fact(T('Length'), S.clock(item.seconds));
+    if (item.width) fact(T('Size'), item.width + ' x ' + item.height);
+    fact(T('Created'), item.created && R.dayText(item.created));
+    fact(T('Updated'), item.updated && R.dayText(item.updated));
+    if (item.scripts !== null) fact(T('Scripts'), number(item.scripts));
     fact('ID', item.id);
-    fact('Description', item.description, 'item-description');
+    fact(T('Description'), item.description, 'item-description');
     drawAction();
     info.appendChild(facts);
     if (signedIn && !mine && item.creator.userId && R.reportLink) info.appendChild(add(el('div', 'report-line'), R.reportLink({ about: 'item', id: String(item.id) }, item.name)));
@@ -268,7 +268,7 @@
       var section = el('section', 'section');
       var list = el('ul', 'item-cards one-row');
       others.forEach(function (other) { list.appendChild(card(other)); });
-      root.appendChild(add(section, R.sectionHead('More from ' + item.creator.name, address({ category: kind, creator: item.creator.name, by: 'players' })), list));
+      root.appendChild(add(section, R.sectionHead(T('More from {0}', item.creator.name), address({ category: kind, creator: item.creator.name, by: 'players' })), list));
     });
   }
 

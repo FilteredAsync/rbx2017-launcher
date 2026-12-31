@@ -16,8 +16,8 @@ function button(id, label, main) {
 // value: 0 to 1, null while there is nothing to count, undefined for a question.
 window.boot.onView((view) => {
   const asking = view.buttons.length > 0;
-  $('text').textContent = view.text;
-  $('detail').textContent = view.detail || '';
+  $('text').textContent = T.server(view.text);
+  $('detail').textContent = T.server(view.detail || '');
   const bar = $('bar');
   const waiting = view.value === null || view.value === undefined;
   bar.className = asking ? 'gone' : waiting ? 'waiting' : 'counting';
@@ -30,8 +30,8 @@ window.boot.onView((view) => {
   shown = key;
   $('buttons').textContent = '';
   $('buttons').append(
-    ...view.buttons.map((item, at) => button(item.id, item.label, at === 0)),
-    ...(view.cancel ? [button('cancel', 'Cancel', false)] : []),
+    ...view.buttons.map((item, at) => button(item.id, T.server(item.label), at === 0)),
+    ...(view.cancel ? [button('cancel', T('Cancel'), false)] : []),
   );
   if (asking) $('buttons').firstElementChild.focus();
 });
@@ -40,4 +40,5 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') window.boot.pick('cancel');
 });
 
+Lang.page(document.body);
 window.boot.pick('ready');

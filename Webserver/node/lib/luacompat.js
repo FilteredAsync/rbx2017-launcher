@@ -599,7 +599,11 @@ const TWEEN_SERVICE = 'local styles = {Linear = function(a) return a end, Sine =
 
 const NO_KEY_INFO = '{CreatedTime = 0, UpdatedTime = 0, Version = "0", GetUserIds = function() return {} end, GetMetadata = function() return {} end}';
 
+const SPECIAL = 'require(game:GetService("ReplicatedStorage"):WaitForChild("SpecialService")).Kit';
 const HELPERS = {
+  // SpecialService's newer instances (lib/specialservice/rewrite.js).
+  K: `${SPECIAL}.K`,
+  F: `${SPECIAL}.F`,
   GetDescendants: `function(o) ${own('GetDescendants', '')} local r = {} local function w(x) for _, c in ipairs(x:GetChildren()) do if c.Name ~= "__2017Attributes" then r[#r + 1] = c w(c) end end end w(o) return r end`,
   HasTag: `function(o, t) ${own('HasTag', 't')} local cs = game:GetService("CollectionService") ${TAG_BODIES.HasTag} end`,
   AddTag: `function(o, t) ${own('AddTag', 't')} local cs = game:GetService("CollectionService") ${TAG_BODIES.AddTag} end`,
@@ -632,7 +636,7 @@ const HELPERS = {
   // A newer event: the real one, else the 2017 one it became, else a stand-in that never fires.
   // Destroying (2021): once, when the object has lost its parent.
   Event: 'function(o, n) local ok, e = pcall(function() return o[n] end) if ok and e ~= nil then return e end '
-    + 'local a = ({PromptGamePassPurchaseFinished = "PromptPurchaseFinished", PreRender = "RenderStepped", PostSimulation = "Heartbeat"})[n] if a then ok, e = pcall(function() return o[a] end) if ok and e ~= nil then return e end end '
+    + 'local a = ({PromptGamePassPurchaseFinished = "PromptPurchaseFinished", PreRender = "RenderStepped", PostSimulation = "Heartbeat", PreSimulation = "Heartbeat", PreAnimation = "Heartbeat"})[n] if a then ok, e = pcall(function() return o[a] end) if ok and e ~= nil then return e end end '
     + 'if n == "Destroying" and typeof(o) == "Instance" then local s = {} function s:Connect(fn) local k local c = {connected = true, Connected = true} '
     + 'function c:Disconnect() c.connected = false c.Connected = false k:disconnect() end c.disconnect = c.Disconnect '
     + 'k = o.AncestryChanged:connect(function() if c.Connected and o.Parent == nil then c:Disconnect() fn() end end) return c end '
@@ -836,14 +840,25 @@ const HELPERS = {
     + 'if not t or t.Name ~= "__2017AlignTarget" then t = Instance.new("Attachment") t.Name = "__2017AlignTarget" t.Parent = workspace.Terrain a.Attachment1 = t '
     + 'local c c = a.AncestryChanged:connect(function() if not a.Parent then c:disconnect() t:Destroy() end end) end t.CFrame = cf - cf.p end',
   // PathfindingService:CreatePath (2018) on 2017's ComputeSmoothPathAsync.
-  CreatePath: `function(o, params) ${own('CreatePath', 'params')} local p = {Status = Enum.PathStatus.FailStartNotEmpty, _pts = {}} `
-    + 'local function never() local s = {} local c = {Connected = false} function c:Disconnect() end c.disconnect = c.Disconnect '
-    + 'function s:Connect() return c end s.connect = s.Connect s.Once = s.Connect function s:Wait() while true do wait(3600) end end s.wait = s.Wait return s end '
-    + 'p.Blocked = never() p.Unblocked = never() '
-    + 'function p:ComputeAsync(a, b) local ok, raw = pcall(function() return o:ComputeSmoothPathAsync(a, b, 512) end) '
-    + 'if ok and raw then self.Status = raw.Status self._pts = raw.Status == Enum.PathStatus.Success and raw:GetPointCoordinates() or {} else self.Status = Enum.PathStatus.FailStartNotEmpty self._pts = {} end end '
-    + 'function p:GetWaypoints() local w = {} for i, pt in ipairs(self._pts) do w[i] = {Position = pt, Action = "Walk", Label = ""} end return w end '
-    + 'function p:CheckOcclusionAsync() return -1 end function p:Destroy() end return p end',
+  // 2017's paths go through cubes of 4 studs and don't say where to jump: that
+  // is where the floor really rises. Blocked: rays along the way, twice a
+  // second while a script listens, hit something that was not there before.
+  CreatePath: `function(o, params) ${own('CreatePath', 'params')} params = type(params) == "table" and params or {} local p = {ClassName = "Path", Status = Enum.PathStatus.FailStartNotEmpty, _pts = {}} local watching = false local watch `
+    + 'local function event() local s, list = {}, {} function s:Connect(f) local c = {Connected = true} function c:Disconnect() c.Connected = false list[c] = nil end c.disconnect = c.Disconnect list[c] = f watch() return c end s.connect = s.Connect '
+    + 'function s:Once(f) local c c = s:Connect(function(...) c:Disconnect() f(...) end) return c end function s:Wait() local v s:Once(function(i) v = i end) while v == nil do wait() end return v end s.wait = s.Wait '
+    + 'return s, function(i) local now = {} for c, f in pairs(list) do now[#now + 1] = f end for _, f in ipairs(now) do spawn(function() f(i) end) end end, function() return next(list) ~= nil end end '
+    + 'local blocked, blockedAny, unblocked, unblockedAny p.Blocked, blocked, blockedAny = event() p.Unblocked, unblocked, unblockedAny = event() '
+    + 'local function solid(ray) local skip = {} for _ = 1, 8 do local hit, at = workspace:FindPartOnRayWithIgnoreList(ray, skip) if not hit then return nil end if hit.CanCollide and not (hit.Parent and (hit.Parent:FindFirstChildOfClass("Humanoid") or hit.Parent:IsA("Accoutrement"))) then return hit, at end skip[#skip + 1] = hit end return nil end '
+    + 'local function floor(v) local hit, at = solid(Ray.new(v + Vector3.new(0, 3, 0), Vector3.new(0, -10, 0))) return hit and at.Y or v.Y end '
+    + 'local function look() local out = {} for i = 1, #p._pts - 1 do local a, b = p._pts[i], p._pts[i + 1] out[i + 1] = solid(Ray.new(a + Vector3.new(0, 1, 0), b - a)) or false end return out end '
+    + 'watch = function() if watching then return end watching = true spawn(function() local of, before, shut while blockedAny() or unblockedAny() do if of ~= p._pts then of, shut = p._pts, nil before = look() else local first for i, hit in pairs(look()) do if hit and hit ~= before[i] and (not first or i < first) then first = i end end '
+    + 'if first and first ~= shut then blocked(first) elseif shut and not first then unblocked(shut) end shut = first end wait(0.5) end watching = false end) end '
+    + 'function p:ComputeAsync(a, b) local ok, raw = pcall(function() return o:ComputeSmoothPathAsync(a, b, 512) end) p._raw = ok and raw or nil p._way = nil '
+    + 'if ok and raw then p.Status = raw.Status p._pts = raw.Status == Enum.PathStatus.Success and raw:GetPointCoordinates() or {} else p.Status = Enum.PathStatus.FailStartNotEmpty p._pts = {} end '
+    + 'if params.AgentCanJump == false then for _, w in ipairs(p:GetWaypoints()) do if w.Action == "Jump" then p.Status = Enum.PathStatus.ClosestNoPath p._pts = {} p._way = nil break end end end end '
+    + 'function p:GetWaypoints() if not p._way then local w, up, last = {}, false, nil for i = 2, #p._pts do if p._pts[i].Y > p._pts[i - 1].Y + 1 then up = true end end for i, pt in ipairs(p._pts) do local now = up and floor(pt) w[i] = {Position = pt, Action = last and now - last > 2.2 and "Jump" or "Walk", Label = ""} last = now end p._way = w end '
+    + 'local out = {} for i, w in ipairs(p._way) do out[i] = {Position = w.Position, Action = w.Action, Label = w.Label} end return out end '
+    + 'function p:GetPointCoordinates() return p._pts end function p:CheckOcclusionAsync(start) if not p._raw then return -1 end return p._raw:CheckOcclusionAsync(start) end function p:Destroy() p._pts = {} end return p end',
   // BasePart.ExtentsSize/ExtentsCFrame (newer): a part's own size and CFrame.
   ExtentsSize: 'function(p) local ok, v = pcall(function() return p.ExtentsSize end) if ok then return v end return p.Size end',
   ExtentsCFrame: 'function(p) local ok, v = pcall(function() return p.ExtentsCFrame end) if ok then return v end return p.CFrame end',
@@ -1189,13 +1204,17 @@ function olderThan2017(api = API) {
 for (const table of [NEWER_PROPERTIES, READ_HELPERS, SETTERS, OPEN, CLOSE, METHODS, TAG_BODIES, NEWER_METHODS, CS_METHODS, CS_PARAMS,
   HELPERS, REFRESHED, LIBRARY, ...Object.values(LIBRARY), LIBRARY_2016, ...Object.values(LIBRARY_2016), METHODS_2016]) Object.setPrototypeOf(table, null);
 
-// Random did not exist yet: a stand-in on math.random.
-const RANDOM = 'local Random = {new = function(seed) if seed then math.randomseed(seed) end local r = {} '
-  + 'function r:NextNumber(a, b) a = a or 0 b = b or 1 return a + math.random() * (b - a) end '
-  + 'function r:NextInteger(a, b) return math.random(a, b) end '
-  + 'function r:NextUnitVector() local v = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) if v.magnitude == 0 then return Vector3.new(1, 0, 0) end return v.unit end '
-  + 'function r:Shuffle(t) for i = #t, 2, -1 do local j = math.random(1, i) t[i], t[j] = t[j], t[i] end end '
-  + 'function r:Clone() return r end return r end};';
+// Random did not exist yet. Two multiplying generators, so that a seed always
+// gives the same numbers and leaves math.random alone.
+const RANDOM = 'local Random = {} do local function make(a, b) local r = {} '
+  + 'local function draw() a = a * 40014 % 2147483563 b = b * 40692 % 2147483399 return (a - b) % 2147483562 / 2147483562 end '
+  + 'function r:NextNumber(from, to) from = from or 0 to = to or 1 return from + draw() * (to - from) end '
+  + 'function r:NextInteger(from, to) return from + math.floor(draw() * (to - from + 1)) end '
+  + 'function r:NextUnitVector() local z, turn = draw() * 2 - 1, draw() * math.pi * 2 local flat = math.sqrt(1 - z * z) return Vector3.new(flat * math.cos(turn), flat * math.sin(turn), z) end '
+  + 'function r:Shuffle(t) for i = #t, 2, -1 do local j = 1 + math.floor(draw() * i) t[i], t[j] = t[j], t[i] end end '
+  + 'function r:Clone() return make(a, b) end return r end '
+  + 'Random.new = function(seed) seed = math.floor(tonumber(seed) or math.random(1, 2147483646)) if seed ~= seed or math.abs(seed) == math.huge then seed = 0 end '
+  + 'local r = make(seed % 2147483562 + 1, math.floor(seed / 2147483562) % 2147483398 + 1) for _ = 1, 8 do r:NextNumber() end return r end end;';
 
 // Enum.Font names the 2017 engine lacks (it has 0-15) -> the nearest it has.
 const FONTS_2017 = new Set(['Legacy', 'Arial', 'ArialBold', 'SourceSans', 'SourceSansBold', 'SourceSansLight', 'SourceSansItalic',
@@ -1520,11 +1539,12 @@ class Code {
   // the tokens from there on, those NEAR before it (rules look at the next few
   // tokens directly), and earlier ones whose rule looked further than that
   // (lookedAt). start() -> the first token rules may rewrite.
-  rewriteAll(rule, start) {
+  // (least: 0 when the rules can look at the very first token too.)
+  rewriteAll(rule, start, least = 1) {
     const NEAR = 8;
     const { tokens } = this;
     let far = []; // [token, the furthest token its rule looked at]
-    let first = Math.max(1, start());
+    let first = Math.max(least, start());
     // (a rule that never ends would be a mistake in it)
     let left = 5000 + tokens.length;
     const ask = (i) => {
@@ -1542,7 +1562,7 @@ class Code {
       }
       while (edit) {
         const [from] = edit;
-        if (from < first + NEAR) first = Math.max(1, start());
+        if (from < first + NEAR) first = Math.max(least, start());
         i = Math.max(first, from - NEAR);
         edit = null;
         const before = far;
@@ -1630,6 +1650,13 @@ function convertWith(source, options) {
     for (const change of lowered.changes) changes.add(change);
     for (const helper of lowered.helpers) helpers.add(helper);
   }
+  // SpecialService's newer instances and services (lib/specialservice/rewrite.js).
+  const special = options.special ? options.special(text, marked) : { text, helpers: [] };
+  if (special.text !== text) {
+    text = special.text;
+    changes.add('newer instances');
+    for (const helper of special.helpers) if (!marked || !source.includes(HELPERS[helper])) helpers.add(helper);
+  }
   if (standIns) {
     // a.Locked, a.CastShadow = true, false: newer properties among several targets.
     const split = luaulower.guardMultipleAssignments(text, (name) => settable(name) || (newerProperties !== null && newerProperties.has(name)));
@@ -1650,7 +1677,7 @@ function convertWith(source, options) {
       return kind === 'Linear' ? '.Velocity' : '.RotVelocity';
     });
     // RunService.PreRender / PostSimulation (2023) -> RenderStepped / Heartbeat
-    // (both pass the frame time, as these do).
+    // (both pass the frame time, as these do; PreSimulation is SteppedDt below).
     if (unknownTo2017('PreRender')) {
       text = text.replace(/\.(PreRender|PostSimulation)\b(?!\s*=(?!=))/g, (match, name) => {
         changes.add(`RunService.${name}`);
@@ -2319,5 +2346,6 @@ function newerPropertyNames(xmlText, into = new Set(), options = {}) {
 
 module.exports = {
   convertSource, newerPropertyNames, tokenize, prefixStart, MARK,
-  HELPERS, LIBRARY, RANDOM, // for lib/specialservice.js
+  HELPERS, LIBRARY, RANDOM, METHODS, // for lib/specialservice.js, lib/scriptmodes.js
+  Code, preludeEnd, objectStart, matchForward, // for lib/specialservice/rewrite.js
 };

@@ -10,7 +10,7 @@ stylesheets), so the rings are white on dark looks and black on light ones.
 Program icons can't do that and Windows shows them on anything: they have
 white rings on a dark tile.
 
-Launcher/build:                icon.ico, icon.png (app, installers, Linux)
+Launcher/build:                icon.ico, icon.png (app, installers, Linux), studio.ico (Radon Studio's shortcut, blue)
 Launcher/renderer, site/public/img:  logo-letter.png, logo-rings.png and -small
 Launcher/bootstrapper:         logo.png (that window is always white)
 site/public:                   favicon.ico, icon-192.png, icon-512.png, apple-touch-icon.png
@@ -25,6 +25,7 @@ BUILD = os.path.join(ROOT, 'Launcher', 'build')
 SITE = os.path.join(ROOT, 'site', 'public')
 ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 TILE_TOP, TILE_BOTTOM = (38, 30, 58), (17, 13, 28)
+STUDIO_TOP, STUDIO_BOTTOM = (0, 116, 189), (0, 78, 134)
 
 
 def square(image):
@@ -68,10 +69,10 @@ def with_rings(letter, rings, color):
     return Image.alpha_composite(letter, top)
 
 
-def tile(logo, side, inner, round_corners=True):
+def tile(logo, side, inner, round_corners=True, top=TILE_TOP, bottom=TILE_BOTTOM):
     """The white-ringed logo on the dark tile, drawn 4 times as large."""
     big = side * 4
-    fade = np.linspace(0, 1, big)[:, None, None] * np.subtract(TILE_BOTTOM, TILE_TOP) + np.array(TILE_TOP)
+    fade = np.linspace(0, 1, big)[:, None, None] * np.subtract(bottom, top) + np.array(top)
     out = Image.fromarray(np.repeat(fade, big, 1).round().astype('uint8'), 'RGB').convert('RGBA')
     if round_corners:
         mask = Image.new('L', (big, big), 0)
@@ -100,16 +101,17 @@ for folder in (os.path.join(ROOT, 'Launcher', 'renderer'), os.path.join(SITE, 'i
 save(sized(black, 220), ROOT, 'Launcher', 'bootstrapper', 'logo.png')
 
 
-def icon(side):
-    return tile(white, side, .96 if side <= 32 else .88)  # small ones need the room
+def icon(side, **colors):
+    return tile(white, side, .96 if side <= 32 else .88, **colors)  # small ones need the room
 
 
-def save_ico(path, sizes):
-    pictures = [icon(side) for side in sizes]
+def save_ico(path, sizes, **colors):
+    pictures = [icon(side, **colors) for side in sizes]
     save(pictures[-1], path, sizes=[(side, side) for side in sizes], append_images=pictures[:-1])
 
 
 save_ico(os.path.join(BUILD, 'icon.ico'), ICO_SIZES)
+save_ico(os.path.join(BUILD, 'studio.ico'), ICO_SIZES, top=STUDIO_TOP, bottom=STUDIO_BOTTOM)
 save(icon(512), BUILD, 'icon.png')
 save_ico(os.path.join(SITE, 'favicon.ico'), [16, 32, 48])
 save(icon(192), SITE, 'icon-192.png')

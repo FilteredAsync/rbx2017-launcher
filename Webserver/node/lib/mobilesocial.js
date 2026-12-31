@@ -23,7 +23,7 @@ const look = require('./mobilelook');
 const membership = require('./membership');
 const messages = require('./messages');
 
-const { escapeHtml, number } = look;
+const { escapeHtml, escapeOwn, number } = look;
 const WHERE = { game: 'In a game', studio: 'In Studio', online: 'Online', offline: 'Offline' };
 
 module.exports = function mobileSocial({ page, send, launcher, q, redirect, wantsHtml, sameSite, form, backTo, NEXT }) {
@@ -32,9 +32,9 @@ module.exports = function mobileSocial({ page, send, launcher, q, redirect, want
   function seenOf(account) {
     const seen = launcher.presence(account.userId, account.name);
     const kind = seen.presence || 'offline';
-    return { kind, text: kind === 'game' && seen.online && seen.online.gameName ? seen.online.gameName : WHERE[kind] || 'Offline' };
+    return { kind, html: kind === 'game' && seen.online && seen.online.gameName ? escapeHtml(seen.online.gameName) : WHERE[kind] || 'Offline' };
   }
-  const whereOf = (seen) => `<div class="sub cut where at-${seen.kind}">${escapeHtml(seen.text)}</div>`;
+  const whereOf = (seen) => `<div class="sub cut where at-${seen.kind}">${seen.html}</div>`;
 
   function friendButton(verb, userId, label, kind, back) {
     return `<form method="post" action="/users/friends/${verb}"><input type="hidden" name="userId" value="${userId}">`
@@ -58,7 +58,7 @@ module.exports = function mobileSocial({ page, send, launcher, q, redirect, want
     if (!owner) return nobody(ctx, 'Friends');
     const mine = Boolean(who && who.userId === owner.userId);
     const back = `/users/${owner.userId}/friends`;
-    let body = `<h1>${mine ? 'My' : `${escapeHtml(owner.name)}'s`} Friends</h1>${look.note(ctx)}${look.search('/users/search', 'Find players', '', { max: 20 })}`;
+    let body = `<h1>${mine ? 'My Friends' : `${escapeHtml(owner.name)}’s Friends`}</h1>${look.note(ctx)}${look.search('/users/search', 'Find players', '', { max: 20 })}`;
     if (mine) {
       const incoming = live(friends.incoming(who.userId).map((r) => r.from));
       if (incoming.length) {
@@ -195,7 +195,7 @@ module.exports = function mobileSocial({ page, send, launcher, q, redirect, want
         const mine = m.from === who.userId;
         const other = writer(mine ? m.to : m.from);
         return `<a class="line${!mine && !m.read ? ' unread' : ''}" href="/my/messages/?id=${m.id}">${look.face(other ? other.userId : 0)}<span class="t"><b>${escapeHtml(other ? other.name : 'Deleted account')}</b>`
-          + `<span class="cut">${escapeHtml(m.subject)}</span></span><span class="side sub">${escapeHtml(when(m.at))}</span></a>`;
+          + `<span class="cut">${escapeHtml(m.subject)}</span></span><span class="side sub">${escapeOwn(when(m.at))}</span></a>`;
       }).join('')}</div>`;
     }
     if (result.pages > 1) {
@@ -221,7 +221,7 @@ module.exports = function mobileSocial({ page, send, launcher, q, redirect, want
         + (other.userId ? `<a class="b" href="/my/messages/?to=${encodeURIComponent(name)}&amp;subject=${encodeURIComponent(subject)}&amp;replyTo=${m.id}">Reply</a>` : '');
     }
     return page(ctx, m.subject, `${look.note(ctx)}<h1>${escapeHtml(m.subject)}</h1><div class="list"><div class="line">${look.face(other ? other.userId : 0)}<div class="t">`
-      + `${other && other.userId ? `<a class="cut" href="/users/${other.userId}/profile">${escapeHtml(name)}</a>` : escapeHtml(name)}<div class="sub">${mine ? 'Sent' : 'Received'} ${escapeHtml(when(m.at))}</div></div></div>`
+      + `${other && other.userId ? `<a class="cut" href="/users/${other.userId}/profile">${escapeHtml(name)}</a>` : escapeHtml(name)}<div class="sub">${mine ? 'Sent' : 'Received'} ${escapeOwn(when(m.at))}</div></div></div>`
       + `<div class="line whole text">${escapeHtml(m.body)}</div></div><div class="btns even">${buttons}</div>`);
   }
 

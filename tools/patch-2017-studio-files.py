@@ -65,13 +65,15 @@ def missing_files(studio, client):
 
 def plugin_files():
     """What goes into Studio for Radon's plugin: path in Studio/ -> bytes."""
-    source = (PLUGIN / 'Radon.lua').read_bytes().decode('utf-8')
-    if ']]>' in source:
-        raise SystemExit("tools/studio-plugin/Radon.lua: ]]> would end the plugin's text early")
+    source, window = [(PLUGIN / name).read_bytes().decode('utf-8') for name in ('Radon.lua', 'Window.lua')]
+    if ']]>' in source + window:
+        raise SystemExit("tools/studio-plugin: ]]> would end the plugin's text early")
     model = ('<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" version="4">\n\t<Item class="Model" referent="RADON0">\n'
              '\t\t<Properties><string name="Name">Radon</string></Properties>\n\t\t<Item class="Script" referent="RADON1">\n'
              '\t\t\t<Properties><bool name="Disabled">false</bool><string name="Name">Radon</string>'
-             f'<ProtectedString name="Source"><![CDATA[{source}]]></ProtectedString></Properties>\n\t\t</Item>\n\t</Item>\n</roblox>\n')
+             f'<ProtectedString name="Source"><![CDATA[{source}]]></ProtectedString></Properties>\n\t\t\t<Item class="ModuleScript" referent="RADON2">\n'
+             f'\t\t\t\t<Properties><string name="Name">Window</string><ProtectedString name="Source"><![CDATA[{window}]]></ProtectedString></Properties>\n'
+             '\t\t\t</Item>\n\t\t</Item>\n\t</Item>\n</roblox>\n')
     files = {'BuiltInPlugins/Radon.rbxmx': model.encode('utf-8')}
     for picture in sorted(PLUGIN.glob('*.png')):
         files[f'content/textures/Radon/{picture.name}'] = picture.read_bytes()

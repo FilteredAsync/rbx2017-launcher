@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'">
+<title>Radon Settings</title>
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<form id="lines">
+  <label>Game graphics <select id="graphics"></select></label>
+  <label>Frame Rate Limit <select id="rate"></select></label>
+  <label>Game downloads <select id="cacheGB"></select></label>
+  <label>Send logs <input id="sendLogs" type="checkbox"></label>
+  <p>Radon's logs go to the server after a game. They are deleted after 2 hours.</p>
+  <label>Installed as <select id="mode"></select></label>
+</form>
+<p id="said" role="status"></p>
+<footer><span id="version"></span><button type="button" id="log">Open Log</button></footer>
+<script src="language.js"></script>
+<script src="../renderer/i18n.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>

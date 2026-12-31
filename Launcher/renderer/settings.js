@@ -2,14 +2,17 @@
 
 // Settings: a menu down the left, one panel at a time, as on the website.
 // This file has the page and the account's panels (Account Info, Security);
-// themes.js and system.js add theirs with settingsPanel().
+// general.js, themes.js, music.js and system.js add theirs with settingsPanel().
 
-// key -> { label, node, when(), show() }, in the menu's order. A panel is made
-// once and stays, so what was typed in it is still there when you come back.
+// The menu: 2017's own first, then ours under a heading.
+const SETTINGS_MENU = ['account', 'security', 'privacy', 'notifications', 'billing', null, 'general', 'theme', 'storage', 'host', 'server', 'about'];
+
+// key -> { label, node, when(), show() }. A panel is made once and stays, so
+// what was typed in it is still there when you come back.
 const settingsPanels = {};
 let settingsKey = '';
 const settingsNav = el('nav', 'side-menu');
-settingsNav.setAttribute('aria-label', 'Settings');
+settingsNav.setAttribute('aria-label', T('Settings'));
 const settingsMain = el('div', 'side-main');
 $('page-settings').append(add(el('div', 'side-layout'), settingsNav, settingsMain));
 
@@ -24,9 +27,9 @@ function settingsPanel(key, label, options = {}) {
 definePage('settings', {
   tab: null,
   show(root, params) {
-    const keys = Object.keys(settingsPanels).filter((key) => settingsPanels[key].when());
-    settingsKey = keys.includes(params.panel) ? params.panel : keys.includes(settingsKey) ? settingsKey : keys[0];
-    UI.sideMenu(settingsNav, keys.map((key) => [key, settingsPanels[key].label]), settingsKey, (key) => {
+    const keys = SETTINGS_MENU.filter((key) => key === null || settingsPanels[key].when());
+    settingsKey = params.panel && keys.includes(params.panel) ? params.panel : keys.includes(settingsKey) ? settingsKey : keys[0];
+    UI.sideMenu(settingsNav, keys.map((key) => (key ? [key, settingsPanels[key].label] : [null, T('Radon Settings')])), settingsKey, (key) => {
       setParams({ panel: key });
       this.show(root, { panel: key });
       const link = [...settingsNav.children].find((node) => node.dataset.key === key);
@@ -70,20 +73,20 @@ function formDialog(options) {
   let code = null;
   if (options.secure) {
     password = passwordInput();
-    form.append(UI.field('Password', password));
+    form.append(UI.field(T('Password'), password));
   }
   const error = form.appendChild(UI.errorLine());
   const askCode = () => {
     if (code) { code.select(); return; }
     code = UI.input({ max: 20, autocomplete: 'one-time-code' });
-    form.insertBefore(UI.field('Code from your app, or a backup code', code), error);
+    form.insertBefore(UI.field(T('Code from your app, or a backup code'), code), error);
     code.focus();
   };
   const submit = async (event) => {
     if (event) event.preventDefault();
     if (yes.disabled) return;
-    if (password && !password.value) { error.say('Type your password.', password); return; }
-    if (code && !code.value.trim()) { error.say('Type a code.', code); return; }
+    if (password && !password.value) { error.say(T('Type your password.'), password); return; }
+    if (code && !code.value.trim()) { error.say(T('Type a code.'), code); return; }
     const proof = password ? { password: password.value } : {};
     if (code) proof.code = code.value.trim();
     const asked = options.send(proof);
@@ -107,7 +110,7 @@ function formDialog(options) {
   const hidden = form.appendChild(el('button', 'sr-only', options.yes));
   hidden.type = 'submit';
   hidden.tabIndex = -1;
-  const dialog = UI.openDialog({ title: options.title, body: form, buttons: [yes, button('Cancel', 'btn-secondary', UI.closeDialog)], foot: options.foot });
+  const dialog = UI.openDialog({ title: options.title, body: form, buttons: [yes, button(T('Cancel'), 'btn-secondary', UI.closeDialog)], foot: options.foot });
   return dialog;
 }
 
@@ -115,7 +118,7 @@ async function copyWith(node, text) {
   const copied = await ask(api.copy(text));
   if (!copied.ok) return;
   const label = node.textContent;
-  node.textContent = 'Copied';
+  node.textContent = T('Copied');
   setTimeout(() => { node.textContent = label; }, 1500);
 }
 
@@ -124,22 +127,22 @@ async function copyWith(node, text) {
 const PROVIDER_NAMES = { discord: 'Discord', roblox: 'Roblox' };
 const HIDDEN_PASSWORD = '••••••••';
 
-const accountPanel = settingsPanel('account', 'Account Info', { show: () => renderAccountSettings() });
+const accountPanel = settingsPanel('account', T('Account Info'), { show: () => renderAccountSettings() });
 const accountBox = accountPanel.appendChild(el('div'));
-const securityPanel = settingsPanel('security', 'Security', { when: () => Boolean(me && !me.offline), show: () => renderAccountSettings() });
+const securityPanel = settingsPanel('security', T('Security'), { when: () => Boolean(me && !me.offline), show: () => renderAccountSettings() });
 
 // The server this launcher plays on; accounts belong to a server. Releases
 // have theirs built in, so there is nothing to choose.
-const serverPart = settingsPart(accountPanel, 'Server');
+const serverPart = settingsPart(accountPanel, T('Server'));
 const serverForm = serverPart.appendChild(el('form', 'form'));
 {
-  const box = UI.input({ placeholder: 'https://play.example.com', label: 'Server address' });
+  const box = UI.input({ placeholder: 'https://play.example.com', label: T('Server address') });
   box.id = 'play-server';
-  const save = button('Save', 'btn-secondary');
+  const save = button(T('Save'), 'btn-secondary');
   save.type = 'submit';
   const status = el('p', 'status');
   status.id = 'server-status';
-  add(serverForm, UI.field('Address', add(el('div', 'input-group'), box, save)), status);
+  add(serverForm, UI.field(T('Address'), add(el('div', 'input-group'), box, save)), status);
   serverForm.addEventListener('submit', (event) => { event.preventDefault(); saveServer(); });
 }
 
@@ -148,14 +151,14 @@ async function saveServer() {
   if (!saved.ok) { setStatus('server-status', saved.error, 'error'); return; }
   $('play-server').value = saved.data;
   await refreshState();
-  setStatus('server-status', 'Saved.', 'good');
+  setStatus('server-status', T('Saved.'), 'good');
   findGames();
   if (!me) return;
   // Another server has its own accounts.
   if (!await api.currentAccount().catch(() => null)) {
     me = null;
     updateIdentity();
-    setStatus('server-status', 'Saved. Log in to your account on this server.', 'good');
+    setStatus('server-status', T('Saved. Log in to your account on this server.'), 'good');
   }
 }
 
@@ -178,87 +181,87 @@ async function renderAccountSettings(fresh) {
   box.replaceChildren();
   if (settingsKey === 'security') {
     if (got.ok && got.data) drawSecurity(box, got.data);
-    else box.append(UI.emptyState(got.error || 'Your server doesn’t have this yet.'));
+    else box.append(UI.emptyState(got.error || T('Your server doesn’t have this yet.')));
   } else drawAccount(box, got.ok ? got.data : null);
 }
 
 function guestAccount() {
-  return add(el('section', 'section'), el('h2', null, 'Account Info'), add(el('div', 'section-content need-account'), el('p', null, 'You are playing as a guest.'),
-    add(el('div', 'button-row'), button('Sign Up', 'btn-green', () => openSignIn('signup')), button('Log In', 'btn-secondary', () => openSignIn('signin')))));
+  return add(el('section', 'section'), el('h2', null, T('Account Info')), add(el('div', 'section-content need-account'), el('p', null, T('You are playing as a guest.')),
+    add(el('div', 'button-row'), button(T('Sign Up'), 'btn-green', () => openSignIn('signup')), button(T('Log In'), 'btn-secondary', () => openSignIn('signin')))));
 }
 
 function offlineAccount() {
   const box = el('div');
-  settingLine(settingsPart(box, 'Account Info'), 'Username', me.account.name, button('Log Out', 'btn-secondary btn-sm', () => signOut()));
-  box.append(UI.emptyState('The server can’t be reached right now.'));
+  settingLine(settingsPart(box, T('Account Info')), T('Username'), me.account.name, button(T('Log Out'), 'btn-secondary btn-sm', () => signOut()));
+  box.append(UI.emptyState(T('The server can’t be reached right now.')));
   return box;
 }
 
 // data: account/security, or null from a server that doesn't have it yet.
 function drawAccount(root, data) {
-  const info = settingsPart(root, 'Account Info');
-  settingLine(info, 'Username', me.account.name, data ? iconButton('pencil', 'Change username', 'edit-button', () => changeName(data)) : null);
-  settingLine(info, 'Password', HIDDEN_PASSWORD, iconButton('pencil', 'Change password', 'edit-button', changePassword));
-  if (data && data.username.previous.length) settingLine(info, 'Past usernames', data.username.previous.join(', '));
-  const club = settingLine(info, 'Builders Club', greyText('None'), a(['robux', { tab: 'club' }], 'btn btn-secondary btn-sm', 'See Plans'));
-  ask(api.economy('GET', 'membership')).then((got) => {
+  const info = settingsPart(root, T('Account Info'));
+  settingLine(info, T('Username'), me.account.name, data ? iconButton('pencil', T('Change username'), 'edit-button', () => changeName(data)) : null);
+  settingLine(info, T('Password'), HIDDEN_PASSWORD, iconButton('pencil', T('Change password'), 'edit-button', changePassword));
+  if (data && data.username.previous.length) settingLine(info, T('Past usernames'), data.username.previous.join(', '));
+  const club = settingsPanels.billing.when() ? null : settingLine(info, T('Builders Club'), greyText(T('None')), a(['robux', { tab: 'club' }], 'btn btn-secondary btn-sm', T('See Plans')));
+  if (club) ask(api.economy('GET', 'membership')).then((got) => {
     if (!got.ok) { club.remove(); return; }
     if (got.data.tier) club.querySelector('.setting-value').textContent = UI.BC_NAMES[got.data.tier] || got.data.tier;
   });
 
-  const personal = settingsPart(root, 'Personal');
-  const bio = UI.input({ rows: 4, max: 200, label: 'About you', placeholder: 'Say something about yourself' });
+  const personal = settingsPart(root, T('Personal'));
+  const bio = UI.input({ rows: 4, max: 200, label: T('About you'), placeholder: T('Say something about yourself') });
   bio.className = 'text-input';
   bio.disabled = true;
-  const saveBio = button('Save', 'btn-secondary btn-sm', async () => {
+  const saveBio = button(T('Save'), 'btn-secondary btn-sm', async () => {
     const saved = await ask(api.saveBio(bio.value));
-    feedback(saved.ok ? 'Saved.' : saved.error, saved.ok);
+    feedback(saved.ok ? T('Saved.') : saved.error, saved.ok);
   });
   ask(api.profile(me.account.userId)).then((got) => { bio.value = got.ok ? got.data.bio || '' : ''; bio.disabled = !got.ok; });
   add(personal, bio, add(el('div', 'form-buttons'), saveBio));
 
   if (data) {
-    const links = settingsPart(root, 'Linked Accounts');
+    const links = settingsPart(root, T('Linked Accounts'));
     for (const provider of ['discord', 'roblox']) {
       const linked = data.links[provider];
-      if (provider === 'discord' && !linked && !data.providers.discord) { settingLine(links, 'Discord', greyText('Not available yet')); continue; }
-      settingLine(links, PROVIDER_NAMES[provider], linked ? linked.username : greyText('Not linked'),
-        linked ? button('Unlink', 'btn-secondary btn-sm', () => unlinkAccount(provider, linked)) : button('Link', 'btn-secondary btn-sm', () => linkAccount(provider, data)));
+      if (provider === 'discord' && !linked && !data.providers.discord) { settingLine(links, 'Discord', greyText(T('Not available yet'))); continue; }
+      settingLine(links, PROVIDER_NAMES[provider], linked ? linked.username : greyText(T('Not linked')),
+        linked ? button(T('Unlink'), 'btn-secondary btn-sm', () => unlinkAccount(provider, linked)) : button(T('Link'), 'btn-secondary btn-sm', () => linkAccount(provider, data)));
     }
   }
-  root.append(add(el('p', 'settings-out'), button('Log Out', 'btn-secondary', () => signOut())));
+  root.append(add(el('p', 'settings-out'), button(T('Log Out'), 'btn-secondary', () => signOut())));
 }
 
 function changeName(data) {
   const { price, balance } = data.username;
-  const cost = () => add(el('p'), 'A new username costs ', UI.priceNode(price, 'inline'), '.');
+  const cost = () => add(el('p'), Lang.fill(T('A new username costs {0}.'), UI.priceNode(price, 'inline')));
   if (balance < price) {
     UI.openDialog({
-      title: 'Change Username',
-      body: add(cost(), ' You have ', UI.priceNode(balance, 'inline'), '.'),
-      buttons: [button('Get R$', 'btn-green', () => { UI.closeDialog(); go('robux', { tab: 'robux' }); }), button('Cancel', 'btn-secondary', UI.closeDialog)],
+      title: T('Change Username'),
+      body: add(el('p'), Lang.fill(T('A new username costs {0}. You have {1}.'), UI.priceNode(price, 'inline'), UI.priceNode(balance, 'inline'))),
+      buttons: [button(T('Get ROBUX'), 'btn-green', () => { UI.closeDialog(); go('robux', { tab: 'robux' }); }), button(T('Cancel'), 'btn-secondary', UI.closeDialog)],
     });
     return;
   }
   const name = UI.input({ max: 20, autocomplete: 'off' });
   const password = passwordInput();
   formDialog({
-    title: 'Change Username',
-    yes: 'Buy',
+    title: T('Change Username'),
+    yes: T('Buy'),
     className: 'btn-green',
     intro: cost(),
-    fields: [{ label: 'New username', input: name }, { label: 'Password', input: password }],
-    foot: el('p', 'modal-foot', `Your balance after this will be R$ ${number(balance - price)}.`),
+    fields: [{ label: T('New username'), input: name }, { label: T('Password'), input: password }],
+    foot: el('p', 'modal-foot', T('Your balance after this will be R$ {0}.', number(balance - price))),
     send: () => {
       if (!NAME_RULE.test(name.value.trim())) return NAME_HELP;
-      if (!password.value) return 'Type your password.';
+      if (!password.value) return T('Type your password.');
       return api.changeUsername({ name: name.value.trim(), password: password.value });
     },
     done: async () => {
       const now = await api.currentAccount().catch(() => null);
       if (now && now.account) me = now;
       storage('lastName', me.account.name);
-      feedback(`You are ${me.account.name} now.`, true);
+      feedback(T('You are {0} now.', me.account.name), true);
       updateIdentity();
     },
   });
@@ -269,16 +272,16 @@ function changePassword() {
   const next = UI.input({ type: 'password', autocomplete: 'new-password', max: 200 });
   const again = UI.input({ type: 'password', autocomplete: 'new-password', max: 200 });
   formDialog({
-    title: 'Change Password',
-    yes: 'Update',
-    fields: [{ label: 'Current password', input: now }, { label: 'New password', input: next }, { label: 'New password again', input: again }],
+    title: T('Change Password'),
+    yes: T('Update'),
+    fields: [{ label: T('Current password'), input: now }, { label: T('New password'), input: next }, { label: T('New password again'), input: again }],
     send: () => {
-      if (!now.value || !next.value) return 'Type your current and new password.';
-      if (next.value.length < MIN_PASSWORD) return `Pick a new password of at least ${MIN_PASSWORD} characters.`;
-      if (next.value !== again.value) return 'The new passwords don’t match.';
+      if (!now.value || !next.value) return T('Type your current and new password.');
+      if (next.value.length < MIN_PASSWORD) return T('Pick a new password of at least {0} characters.', MIN_PASSWORD);
+      if (next.value !== again.value) return T('The new passwords don’t match.');
       return api.changePassword({ current: now.value, password: next.value });
     },
-    done: () => feedback('Password changed. You were logged out everywhere else.', true),
+    done: () => feedback(T('Password changed. You were logged out everywhere else.'), true),
   });
 }
 
@@ -286,10 +289,10 @@ function changePassword() {
 
 function unlinkAccount(provider, linked) {
   formDialog({
-    title: `Unlink ${PROVIDER_NAMES[provider]}`,
-    yes: 'Unlink',
+    title: T('Unlink {0}', PROVIDER_NAMES[provider]),
+    yes: T('Unlink'),
     secure: true,
-    intro: el('p', null, `${linked.username} will no longer be linked.`),
+    intro: el('p', null, T('{0} will no longer be linked.', linked.username)),
     send: (proof) => api.changeSecurity('account/unlink', Object.assign({ provider }, proof)),
     done: (fresh) => renderAccountSettings(fresh),
   });
@@ -298,8 +301,8 @@ function unlinkAccount(provider, linked) {
 function linkAccount(provider, data) {
   if (provider === 'roblox' && !data.providers.roblox) { linkByProfile(); return; }
   formDialog({
-    title: `Link ${PROVIDER_NAMES[provider]}`,
-    yes: 'Next',
+    title: T('Link {0}', PROVIDER_NAMES[provider]),
+    yes: T('Next'),
     secure: true,
     send: (proof) => api.changeSecurity('account/link', Object.assign({ provider }, proof)),
     done: () => waitForLink(provider),
@@ -315,13 +318,13 @@ function waitForLink(provider) {
     const fresh = await ask(api.security());
     if (timer === null || !fresh.ok || !fresh.data.links[provider]) return;
     dialog.close();
-    feedback(`${name} is linked.`, true);
+    feedback(T('{0} is linked.', name), true);
     renderAccountSettings(fresh.data);
   };
   const dialog = UI.openDialog({
-    title: `Link ${name}`,
-    body: el('p', null, `Say yes on ${name}’s page in your browser, then come back.`),
-    buttons: [button('Check', 'btn-primary', look), button('Cancel', 'btn-secondary', UI.closeDialog)],
+    title: T('Link {0}', name),
+    body: el('p', null, T('Say yes on {0}’s page in your browser, then come back.', name)),
+    buttons: [button(T('Check'), 'btn-primary', look), button(T('Cancel'), 'btn-secondary', UI.closeDialog)],
     onClose: () => { clearInterval(timer); timer = null; window.removeEventListener('focus', look); },
   });
   timer = setInterval(() => { if (!document.hidden) look(); }, 6000);
@@ -333,27 +336,27 @@ function waitForLink(provider) {
 function linkByProfile() {
   const name = UI.input({ max: 20, autocomplete: 'off' });
   formDialog({
-    title: 'Link Roblox',
-    yes: 'Next',
+    title: T('Link Roblox'),
+    yes: T('Next'),
     secure: true,
-    fields: [{ label: 'Your Roblox username', input: name }],
-    send: (proof) => (name.value.trim() ? api.changeSecurity('account/link', Object.assign({ provider: 'roblox', username: name.value.trim() }, proof)) : 'Type your Roblox username.'),
+    fields: [{ label: T('Your Roblox username'), input: name }],
+    send: (proof) => (name.value.trim() ? api.changeSecurity('account/link', Object.assign({ provider: 'roblox', username: name.value.trim() }, proof)) : T('Type your Roblox username.')),
     done: (step) => {
       const page = /^https:\/\/www\.roblox\.com\//.test(step.profileUrl) ? step.profileUrl : 'https://www.roblox.com/';
       const error = UI.errorLine();
-      const check = button('Check', 'btn-primary', async () => {
+      const check = button(T('Check'), 'btn-primary', async () => {
         check.disabled = true;
         const result = await ask(api.changeSecurity('account/link/check', { provider: 'roblox' }));
         check.disabled = false;
         if (!result.ok) { error.say(result.error); return; }
         dialog.close();
-        feedback('Roblox is linked. You can take the words out again.', true);
+        feedback(T('Roblox is linked. You can take the words out again.'), true);
         renderAccountSettings(result.data);
       });
-      const copy = button('Copy', 'btn-secondary', () => copyWith(copy, step.phrase));
+      const copy = button(T('Copy'), 'btn-secondary', () => copyWith(copy, step.phrase));
       const dialog = UI.openDialog({
-        title: 'Link Roblox',
-        body: add(el('div'), add(el('p'), 'Put these words in the About of ', a(() => api.openPage(page), null, `${step.username}’s profile`), ' on Roblox, then come back.'),
+        title: T('Link Roblox'),
+        body: add(el('div'), add(el('p'), Lang.fill(T('Put these words in the About of {0} on Roblox, then come back.'), a(() => api.openPage(page), null, step.username))),
           el('p', 'link-phrase selectable', step.phrase), error),
         buttons: [check, copy],
       });
@@ -375,40 +378,40 @@ function drawSecurity(root, data) {
     if (fresh.ok) redraw(Object.assign({}, fresh.data, { backupCodes: codes || null }));
   };
 
-  const box = settingsPart(root, '2-Step Verification');
-  box.append(add(el('div', `step-state${two.enabled ? ' on' : ''}`), icon('shield'), add(el('div'), el('b', null, two.enabled ? 'On' : 'Off'),
-    el('p', 'text-secondary', two.enabled ? 'Logging in takes your password and a second step. In Studio, on phones and on Xbox, type a code right after your password.' : 'Protect your account with a second step when you log in.'))));
-  settingLine(box, 'Authenticator app', greyText(two.totp ? 'On' : 'Authy, Google Authenticator or similar'),
-    two.totp ? button('Turn Off', 'btn-secondary btn-sm', turnOff) : button('Set Up', 'btn-primary btn-sm', setUp));
+  const box = settingsPart(root, T('2-Step Verification'));
+  box.append(add(el('div', `step-state${two.enabled ? ' on' : ''}`), icon('shield'), add(el('div'), el('b', null, two.enabled ? T('On') : T('Off')),
+    el('p', 'text-secondary', two.enabled ? T('Logging in takes your password and a second step. In Studio, on phones and on Xbox, type a code right after your password.') : T('Protect your account with a second step when you log in.')))));
+  settingLine(box, T('Authenticator app'), greyText(two.totp ? T('On') : T('Authy, Google Authenticator or similar')),
+    two.totp ? button(T('Turn Off'), 'btn-secondary btn-sm', turnOff) : button(T('Set Up'), 'btn-primary btn-sm', setUp));
   for (const provider of ['discord', 'roblox']) {
     const linked = data.links[provider];
     // Only while the provider's own sign-in works here: that is what answers.
     if (!data.providers[provider] && !two[provider]) continue;
-    settingLine(box, PROVIDER_NAMES[provider], greyText(two[provider] ? `On, ${linked ? linked.username : ''}` : linked ? linked.username : 'Not linked'),
-      linked || two[provider] ? button(two[provider] ? 'Turn Off' : 'Turn On', 'btn-secondary btn-sm', () => useProvider(provider, !two[provider]))
-        : a(['settings', { panel: 'account' }], 'btn btn-secondary btn-sm', 'Link'));
+    settingLine(box, PROVIDER_NAMES[provider], greyText(two[provider] ? [T('On'), linked && linked.username].filter(Boolean).join(', ') : linked ? linked.username : T('Not linked')),
+      linked || two[provider] ? button(two[provider] ? T('Turn Off') : T('Turn On'), 'btn-secondary btn-sm', () => useProvider(provider, !two[provider]))
+        : a(['settings', { panel: 'account' }], 'btn btn-secondary btn-sm', T('Link')));
   }
-  if (two.enabled) settingLine(box, 'Backup codes', greyText(`${two.backupLeft} left`), button('New Codes', 'btn-secondary btn-sm', newCodes));
-  settingLine(settingsPart(root, 'Password'), 'Password', HIDDEN_PASSWORD, button('Change', 'btn-secondary btn-sm', changePassword));
+  if (two.enabled) settingLine(box, T('Backup codes'), greyText(T('{0} left', two.backupLeft)), button(T('New Codes'), 'btn-secondary btn-sm', newCodes));
+  settingLine(settingsPart(root, T('Password')), T('Password'), HIDDEN_PASSWORD, button(T('Change'), 'btn-secondary btn-sm', changePassword));
 
   function setUp() {
-    formDialog({ title: 'Set Up Authenticator', yes: 'Next', secure: true, send: (proof) => api.changeSecurity('account/2fa/start', proof), done: scan });
+    formDialog({ title: T('Set Up Authenticator'), yes: T('Next'), secure: true, send: (proof) => api.changeSecurity('account/2fa/start', proof), done: scan });
   }
 
   function scan(start) {
     const qr = el('img', 'qr');
-    qr.alt = 'QR code';
+    qr.alt = T('QR code');
     qr.src = `data:image/svg+xml,${encodeURIComponent(start.qr)}`;
     const code = UI.input({ max: 7, autocomplete: 'one-time-code', placeholder: '000000' });
     code.inputMode = 'numeric';
     const typed = () => code.value.replace(/\s/g, '');
     formDialog({
-      title: 'Set Up Authenticator',
-      yes: 'Verify',
-      intro: add(el('div', 'setup-box'), el('p', null, 'Scan this with your authenticator app.'), qr,
-        add(el('p', 'text-secondary'), 'Or type this key: ', el('code', 'setup-key', String(start.secret).replace(/(.{4})(?=.)/g, '$1 ')))),
-      fields: [{ label: 'Code from the app', input: code }],
-      send: () => (/^\d{6}$/.test(typed()) ? api.changeSecurity('account/2fa/enable', { code: typed() }) : 'Type the 6 digits.'),
+      title: T('Set Up Authenticator'),
+      yes: T('Verify'),
+      intro: add(el('div', 'setup-box'), el('p', null, T('Scan this with your authenticator app.')), qr,
+        add(el('p', 'text-secondary'), Lang.fill(T('Or type this key: {0}'), el('code', 'setup-key', String(start.secret).replace(/(.{4})(?=.)/g, '$1 '))))),
+      fields: [{ label: T('Code from the app'), input: code }],
+      send: () => (/^\d{6}$/.test(typed()) ? api.changeSecurity('account/2fa/enable', { code: typed() }) : T('Type the 6 digits.')),
       done: (result) => reload(result.backupCodes),
     });
   }
@@ -417,18 +420,18 @@ function drawSecurity(root, data) {
     const password = passwordInput();
     const code = UI.input({ max: 20, autocomplete: 'one-time-code' });
     formDialog({
-      title: 'Turn Off Authenticator',
-      yes: 'Turn Off',
-      fields: [{ label: 'Password', input: password }, { label: 'Code from the app, or a backup code', input: code }],
-      send: () => (password.value && code.value.trim() ? api.changeSecurity('account/2fa/disable', { password: password.value, code: code.value.trim() }) : 'Type your password and a code.'),
+      title: T('Turn Off Authenticator'),
+      yes: T('Turn Off'),
+      fields: [{ label: T('Password'), input: password }, { label: T('Code from the app, or a backup code'), input: code }],
+      send: () => (password.value && code.value.trim() ? api.changeSecurity('account/2fa/disable', { password: password.value, code: code.value.trim() }) : T('Type your password and a code.')),
       done: () => reload(),
     });
   }
 
   function useProvider(provider, on) {
     formDialog({
-      title: on ? `Use ${PROVIDER_NAMES[provider]}` : `Turn Off ${PROVIDER_NAMES[provider]}`,
-      yes: on ? 'Turn On' : 'Turn Off',
+      title: on ? T('Use {0}', PROVIDER_NAMES[provider]) : T('Turn Off {0}', PROVIDER_NAMES[provider]),
+      yes: on ? T('Turn On') : T('Turn Off'),
       secure: true,
       send: (proof) => api.changeSecurity('account/2fa/provider', Object.assign({ provider, on }, proof)),
       done: redraw,
@@ -437,10 +440,10 @@ function drawSecurity(root, data) {
 
   function newCodes() {
     formDialog({
-      title: 'New Backup Codes',
-      yes: 'Make Codes',
+      title: T('New Backup Codes'),
+      yes: T('Make Codes'),
       secure: true,
-      intro: el('p', null, 'Your old codes stop working.'),
+      intro: el('p', null, T('Your old codes stop working.')),
       send: (proof) => api.changeSecurity('account/2fa/backup', proof),
       done: (result) => reload(result.backupCodes),
     });
@@ -450,16 +453,16 @@ function drawSecurity(root, data) {
 // Shown once, when they are made.
 function showCodes(codes) {
   const list = add(el('ul', 'backup-codes'), ...codes.map((code) => el('li', 'selectable', code)));
-  const copy = button('Copy', 'btn-secondary', () => copyWith(copy, codes.join('\n')));
-  const save = button('Save', 'btn-secondary', async () => {
+  const copy = button(T('Copy'), 'btn-secondary', () => copyWith(copy, codes.join('\n')));
+  const save = button(T('Save'), 'btn-secondary', async () => {
     const saved = await ask(api.saveCodes(codes));
     if (!saved.ok) feedback(saved.error);
-    else if (saved.data.file) save.textContent = 'Saved';
+    else if (saved.data.file) save.textContent = T('Saved');
   });
   UI.openDialog({
-    title: 'Backup Codes',
+    title: T('Backup Codes'),
     locked: true, // closed only by Done: they can't be seen again
-    body: add(el('div'), el('p', null, 'Keep these somewhere safe. Each one lets you in once if you lose your phone.'), list),
-    buttons: [button('Done', 'btn-primary', UI.closeDialog), copy, save],
+    body: add(el('div'), el('p', null, T('Keep these somewhere safe. Each one lets you in once if you lose your phone.')), list),
+    buttons: [button(T('Done'), 'btn-primary', UI.closeDialog), copy, save],
   });
 }

@@ -162,7 +162,11 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
     } catch (error) {
       throw new Error(`Could not reach ${url}. Is the server running?`);
     }
-    if (response.status === 404) throw Object.assign(new Error(`That server has no ${kind === 'studio' ? 'Studio' : kind === 'offline' ? 'offline server files' : 'game files'} to hand out yet (its host runs ${k.build}).`), { status: 404 });
+    if (response.status === 404) {
+      throw Object.assign(new Error(kind === 'studio' ? `That server has no Studio to hand out yet (its host runs ${k.build}).`
+        : kind === 'offline' ? `That server has no offline server files to hand out yet (its host runs ${k.build}).`
+          : `That server has no game files to hand out yet (its host runs ${k.build}).`), { status: 404 });
+    }
     if (!response.ok) throw new Error(`The server answered HTTP ${response.status}.`);
     const manifest = await response.json().catch(() => null);
     if (!manifest || !/^[0-9a-f]{64}$/.test(String(manifest.sha256)) || !Number.isFinite(manifest.size)) {

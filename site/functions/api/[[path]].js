@@ -6,12 +6,13 @@
 //   /api/thumb/<placeId>?v= the game's thumbnail (v = its version; &s=256: small)
 //   /api/icon/<placeId>/<iconId>  a badge or pass icon of that game
 //   /api/release            the newest launcher release
+//   /api/art/<name>         the badge icons and the Robux sign, which only the game server has
 // Game, thumbnail and icon IDs are checked against the cached game list and
 // game page first, so made-up IDs never reach the game server.
 // Signing in and the signed-in pages' data: lib/account.js.
 // The catalog's search: lib/catalog.js. The Develop page's data: lib/creator.js.
 // Things players make and the Library: lib/store.js.
-import { cached, gameServer, json, gameList, allVotes, gamePage, image, release } from '../../lib/edge.js';
+import { art, cached, gameServer, json, gameList, allVotes, gamePage, image, release } from '../../lib/edge.js';
 import { accountRoute } from '../../lib/account.js';
 import { catalogRoute } from '../../lib/catalog.js';
 import { creatorRoute } from '../../lib/creator.js';
@@ -51,6 +52,7 @@ export async function onRequest(context) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Use GET.' }, 405);
   const server = gameServer(env);
   let match;
+  if ((match = /^art\/((?:badges\/)?[a-z0-9-]{1,40}\.svg)$/.exec(route))) return cached(context, `/${route}`, () => art(`${server}/api/launcher/art/${match[1]}`));
   if (route === 'games') return cached(context, '/games', () => gameList(server));
   if (route === 'votes') return cached(context, '/votes', () => allVotes(server));
   if (route === 'release') return cached(context, '/release', () => release(), 'GitHub did not answer.');

@@ -23,11 +23,14 @@ const TAB_OF = {
   develop: 'develop', configure: 'develop', library: 'develop', 'library-item': 'develop', scripting: 'develop',
   robux: 'robux',
 };
-const TABS = [['games', '/games', 'Games'], ['catalog', '/catalog', 'Catalog'], ['develop', '/develop', 'Develop'], ['robux', '/robux', 'R$']];
+const TABS = [['games', '/games', 'Games'], ['catalog', '/catalog', 'Catalog'], ['develop', '/develop', 'Develop'], ['robux', '/robux', 'ROBUX']];
 
-const line = (d) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
-const MENU = line('M3.5 6.5h17M3.5 12h17M3.5 17.5h17');
-const SEARCH = line('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2');
+// The bar is in the page itself, so it is there before any script: two icons of js/icons.js.
+const drawn = {};
+new Function('window', fs.readFileSync(path.join(PUBLIC, 'js', 'icons.js'), 'utf8'))(drawn);
+const line = (name) => `<svg class="icon" viewBox="0 0 28 28" aria-hidden="true"><path d="${drawn.RadonIcons[name].s}"/></svg>`;
+const MENU = line('menu');
+const SEARCH = line('search');
 
 const HEAD = `<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
@@ -38,9 +41,9 @@ const HEAD = `<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@300;400;600;700&amp;display=swap">`;
 
 function head(js, css) {
-  return [HEAD, '<script src="/js/theme.js"></script>', '<link rel="stylesheet" href="/css/site.css">',
+  return [HEAD, '<script src="/js/theme.js"></script>', '<script src="/js/i18n.js" data-lang=""></script>', '<link rel="stylesheet" href="/css/site.css">',
     ...css.map((name) => `<link rel="stylesheet" href="/css/${name}.css">`),
-    '<script src="/js/site.js" defer></script>', '<script src="/js/dock.js" defer></script>',
+    '<script src="/js/icons.js" defer></script>', '<script src="/js/site.js" defer></script>', '<script src="/js/dock.js" defer></script>',
     ...js.map((name) => `<script src="/js/${name}.js" defer></script>`)].join('\n');
 }
 
@@ -67,12 +70,11 @@ const LEFT = '<nav class="left-col" id="left-col" aria-label="Your pages"></nav>
 
 const FOOTER = `<footer class="site-footer">
   <nav class="footer-links" aria-label="Footer">
-    <a href="/games">Games</a>
-    <a href="/catalog">Catalog</a>
     <a href="/forum">Forum</a>
+    <a href="/badges">Badges</a>
     <a href="/download">Download</a>
     <a href="/help">Help</a>
-    <a href="/my/account#theme">Theme</a>
+    <a href="/help#privacy">Privacy</a>
     <a href="https://github.com/FilteredAsync/rbx2017-launcher">GitHub</a>
   </nav>
   <p class="footer-note">Radon is a fan project. It is not affiliated with or endorsed by Roblox Corporation.</p>

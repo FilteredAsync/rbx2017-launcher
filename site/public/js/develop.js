@@ -3,7 +3,7 @@
 //   /develop                     your games; ?view=shirts, decals... for the
 //                                other kinds (js/develop-creations.js)
 //   /develop?view=groups          what your groups made
-//   /develop?view=revenue         R$ from everything you sell
+//   /develop?view=revenue         ROBUX from everything you sell
 //   /develop?game=<placeId>       a game's overview; &view=analytics|passes|products|settings
 // range=1d|7d|30d|90d, or from= and to= (days), on the pages with numbers.
 // The Library (/develop/library) and an item's settings (/develop/configure)
@@ -25,9 +25,9 @@
   var root = null;
 
   var DAY = 24 * 3600 * 1000;
-  var RANGES = [['1d', 'Past day'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days']];
-  var BEFORE = { '1d': 'the day before', '7d': 'the 7 days before', '30d': 'the 30 days before', '90d': 'the 90 days before' };
-  var VIEWS = { overview: 'Overview', analytics: 'Analytics', passes: 'Passes', products: 'Developer products', settings: 'Settings' };
+  var RANGES = [['1d', T('Past day')], ['7d', T('7 days')], ['30d', T('30 days')], ['90d', T('90 days')]];
+  var BEFORE = { '1d': T('the day before'), '7d': T('the 7 days before'), '30d': T('the 30 days before'), '90d': T('the 90 days before') };
+  var VIEWS = { overview: T('Overview'), analytics: T('Analytics'), passes: T('Passes'), products: T('Developer products'), settings: T('Settings') };
   var LIVE_MS = 60 * 1000; // the game server counts players once a minute
 
   // Our own icons on a 24 x 24 grid, drawn as lines like the site's.
@@ -54,12 +54,12 @@
 
   // ---- words and numbers ----
   function money(value) { return 'R$ ' + number(value); }
-  function percent(share) { return share > 0 && share < 0.01 ? 'under 1%' : Math.round(share * 100) + '%'; }
+  function percent(share) { return share > 0 && share < 0.01 ? T('under 1%') : Math.round(share * 100) + '%'; }
   function minutes(value) {
     var n = Number(value) || 0;
-    if (n < 10 && n !== Math.round(n)) return n + ' min';
-    if (n < 90) return Math.round(n) + ' min';
-    return Math.floor(n / 60) + ' h ' + Math.round(n % 60) + ' min';
+    if (n < 10 && n !== Math.round(n)) return T('{0} min', n);
+    if (n < 90) return T('{0} min', Math.round(n));
+    return T('{0} h {1} min', Math.floor(n / 60), Math.round(n % 60));
   }
   function utcDay(t) { return C.when(t, 'day'); }
   function today() { return new Date().toISOString().slice(0, 10); }
@@ -67,9 +67,9 @@
   function ago(iso) {
     var days = Math.floor((Date.now() - Date.parse(iso)) / DAY);
     if (!(days >= 0)) return '';
-    if (days === 0) return new Date(iso).toDateString() === new Date().toDateString() ? 'Today' : 'Yesterday';
-    if (days === 1) return 'Yesterday';
-    if (days < 14) return days + ' days ago';
+    if (days === 0) return new Date(iso).toDateString() === new Date().toDateString() ? T('Today') : T('Yesterday');
+    if (days === 1) return T('Yesterday');
+    if (days < 14) return T('{0} days ago', days);
     return R.dayText(iso);
   }
 
@@ -77,8 +77,8 @@
   function stamp(iso) {
     var date = new Date(iso);
     var day = Math.round((new Date(date).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY);
-    var time = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    return ({ '-1': 'Yesterday', 0: 'Today', 1: 'Tomorrow' }[day] || C.dayHere(iso)) + ', ' + time;
+    var time = date.toLocaleTimeString(Lang.locale, { hour: 'numeric', minute: '2-digit' });
+    return ({ '-1': T('Yesterday'), 0: T('Today'), 1: T('Tomorrow') }[day] || C.dayHere(iso)) + ', ' + time;
   }
 
   // The change against the time before: an arrow and a percentage, or null
@@ -92,8 +92,8 @@
     var rounded = Math.round(change * 100);
     var node = el('span', 'c-change ' + (rounded > 0 ? 'up' : rounded < 0 ? 'down' : 'same'));
     if (rounded !== 0) node.appendChild(icon(rounded > 0 ? 'up' : 'down'));
-    node.appendChild(document.createTextNode(rounded === 0 ? 'No change' : number(Math.abs(rounded)) + '%'));
-    var said = (rounded === 0 ? 'The same as ' : rounded > 0 ? 'Up on ' : 'Down on ') + words;
+    node.appendChild(document.createTextNode(rounded === 0 ? T('No change') : number(Math.abs(rounded)) + '%'));
+    var said = rounded === 0 ? T('The same as {0}', words) : rounded > 0 ? T('More than {0}', words) : T('Less than {0}', words);
     node.title = said;
     node.appendChild(el('span', 'sr-only', ', ' + said));
     return node;
@@ -136,7 +136,7 @@
   var cleanups = []; // timers of the view on screen
   var guard = null; // settings with unsaved changes: () -> Promise<may leave>
   var account = null; // who is signed in
-  var myRobux = 0; // the visitor's R$, for the run dialog
+  var myRobux = 0; // the visitor's ROBUX, for the run dialog
   var held = null; // the same view's last content, dimmed while another time range loads
 
   function later(stop) { cleanups.push(stop); }
@@ -185,8 +185,8 @@
 
   function problem(result, again) {
     var box = panel('c-problem');
-    box.appendChild(el('p', null, result.status === 502 || result.status === 503 ? "The game server isn't answering. Try again in a minute." : result.data.error || 'Something went wrong.'));
-    if (again) box.appendChild(R.button('Try again', 'btn-secondary btn-sm', again));
+    box.appendChild(el('p', null, result.status === 502 || result.status === 503 ? T('The game server isn\'t answering. Try again in a minute.') : result.data.error || T('Something went wrong.')));
+    if (again) box.appendChild(R.button(T('Try again'), 'btn-secondary btn-sm', again));
     return box;
   }
 
@@ -226,8 +226,8 @@
 
   function state(game) {
     var open = game.enabled && game.access === 'public';
-    var node = el('span', 'c-state' + (open ? ' on' : ''), !game.enabled ? 'Turned off' : open ? 'Public' : 'Private');
-    if (!game.enabled) node.title = 'Turned off by an admin';
+    var node = el('span', 'c-state' + (open ? ' on' : ''), !game.enabled ? T('Turned off') : open ? T('Public') : T('Private'));
+    if (!game.enabled) node.title = T('Turned off by an admin');
     return node;
   }
 
@@ -286,7 +286,7 @@
   function rangePicker(at, usual, custom) {
     var box = el('div', 'c-range');
     box.setAttribute('role', 'group');
-    box.setAttribute('aria-label', 'Time');
+    box.setAttribute('aria-label', T('Time'));
     RANGES.forEach(function (entry) {
       var on = !at.from && (at.range || usual) === entry[0];
       var link = R.a(address({ game: at.game, view: at.view, range: entry[0] }), null, entry[1]);
@@ -295,7 +295,7 @@
     });
     if (!custom) return box;
     var wrap = el('div', 'c-range-custom');
-    var open = el('button', null, at.from ? utcDay(at.from + 'T00:00:00Z') + (at.to === at.from ? '' : ' to ' + utcDay(at.to + 'T00:00:00Z')) : 'Custom');
+    var open = el('button', null, at.from ? utcDay(at.from + 'T00:00:00Z') + (at.to === at.from ? '' : ' ' + T('to {0}', utcDay(at.to + 'T00:00:00Z'))) : T('Custom'));
     open.type = 'button';
     open.setAttribute('aria-haspopup', 'true');
     if (at.from) open.setAttribute('aria-current', 'true');
@@ -305,9 +305,9 @@
       var to = R.input({ type: 'date', value: at.to || today() });
       from.max = to.max = today();
       from.required = to.required = true;
-      var use = R.button('Show', 'btn-primary btn-sm btn-block');
+      var use = R.button(T('Show'), 'btn-primary btn-sm btn-block');
       use.type = 'submit';
-      add(form, R.field('From', from), R.field('To', to), use);
+      add(form, R.field(T('From date'), from), R.field(T('To date'), to), use);
       form.addEventListener('submit', function (event) {
         event.preventDefault();
         var days = [from.value, to.value].sort();
@@ -406,7 +406,7 @@
 
   function payoutText(next) {
     var at = Date.parse(next.at);
-    return money(next.amount) + (at <= Date.now() + 60000 ? ' any minute now' : ' ' + stamp(next.at).replace(/^(?=[A-Z][a-z]{2} \d)/, 'on ').replace(/^(Today|Tomorrow), /, function (all, day) { return day.toLowerCase() + ' at '; }));
+    return money(next.amount) + ', ' + (at <= Date.now() + 60000 ? T('any minute now') : stamp(next.at));
   }
 
   // ---- one game: its menu, then the view ----
@@ -414,7 +414,7 @@
     var layout = el('div', 'c-layout');
     var side = el('aside', 'c-side');
     var back = R.a('/develop', 'c-back');
-    add(back, icon('back'), 'All games');
+    add(back, icon('back'), T('All games'));
 
     var head = el('div', 'c-game');
     var words = el('div', 'c-game-words');
@@ -424,8 +424,8 @@
     if (others.length) {
       var swap = el('button', 'c-swap');
       swap.type = 'button';
-      swap.setAttribute('aria-label', 'Another game');
-      swap.title = 'Another game';
+      swap.setAttribute('aria-label', T('Another game'));
+      swap.title = T('Another game');
       swap.setAttribute('aria-haspopup', 'true');
       swap.appendChild(icon('swap'));
       add(head, swap, R.popover(swap, function (list) {
@@ -439,7 +439,7 @@
 
     var menu = el('nav', 'c-menu');
     menu.setAttribute('aria-label', game.name);
-    [[null, ['overview', 'analytics']], ['Monetization', ['passes', 'products']], ['Configure', ['settings']]].forEach(function (group) {
+    [[null, ['overview', 'analytics']], [T('Monetization'), ['passes', 'products']], [T('Configure'), ['settings']]].forEach(function (group) {
       var list = el('div', 'c-menu-group');
       if (group[0]) list.appendChild(el('span', 'c-menu-label', group[0]));
       group[1].forEach(function (view) {
@@ -452,7 +452,7 @@
     });
     if (game.enabled) {
       var page = R.a(R.gameUrl(game), 'c-gamepage');
-      add(page, icon('out'), 'Game page');
+      add(page, icon('out'), T('Game page'));
       menu.appendChild(add(el('div', 'c-menu-group last'), page));
     }
     var main = el('div', 'c-main');
@@ -478,12 +478,12 @@
         if (!result.ok) { root.appendChild(problem(result, show)); return; }
         if (result.data.games.some(function (game) { return game.placeId === at.game; })) { show(); return; }
         var box = panel('c-problem');
-        add(box, el('p', null, 'That is not one of your games.'), R.a('/develop', 'btn btn-secondary btn-sm', 'All games'));
+        add(box, el('p', null, T('That is not one of your games.')), R.a('/develop', 'btn btn-secondary btn-sm', T('All games')));
         root.appendChild(box);
       });
       return;
     }
-    document.title = known.name + ' - Develop - Radon';
+    document.title = Lang.title(known.name + ' - Develop - Radon');
     var main = gameLayout(at, known);
     if (at.view === 'overview') overview(at, turn, main);
     else if (at.view === 'analytics') analytics(at, turn, main);
@@ -527,7 +527,7 @@
       // part is its usual share, not when sales that pay the owner nothing are in there.
       change: known ? changeOf(data.totals.earned, data.totals.earnedPrev) : sold >= data.totals.robux * 0.6 ? changeOf(data.totals.robux, data.totals.robuxPrev) : null,
       points: data.series.map(function (point) { return { t: point.t, v: perDay ? point.earned : point.robux }; }),
-      chart: perDay ? 'R$ earned' : 'R$ spent by players',
+      chart: perDay ? T('ROBUX earned') : T('ROBUX spent by players'),
     };
   }
 
@@ -540,14 +540,14 @@
     var fair = data.range.compare !== false && !(Date.parse(data.game.createdAt) > 2 * Date.parse(data.range.from) - Date.parse(data.range.to));
     var against = function (now, before) { return fair ? changeOf(now, before) : null; };
     return {
-      visits: { label: 'Visits', value: number(totals.visits), change: against(totals.visits, totals.visitsPrev), points: series('visits'), kind: 'columns', format: function (v) { return R.plural(v, 'visit', 'visits'); }, empty: 'No visits in this time' },
-      players: { label: 'Players', value: number(totals.players), change: against(totals.players, totals.playersPrev), points: series('players'), kind: 'line', format: function (v) { return R.plural(v, 'player', 'players'); }, empty: 'No players in this time' },
+      visits: { label: T('Visits'), value: number(totals.visits), change: against(totals.visits, totals.visitsPrev), points: series('visits'), kind: 'columns', format: function (v) { return R.plural(v, 'visit', 'visits'); }, empty: T('No visits in this time') },
+      players: { label: T('Players'), value: number(totals.players), change: against(totals.players, totals.playersPrev), points: series('players'), kind: 'line', format: function (v) { return R.plural(v, 'player', 'players'); }, empty: T('No players in this time') },
       session: {
-        label: 'Average session', short: 'Avg session', value: totals.visits ? minutes(totals.avgSessionMinutes) : 'None', change: against(totals.avgSessionMinutes, totals.avgSessionPrev), kind: 'line', integer: false,
-        points: data.series.map(function (point) { return { t: point.t, v: point.visits ? point.avgSession : null }; }), format: minutes, axis: function (v) { return v + ' min'; }, empty: 'No visits in this time',
+        label: T('Average session'), short: T('Avg session'), value: totals.visits ? minutes(totals.avgSessionMinutes) : T('None'), change: against(totals.avgSessionMinutes, totals.avgSessionPrev), kind: 'line', integer: false,
+        points: data.series.map(function (point) { return { t: point.t, v: point.visits ? point.avgSession : null }; }), format: minutes, axis: function (v) { return T('{0} min', v); }, empty: T('No visits in this time'),
       },
-      earned: { label: 'R$ earned', chartLabel: earned.chart, value: money(earned.value), change: fair ? earned.change : null, points: earned.points, kind: 'columns', tone: 'money', format: money, empty: 'No sales in this time' },
-      ccu: { label: 'Concurrent players', value: number(totals.peakCcu), change: against(totals.peakCcu, totals.peakCcuPrev), points: series('ccu'), kind: 'line', format: function (v) { return R.plural(v, 'player', 'players'); }, empty: 'Nobody played in this time' },
+      earned: { label: T('ROBUX earned'), chartLabel: earned.chart, value: money(earned.value), change: fair ? earned.change : null, points: earned.points, kind: 'columns', tone: 'money', format: money, empty: T('No sales in this time') },
+      ccu: { label: T('Concurrent players'), value: number(totals.peakCcu), change: against(totals.peakCcu, totals.peakCcuPrev), points: series('ccu'), kind: 'line', format: function (v) { return R.plural(v, 'player', 'players'); }, empty: T('Nobody played in this time') },
     };
   }
 
@@ -558,14 +558,14 @@
     });
   }
 
-  function beforeWords(at, usual) { return at.from ? 'the same time before' : BEFORE[at.range || usual]; }
+  function beforeWords(at, usual) { return at.from ? T('the same time before') : BEFORE[at.range || usual]; }
 
   // ---- overview ----
   var chosenMeasure = 'visits'; // stays chosen from game to game
   function overview(at, turn, main) {
     var body = el('div', 'c-stack');
     var words = beforeWords(at, '30d');
-    add(main, viewHead('Overview', rangePicker(at, '30d')), body);
+    add(main, viewHead(T('Overview'), rangePicker(at, '30d')), body);
 
     // The numbers and the item list (for pictures and what never sold) together.
     var path = 'creator/games/' + at.game + '?' + rangeQuery(at, '30d');
@@ -640,16 +640,16 @@
     var chart = el('div');
     var peak = el('p', 'c-under');
     var path = 'creator/games/' + gameId + '?range=1d';
-    add(box, panelHead('Playing now', el('span', 'c-pulse')), count, peak, chart);
+    add(box, panelHead(T('Playing now'), el('span', 'c-pulse')), count, peak, chart);
     function draw(data) {
       count.textContent = number(data.totals.ccu);
       box.classList.toggle('some', data.totals.ccu > 0);
       chart.textContent = '';
       // The hour now counts whoever is in there this minute.
       var points = data.series.map(function (point, i) { return { t: point.t, v: i === data.series.length - 1 ? Math.max(point.ccu, data.totals.ccu) : point.ccu }; });
-      chart.appendChild(C.chart({ points: points, kind: 'columns', bucket: 'hour', label: 'Players in the last 24 hours', height: 196, format: function (v) { return R.plural(v, 'player', 'players'); }, empty: 'Nobody in 24 hours' }));
+      chart.appendChild(C.chart({ points: points, kind: 'columns', bucket: 'hour', label: T('Players in the last 24 hours'), height: 196, format: function (v) { return R.plural(v, 'player', 'players'); }, empty: T('Nobody in 24 hours') }));
       var most = Math.max.apply(null, points.map(function (point) { return point.v; }));
-      peak.textContent = most ? 'Up to ' + number(most) + ' in the last 24 hours' : '';
+      peak.textContent = most ? T('Up to {0} in the last 24 hours', number(most)) : '';
     }
     if (kept[path]) draw(kept[path]);
     else count.textContent = '–';
@@ -664,13 +664,13 @@
     var box = panel();
     var byId = {};
     if (items) items.passes.concat(items.products).forEach(function (item) { byId[item.id] = item; });
-    var link = R.a(address({ game: at.game, view: 'passes' }), 'c-more', 'Passes');
-    box.appendChild(panelHead('Best sellers', data.sales.length ? link : null));
+    var link = R.a(address({ game: at.game, view: 'passes' }), 'c-more', T('Passes'));
+    box.appendChild(panelHead(T('Best sellers'), data.sales.length ? link : null));
     if (!data.sales.length) {
       var none = el('div', 'c-empty');
       var any = data.game.price || (items && (items.passes.length || items.products.length));
-      none.appendChild(el('p', null, any ? 'Nothing sold in this time.' : 'Nothing to buy in this game yet.'));
-      if (!any) none.appendChild(R.a(address({ game: at.game, view: 'passes' }), 'btn btn-secondary btn-sm', 'Create a pass'));
+      none.appendChild(el('p', null, any ? T('Nothing sold in this time.') : T('Nothing to buy in this game yet.')));
+      if (!any) none.appendChild(R.a(address({ game: at.game, view: 'passes' }), 'btn btn-secondary btn-sm', T('Create a pass')));
       box.appendChild(none);
       return box;
     }
@@ -685,7 +685,7 @@
       fill.style.width = Math.max(1, (sale.robux / most) * 100) + '%';
       bar.appendChild(fill);
       add(words, el('span', 'c-seller-name', item.name), bar);
-      add(row, itemPicture({ kind: sale.kind, icon: item.icon || null }), words, el('span', 'c-seller-count', number(sale.count) + ' sold'), el('b', null, money(sale.robux)));
+      add(row, itemPicture({ kind: sale.kind, icon: item.icon || null }), words, el('span', 'c-seller-count', T('{0} sold', number(sale.count))), el('b', null, money(sale.robux)));
       list.appendChild(row);
     });
     box.appendChild(list);
@@ -695,7 +695,7 @@
   // Plain sentences the numbers can carry; with too little to go on, none.
   function standsOut(at, data, items, words) {
     var box = panel('c-stands');
-    box.appendChild(panelHead('What stands out'));
+    box.appendChild(panelHead(T('What stands out')));
     var found = [];
     var to = function (view) { return address({ game: at.game, view: view, range: at.range, from: at.from, to: at.to }); };
     var note = function (kind, text, href) { found.push([kind, text, href]); };
@@ -704,33 +704,33 @@
     var listed = items ? items.passes.concat(items.products) : [];
     var sold = data.sales.reduce(function (sum, sale) { return sum + sale.count; }, 0);
 
-    if (!data.game.enabled) note('settings', 'An admin turned this game off, so nobody can play it.', to('settings'));
-    else if (data.game.access === 'private') note('settings', 'Private: only you and your editors can play it.', to('settings'));
+    if (!data.game.enabled) note('settings', T('An admin turned this game off, so nobody can play it.'), to('settings'));
+    else if (data.game.access === 'private') note('settings', T('Private: only you and your editors can play it.'), to('settings'));
     var visits = all.visits.change;
     if (visits !== null && totals.visitsPrev >= 20 && Math.abs(visits) >= 0.15) {
-      note(visits > 0 ? 'up' : 'down', number(totals.visits) + ' visits, ' + (visits > 0 ? 'up from ' : 'down from ') + number(totals.visitsPrev) + ' in ' + words + '.', to('analytics'));
+      note(visits > 0 ? 'up' : 'down', visits > 0 ? T('{0} visits, up from {1} in {2}.', number(totals.visits), number(totals.visitsPrev), words) : T('{0} visits, down from {1} in {2}.', number(totals.visits), number(totals.visitsPrev), words), to('analytics'));
     }
     var session = all.session.change;
     if (session !== null && totals.visits >= 20 && totals.visitsPrev >= 20 && Math.abs(session) >= 0.1) {
-      note(session > 0 ? 'up' : 'down', 'Players stay ' + minutes(totals.avgSessionMinutes) + ' on average, ' + (session > 0 ? 'longer' : 'shorter') + ' than the ' + minutes(totals.avgSessionPrev) + ' before.', to('analytics'));
+      note(session > 0 ? 'up' : 'down', session > 0 ? T('Players stay {0} on average, longer than the {1} before.', minutes(totals.avgSessionMinutes), minutes(totals.avgSessionPrev)) : T('Players stay {0} on average, shorter than the {1} before.', minutes(totals.avgSessionMinutes), minutes(totals.avgSessionPrev)), to('analytics'));
     }
     var day = busiestDay(data);
-    if (day) note('calendar', day.name + 's are the busiest: ' + number(Math.round(day.most)) + ' visits on average, against ' + number(Math.round(day.rest)) + ' on other days.', to('analytics'));
+    if (day) note('calendar', T('{0} is the busiest day: {1} visits on average, against {2} on other days.', day.name, number(Math.round(day.most)), number(Math.round(day.rest))), to('analytics'));
     var cohort = data.retention.cohorts.filter(function (entry) { return entry.d1 !== null; }).reduce(function (sum, entry) { return sum + entry.size; }, 0);
     if (data.retention.d1 !== null && cohort >= 20) {
-      note('again', percent(data.retention.d1) + ' of new players came back the next day' + (data.retention.d7 !== null ? ', ' + percent(data.retention.d7) + ' a week later.' : '.'), to('analytics'));
+      note('again', data.retention.d7 !== null ? T('{0} of new players came back the next day, {1} a week later.', percent(data.retention.d1), percent(data.retention.d7)) : T('{0} of new players came back the next day.', percent(data.retention.d1)), to('analytics'));
     }
     if (sold >= 5 && data.sales.length >= 2) {
       var earned = data.sales.reduce(function (sum, sale) { return sum + sale.robux; }, 0);
-      if (earned > 0 && data.sales[0].robux / earned >= 0.3) note(pageOf(data.sales[0].kind), data.sales[0].name + ' made ' + percent(data.sales[0].robux / earned) + ' of your R$.', to(pageOf(data.sales[0].kind)));
+      if (earned > 0 && data.sales[0].robux / earned >= 0.3) note(pageOf(data.sales[0].kind), T('{0} made {1} of your ROBUX.', data.sales[0].name, percent(data.sales[0].robux / earned)), to(pageOf(data.sales[0].kind)));
     }
     if (sold >= 5) {
       var idle = listed.filter(function (item) { return item.forSale && Date.parse(item.createdAt) < Date.parse(data.range.from) && !data.sales.some(function (sale) { return sale.id === item.id; }); });
-      if (idle.length) note(idle[0].kind === 'pass' ? 'passes' : 'products', idle.slice(0, 2).map(function (item) { return item.name; }).join(' and ') + (idle.length > 2 ? ' and ' + (idle.length - 2) + ' more' : '') + (idle.length > 1 ? ' have' : ' has') + ' not sold in this time.', to(idle[0].kind === 'pass' ? 'passes' : 'products'));
+      if (idle.length) note(idle[0].kind === 'pass' ? 'passes' : 'products', T('Not sold in this time: {0}', idle.slice(0, 2).map(function (item) { return item.name; }).join(', ') + (idle.length > 2 ? ', +' + (idle.length - 2) : '')), to(idle[0].kind === 'pass' ? 'passes' : 'products'));
     }
-    if (items && !listed.length && !data.game.price && totals.visits >= 20) note('passes', number(totals.visits) + ' visits and nothing to buy yet.', to('passes'));
+    if (items && !listed.length && !data.game.price && totals.visits >= 20) note('passes', T('{0} visits and nothing to buy yet.', number(totals.visits)), to('passes'));
 
-    if (!found.length) { box.appendChild(add(el('div', 'c-empty'), el('p', null, 'Not enough visits yet to say anything.'))); return box; }
+    if (!found.length) { box.appendChild(add(el('div', 'c-empty'), el('p', null, T('Not enough visits yet to say anything.')))); return box; }
     var list = el('ul', 'c-notes');
     found.slice(0, 5).forEach(function (entry) {
       var link = R.a(entry[2], entry[0]);
@@ -758,16 +758,16 @@
     var total = sums.reduce(function (sum, n) { return sum + n; }, 0);
     var rest = (total - sums[top]) / (full.length - counts[top]);
     if (!(rest > 0) || average[top] / rest < 1.25) return null;
-    return { name: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][top], most: average[top], rest: rest };
+    return { name: [T('Sunday'), T('Monday'), T('Tuesday'), T('Wednesday'), T('Thursday'), T('Friday'), T('Saturday')][top], most: average[top], rest: rest };
   }
 
   // ---- analytics ----
   function analytics(at, turn, main) {
     var body = el('div', 'c-stack');
     var words = beforeWords(at, '30d');
-    var save = R.button('Download CSV', 'btn-secondary btn-sm c-csv');
+    var save = R.button(T('Download CSV'), 'btn-secondary btn-sm c-csv');
     save.disabled = true;
-    add(main, viewHead('Analytics', rangePicker(at, '30d', true)), body);
+    add(main, viewHead(T('Analytics'), rangePicker(at, '30d', true)), body);
     numbers('creator/games/' + at.game + '?' + rangeQuery(at, '30d'), turn, body, function (data) {
       var all = measures(data);
       var hours = data.range.bucket === 'hour';
@@ -788,7 +788,7 @@
       add(grid, measurePanel(all.visits, 216), players, measurePanel(all.session, 190), measurePanel(all.earned, 190));
       var under = el('div', 'c-split');
       add(under, retention(data), countries(data));
-      add(body, measurePanel(all.ccu, 240, null, 'Most players at once'), grid, under, add(el('div', 'c-foot'), el('span', null, hours ? 'Hours are in your time.' : 'Days start at midnight UTC.'), save));
+      add(body, measurePanel(all.ccu, 240, null, T('Most players at once')), grid, under, add(el('div', 'c-foot'), el('span', null, hours ? T('Hours are in your time.') : T('Days start at midnight UTC.')), save));
       save.disabled = false;
       save.onclick = function () { downloadCsv(data); };
     });
@@ -808,24 +808,24 @@
       bar.appendChild(piece);
     });
     var words = el('div', 'c-parts-words');
-    add(words, add(el('span', 'new'), el('b', null, number(fresh)), ' new'), add(el('span', 'back'), el('b', null, number(back)), ' returning'));
+    add(words, add(el('span', 'new'), Lang.fill(T('{0} new'), el('b', null, number(fresh)))), add(el('span', 'back'), Lang.fill(T('{0} returning'), el('b', null, number(back)))));
     add(box, bar, words);
     return box;
   }
 
   function retention(data) {
     var box = panel('c-retention');
-    box.appendChild(panelHead('Retention'));
+    box.appendChild(panelHead(T('Retention')));
     var list = data.retention.cohorts;
-    if (!list.length) { box.appendChild(add(el('div', 'c-empty'), el('p', null, 'No new players in this time.'))); return box; }
+    if (!list.length) { box.appendChild(add(el('div', 'c-empty'), el('p', null, T('No new players in this time.')))); return box; }
     var two = el('div', 'c-two');
-    [['Back the next day', data.retention.d1], ['Back after 7 days', data.retention.d7]].forEach(function (entry) {
-      add(two, figure(entry[0], entry[1] === null ? 'Not yet' : percent(entry[1])));
+    [[T('Back the next day'), data.retention.d1], [T('Back after 7 days'), data.retention.d7]].forEach(function (entry) {
+      add(two, figure(entry[0], entry[1] === null ? T('Not yet') : percent(entry[1])));
     });
     box.appendChild(two);
     var share = function (value) {
       var node = el('td', 'num heat', value === null ? '' : percent(value));
-      if (value === null) node.title = "That day isn't over yet";
+      if (value === null) node.title = T('That day isn\'t over yet');
       else node.style.setProperty('--heat', Math.round(Math.min(1, value) * 62) + '%');
       return node;
     };
@@ -834,7 +834,7 @@
       add(row, cell(C.when(entry.day + 'T00:00:00Z', 'day', true)), cell(number(entry.size), 'num'), share(entry.d1), share(entry.d7));
       return row;
     });
-    var node = table([['First played'], ['New players', 'num'], ['Next day', 'num'], ['7 days', 'num']], rows, 'c-cohorts');
+    var node = table([[T('First played')], [T('New players'), 'num'], [T('Next day'), 'num'], [T('7 days'), 'num']], rows, 'c-cohorts');
     box.appendChild(node);
     showSome(box, rows, 10);
     return box;
@@ -850,7 +850,7 @@
     function apply() {
       rows.forEach(function (row, i) { row.classList.toggle('hidden', i >= visible); });
       more.classList.toggle('hidden', visible >= rows.length);
-      more.textContent = step ? 'Show more' : 'Show all ' + number(rows.length);
+      more.textContent = step ? T('Show more') : T('Show all {0}', number(rows.length));
     }
     apply();
     box.appendChild(more);
@@ -858,14 +858,14 @@
 
   function countries(data) {
     var box = panel('c-countries');
-    box.appendChild(panelHead('Countries'));
+    box.appendChild(panelHead(T('Countries')));
     if (!data.countries.length) {
-      box.appendChild(add(el('div', 'c-empty'), el('p', null, data.totals.players < 5 ? 'Shown from 5 players on.' : 'Not known for these players.')));
+      box.appendChild(add(el('div', 'c-empty'), el('p', null, data.totals.players < 5 ? T('Shown from 5 players on.') : T('Not known for these players.'))));
       return box;
     }
     var top = data.countries.slice(0, 9);
     var rest = data.countries.slice(9).reduce(function (sum, entry) { return sum + entry.share; }, 0);
-    if (rest > 0) top.push({ name: 'Others', share: rest });
+    if (rest > 0) top.push({ name: T('Others'), share: rest });
     var most = data.countries[0].share;
     var list = el('ol', 'c-ranked');
     top.forEach(function (entry) {
@@ -883,14 +883,14 @@
 
   function downloadCsv(data) {
     var earned = earnings(data);
-    var rows = [[data.range.bucket === 'hour' ? 'hour (UTC)' : 'day (UTC)', 'most players at once', 'visits', 'players', 'average session (minutes)', earned.chart]];
+    var rows = [[data.range.bucket === 'hour' ? T('hour (UTC)') : T('day (UTC)'), T('most players at once'), 'visits', 'players', T('average session (minutes)'), earned.chart]];
     data.series.forEach(function (point, i) {
       rows.push([data.range.bucket === 'hour' ? point.t.slice(0, 16).replace('T', ' ') : point.t.slice(0, 10), point.ccu, point.visits, point.players, point.avgSession, earned.points[i].v]);
     });
     var link = el('a');
     var url = URL.createObjectURL(new Blob([rows.map(function (row) { return row.join(','); }).join('\r\n') + '\r\n'], { type: 'text/csv' }));
     link.href = url;
-    link.download = R.slug(data.game.name) + '-' + data.range.from.slice(0, 10) + '-to-' + new Date(Date.parse(data.range.to) - 1).toISOString().slice(0, 10) + '.csv';
+    link.download = T('{0}-{1}-to-{2}.csv', R.slug(data.game.name), data.range.from.slice(0, 10), new Date(Date.parse(data.range.to) - 1).toISOString().slice(0, 10));
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -922,13 +922,13 @@
       create.classList.toggle('hidden', !list.length);
       if (!list.length) {
         var none = panel('c-noitems');
-        add(none, el('h2', null, kind === 'pass' ? 'No passes yet' : 'No developer products yet'),
-          el('p', null, kind === 'pass' ? 'Bought once and kept for good.' : 'Bought as often as a player likes.'), R.button(words.title, 'btn-primary', make));
+        add(none, el('h2', null, kind === 'pass' ? T('No passes yet') : T('No developer products yet')),
+          el('p', null, kind === 'pass' ? T('Bought once and kept for good.') : T('Bought as often as a player likes.')), R.button(words.title, 'btn-primary', make));
         body.appendChild(none);
         return;
       }
       var box = panel('c-items');
-      box.appendChild(table([[kind === 'pass' ? 'Pass' : 'Product', 'main'], ['ID', 'id'], ['Price', 'num price'], ['Sold', 'num sold'], ['R$ earned', 'num earned'], ['On sale', 'sale'], ['', 'actions']], list.map(row)));
+      box.appendChild(table([[kind === 'pass' ? T('Pass') : T('Product'), 'main'], ['ID', 'id'], [T('Price'), 'num price'], [T('Sold'), 'num sold'], [T('ROBUX earned'), 'num earned'], [T('On sale'), 'sale'], ['', 'actions']], list.map(row)));
       body.appendChild(box);
     }
 
@@ -937,20 +937,20 @@
       var edit = function () { Items.open({ gameId: at.game, kind: item.kind, item: item, share: share, onSaved: saved }); };
       var name = el('button', 'c-name');
       name.type = 'button';
-      name.title = 'Edit';
+      name.title = T('Edit');
       name.addEventListener('click', edit);
       add(name, itemPicture(item), el('span', null, item.name));
       var id = el('span', 'c-id');
-      add(id, el('span', null, item.id), Items.copyIcon(item.id, 'Copy ID'));
-      var selling = toggle('On sale: ' + item.name, item.forSale, function (on) {
+      add(id, el('span', null, item.id), Items.copyIcon(item.id, T('Copy ID')));
+      var selling = toggle(T('On sale: {0}', item.name), item.forSale, function (on) {
         return R.post('creator/products/' + item.id, { forSale: on }).then(function (result) {
-          if (!result.ok || !result.data.product) { R.feedback(result.data.error || 'That did not work. Try again.', false); return false; }
+          if (!result.ok || !result.data.product) { R.feedback(result.data.error || T('That did not work. Try again.'), false); return false; }
           item.forSale = result.data.product.forSale;
           return true;
         });
       });
       var actions = el('div', 'c-actions');
-      add(actions, R.button('Script', 'btn-secondary btn-xs', function () { Items.script(item, false); }), R.button('Edit', 'btn-secondary btn-xs', edit));
+      add(actions, R.button(T('Script'), 'btn-secondary btn-xs', function () { Items.script(item, false); }), R.button(T('Edit'), 'btn-secondary btn-xs', edit));
       add(node, cell(name, 'main'), cell(id, 'id'), cell(money(item.price), 'num price'), cell(number(item.sales), 'num sold'), cell(money(item.revenue), 'num earned'), cell(selling, 'sale'), cell(actions, 'actions'));
       return node;
     }
@@ -968,13 +968,13 @@
     most.min = 1;
     most.max = 50;
     most.inputMode = 'numeric';
-    var access = picker('Who can play', [['public', 'Public'], ['private', 'Private']], game.access, function () { changed(); });
-    var price = R.input({ type: 'number', value: game.price || '', placeholder: 'Free' });
+    var access = picker(T('Who can play'), [['public', T('Public')], ['private', T('Private')]], game.access, function () { changed(); });
+    var price = R.input({ type: 'number', value: game.price || '', placeholder: T('Free') });
     price.min = 25;
     price.max = 1000;
     price.inputMode = 'numeric';
-    var profile = toggle('Show on your profile', game.onProfile, function () { changed(); });
-    var luau = toggle('Luau', game.luau, function () { changed(); });
+    var profile = toggle(T('Show on your profile'), game.onProfile, function () { changed(); });
+    var luau = toggle(T('Luau'), game.luau, function () { changed(); });
     var error = el('p', 'form-error hidden');
     error.setAttribute('role', 'alert');
     var switchLine = function (label, node, words) {
@@ -982,23 +982,23 @@
       add(line, add(el('div'), el('span', null, label), el('span', 'field-note', words)), node);
       return line;
     };
-    var players = R.field('Players per server', most, '1 to 50');
+    var players = R.field(T('Players per server'), most, T('1 to 50'));
     players.classList.add('c-short');
-    var whoLine = switchLine('Who can play', access, 'Everyone');
-    var luauLine = switchLine('Luau', luau, 'For every script in the game. ');
-    luauLine.querySelector('.field-note').appendChild(R.a('/develop/scripting', null, 'More'));
-    var priceField = R.field('Price in R$', price, '25 to 1,000, paid once' + (game.buyers ? '. ' + R.plural(game.buyers, 'player', 'players') + ' bought it' : ''));
+    var whoLine = switchLine(T('Who can play'), access, T('Everyone'));
+    var luauLine = switchLine(T('Luau'), luau, T('For every script in the game.') + ' ');
+    luauLine.querySelector('.field-note').appendChild(R.a('/develop/scripting', null, T('More')));
+    var priceField = R.field(T('Price in ROBUX'), price, T('25 to 1,000, paid once') + (game.buyers ? '. ' + T('Bought by {0}', R.plural(game.buyers, 'player', 'players')) : ''));
     priceField.classList.add('c-short');
     var bar = el('div', 'c-savebar hidden');
-    var yes = R.button('Save', 'btn-primary btn-sm', save);
-    add(bar, el('span', null, 'Not saved yet'), R.button('Discard', 'btn-secondary btn-sm', function () { guard = null; show(); }), yes);
-    add(form, R.field('Name', name), R.field('Description', about), players,
-      whoLine, priceField, switchLine('Show on your profile', profile, null), luauLine, error);
-    add(main, viewHead('Settings'), game.enabled ? null : el('div', 'alert', 'An admin turned this game off. Nobody can play it.'), form, bar);
+    var yes = R.button(T('Save'), 'btn-primary btn-sm', save);
+    add(bar, el('span', null, T('Not saved yet')), R.button(T('Discard'), 'btn-secondary btn-sm', function () { guard = null; show(); }), yes);
+    add(form, R.field(T('Name'), name), R.field(T('Description'), about), players,
+      whoLine, priceField, switchLine(T('Show on your profile'), profile, null), luauLine, error);
+    add(main, viewHead(T('Settings')), game.enabled ? null : el('div', 'alert', T('An admin turned this game off. Nobody can play it.')), form, bar);
     paintAccess();
 
     function paintAccess() {
-      whoLine.querySelector('.field-note').textContent = access.value === 'public' ? 'Everyone' : 'You and your editors';
+      whoLine.querySelector('.field-note').textContent = access.value === 'public' ? T('Everyone') : T('You and your editors');
       priceField.classList.toggle('hidden', access.value !== 'public');
     }
 
@@ -1018,7 +1018,7 @@
       var any = Object.keys(changes()).length > 0;
       bar.classList.toggle('hidden', !any);
       guard = any ? function () {
-        return R.confirmBox({ title: 'Leave without saving?', text: 'Your changes to ' + game.name + ' will be lost.', yes: 'Leave', no: 'Stay', className: 'btn-primary' });
+        return R.confirmBox({ title: T('Leave without saving?'), text: T('Your changes to {0} will be lost.', game.name), yes: T('Leave'), no: T('Stay'), className: 'btn-primary' });
       } : null;
     }
     form.addEventListener('input', function () { error.classList.add('hidden'); changed(); });
@@ -1033,21 +1033,21 @@
       var body = changes();
       if (yes.disabled || !Object.keys(body).length) return;
       error.classList.add('hidden');
-      if (body.name === '') return fail('Give the game a name.', name);
-      if (body.maxPlayers !== undefined && !(Number.isInteger(body.maxPlayers) && body.maxPlayers >= 1 && body.maxPlayers <= 50)) return fail('Players per server is a whole number from 1 to 50.', most);
-      if (body.price && !(Number.isInteger(body.price) && body.price >= 25 && body.price <= 1000)) return fail('A price is R$ 25 to 1,000. Leave it empty for a free game.', price);
+      if (body.name === '') return fail(T('Give the game a name.'), name);
+      if (body.maxPlayers !== undefined && !(Number.isInteger(body.maxPlayers) && body.maxPlayers >= 1 && body.maxPlayers <= 50)) return fail(T('Players per server is a whole number from 1 to 50.'), most);
+      if (body.price && !(Number.isInteger(body.price) && body.price >= 25 && body.price <= 1000)) return fail(T('A price is R$ 25 to 1,000. Leave it empty for a free game.'), price);
       yes.disabled = true;
-      yes.textContent = 'Saving…';
+      yes.textContent = T('Saving…');
       R.post('creator/games/' + game.placeId, body).then(function (result) {
         yes.disabled = false;
-        yes.textContent = 'Save';
-        if (!result.ok || !result.data.game) return fail(result.data.error || 'That did not work. Try again.');
+        yes.textContent = T('Save');
+        if (!result.ok || !result.data.game) return fail(result.data.error || T('That did not work. Try again.'));
         var now = result.data.game;
         var filtered = (body.name !== undefined && now.name !== body.name) || (body.description !== undefined && now.description !== body.description);
         games.games = games.games.map(function (other) { return other.placeId === now.placeId ? now : other; });
         kept = {};
         guard = null;
-        R.feedback(filtered ? 'Saved. Some words were filtered out.' : 'Saved.', true);
+        R.feedback(filtered ? T('Saved. Some words were filtered out.') : T('Saved.'), true);
         if (turn === shown) show();
       });
     }
@@ -1056,11 +1056,11 @@
   // ---- your ads (User Ads) ----
   var adLimits = { minBid: 10, maxBid: 100000, maxDays: 30 };
   var adSizes = { leaderboard: [728, 90], skyscraper: [160, 600], rectangle: [300, 250] };
-  var SIZE_LABEL = { leaderboard: 'Leaderboard', skyscraper: 'Skyscraper', rectangle: 'Rectangle' };
+  var SIZE_LABEL = { leaderboard: T('Leaderboard'), skyscraper: T('Skyscraper'), rectangle: T('Rectangle') };
 
   function adStatus(ad) {
-    if (ad.status === 'approved') return ad.running ? el('em', 'dv-on', 'Running') : el('em', null, 'Not running');
-    return ad.status === 'rejected' ? el('em', 'dv-no', 'Turned down') : el('em', 'dv-wait', 'Pending');
+    if (ad.status === 'approved') return ad.running ? el('em', 'dv-on', T('Running')) : el('em', null, T('Not running'));
+    return ad.status === 'rejected' ? el('em', 'dv-no', T('Turned down')) : el('em', 'dv-wait', T('Pending'));
   }
 
   function adThumb(ad) {
@@ -1077,7 +1077,7 @@
 
   function adsView(main, turn) {
     var body = el('div');
-    add(main, add(el('div', 'dv-bar'), R.button('Create an Ad', 'btn-green', openMake)), body);
+    add(main, add(el('div', 'dv-bar'), R.button(T('Create an Ad'), 'btn-green', openMake)), body);
     // The game shortcut in the make dialog needs the creator's games.
     if (!games) loadGames();
 
@@ -1098,22 +1098,22 @@
     }
 
     function row(ad) {
-      var run = ad.status === 'approved' ? R.button(ad.running ? 'Bid More' : 'Run', 'btn-secondary btn-xs', function () {
+      var run = ad.status === 'approved' ? R.button(ad.running ? T('Bid More') : T('Run'), 'btn-secondary btn-xs', function () {
         Promos.run({ ad: ad, limits: adLimits, balance: myRobux, onRan: function (next, left) { if (typeof left === 'number') { myRobux = left; R.refreshMe(); } replace(next); } });
       }) : null;
       return Creations.row({
         picture: adThumb(ad), name: ad.title,
-        under: [adStatus(ad), ad.status === 'rejected' ? ad.reason : ad.targetName, SIZE_LABEL[ad.size], ad.running ? money(ad.bidToday) + ' today' : null, ad.spent ? money(ad.spent) + ' in all' : null],
-        numbers: [['Shown:', ad.impressions], ['Clicks:', ad.clicks]],
-        actions: [run], menu: [['Delete', function () { removeAd(ad); }]],
+        under: [adStatus(ad), ad.status === 'rejected' ? ad.reason : ad.targetName, SIZE_LABEL[ad.size], ad.running ? T('{0} today', money(ad.bidToday)) : null, ad.spent ? T('{0} in all', money(ad.spent)) : null],
+        numbers: [[T('Shown:'), ad.impressions], [T('Clicks:'), ad.clicks]],
+        actions: [run], menu: [[T('Delete'), function () { removeAd(ad); }]],
       });
     }
 
     function removeAd(ad) {
-      R.confirmBox({ title: 'Delete this ad?', text: '\u201c' + ad.title + '\u201d and how it did are removed.', yes: 'Delete', no: 'Keep', className: 'btn-primary' }).then(function (sure) {
+      R.confirmBox({ title: T('Delete this ad?'), text: T('“{0}” and how it did are removed.', ad.title), yes: T('Delete'), no: T('Keep'), className: 'btn-primary' }).then(function (sure) {
         if (!sure) return;
         R.call('DELETE', 'promos/' + ad.id).then(function (result) {
-          if (!result.ok) { R.feedback(result.data.error || 'That did not work.', false); return; }
+          if (!result.ok) { R.feedback(result.data.error || T('That did not work.'), false); return; }
           if (data) { data.ads = data.ads.filter(function (entry) { return entry.id !== ad.id; }); draw(data); }
         });
       });
@@ -1123,7 +1123,7 @@
       data = answer;
       if (answer.minBid) adLimits = { minBid: answer.minBid, maxBid: answer.maxBid, maxDays: answer.maxDays };
       body.textContent = '';
-      body.appendChild(Creations.rows(answer.ads, row, 'Make a banner for a game, a catalog item or a group, then bid Robux to have it shown. An admin checks each ad first.'));
+      body.appendChild(Creations.rows(answer.ads, row, T('Make a banner for a game, a catalog item or a group, then bid Robux to have it shown. An admin checks each ad first.')));
     }
 
     body.appendChild(waiting());
@@ -1143,17 +1143,17 @@
     numbers('creator/revenue?' + rangeQuery(at, '30d'), turn, body, function (data) {
       var top = el('div', 'c-split');
       var chart = panel('c-chart-panel');
-      add(chart, el('h2', null, 'R$ earned'), add(el('div', 'c-measure-line'), el('b', 'c-value', money(data.earned))));
-      chart.appendChild(C.chart({ points: data.series.map(function (point) { return { t: point.t, v: point.robux }; }), kind: 'columns', tone: 'money', bucket: data.range.bucket, label: 'R$ earned', format: money, height: 230, empty: 'No sales in this time' }));
+      add(chart, el('h2', null, T('ROBUX earned')), add(el('div', 'c-measure-line'), el('b', 'c-value', money(data.earned))));
+      chart.appendChild(C.chart({ points: data.series.map(function (point) { return { t: point.t, v: point.robux }; }), kind: 'columns', tone: 'money', bucket: data.range.bucket, label: T('ROBUX earned'), format: money, height: 230, empty: T('No sales in this time') }));
       var purse = panel('c-purse');
       var pending = el('div');
-      add(pending, el('span', 'c-label', 'Pending'), el('b', 'c-value', money(data.pending)));
+      add(pending, el('span', 'c-label', T('Pending')), el('b', 'c-value', money(data.pending)));
       var days = Number.isFinite(data.pendingDays) ? data.pendingDays : 3;
       var plan = payouts(data, days);
       if (plan) pending.appendChild(plan);
-      else if (data.nextPayout) pending.appendChild(el('span', 'c-under', 'Next: ' + payoutText(data.nextPayout)));
-      add(purse, add(el('div'), el('span', 'c-label', 'Your balance'), el('b', 'c-live-count', money(data.balance))), pending,
-        el('p', 'c-rule', 'You get ' + percent(data.share) + ' of every sale, ' + (days === 1 ? 'a day' : number(days) + ' days') + ' later.' + R.buyerRule(data.buyer)));
+      else if (data.nextPayout) pending.appendChild(el('span', 'c-under', T('Next: {0}', payoutText(data.nextPayout))));
+      add(purse, add(el('div'), el('span', 'c-label', T('Your balance')), el('b', 'c-live-count', money(data.balance))), pending,
+        el('p', 'c-rule', T('You get {0} of every sale, {1} later.', percent(data.share), R.plural(days, 'day', 'days')) + R.buyerRule(data.buyer)));
       add(top, chart, purse);
       add(body, top, transactions(data));
     });
@@ -1173,15 +1173,15 @@
       byDay[byDay.length - 1][1] += sale.net;
     });
     byDay = byDay.slice(0, held ? 4 : 5);
-    if (held) byDay.push(['New buyers', held]);
+    if (held) byDay.push([T('New buyers'), held]);
     byDay.forEach(function (entry) { list.appendChild(add(el('li'), el('span', null, entry[0]), el('span', null, money(entry[1])))); });
     return list;
   }
 
-  var STATUS = { pending: 'Pending', held: 'New buyer', paid: 'Paid', dropped: 'Not paid', refunded: 'Refunded' };
+  var STATUS = { pending: T('Pending'), held: T('New buyer'), paid: T('Paid'), dropped: T('Not paid'), refunded: T('Refunded') };
   function transactions(data) {
     var box = panel('c-sales');
-    box.appendChild(panelHead('Sales'));
+    box.appendChild(panelHead(T('Sales')));
     // The newest sales, at most 200: those of the time chosen above.
     var from = Date.parse(data.range.from);
     var to = Date.parse(data.range.to);
@@ -1189,20 +1189,20 @@
     var oldest = data.transactions.length ? Date.parse(data.transactions[data.transactions.length - 1].at) : 0;
     var cutOff = data.transactions.length >= 200 && oldest > from;
     if (!list.length) {
-      box.appendChild(add(el('div', 'c-empty'), el('p', null, !data.transactions.length ? 'Nothing sold yet.' : cutOff ? 'Only the last 200 sales are listed.' : 'No sales in this time.')));
+      box.appendChild(add(el('div', 'c-empty'), el('p', null, !data.transactions.length ? T('Nothing sold yet.') : cutOff ? T('Only the last 200 sales are listed.') : T('No sales in this time.'))));
       return box;
     }
     var rows = list.map(function (sale) {
       var row = el('tr');
       var name = el('div', 'c-sale-name');
-      add(name, el('span', null, sale.item), el('span', 'c-kind', sale.typeName || { pass: 'Pass', access: 'Paid game' }[sale.kind] || 'Product'));
+      add(name, el('span', null, sale.item), el('span', 'c-kind', sale.typeName || { pass: T('Pass'), access: T('Paid game') }[sale.kind] || T('Product')));
       add(row, cell(stamp(sale.at), 'when'), cell(name, 'main'), cell(sale.gameName, 'game'), cell(money(sale.price), 'num price'),
         cell('−' + number(sale.cut), 'num cut'), cell(money(sale.net), 'num net'), cell(el('span', 'c-status ' + sale.status, STATUS[sale.status] || sale.status), 'status'));
       return row;
     });
-    box.appendChild(table([['Sold', 'when'], ['Item', 'main'], ['Game', 'game'], ['Price', 'num price'], ['Radon\u2019s cut', 'num cut'], ['You get', 'num net'], ['Payout', 'status']], rows));
+    box.appendChild(table([[T('Sold'), 'when'], [T('Item'), 'main'], [T('Game'), 'game'], [T('Price'), 'num price'], [T('Radon’s cut'), 'num cut'], [T('You get'), 'num net'], [T('Payout'), 'status']], rows));
     showSome(box, rows, 15, 40);
-    if (cutOff) box.appendChild(el('p', 'c-under', 'Only the last 200 sales are listed.'));
+    if (cutOff) box.appendChild(el('p', 'c-under', T('Only the last 200 sales are listed.')));
     return box;
   }
 
@@ -1221,7 +1221,7 @@
       held = document.createDocumentFragment();
       while (stack.firstChild) held.appendChild(stack.firstChild);
     }
-    document.title = 'Develop - Radon';
+    document.title = Lang.title('Develop - Radon');
     root.classList.toggle('dv', !current.game);
     if (current.game) gameView(current, shown);
     else if (current.view === 'revenue') revenueView(current, shown);

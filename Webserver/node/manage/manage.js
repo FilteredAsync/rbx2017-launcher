@@ -488,7 +488,7 @@ const AREAS = {
   },
   players: { title: 'Players', views: ['player'], tabs: [['players', 'Accounts', 'players', () => data.accounts.length], ['robux', 'Robux', 'robux'], ['ads', 'Ads', 'ads']] },
   analytics: { title: 'Analytics' },
-  server: { title: 'Server', tabs: [['server', 'Status', 'server'], ['performance', 'Performance', 'performance'], ['logs', 'Logs', 'logs'], ['news', 'Announcements', 'news'], ['signin', 'Sign-in', 'signin']] },
+  server: { title: 'Server', tabs: [['server', 'Status', 'server'], ['performance', 'Performance', 'performance'], ['logs', 'Logs', 'logs'], ['playerlogs', 'Player logs', 'playerlogs'], ['news', 'Announcements', 'news'], ['signin', 'Sign-in', 'signin']] },
 };
 const areaOf = (name) => Object.keys(AREAS).find((key) => key === name || (AREAS[key].views || []).includes(name) || (AREAS[key].tabs || []).some(([tab]) => tab === name)) || 'home';
 const pageName = () => (view === 'moderation' ? (mod.tab === 'settings' ? 'rules' : 'bans') : view);

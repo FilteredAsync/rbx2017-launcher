@@ -13,15 +13,15 @@
   // The kinds by the name in the address. type: Roblox's number for it (also:
   // one more it lists), one: what one is called, page: where it is shown.
   var KINDS = {
-    models: { type: 10, one: 'Model', many: 'Models', page: 'library', shares: true },
-    decals: { type: 13, one: 'Decal', many: 'Decals', page: 'library', shares: true },
-    audio: { type: 3, one: 'Audio', many: 'Audio', page: 'library', shares: true },
-    animations: { type: 24, one: 'Animation', many: 'Animations', page: 'library', shares: true },
-    meshes: { type: 4, also: 40, one: 'Mesh', many: 'Meshes', page: 'library', shares: true },
-    shirts: { type: 11, one: 'Shirt', many: 'Shirts', page: 'catalog' },
-    tshirts: { type: 2, one: 'T-Shirt', many: 'T-Shirts', page: 'catalog' },
-    pants: { type: 12, one: 'Pants', many: 'Pants', page: 'catalog' },
-    plugins: { type: 38, one: 'Plugin', many: 'Plugins', page: null },
+    models: { type: 10, one: T('Model'), many: T('Models'), page: 'library', shares: true },
+    decals: { type: 13, one: T('Decal'), many: T('Decals'), page: 'library', shares: true },
+    audio: { type: 3, one: T('Audio'), many: T('Audio'), page: 'library', shares: true },
+    animations: { type: 24, one: T('Animation'), many: T('Animations'), page: 'library', shares: true },
+    meshes: { type: 4, also: 40, one: T('Mesh'), many: T('Meshes'), page: 'library', shares: true },
+    shirts: { type: 11, one: T('Shirt'), many: T('Shirts'), page: 'catalog' },
+    tshirts: { type: 2, one: T('T-Shirt'), many: T('T-Shirts'), page: 'catalog' },
+    pants: { type: 12, one: T('Pants'), many: T('Pants'), page: 'catalog' },
+    plugins: { type: 38, one: T('Plugin'), many: T('Plugins'), page: null },
   };
   function kindOf(type) {
     return Object.keys(KINDS).filter(function (key) { return KINDS[key].type === type || KINDS[key].also === type; })[0] || null;
@@ -58,17 +58,17 @@
 
   // "Develop" and its tabs. Only the pages of develop.html change places
   // without loading again (js/develop.js).
-  var TABS = [['creations', 'My Creations', '/develop'], ['groups', 'Group Creations', '/develop?view=groups'], ['library', 'Library', '/develop/library'], ['revenue', 'Revenue', '/develop?view=revenue']];
+  var TABS = [['creations', T('My Creations'), '/develop'], ['groups', T('Group Creations'), '/develop?view=groups'], ['library', T('Library'), '/develop/library'], ['revenue', T('Revenue'), '/develop?view=revenue', 'radon-only']];
   function top(current) {
     var box = document.createDocumentFragment();
     var nav = el('nav', 'dv-tabs');
-    nav.setAttribute('aria-label', 'Develop');
+    nav.setAttribute('aria-label', T('Develop'));
     TABS.forEach(function (entry) {
-      var link = R.a(entry[2], null, entry[1]);
+      var link = R.a(entry[2], entry[3] || null, entry[1]);
       if (entry[0] === current) link.setAttribute('aria-current', 'page');
       nav.appendChild(link);
     });
-    box.appendChild(el('h1', 'dv-title', 'Develop'));
+    box.appendChild(el('h1', 'dv-title', T('Develop')));
     box.appendChild(nav);
     return box;
   }
@@ -119,7 +119,7 @@
       audio.addEventListener('timeupdate', function () { if (playing) playing.changed('playing', audio.currentTime, audio.duration || 0); });
       audio.addEventListener('playing', function () { if (playing) playing.changed('playing', audio.currentTime, audio.duration || 0); });
       audio.addEventListener('ended', stopSound);
-      audio.addEventListener('error', function () { if (playing) { stopSound(); R.feedback('This sound can’t be played.'); } });
+      audio.addEventListener('error', function () { if (playing) { stopSound(); R.feedback(T('This sound can’t be played.')); } });
     }
     playing = { url: url, changed: changed };
     changed('loading', 0, 0);
@@ -139,7 +139,7 @@
     function draw(state) {
       node.textContent = '';
       node.classList.toggle('on', state !== 'stopped');
-      node.setAttribute('aria-label', (state === 'stopped' ? 'Play ' : 'Stop ') + name);
+      node.setAttribute('aria-label', state === 'stopped' ? T('Play {0}', name) : T('Stop {0}', name));
       node.appendChild(state === 'stopped' ? R.icon('play') : icon('pause'));
     }
     draw('stopped');
@@ -165,7 +165,7 @@
     line.max = 1000;
     line.value = 0;
     line.disabled = true;
-    line.setAttribute('aria-label', 'Position');
+    line.setAttribute('aria-label', T('Position'));
     var length = seconds || 0;
     var held = false;
     function draw(state, at, all) {
@@ -174,7 +174,7 @@
       if (box.now !== state) {
         box.now = state;
         play.textContent = '';
-        play.setAttribute('aria-label', (on ? 'Stop ' : 'Play ') + name);
+        play.setAttribute('aria-label', on ? T('Stop {0}', name) : T('Play {0}', name));
         play.appendChild(on ? icon('pause') : R.icon('play'));
       }
       line.disabled = !on;
@@ -198,19 +198,19 @@
   // ---- states ----
   // Pending, Turned down with why, or null for what is up.
   function stateNode(item) {
-    if (item.status === 'pending') return el('em', 'dv-wait', 'Pending');
-    if (item.status === 'rejected') return el('em', 'dv-no', 'Turned down');
+    if (item.status === 'pending') return el('em', 'dv-wait', T('Pending'));
+    if (item.status === 'rejected') return el('em', 'dv-no', T('Turned down'));
     return null;
   }
 
   // Asks, then deletes. -> Promise<true when it is gone>
   function remove(item) {
     var kind = KINDS[kindOf(item.type)] || { one: 'item' };
-    var text = item.sales || item.taken ? 'It leaves the ' + (kind.page === 'catalog' ? 'Catalog' : 'Library') + '. Players who have it keep it.' : 'This can’t be undone.';
-    return R.confirmBox({ title: 'Delete ' + item.name + '?', text: text, yes: 'Delete', no: 'Cancel', className: 'btn-primary' }).then(function (yes) {
+    var text = item.sales || item.taken ? (kind.page === 'catalog' ? T('It leaves the Catalog. Players who have it keep it.') : T('It leaves the Library. Players who have it keep it.')) : T('This can’t be undone.');
+    return R.confirmBox({ title: T('Delete {0}?', item.name), text: text, yes: T('Delete'), no: T('Cancel'), className: 'btn-primary' }).then(function (yes) {
       if (!yes) return false;
       return R.call('DELETE', 'user-assets/' + item.id).then(function (result) {
-        R.feedback(result.ok ? 'Deleted.' : result.data.error || 'That did not work. Try again.', result.ok);
+        R.feedback(result.ok ? T('Deleted.') : result.data.error || T('That did not work. Try again.'), result.ok);
         return result.ok;
       });
     });

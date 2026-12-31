@@ -139,9 +139,9 @@ static void timesLine(const char* name) {
   for (float gap : sorted) gaps += gap;
   PROCESS_MEMORY_COUNTERS_EX memory = { sizeof memory };
   GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&memory, sizeof memory);
-  fprintf(file, "%s | %s, %ux%u ms%u, %d frames timed, ours %.3f ms on the card, a frame every %.2f ms (99%%: %.2f), %u MB, %u MB on the card |", name, kLevels[gLevel], gFrame.width, gFrame.height, gFrame.samples, gFrames,
-    gLevel ? whole : 0.0, sorted.empty() ? 0 : gaps / sorted.size(), sorted.empty() ? 0 : sorted[sorted.size() * 99 / 100], (unsigned)(memory.PrivateUsage >> 20), cardMemory());
-  if (gLevel) for (int i = 0; i < gParts; i++) fprintf(file, " %s %.3f", gPart[i], gSum[i] / frames);
+  fprintf(file, "%s | %s%s, %ux%u ms%u, %d frames timed, ours %.3f ms on the card, a frame every %.2f ms (99%%: %.2f), %u MB, %u MB on the card |", name, kLevels[gLevel], dlssOn() ? " and dlss" : "", gFrame.width, gFrame.height, gFrame.samples, gFrames,
+    gLevel || dlssOn() ? whole : 0.0, sorted.empty() ? 0 : gaps / sorted.size(), sorted.empty() ? 0 : sorted[sorted.size() * 99 / 100], (unsigned)(memory.PrivateUsage >> 20), cardMemory());
+  if (gLevel || dlssOn()) for (int i = 0; i < gParts; i++) fprintf(file, " %s %.3f", gPart[i], gSum[i] / frames);
   fprintf(file, "\n");
   fclose(file);
   gTiming = false;

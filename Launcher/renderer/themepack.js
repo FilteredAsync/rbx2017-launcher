@@ -122,7 +122,7 @@
     if (!name) fail('The theme has no name.');
     const target = TARGETS.includes(options.target) ? options.target : 'launcher';
     const targets = Array.isArray(pack.targets) ? pack.targets.filter((t) => TARGETS.includes(t)) : TARGETS.slice();
-    if (!targets.includes(target)) fail(`That theme is only for the ${targets.join(' and ') || 'other'} side.`);
+    if (!targets.includes(target)) fail(target === 'launcher' ? 'That theme is only for the website.' : 'That theme is only for the launcher.');
     if ((RETIRED[target] || []).includes(pack.base)) fail('That theme is built on the Xbox look, which the launcher no longer has.');
 
     const assets = {};

@@ -26,10 +26,10 @@
   function when(t, bucket, long) {
     var date = new Date(t);
     if (bucket === 'hour') {
-      var hour = date.toLocaleTimeString('en-US', { hour: 'numeric' });
-      return long ? date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ', ' + hour : hour;
+      var hour = date.toLocaleTimeString(Lang.locale, { hour: 'numeric' });
+      return long ? date.toLocaleDateString(Lang.locale, { weekday: 'short', month: 'short', day: 'numeric' }) + ', ' + hour : hour;
     }
-    return date.toLocaleDateString('en-US', long
+    return date.toLocaleDateString(Lang.locale, long
       ? { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }
       : { month: 'short', day: 'numeric', timeZone: 'UTC' });
   }
@@ -37,7 +37,7 @@
   // A day where the visitor is: "Dec 22", with its year when that is another one.
   function dayHere(iso) {
     var date = new Date(iso);
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+    return date.toLocaleDateString(Lang.locale, { month: 'short', day: 'numeric', year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
   }
 
   // Round steps for an axis from 0: [0, step, ...] with the last one at or above max.
@@ -54,7 +54,7 @@
   function compact(value) {
     if (value >= 1000000) return Math.round(value / 100000) / 10 + 'M';
     if (value >= 10000) return Math.round(value / 100) / 10 + 'K';
-    return value.toLocaleString('en-US');
+    return value.toLocaleString(Lang.locale);
   }
 
   // Every nth label, counted back from the newest one so that is always named.
@@ -101,8 +101,7 @@
 
     function said() {
       var best = values.indexOf(max);
-      return options.label + ', ' + when(points[0].t, bucket, true) + ' to ' + when(points[last].t, bucket, true)
-        + (max > 0 ? '. Highest: ' + options.format(max) + ' on ' + when(points[best].t, bucket, true) : '. Nothing yet') + '.';
+      return T('{0}, {1} to {2}.', options.label, when(points[0].t, bucket, true), when(points[last].t, bucket, true)) + ' ' + (max > 0 ? T('Highest: {0} on {1}.', options.format(max), when(points[best].t, bucket, true)) : T('Nothing yet.'));
     }
 
     function draw() {
@@ -173,7 +172,7 @@
 
       if (max === 0) {
         var none = svgNode('text', 'cc-none', { x: left + (width - left - right) / 2, y: (head + bottom) / 2 + 5, 'text-anchor': 'middle' });
-        none.textContent = options.empty || 'Nothing in this time';
+        none.textContent = options.empty || T('Nothing in this time');
         svg.appendChild(none);
       }
 
@@ -193,8 +192,8 @@
         }
         var over = svg.querySelector('.cc-column[data-i="' + i + '"]');
         if (over) over.classList.add('lit');
-        tipValue.textContent = point.v === null ? (options.gap || 'Nobody played') : options.format(point.v);
-        tipWhen.textContent = when(point.t, bucket, true) + (open && i === last ? ', so far' : '');
+        tipValue.textContent = point.v === null ? (options.gap || T('Nobody played')) : options.format(point.v);
+        tipWhen.textContent = when(point.t, bucket, true) + (open && i === last ? T(', so far') : '');
         var half = tip.offsetWidth / 2;
         tip.style.left = Math.max(half, Math.min(width - half, x(i))) + 'px';
         // Over the mark, or under its top when there is no room.

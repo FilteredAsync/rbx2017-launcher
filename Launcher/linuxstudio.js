@@ -100,7 +100,10 @@ async function setUp(what) {
       : `The setup failed (${result.stderr.trim().slice(0, 200) || `exit code ${result.code}`}). To do it in a terminal: ${typed}`);
   }
   const left = await missing();
-  if (left.length) throw new Error(`The setup ran, but ${left.includes('ports') ? 'ports 80 and 443 are still closed' : 'the *.localhost names still do not work'}. To do it in a terminal: ${typed}`);
+  if (left.length) {
+    throw new Error(left.includes('ports') ? `The setup ran, but ports 80 and 443 are still closed. To do it in a terminal: ${typed}`
+      : `The setup ran, but the *.localhost names still do not work. To do it in a terminal: ${typed}`);
+  }
 }
 
 // Wine shows a program's path as Z:\home\...\RobloxStudioBeta.exe (or as

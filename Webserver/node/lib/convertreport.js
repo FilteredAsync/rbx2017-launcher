@@ -20,7 +20,7 @@ const { setupError } = require('./convertcheck');
 const convertsettings = require('./convertsettings');
 
 const REPORTS_DIR = core.rootPath('Webserver', 'node', 'data', 'convert-reports');
-const CONVERTER_FILES = ['placefile.js', 'luacompat.js', 'luaulower.js', 'attributes.js', 'unionshapes.js', 'gamepatches.js', 'converterrules.js', 'rbxbinary.js', 'apidump.js'];
+const CONVERTER_FILES = ['placefile.js', 'luacompat.js', 'luaulower.js', 'attributes.js', 'unionshapes.js', 'gamepatches.js', 'converterrules.js', 'rbxbinary.js', 'apidump.js', 'specialservice/fromplace.js', 'specialservice/rewrite.js', 'specialservice/reference.js'];
 const MAX_ISSUES = 300;
 
 let version = null;

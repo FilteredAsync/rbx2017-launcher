@@ -156,6 +156,15 @@ function changeRobux(account) {
   $('robux-amount').focus();
 }
 
+// The one website badge that is given by hand (lib/sitebadges.js).
+function giveModelMaker(account) {
+  const on = !account.modelMaker;
+  act(async () => {
+    await change('POST', `/api/studio/accounts/${encodeURIComponent(account.name)}/badge`, JSON.stringify({ key: 'modelmaker', on }));
+    await loadAccounts();
+  }, on ? `Giving ${account.name} a badge` : `Taking ${account.name}'s badge`, on ? `${account.name} is an Official Model Maker` : 'Badge taken');
+}
+
 // For someone who lost their phone and backup codes.
 async function turnOffTwoStep(account) {
   if (!await ask(`Turn off 2-step for ${account.name}?`, 'After this their password alone signs them in. Check that it is really them asking.', 'Turn off', true)) return;
@@ -222,6 +231,7 @@ function renderPlayer() {
       ban ? btn('Lift ban', '', () => liftBan(account)) : btn('Ban', 'danger', () => sanction(account, 'ban')),
       iconBtn('more', 'More', (event) => openMenu(event.currentTarget, [
         { label: 'Give or take Robux', run: () => changeRobux(account) },
+        { label: account.modelMaker ? 'Take the Official Model Maker badge' : 'Give the Official Model Maker badge', run: () => giveModelMaker(account) },
         account.twoStep && { label: 'Turn off 2-step', run: () => turnOffTwoStep(account) },
         { label: 'Copy user ID', run: () => copyText(String(account.userId), 'User ID copied') },
         { label: 'Delete account', danger: true, run: () => deleteAccount(account) },

@@ -18,12 +18,12 @@ const robux = require('./robux');
 const mobileIds = require('./mobileids');
 const look = require('./mobilelook');
 
-const { escapeHtml, number } = look;
+const { escapeHtml, escapeOwn, number } = look;
 
 module.exports = function mobileShop({ page, send, launcher, q, redirect, sameSite, form, backTo }) {
   const priceHtml = (price) => (price === null || price === undefined
     ? '<span class="price off">Off Sale</span>'
-    : `<span class="price">${price === 0 ? 'Free' : `R$ ${number(price)}`}</span>`);
+    : `<span class="price">${price === 0 ? 'Free' : look.robux(price)}</span>`);
   const picture = (item) => (item.kind === 'bundle'
     ? `/bundle-thumbnail/image?bundleId=${encodeURIComponent(item.id)}&amp;width=150&amp;height=150`
     : `/asset-thumbnail/image?assetId=${encodeURIComponent(item.id)}&amp;width=150&amp;height=150`);
@@ -64,7 +64,7 @@ module.exports = function mobileShop({ page, send, launcher, q, redirect, sameSi
     const back = `/catalog/?category=${category}${search}`;
     let body = `<h1>Catalog</h1>${look.note(ctx)}${look.search('/catalog/', 'Search', keyword, { name: 'Keyword', hidden: `<input type="hidden" name="category" value="${category}">` })}`
       + categoryTabs(categories, category, (key) => `/catalog/?category=${key}${search}`);
-    if (result.error) body += look.empty(escapeHtml(result.error));
+    if (result.error) body += look.empty(escapeOwn(result.error));
     else if (!result.items.length) body += look.empty(keyword ? 'Nothing found.' : 'Nothing here right now.');
     else {
       body += `<div class="grid">${result.items.map((item) => card(item, who, back)).join('')}</div>`;
@@ -88,7 +88,7 @@ module.exports = function mobileShop({ page, send, launcher, q, redirect, sameSi
     else if (price !== null) buy = `<div class="after">${buyForm({ kind: 'asset', id: info.id, price }, `/catalog/${info.id}`, 'wide')}</div><p class="sub after">You have R$ ${number(robux.balance(who.userId))}.</p>`;
     return page(ctx, info.name, `${look.note(ctx)}<div class="card"><span class="pic fit" style="padding-top:75%;border:0"><img src="/asset-thumbnail/image?assetId=${encodeURIComponent(info.id)}&amp;width=420&amp;height=420" alt=""></span>`
       + `<h1 style="margin-bottom:0">${escapeHtml(info.name)}</h1><p class="by">By ${escapeHtml(info.creator)}</p>${owned ? '' : `<div style="font-size:21px">${priceHtml(price)}</div>`}${buy}</div>`
-      + `<div class="card"><p class="sub">Type</p><p>${escapeHtml(info.typeName)}</p>${info.description ? `<p class="sub after">Description</p><p class="text">${escapeHtml(info.description)}</p>` : ''}</div>`);
+      + `<div class="card"><p class="sub">Type</p><p>${escapeOwn(info.typeName)}</p>${info.description ? `<p class="sub after">Description</p><p class="text">${escapeHtml(info.description)}</p>` : ''}</div>`);
   }
 
   async function buy(ctx) {
@@ -115,7 +115,7 @@ module.exports = function mobileShop({ page, send, launcher, q, redirect, sameSi
     const category = categories.some((entry) => entry.key === q(ctx, 'category')) ? q(ctx, 'category') : 'all';
     const who = accounts.fromRequest(ctx.req);
     const items = await launcher.shop.inventory(owner.userId, category, who);
-    return page(ctx, 'Inventory', `<h1>${who && who.userId === owner.userId ? 'My' : `${escapeHtml(owner.name)}'s`} Inventory</h1>`
+    return page(ctx, 'Inventory', `<h1>${who && who.userId === owner.userId ? 'My Inventory' : `${escapeHtml(owner.name)}’s Inventory`}</h1>`
       + categoryTabs(categories, category, (key) => `/users/${owner.userId}/inventory?category=${key}`)
       + (items.length ? `<div class="grid">${items.map((item) => card(item, null, '')).join('')}</div>` : look.empty('Nothing here yet.')));
   }

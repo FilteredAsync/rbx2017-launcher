@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "../dlss/share.h"
 
 enum Level { Off, Low, Medium, High, Rays };
 extern const char* const kLevels[5]; // their names in the settings file
@@ -45,6 +46,7 @@ struct Frame {
   ID3D11Resource *color, *depth;
   UINT width, height, samples;
   ID3D11ShaderResourceView* light; // the game's light around the camera (3D)
+  GameBlock drawn;                 // game as it was drawn: to the side when DLSS is on
 };
 extern Frame gFrame;
 void hook(ID3D11Device* device, ID3D11DeviceContext* context);
@@ -56,7 +58,7 @@ struct Tex {
   ID3D11UnorderedAccessView* u = nullptr;
   ID3D11RenderTargetView* r = nullptr;
   UINT w = 0, h = 0;
-  bool make(UINT width, UINT height, DXGI_FORMAT format, UINT bind, UINT samples = 1);
+  bool make(UINT width, UINT height, DXGI_FORMAT format, UINT bind, UINT samples = 1, UINT more = 0);
   void free();
 };
 bool prepare();     // textures for this level and size; false when there is nothing to draw with
@@ -82,6 +84,7 @@ extern ID3D11ShaderResourceView* gSunMap;
 void sunNewFrame();
 void sunSaw(ID3D11VertexShader* shader, Kind shape, Kind surface, UINT count, UINT start, INT base); // one of the game's draws
 void sunConstants(ID3D11Buffer* buffer, const void* data, UINT bytes); // the game fills a constant buffer
+const std::vector<uint8_t>* sunConstantsOf(ID3D11Buffer* buffer);
 void sunWrote(ID3D11Resource* resource);                               // the game changes something
 void sunDraw();
 bool sunShines(); // there were shadows in the last frame
@@ -95,11 +98,39 @@ struct EffectWish { std::string file; float sliders[8]; };
 void effectsSet(const std::vector<EffectWish>& wishes); // from the settings file
 void effectsStatus(std::string& out);
 
+// --- dlss.cpp: NVIDIA's smooth edges, in a program of its own
+struct DlssPictures { Tex color, depth, motion, fresh, out; };
+void dlssSet(const std::string& helper, bool newer); // where the helper is ("": not wanted), DLSS 4.5 instead of 4
+bool dlssWanted();
+void dlssNewFrame();
+bool dlssOn();                 // for the picture the game draws now
+void dlssShake(GameBlock& block);
+const float* dlssShaken();     // in pixels
+DlssPictures& dlssPictures();
+bool dlssRun(bool cut);        // color, depth and motion are there -> out is
+void dlssStatus(std::string& out);
+void dlssForgetDevice();
+
+// --- moves.cpp: for DLSS, what moves by itself
+struct MoveDraw { ID3D11VertexShader* vertex; ID3D11PixelShader* pixel; ID3D11InputLayout* layout; ID3D11BlendState* plain; };
+void movesShader(ID3D11VertexShader* shader, const void* code, size_t size);
+void movesNewFrame();
+void movesSaw(ID3D11VertexShader* shader, UINT count, UINT start, INT base);
+ID3D11ShaderResourceView* movesDraw(const GameBlock& now, const GameBlock& before, ID3D11DepthStencilView* depth, ID3D11Buffer* facts, const MoveDraw& with);
+void movesFree(bool device);
+
 // --- toast.cpp: a word when the level changes
 void toast(const std::string& text);
 void toastDraw(); // the game is about to draw its interface
 void toastNewFrame();
 void toastFree();
+
+// --- menu.cpp: the rows in the game's own menu
+extern const int kRates[5];
+void menuStart();
+void menuShow(int level, int rate); // what the rows should say; level 8: this card cannot do it, rate -1: no news
+void menuPace(int rate);
+bool menuPicked(int& level, int& rate);
 
 // --- settings.cpp
 extern int gLevel;

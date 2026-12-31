@@ -16,7 +16,7 @@ const accounts = require('./accounts');
 const groups = require('./groups');
 const look = require('./mobilelook');
 
-const { escapeHtml, number } = look;
+const { escapeHtml, escapeOwn, number } = look;
 
 module.exports = function mobileGroups({ page, send, q, redirect, wantsHtml, sameSite, form, backTo, NEXT }) {
   const nameOf = (userId) => {
@@ -63,7 +63,7 @@ module.exports = function mobileGroups({ page, send, q, redirect, wantsHtml, sam
 
   // Somebody's words with their picture: the shout and the wall.
   const said = (userId, text, at) => `<div class="line" style="align-items:flex-start"><a href="/users/${userId}/profile">${look.face(userId)}</a><div class="t"><a class="cut" href="/users/${userId}/profile">${escapeHtml(nameOf(userId))}</a>`
-    + `<div class="text">${escapeHtml(text)}</div><div class="sub">${escapeHtml(when(at))}</div></div></div>`;
+    + `<div class="text">${escapeHtml(text)}</div><div class="sub">${escapeOwn(when(at))}</div></div></div>`;
 
   function groupPage(ctx, match) {
     if (!wantsHtml(ctx) || ctx.method !== 'GET') return NEXT;
@@ -82,7 +82,7 @@ module.exports = function mobileGroups({ page, send, q, redirect, wantsHtml, sam
       } else buttons += action(`${base}/join`, g.public ? 'Join Group' : 'Ask to Join', '');
     }
     let body = `${look.note(ctx)}<div class="list"><div class="line big">${emblem(g)}<div class="t"><h1 style="margin:0;font-size:24px">${escapeHtml(g.name)}</h1>`
-      + `<div class="sub">By ${ownerName(g)}</div><div class="sub">${members(g)}${mine ? ` · Rank: ${escapeHtml(mine.role)}` : ''}</div></div></div>`
+      + `<div class="sub">By ${look.gap(ownerName(g))}</div><div class="sub">${members(g)}${mine ? ` · Rank: ${escapeHtml(mine.role)}` : ''}</div></div></div>`
       + `<div class="line whole"><div class="btns even" style="margin-top:-3px">${buttons}</div></div></div>`;
     if (g.shout || manage) {
       body += `${look.head('Shout')}<div class="list">${g.shout ? said(g.shout.by, g.shout.text, g.shout.at) : ''}`

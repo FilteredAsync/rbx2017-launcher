@@ -277,6 +277,7 @@ function openUpload(parentId) {
   pickParent.value = typeof parentId === 'string' && placeById(parentId) ? parentId : '';
   pickParent.dispatchEvent(new Event('change'));
   $('upload-enabled').checked = true;
+  $('upload-importer').checked = true;
   $('upload-file-name').textContent = 'Choose a .rbxl or .rbxlx file, or drop it here';
   $('upload-fields').hidden = false;
   $('upload-done').hidden = true;
@@ -370,6 +371,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     const query = new URLSearchParams({ name: $('upload-name').value.trim(), description: $('upload-description').value.trim(), enabled: $('upload-enabled').checked ? '1' : '0' });
+    if ($('upload-importer').checked) query.set('importer', '1');
     if (from) query.set('fromPlace', from);
     if ($('upload-parent').value) query.set('parentId', $('upload-parent').value);
     $('upload-button').disabled = true;

@@ -246,7 +246,7 @@ async function runningFile(placeId, say) {
     const made = scriptmodes.current(placeId, place);
     const info = made || await scriptmodes.running(placeId, place, places.filePath(place), runningCopy);
     if (!made && info.file) say(`translated ${info.scripts} script${info.scripts === 1 ? '' : 's'} for 2017 in ${((Date.now() - started) / 1000).toFixed(1)} s`);
-    for (const problem of made ? [] : info.problems) say(`not translated: ${problem}`);
+    for (const problem of made ? [] : info.problems) say(problem);
     return info.file;
   } catch (error) {
     say(`could not translate its scripts (${error.message}); using the file it has`);

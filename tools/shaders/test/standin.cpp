@@ -3,29 +3,35 @@
 // hard to try with the client itself: Wine, old graphics cards, a graphics
 // card that is lost and comes back, many sizes.
 //
-//   standin.exe OUT.raw [samples=1|2|4] [frames=40] [old] [twice] [sizes] [dark] [fog=STUDS] [sky=FILE]
+//   standin.exe OUT.raw [samples=1|2|4] [frames=40] [old] [twice] [sizes] [size=W,H] [sync] [pace=MS] [dark] [fog=STUDS] [sky=FILE]
 //
 //   old     only asks for what cards before Direct3D 11 can do
 //   twice   everything again on a second device, as after a lost card
 //   sizes   another size every ten frames
+//   sync    waits for the card after each frame; the time is the last 1000 frames'
+//   pace    and this long after it
 //   dark    no light at all
 //   fog     where it ends
 //   sky     the client's own sky shader (kinds.py --sky), for the DLL that
 //           ships; a test build of the DLL knows the one of the stand-in
 //
 // OUT.raw: a line "RAW width height", then RGBA bytes.
+#define NOMINMAX
 #include <windows.h>
 #include <d3d11.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <vector>
 #include "standin.inc"
 
 #define CHECK(call) { HRESULT result = (call); if (FAILED(result)) { printf("line %d: %08lx\n", __LINE__, (unsigned long)result); return 1; } }
 
 static int gSamples = 1, gFrames = 40;
-static bool gOld, gTwice, gSizes, gDark;
+static bool gOld, gTwice, gSizes, gDark, gSync;
+static int gPace;
+static UINT gSize[2] = { 960, 540 };
 static float gFog = 100000; // as in most games
 static std::vector<unsigned char> gSky(kSky, kSky + sizeof kSky);
 
@@ -128,8 +134,10 @@ static int scene(PFN_D3D11_CREATE_DEVICE create, const char* out) {
   LARGE_INTEGER second, from, to;
   QueryPerformanceFrequency(&second);
   QueryPerformanceCounter(&from);
+  const int timed = gSync ? std::min(gFrames, 1000) : gFrames;
   for (int frame = 0; frame < gFrames; frame++) {
-    const UINT sizes[][2] = { { 960, 540 }, { 801, 601 }, { 1283, 717 }, { 320, 200 }, { 1920, 1080 } };
+    if (frame == gFrames - timed) QueryPerformanceCounter(&from);
+    const UINT sizes[][2] = { { gSize[0], gSize[1] }, { 801, 601 }, { 1283, 717 }, { 320, 200 }, { 1920, 1080 } };
     const UINT* size = sizes[gSizes ? frame / 10 % 5 : 0];
     if (size[0] != width || size[1] != height) {
       if (color) { colorView->Release(); depthView->Release(); color->Release(); depth->Release(); flat->Release(); }
@@ -171,6 +179,15 @@ static int scene(PFN_D3D11_CREATE_DEVICE create, const char* out) {
     if (gSamples > 1) context->ResolveSubresource(flat, 0, color, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
     else context->CopyResource(flat, color);
     context->Flush();
+    if (gSync) {
+      ID3D11Query* done;
+      const D3D11_QUERY_DESC wish = { D3D11_QUERY_EVENT, 0 };
+      CHECK(device->CreateQuery(&wish, &done));
+      context->End(done);
+      while (context->GetData(done, nullptr, 0, 0) != S_OK) Sleep(0);
+      done->Release();
+    }
+    if (gPace) Sleep(gPace);
   }
 
   D3D11_TEXTURE2D_DESC read;
@@ -190,7 +207,7 @@ static int scene(PFN_D3D11_CREATE_DEVICE create, const char* out) {
     fclose(file);
   }
   context->Unmap(copy, 0);
-  printf("%d frames, %.2f ms each\n", gFrames, (to.QuadPart - from.QuadPart) * 1000.0 / second.QuadPart / gFrames);
+  printf("%d frames, %.2f ms each\n", gFrames, (to.QuadPart - from.QuadPart) * 1000.0 / second.QuadPart / timed);
 
   context->ClearState();
   for (IUnknown* thing : std::initializer_list<IUnknown*>{ copy, colorView, depthView, color, depth, flat, raster, depthState, index, constants, lightView, light, corners, solid, sky }) thing->Release();
@@ -200,7 +217,7 @@ static int scene(PFN_D3D11_CREATE_DEVICE create, const char* out) {
 }
 
 int main(int count, char** words) {
-  if (count < 2) { printf("standin.exe OUT.raw [samples=1|2|4] [frames=40] [old] [twice] [sizes] [dark] [fog=STUDS] [sky=FILE]\n"); return 1; }
+  if (count < 2) { printf("standin.exe OUT.raw [samples=1|2|4] [frames=40] [old] [twice] [sizes] [size=W,H] [sync] [pace=MS] [dark] [fog=STUDS] [sky=FILE]\n"); return 1; }
   for (int i = 2; i < count; i++) {
     const char* word = words[i];
     if (!strncmp(word, "samples=", 8)) gSamples = atoi(word + 8);
@@ -209,6 +226,9 @@ int main(int count, char** words) {
     else if (!strcmp(word, "twice")) gTwice = true;
     else if (!strcmp(word, "sizes")) gSizes = true;
     else if (!strcmp(word, "dark")) gDark = true;
+    else if (!strcmp(word, "sync")) gSync = true;
+    else if (!strncmp(word, "pace=", 5)) gPace = atoi(word + 5);
+    else if (!strncmp(word, "size=", 5)) sscanf_s(word + 5, "%u,%u", &gSize[0], &gSize[1]);
     else if (!strncmp(word, "fog=", 4)) gFog = (float)atof(word + 4);
     else if (!strncmp(word, "sky=", 4)) {
       FILE* file = fopen(word + 4, "rb");

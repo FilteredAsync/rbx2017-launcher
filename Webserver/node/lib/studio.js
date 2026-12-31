@@ -35,6 +35,7 @@ const { xmlEscape } = require('./placefile');
 const publicnet = require('./publicnet');
 const robux = require('./robux');
 const scriptmodes = require('./scriptmodes');
+const sitebadges = require('./sitebadges');
 const specialservice = require('./specialservice');
 
 const PAGES = path.join(__dirname, '..', 'studio');
@@ -616,9 +617,11 @@ pcall(function() history:SetEnabled(true) end)
   // Studio's Radon plugin (tools/studio-plugin), which translates a game's
   // scripts for Play Solo as the server does for its players. No login: it
   // gives back what it was sent, and SpecialService is the same for everyone.
-  //   GET  asset/?radon=special&placeId=[&all=1]   an rbxmx (Studio only fetches objects from an asset's address): the
-  //                               game's Luau switch and SpecialService's version, with all=1 also its two scripts
-  //   POST studio/api/translate   { placeId, scripts: [text, ...] } -> { scripts: [{ text (none: runs as it is), service, problems }] }
+  //   GET  asset/?radon=special&placeId=[&all=1][&docs=1]   an rbxmx (Studio only fetches objects from an asset's address): the
+  //                               game's Luau switch, SpecialService's version and what to look for in scripts (JSON),
+  //                               with all=1 also its two scripts, with docs=1 also the reference (JSON, specialservice/docs.js)
+  //   POST studio/api/translate   { placeId, classes: [the newer classes the game uses], scripts: [text, ...] }
+  //                               -> { scripts: [{ text (none: runs as it is), service, problems }] }
   const MAX_SCRIPTS_BYTES = 4 * 1024 * 1024;
   function specialAsset(ctx) {
     const place = places.get(ctx.queryLower.placeid);
@@ -627,8 +630,10 @@ pcall(function() history:SetEnabled(true) end)
     const parts = [
       item('BoolValue', `<string name="Name">Luau</string><bool name="Value">${Boolean(place && place.luau)}</bool>`),
       item('StringValue', `<string name="Name">Version</string><string name="Value">${scriptmodes.VERSION}-${specialservice.version()}</string>`),
+      item('StringValue', `<string name="Name">Signs</string><string name="Value">${xmlEscape(JSON.stringify(scriptmodes.studioSigns()))}</string>`),
     ];
     if (ctx.queryLower.all) parts.push(code('ModuleScript', specialservice.NAME, specialservice.source()), code('LocalScript', `${specialservice.NAME}Client`, specialservice.CLIENT));
+    if (ctx.queryLower.docs) parts.push(item('StringValue', `<string name="Name">Docs</string><string name="Value">${xmlEscape(JSON.stringify(require('./specialservice/docs').groups()))}</string>`));
     return send(ctx, 200, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'no-store' }, `<roblox version="4">${item('Model', '<string name="Name">Radon</string>', parts.join(''))}</roblox>`);
   }
 
@@ -657,8 +662,9 @@ pcall(function() history:SetEnabled(true) end)
     const place = places.get(body && body.placeId);
     const whole = Boolean(place && place.luau);
     if (texts.length === 0) return sendJson(ctx, 200, { scripts: [] });
+    const classes = Array.isArray(body.classes) ? body.classes.slice(0, 200).map(String) : null;
     try {
-      const done = await converter.scripts(texts, { whole });
+      const done = await converter.scripts(texts, { whole, classes });
       return sendJson(ctx, 200, { scripts: done.map((script) => ({
         text: script.changed ? Buffer.from(script.text, 'latin1').toString('utf8') : undefined, service: script.service, problems: script.problems,
       })) });
@@ -915,6 +921,7 @@ pcall(function() history:SetEnabled(true) end)
   //   DELETE /api/studio/accounts/<name>      delete it (how a password is reset)
   //   POST   /api/studio/accounts/<name>/robux {amount: 100 | -50} gives or takes Robux
   //   POST   /api/studio/accounts/<name>/two-step   turns 2-step verification off (someone locked out)
+  //   POST   /api/studio/accounts/<name>/badge {key, on}   the badges given by hand (lib/sitebadges.js)
   //   POST   /api/places/<id>/access          {owner: "name" | "", editors: ["name", ...]}
 
   async function manageAccounts(ctx, match) {
@@ -930,6 +937,7 @@ pcall(function() history:SetEnabled(true) end)
         const [at, placeId] = players.get(String(account.userId)) || [];
         const place = placeId && places.get(placeId);
         return Object.assign(account, {
+          modelMaker: sitebadges.has(account.userId, 'modelmaker'),
           robux: balances[account.userId] ?? start,
           lastPlayedAt: at ? new Date(at * 1000).toISOString() : null,
           lastPlayed: place ? { placeId: place.placeId, name: place.name } : null,
@@ -942,6 +950,10 @@ pcall(function() history:SetEnabled(true) end)
       if (!account) return sendJson(ctx, 404, { error: 'no such account' });
       if (match[2].toLowerCase() === 'two-step') return sendJson(ctx, 200, { ok: accounts.resetTwoStep(account.name) });
       const body = await jsonBody(ctx);
+      if (match[2].toLowerCase() === 'badge') {
+        const given = sitebadges.give(accounts.profile(account.userId), String(body.key || ''), body.on === true);
+        return given.error ? sendJson(ctx, 400, { error: given.error }) : sendJson(ctx, 200, given);
+      }
       const result = robux.adjust(account.userId, body.amount, Number(body.amount) > 0 ? 'From an admin' : 'Taken by an admin');
       return result.error ? sendJson(ctx, 400, { error: result.error }) : sendJson(ctx, 200, { robux: result.balance });
     }
@@ -1026,7 +1038,7 @@ pcall(function() history:SetEnabled(true) end)
     [/^sign-out\/v1\/?$/i, signOut],
     [/^game\/logout\.aspx\/?$/i, gameLogout],
     [/^my\/settings\/json\/?$/i, mySettings],
-    [/^api\/studio\/accounts(?:\/([A-Za-z0-9_]{3,20})(?:\/(robux|two-step))?)?\/?$/i, manageAccounts],
+    [/^api\/studio\/accounts(?:\/([A-Za-z0-9_]{3,20})(?:\/(robux|two-step|badge))?)?\/?$/i, manageAccounts],
     [/^api\/places\/(\d{1,15})\/access\/?$/i, manageAccess],
     // Team Create
     [/^universes\/get-universe-containing-place\/?$/i, universeContainingPlace],

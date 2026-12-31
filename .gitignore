@@ -27,6 +27,15 @@
 /Launcher/*
 !/Launcher/main.js
 !/Launcher/preload.js
+!/Launcher/interface.js
+!/Launcher/uibundle.js
+!/Launcher/options.js
+!/Launcher/accountsettings.js
+!/Launcher/gamecache.js
+!/Launcher/logsender.js
+!/Launcher/scrub.js
+!/Launcher/installmode.js
+!/Launcher/standalone.js
 !/Launcher/gamefiles.js
 !/Launcher/tailscale.js
 !/Launcher/account.js
@@ -35,6 +44,7 @@
 !/Launcher/embed.js
 !/Launcher/guard.js
 !/Launcher/shaders.js
+!/Launcher/dlss.js
 !/Launcher/effects/
 !/Launcher/legacy.js
 !/Launcher/unzip.js
@@ -61,6 +71,10 @@
 !/Webserver/node/
 /Webserver/node/data/
 /Webserver/node/logs/
+# Roblox's own badge icons and Robux sign: only on the server (lib/art.js).
+/Webserver/node/art/
+# The launcher's pages a server update brings (tools/build-launcher-ui.js).
+/Webserver/node/launcherui/
 /Webserver/node/*.pid
 
 # Never, wherever they turn up.

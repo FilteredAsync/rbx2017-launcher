@@ -13,6 +13,7 @@ uploads. Build the launcher first (cd Launcher && npm run package).
 import fnmatch
 import json
 import os
+import subprocess
 import sys
 import zipfile
 
@@ -59,6 +60,17 @@ def add_tree(rel_dir, exclude=()):
                 add_file(os.path.join(directory, name), rel_file)
 
 
+def launcher_pages():
+    """The launcher's pages this server hands out, signed (tools/build-launcher-ui.js)."""
+    out = os.path.join(ROOT, 'share', 'launcher-pages.bundle')
+    made = subprocess.run(['node', os.path.join(ROOT, 'tools', 'build-launcher-ui.js'), out], cwd=ROOT, capture_output=True, text=True)
+    if made.returncode:
+        print(f'note: without the launcher\'s pages ({made.stderr.strip()}); launchers use their own')
+        return
+    print(made.stdout.strip())
+    entries[PREFIX + 'Webserver/node/launcherui/ui.bundle'] = out
+
+
 def collect(move=False):
     """Fills entries/generated/dirs. move=True: everything this server has
     (games, accounts, avatars, friends, saves, keys, music, settings), for
@@ -76,7 +88,8 @@ def collect(move=False):
         'Server/content/place.before-localhost.rbxlx', 'Server/content/place.rbxlx.orig', 'Server/content/*.bak',
         'Server/content/places/old', 'Server/content/places/deleted', 'Server/content/places/running', *library])
     dirs.add(PREFIX + 'Server/content/places/')
-    add_tree('Webserver/node', exclude=['Webserver/node/logs', 'Webserver/node/data', 'Webserver/node/node_modules'])
+    add_tree('Webserver/node', exclude=['Webserver/node/logs', 'Webserver/node/data', 'Webserver/node/node_modules', 'Webserver/node/launcherui'])
+    launcher_pages()
     dirs.add(PREFIX + 'Webserver/node/logs/')
     if move:
         add_tree('Webserver/node/data', exclude=['Webserver/node/data/control.json', 'Webserver/node/data/runner-status.json'])

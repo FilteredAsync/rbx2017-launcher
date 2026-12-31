@@ -11,8 +11,8 @@
   var money = function (value) { return 'R$ ' + R.number(value); };
 
   var MAX_FILE = 1024 * 1024; // the server keeps pictures to 1 MB
-  var KINDS = [['game', 'Game', 'The place ID of your game'], ['item', 'Catalog item', "The item's ID"], ['group', 'Group', "The group's ID"]];
-  var SIZE_WORDS = { leaderboard: 'Leaderboard', skyscraper: 'Skyscraper', rectangle: 'Rectangle' };
+  var KINDS = [['game', T('Game'), T('The place ID of your game')], ['item', T('Catalog item'), T('The item\'s ID')], ['group', T('Group'), T('The group\'s ID')]];
+  var SIZE_WORDS = { leaderboard: T('Leaderboard'), skyscraper: T('Skyscraper'), rectangle: T('Rectangle') };
 
   // ---- the picture: a banner at the exact size the server wants ----
   // Unlike item icons, ads are not re-drawn on a canvas: that would drop a
@@ -22,15 +22,15 @@
     var frame = el('div', 'cp-frame');
     var file = el('input', 'sr-only');
     var say = el('p', 'cp-say');
-    var pick = R.button('Choose picture', 'btn-secondary btn-sm', function () { file.click(); });
+    var pick = R.button(T('Choose picture'), 'btn-secondary btn-sm', function () { file.click(); });
     var data = null; // base64 (no data: prefix) of the chosen file
     var sizeName = null; // which size the chosen picture is
     file.type = 'file';
     file.accept = 'image/png,image/jpeg,image/gif';
     file.tabIndex = -1;
-    file.setAttribute('aria-label', 'Picture');
+    file.setAttribute('aria-label', T('Picture'));
     say.setAttribute('role', 'status');
-    frame.appendChild(el('span', 'cp-none', 'PNG, JPG or GIF'));
+    frame.appendChild(el('span', 'cp-none', T('PNG, JPG or GIF')));
     add(wrap, frame, pick, file, say);
 
     // Which of the ad sizes these pixels are, or null.
@@ -49,8 +49,8 @@
       sizeName = null;
       if (onSize) onSize(null);
       if (!picked) return;
-      if (!/^image\/(?:png|jpeg|gif)$/.test(picked.type)) { say.textContent = 'Use a PNG, JPG or GIF picture.'; return; }
-      if (picked.size > MAX_FILE) { say.textContent = 'Pictures can be up to 1 MB.'; return; }
+      if (!/^image\/(?:png|jpeg|gif)$/.test(picked.type)) { say.textContent = T('Use a PNG, JPG or GIF picture.'); return; }
+      if (picked.size > MAX_FILE) { say.textContent = T('Pictures can be up to 1 MB.'); return; }
       var reader = new FileReader();
       reader.onload = function () {
         var url = String(reader.result);
@@ -58,9 +58,9 @@
         img.onload = function () {
           var found = sizeOf(img.naturalWidth, img.naturalHeight);
           if (!found) {
-            say.textContent = 'That picture is ' + img.naturalWidth + ' x ' + img.naturalHeight + '. Use one of the ad sizes.';
+            say.textContent = T('That picture is {0} x {1}. Use one of the ad sizes.', img.naturalWidth, img.naturalHeight);
             frame.textContent = '';
-            frame.appendChild(el('span', 'cp-none', 'PNG, JPG or GIF'));
+            frame.appendChild(el('span', 'cp-none', T('PNG, JPG or GIF')));
             return;
           }
           data = url.split(',')[1];
@@ -71,14 +71,14 @@
           shown.alt = '';
           shown.src = url;
           frame.appendChild(shown);
-          pick.textContent = 'Change picture';
+          pick.textContent = T('Change picture');
           say.textContent = SIZE_WORDS[found] + ' (' + img.naturalWidth + ' x ' + img.naturalHeight + ')';
           if (onSize) onSize(found);
         };
-        img.onerror = function () { say.textContent = "That picture can't be opened."; };
+        img.onerror = function () { say.textContent = T('That picture can\'t be opened.'); };
         img.src = url;
       };
-      reader.onerror = function () { say.textContent = "That picture can't be read."; };
+      reader.onerror = function () { say.textContent = T('That picture can\'t be read.'); };
       reader.readAsDataURL(picked);
     }
 
@@ -101,7 +101,7 @@
     var form = el('form', 'form cp-form');
     form.noValidate = true;
 
-    var title = R.input({ max: 80, value: '', placeholder: 'Come play my game!', autocomplete: 'off' });
+    var title = R.input({ max: 80, value: '', placeholder: T('Come play my game!'), autocomplete: 'off' });
 
     // What it points to: a game, a catalog item or a group.
     var kind = el('select', 'cp-select');
@@ -115,7 +115,7 @@
     var mine = null;
     if (options.games && options.games.length) {
       mine = el('select', 'cp-select');
-      add(mine, new Option('Pick one of your games…', ''));
+      add(mine, new Option(T('Pick one of your games…'), ''));
       options.games.forEach(function (game) { add(mine, new Option(game.name, game.placeId)); });
       mine.addEventListener('change', function () { if (mine.value) id.value = mine.value; });
     }
@@ -138,15 +138,15 @@
 
     var fields = el('div', 'cp-fields');
     var target = el('div', 'cp-target');
-    add(target, R.field('Advertises', kind));
-    if (mine) { var mineField = R.field('Your games', mine); add(target, mineField); }
+    add(target, R.field(T('Advertises'), kind));
+    if (mine) { var mineField = R.field(T('Your games'), mine); add(target, mineField); }
     var idField = R.field('ID', id);
     idField.appendChild(idNote);
     target.appendChild(idField);
-    add(fields, R.field('Title', title), target, error);
+    add(fields, R.field(T('Title'), title), target, error);
     kindChanged();
 
-    var submit = el('button', 'sr-only', 'Create');
+    var submit = el('button', 'sr-only', T('Create'));
     submit.type = 'submit';
     submit.tabIndex = -1;
     add(form, picture.node, fields, submit);
@@ -161,29 +161,29 @@
     function create() {
       if (busy) return;
       error.classList.add('hidden');
-      if (!title.value.trim()) return problem('Give the ad a title.', title);
-      if (!/^\d{1,15}$/.test(id.value.trim())) return problem('Type the ID of what it advertises.', id);
-      if (!picture.data()) return problem('Add a picture in one of the ad sizes.');
+      if (!title.value.trim()) return problem(T('Give the ad a title.'), title);
+      if (!/^\d{1,15}$/.test(id.value.trim())) return problem(T('Type the ID of what it advertises.'), id);
+      if (!picture.data()) return problem(T('Add a picture in one of the ad sizes.'));
       var body = { title: title.value.trim(), size: picture.size(), target: { kind: kind.value, id: id.value.trim() }, image: picture.data() };
       busy = true;
       yes.disabled = true;
-      yes.textContent = 'Creating…';
+      yes.textContent = T('Creating…');
       R.post('promos', body).then(function (result) {
         busy = false;
         yes.disabled = false;
-        yes.textContent = 'Create';
-        if (!result.ok || !result.data.ad) return problem(result.data.error || 'That did not work. Try again.');
+        yes.textContent = T('Create');
+        if (!result.ok || !result.data.ad) return problem(result.data.error || T('That did not work. Try again.'));
         box.close();
         options.onSaved(result.data.ad);
-        R.feedback('Ad made. An admin will look at it before it can run.', true);
+        R.feedback(T('Ad made. An admin will look at it before it can run.'), true);
       });
     }
     form.addEventListener('input', function () { error.classList.add('hidden'); });
     form.addEventListener('submit', function (event) { event.preventDefault(); create(); });
-    var yes = R.button('Create', 'btn-primary', create);
+    var yes = R.button(T('Create'), 'btn-primary', create);
     var box = R.openDialog({
-      title: 'Make an ad', body: form, className: 'wide cp-dialog', focus: title,
-      buttons: [yes, R.button('Cancel', 'btn-secondary', R.closeDialog)],
+      title: T('Make an ad'), body: form, className: 'wide cp-dialog', focus: title,
+      buttons: [yes, R.button(T('Cancel'), 'btn-secondary', R.closeDialog)],
     });
   }
 
@@ -208,8 +208,8 @@
     var error = el('p', 'form-error hidden');
     error.setAttribute('role', 'alert');
 
-    var note = el('p', 'field-note', 'Ads of a size take turns by the day\u2019s bid, so a bigger bid is shown more. You have ' + money(options.balance) + '.');
-    add(form, R.field('Robux a day', amount), R.field('How many days', days), note, cost, error);
+    var note = el('p', 'field-note', T('Ads of a size take turns by the day’s bid, so a bigger bid is shown more. You have {0}.', money(options.balance)));
+    add(form, R.field(T('Robux a day'), amount), R.field(T('How many days'), days), note, cost, error);
 
     function nums() {
       var a = Math.floor(Number(amount.value));
@@ -218,7 +218,7 @@
     }
     function showCost() {
       var n = nums();
-      cost.textContent = n.ok ? 'Total: ' + money(n.a * n.d) + (n.d > 1 ? ' (' + money(n.a) + ' x ' + n.d + ' days)' : '') : '';
+      cost.textContent = n.ok ? T('Total: {0}{1}', money(n.a * n.d), n.d > 1 ? ' ' + T('({0} x {1} days)', money(n.a), n.d) : '') : '';
     }
     amount.addEventListener('input', showCost);
     days.addEventListener('input', showCost);
@@ -231,25 +231,25 @@
       if (busy) return;
       error.classList.add('hidden');
       var n = nums();
-      if (!n.ok) return problem('Bid R$ ' + limits.minBid + ' to ' + R.number(limits.maxBid) + ' a day, for 1 to ' + limits.maxDays + ' days.', amount);
+      if (!n.ok) return problem(T('Bid R$ {0} to {1} a day, for 1 to {2} days.', limits.minBid, R.number(limits.maxBid), limits.maxDays), amount);
       busy = true;
       yes.disabled = true;
-      yes.textContent = 'Paying…';
+      yes.textContent = T('Paying…');
       R.post('promos/' + ad.id + '/run', { amount: n.a, days: n.d }).then(function (result) {
         busy = false;
         yes.disabled = false;
-        yes.textContent = 'Run';
-        if (!result.ok || !result.data.ad) return problem(result.data.error || 'That did not work. Try again.');
+        yes.textContent = T('Run');
+        if (!result.ok || !result.data.ad) return problem(result.data.error || T('That did not work. Try again.'));
         box.close();
         options.onRan(result.data.ad, result.data.balance);
-        R.feedback('Running. ' + money(result.data.balance) + ' left.', true);
+        R.feedback(T('Running. {0} left.', money(result.data.balance)), true);
       });
     }
     form.addEventListener('submit', function (event) { event.preventDefault(); go(); });
-    var yes = R.button('Run', 'btn-primary', go);
+    var yes = R.button(T('Run'), 'btn-primary', go);
     var box = R.openDialog({
-      title: 'Run \u201c' + ad.title + '\u201d', body: form, className: 'cp-dialog', focus: amount,
-      buttons: [yes, R.button('Cancel', 'btn-secondary', R.closeDialog)],
+      title: T('Run “{0}”', ad.title), body: form, className: 'cp-dialog', focus: amount,
+      buttons: [yes, R.button(T('Cancel'), 'btn-secondary', R.closeDialog)],
     });
   }
 

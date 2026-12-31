@@ -10,9 +10,9 @@
   // runs or loads from elsewhere), kept in IndexedDB and never uploaded.
   var MAX_PACKS = 30;
   var EDITOR_COLORS = [
-    ['--hdr', 'Header'], ['--hdr-text', 'Header text'], ['--page', 'Page'], ['--card', 'Cards'],
-    ['--text', 'Text'], ['--muted', 'Second text'], ['--link', 'Links'], ['--accent', 'Blue buttons'],
-    ['--play', 'Green buttons'], ['--side', 'Left column'], ['--side-text', 'Left column text'], ['--side-on-line', 'Chosen line'],
+    ['--hdr', T('Header')], ['--hdr-text', T('Header text')], ['--page', T('Page')], ['--card', T('Cards')],
+    ['--text', T('Text')], ['--muted', T('Second text')], ['--link', T('Links')], ['--accent', T('Blue buttons')],
+    ['--play', T('Green buttons')], ['--side', T('Left column')], ['--side-text', T('Left column text')], ['--side-on-line', T('Chosen line')],
   ];
   var EDITOR_FONTS = [
     ['Source Sans', '"Source Sans Pro", "Source Sans 3", "Segoe UI", Arial, sans-serif'],
@@ -29,13 +29,13 @@
 
   function packStore(mode, work) {
     return new Promise(function (resolve, reject) {
-      if (!window.SiteThemes || !window.indexedDB) { reject(new Error('This browser can’t keep themes.')); return; }
+      if (!window.SiteThemes || !window.indexedDB) { reject(new Error(T('This browser can’t keep themes.'))); return; }
       window.SiteThemes.openStore(function (db) {
         var tx = db.transaction('packs', mode);
         var out = work(tx.objectStore('packs'));
         tx.oncomplete = function () { resolve(out && 'result' in out ? out.result : out); };
-        tx.onerror = function () { reject(tx.error || new Error('This browser can’t keep themes.')); };
-      }, function () { reject(new Error('This browser can’t keep themes.')); });
+        tx.onerror = function () { reject(tx.error || new Error(T('This browser can’t keep themes.'))); };
+      }, function () { reject(new Error(T('This browser can’t keep themes.'))); });
     });
   }
   function listPacks() {
@@ -115,7 +115,7 @@
     var section = el('div', 'theme-section');
     var builtins = el('div', 'theme-grid');
     section.appendChild(builtins);
-    var mineTitle = el('h2', 'hidden', 'Your themes');
+    var mineTitle = el('h2', 'hidden', T('Your themes'));
     section.appendChild(mineTitle);
     var mine = el('div', 'theme-grid');
     section.appendChild(mine);
@@ -124,10 +124,10 @@
     file.type = 'file';
     file.accept = '.json,application/json';
     file.className = 'hidden';
-    var importButton = el('button', 'btn btn-secondary btn-sm', 'Import a Theme');
+    var importButton = el('button', 'btn btn-secondary btn-sm', T('Import a Theme'));
     importButton.type = 'button';
     importButton.addEventListener('click', function () { file.click(); });
-    var makeButton = el('button', 'btn btn-secondary btn-sm', 'Make Your Own');
+    var makeButton = el('button', 'btn btn-secondary btn-sm', T('Make Your Own'));
     makeButton.type = 'button';
     var line = el('span', 'status-line');
     tools.appendChild(importButton);
@@ -138,7 +138,7 @@
     var editorBox = el('div', 'section-content hidden');
     root.appendChild(section);
     root.appendChild(editorBox);
-    if (!Themes) { line.textContent = 'Themes need a newer browser.'; return; }
+    if (!Themes) { line.textContent = T('Themes need a newer browser.'); return; }
 
     function say(text, kind) {
       line.textContent = text;
@@ -174,7 +174,7 @@
       var current = Themes.current();
       builtins.textContent = '';
       Themes.BUILTIN.forEach(function (theme) {
-        builtins.appendChild(card(theme.name, theme.id === Themes.DEFAULT ? 'Default' : '',
+        builtins.appendChild(card(T(theme.name), theme.id === Themes.DEFAULT ? T('Default') : '',
           themePreview(theme.id, theme.nav, null, null), current === theme.id, function () {
             Themes.choose(theme.id);
             draw();
@@ -187,19 +187,19 @@
           var pack = record.pack;
           var base = Themes.find(pack.base) || Themes.find(Themes.DEFAULT);
           var picture = pack.preview && pack.assets ? pack.assets[pack.preview] : null;
-          mine.appendChild(card(pack.name, pack.author ? 'By ' + pack.author : 'From ' + base.name,
+          mine.appendChild(card(pack.name, pack.author ? T('By {0}', pack.author) : T('From {0}', base.name),
             themePreview(base.id, base.nav, record.compiled.vars, picture), current === Themes.CUSTOM + record.id, function () {
               Themes.choose(record.compiled);
               draw();
             }, [
-              ['Edit', function () { openEditor(record); }],
-              ['Export', function () { downloadPack(pack); }],
-              ['Remove', function () {
-                R.confirmBox({ title: 'Remove Theme', text: 'Remove “' + pack.name + '” from this browser?', yes: 'Remove', className: 'btn-primary' }).then(function (yes) {
+              [T('Edit'), function () { openEditor(record); }],
+              [T('Export'), function () { downloadPack(pack); }],
+              [T('Remove'), function () {
+                R.confirmBox({ title: T('Remove Theme'), text: T('Remove “{0}” from this browser?', pack.name), yes: T('Remove'), className: 'btn-primary' }).then(function (yes) {
                   if (!yes) return;
                   packStore('readwrite', function (store) { store.delete(record.id); }).then(function () {
                     if (Themes.current() === Themes.CUSTOM + record.id) Themes.choose(Themes.DEFAULT);
-                    say('Removed.');
+                    say(T('Removed.'));
                     draw();
                   });
                 });
@@ -211,17 +211,17 @@
 
     // Checks, keeps and uses a pack (its JSON text or an object).
     function keep(input, replacing) {
-      if (!window.ThemePack) return Promise.reject(new Error('The theme checker did not load. Reload the page.'));
+      if (!window.ThemePack) return Promise.reject(new Error(T('The theme checker did not load. Reload the page.')));
       var checked;
       try {
         checked = window.ThemePack.check(input, { target: 'site', bases: Themes.BUILTIN.map(function (theme) { return theme.id; }) });
       } catch (error) {
-        return Promise.reject(new Error(String(error.message || error).replace('a newer launcher', 'a newer version of the site')));
+        return Promise.reject(new Error(T.server(String(error.message || error).replace('a newer launcher', 'a newer version of the site'))));
       }
       var compiled = window.ThemePack.compile(checked);
       return listPacks().then(function (packs) {
         var others = packs.filter(function (record) { return record.id !== checked.id && record.id !== replacing; });
-        if (others.length >= MAX_PACKS) throw new Error('You can keep ' + MAX_PACKS + ' themes. Remove one first.');
+        if (others.length >= MAX_PACKS) throw new Error(T('You can keep {0} themes. Remove one first.', MAX_PACKS));
         return packStore('readwrite', function (store) {
           if (replacing && replacing !== checked.id) store.delete(replacing);
           store.put({ id: checked.id, pack: checked, compiled: compiled, added: Date.now() });
@@ -236,12 +236,12 @@
       var chosen = file.files && file.files[0];
       file.value = '';
       if (!chosen) return;
-      if (chosen.size > 8 * 1024 * 1024) { say('That file is too big for a theme (8 MB at most).', 'error'); return; }
-      say('Checking…');
+      if (chosen.size > 8 * 1024 * 1024) { say(T('That file is too big for a theme (8 MB at most).'), 'error'); return; }
+      say(T('Checking…'));
       chosen.text().then(function (text) { return keep(text); }).then(function (pack) {
-        say('"' + pack.name + '" is on.', 'good');
+        say(T('"{0}" is on.', pack.name), 'good');
         draw();
-      }, function (error) { say(error.message || 'That file is not a theme pack.', 'error'); });
+      }, function (error) { say(T.server(error.message) || T('That file is not a theme pack.'), 'error'); });
     });
 
     // The editor: colors, font, corners and dark, shown on the page as you go.
@@ -272,7 +272,7 @@
         holder.remove();
         return out;
       }
-      var values = { base: start ? start.base : (Themes.find(Themes.current()) ? Themes.current() : Themes.DEFAULT), name: start ? start.name : 'My theme', vars: {} };
+      var values = { base: start ? start.base : (Themes.find(Themes.current()) ? Themes.current() : Themes.DEFAULT), name: start ? start.name : T('My theme'), vars: {} };
       var theme = Themes.find(values.base) || Themes.find(Themes.DEFAULT);
       values.dark = start && typeof start.dark === 'boolean' ? start.dark : Boolean(theme.dark);
       var defaults = baseValues(values.base);
@@ -284,7 +284,7 @@
 
       editorBox.textContent = '';
       editorBox.classList.remove('hidden');
-      editorBox.appendChild(el('h2', null, start ? 'Edit “' + start.name + '”' : 'Make Your Own'));
+      editorBox.appendChild(el('h2', null, start ? T('Edit “{0}”', start.name) : T('Make Your Own')));
       var form = el('div', 'theme-editor');
       function row(labelText, control, wide) {
         var label = el('label', wide ? 'wide' : null);
@@ -297,15 +297,15 @@
       name.type = 'text';
       name.maxLength = 40;
       name.value = values.name;
-      row('Name', name, true);
+      row(T('Name'), name, true);
       var baseSelect = el('select');
       Themes.BUILTIN.forEach(function (option) {
-        var node = el('option', null, option.name);
+        var node = el('option', null, T(option.name));
         node.value = option.id;
         baseSelect.appendChild(node);
       });
       baseSelect.value = values.base;
-      row('Starts from', baseSelect);
+      row(T('Starts from'), baseSelect);
       var font = el('select');
       var fontKnown = false;
       EDITOR_FONTS.forEach(function (pair) {
@@ -315,12 +315,12 @@
         font.appendChild(node);
       });
       if (!fontKnown) {
-        var theirs = el('option', null, 'The theme’s own');
+        var theirs = el('option', null, T('The theme’s own'));
         theirs.value = values.font;
         font.insertBefore(theirs, font.firstChild);
       }
       font.value = values.font;
-      row('Font', font);
+      row(T('Font'), font);
       var inputs = {};
       EDITOR_COLORS.forEach(function (pair) {
         var input = el('input');
@@ -334,11 +334,11 @@
       radius.min = '0';
       radius.max = '12';
       radius.value = String(values.radius);
-      row('Corners', radius);
+      row(T('Corners'), radius);
       var dark = el('input');
       dark.type = 'checkbox';
       dark.checked = values.dark;
-      row('Dark', dark);
+      row(T('Dark'), dark);
       editorBox.appendChild(form);
 
       function pack() {
@@ -355,7 +355,7 @@
         vars['--select'] = inputs['--accent'].value;
         vars['--rbx-text'] = inputs['--play'].value;
         var out = {
-          rbx2017Theme: 1, name: name.value.trim() || 'My theme', base: baseSelect.value, dark: dark.checked,
+          rbx2017Theme: 1, name: name.value.trim() || T('My theme'), base: baseSelect.value, dark: dark.checked,
           targets: ['launcher', 'site'], vars: vars,
         };
         if (start) {
@@ -378,11 +378,11 @@
       preview();
 
       var buttons = el('div', 'theme-tools');
-      var save = el('button', 'btn btn-primary btn-sm', 'Save');
+      var save = el('button', 'btn btn-primary btn-sm', T('Save'));
       save.type = 'button';
-      var exportButton = el('button', 'btn btn-secondary btn-sm', 'Export');
+      var exportButton = el('button', 'btn btn-secondary btn-sm', T('Export'));
       exportButton.type = 'button';
-      var cancel = el('button', 'btn btn-secondary btn-sm', 'Cancel');
+      var cancel = el('button', 'btn btn-secondary btn-sm', T('Cancel'));
       cancel.type = 'button';
       var note = el('span', 'status-line');
       buttons.appendChild(save);
@@ -403,7 +403,7 @@
         try {
           downloadPack(window.ThemePack.check(pack(), { target: 'site' }));
         } catch (error) {
-          note.textContent = error.message;
+          note.textContent = T.server(error.message);
           note.className = 'status-line error';
         }
       });
@@ -411,11 +411,11 @@
         save.disabled = true;
         keep(pack(), record ? record.id : null).then(function (kept) {
           close();
-          say('"' + kept.name + '" is on.', 'good');
+          say(T('"{0}" is on.', kept.name), 'good');
           draw();
         }, function (error) {
           save.disabled = false;
-          note.textContent = error.message;
+          note.textContent = T.server(error.message);
           note.className = 'status-line error';
         });
       });

@@ -33,7 +33,9 @@
 //   POST friends/request  (session) {name} or {userId}
 //   POST friends/accept | decline | cancel | remove   (session) {userId}
 //   GET  people           ?search= -> accounts (online first), with where they play
-//   GET  profile/<userId> a player's profile: bio, where they play, friends, follows
+//   GET  profile/<userId> a player's profile: bio, where they play, friends, follows, badges
+//   GET  badges           the website's badges and what they are for (lib/sitebadges.js)
+//   GET  art/<name>       the badge icons and the Robux sign (lib/art.js)
 //   POST profile          (session) {bio} -> your profile
 //   POST presence         (session) {state: "online"|"studio"|"game"|"offline", placeId?}
 //                         the launcher is open (every 30 s); lib/presence.js
@@ -78,6 +80,8 @@ const path = require('path');
 const core = require('./core');
 const assets = require('./assets');
 const accounts = require('./accounts');
+const accountsettings = require('./accountsettings');
+const art = require('./art');
 const avatar = require('./avatar');
 const avatarStore = require('./avatarstore');
 const games = require('./games');
@@ -99,6 +103,7 @@ const badges = require('./badges');
 const ownership = require('./ownership');
 const votes = require('./votes');
 const robux = require('./robux');
+const sitebadges = require('./sitebadges');
 const catalog = require('./catalog');
 const analytics = require('./analytics');
 const creatorstore = require('./creatorstore');
@@ -118,7 +123,7 @@ const tickets = new Map();
 const CATEGORIES = {
   hats: { types: [8], label: 'Hats' },
   hair: { types: [41], label: 'Hair' },
-  face: { types: [42], label: 'Face accessories' },
+  face: { types: [42], label: 'Face Accessories' },
   neck: { types: [43], label: 'Neck' },
   shoulder: { types: [44], label: 'Shoulder' },
   front: { types: [45], label: 'Front' },
@@ -136,10 +141,10 @@ const CATEGORIES = {
   // Roblox's catalog does not list body parts on their own: these come out of
   // its packages, so parts of different packages can be mixed.
   torsos: { types: [27], fromPackages: true, label: 'Torsos' },
-  rightarms: { types: [28], fromPackages: true, label: 'Right arms' },
-  leftarms: { types: [29], fromPackages: true, label: 'Left arms' },
-  leftlegs: { types: [30], fromPackages: true, label: 'Left legs' },
-  rightlegs: { types: [31], fromPackages: true, label: 'Right legs' },
+  rightarms: { types: [28], fromPackages: true, label: 'Right Arms' },
+  leftarms: { types: [29], fromPackages: true, label: 'Left Arms' },
+  leftlegs: { types: [30], fromPackages: true, label: 'Left Legs' },
+  rightlegs: { types: [31], fromPackages: true, label: 'Right Legs' },
 };
 // A package's parts are named "<package> Torso", "<package> Right Arm"...
 const PART_NAMES = { 27: /\btorso$/i, 28: /\bright arm$/i, 29: /\bleft arm$/i, 30: /\bleft leg$/i, 31: /\bright leg$/i };
@@ -495,6 +500,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     };
     if (where) {
       if (hidden(where.placeId)) return { presence: 'game', online: null, gameName: null };
+      // Who may follow them into the server (their privacy settings).
+      if (!accountsettings.allows(userId, 'join', context.viewer ? context.viewer.userId : 0)) return { presence: 'game', online: null, gameName: where.gameName };
       return { presence: 'game', online: { gameId: where.gameId, gameName: where.gameName, placeId: where.placeId, privateServer: where.privateServer } };
     }
     const said = presence.of(userId);
@@ -724,7 +731,11 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       const entry = result.get(String(server.placeId));
       if (entry && !server.privateId && (server.state === 'starting' || server.state === 'restarting')) entry.starting = true;
     }
-    for (const entry of result.values()) entry.servers.sort((a, b) => b.playing - a.playing || b.upSeconds - a.upSeconds);
+    const earning = analytics.earningRanks();
+    for (const entry of result.values()) {
+      entry.servers.sort((a, b) => b.playing - a.playing || b.upSeconds - a.upSeconds);
+      entry.earning = earning[entry.placeId] || 0; // 1: players spend the most here, 0: nothing
+    }
     return [...result.values()].sort((a, b) => b.playing - a.playing || a.name.localeCompare(b.name));
   }
 
@@ -1509,6 +1520,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       if (who) await privateRoute(ctx, who, action, method);
       return;
     }
+    if (action === 'badges' && method === 'GET') return sendJson(ctx, 200, { badges: sitebadges.BADGES.map(({ key, name, group, text }) => ({ key, name, group, text })) });
     if (accountApi.handles(action)) return accountApi.route(ctx, account(ctx), action, method);
     if (creatorApi.handles(action)) return creatorApi.route(ctx, account(ctx), action, method);
     if (storeApi.handles(action)) return storeApi.route(ctx, account(ctx), action, method);
@@ -1678,9 +1690,11 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       const userId = core.decimal(String(ctx.queryLower.userid || ''));
       const owner = userId ? accounts.byUserId(userId) : null;
       if (!owner) return sendJson(ctx, 404, { error: 'No such player.' });
+      const viewer = account(ctx);
+      if (!accountsettings.allows(owner.userId, 'inventory', viewer ? viewer.userId : 0)) return sendJson(ctx, 403, { error: `${owner.name} keeps their inventory to themselves.`, hidden: true });
       const categoryKey = String(ctx.queryLower.category || 'hats');
       if (!['all', 'packages', 'gear'].includes(categoryKey) && !CATEGORIES[categoryKey]) return sendJson(ctx, 400, { error: 'Unknown category.' });
-      return sendJson(ctx, 200, { userId: Number(owner.userId), name: owner.name, category: categoryKey, items: await inventory(owner.userId, categoryKey, account(ctx)) });
+      return sendJson(ctx, 200, { userId: Number(owner.userId), name: owner.name, category: categoryKey, items: await inventory(owner.userId, categoryKey, viewer) });
     }
     if (action === 'account/password' && method === 'POST') {
       const body = await jsonBody(ctx);
@@ -1812,6 +1826,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       blocked: Boolean(viewer && viewer.userId !== found.userId && blocks.hasBlocked(viewer.userId, found.userId)),
       membership: require('./membership').tierOf(found.userId),
       previousNames: found.previousNames,
+      badges: sitebadges.of(found),
       games: creatorApi.profileGames(found.userId, found.games),
       forumPosts: forums.postCount(found.userId),
       favorites: favorites.list(found.userId).slice(0, 18),
@@ -1900,6 +1915,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
 
   return {
     routes: [
+      [/^api\/launcher\/art\/((?:badges\/)?[a-z0-9-]{1,40}\.svg)$/, (ctx, match) => art.serve(ctx, match[1], { sendJson, sendFile })],
       [/^api\/launcher\/([a-z0-9/-]+?)\/?$/i, route],
       ...groupApi.routes,
       ...accountApi.routes,

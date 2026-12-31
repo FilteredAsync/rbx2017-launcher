@@ -13,6 +13,7 @@ const os = require('os');
 const path = require('path');
 
 const LINK_DESKTOP_FILE = 'rbx2017-launcher.desktop';
+const STUDIO_DESKTOP_FILE = 'rbx2017-studio.desktop';
 
 function dataHome() {
   return process.env.XDG_DATA_HOME && path.isAbsolute(process.env.XDG_DATA_HOME)
@@ -56,7 +57,8 @@ function prepareRoot(appDir, version) {
 // rbx2017:// links and a menu entry: a .desktop file for the AppImage (its
 // path is $APPIMAGE) made the default for the link scheme. Only for the
 // AppImage, and only rewritten when it changed. True when links work.
-function registerLinks({ scheme, name, icon, root }) {
+// standalone (installmode.js): Radon Studio is an entry of its own.
+function registerLinks({ scheme, name, icon, root, standalone = false }) {
   const appImage = process.env.APPIMAGE;
   if (!appImage) return false;
   const apps = path.join(dataHome(), 'applications');
@@ -77,8 +79,15 @@ function registerLinks({ scheme, name, icon, root }) {
     'Terminal=false',
     'Categories=Game;',
     `MimeType=x-scheme-handler/${scheme};`,
+    ...(standalone ? ['Actions=settings;', '', '[Desktop Action settings]', 'Name=Settings', `Exec=${quoted} --settings`] : []),
     '',
   ].join('\n');
+  const studio = path.join(apps, STUDIO_DESKTOP_FILE);
+  if (standalone) {
+    fs.mkdirSync(apps, { recursive: true });
+    fs.writeFileSync(studio, ['[Desktop Entry]', 'Type=Application', 'Name=Radon Studio', 'Comment=Make games with the 2017 Studio', `Exec=${quoted} --studio`,
+      ...(iconPath ? [`Icon=${iconPath}`] : []), 'Terminal=false', 'Categories=Game;Development;', ''].join('\n'));
+  } else fs.rmSync(studio, { force: true });
   let same = false;
   try { same = fs.readFileSync(file, 'utf8') === text; } catch (error) { /* not there yet */ }
   if (!same) {

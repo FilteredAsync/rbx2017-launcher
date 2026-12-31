@@ -13,36 +13,38 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@300;400;600;700&amp;display=swap">
-<script src="/js/theme.js?v=cc85d94e38"></script>
-<link rel="stylesheet" href="/css/site.css?v=2ef2030359">
-<link rel="stylesheet" href="/css/develop.css?v=adf0360c94">
-<script src="/js/site.js?v=fa04150474" defer></script>
-<script src="/js/dock.js?v=8d827d0757" defer></script>
-<script src="/js/develop-charts.js?v=7ef0574afe" defer></script>
-<script src="/js/develop-items.js?v=e031a9bccc" defer></script>
-<script src="/js/develop-promos.js?v=a2b6eb913e" defer></script>
-<script src="/js/develop-store.js?v=a68a4b0dfd" defer></script>
-<script src="/js/develop-worn.js?v=4d3c9f1e60" defer></script>
-<script src="/js/develop-creations.js?v=e9c497a5f5" defer></script>
-<script src="/js/develop.js?v=82bc876582" defer></script>
+<script src="/js/theme.js?v=50b921de2e"></script>
+<script src="/js/i18n.js?v=a9b0e883a2" data-lang="a3f7f2da6c"></script>
+<link rel="stylesheet" href="/css/site.css?v=54a843519f">
+<link rel="stylesheet" href="/css/develop.css?v=1847b0cf38">
+<script src="/js/icons.js?v=70253a9401" defer></script>
+<script src="/js/site.js?v=91681508b4" defer></script>
+<script src="/js/dock.js?v=76538f2c68" defer></script>
+<script src="/js/develop-charts.js?v=99d102b754" defer></script>
+<script src="/js/develop-items.js?v=6b717598d2" defer></script>
+<script src="/js/develop-promos.js?v=b199d7dc90" defer></script>
+<script src="/js/develop-store.js?v=d8df6f1a63" defer></script>
+<script src="/js/develop-worn.js?v=c18939d78e" defer></script>
+<script src="/js/develop-creations.js?v=5796ff5fdb" defer></script>
+<script src="/js/develop.js?v=1971f843af" defer></script>
 </head>
 <body data-page="develop" data-js="develop-charts develop-items develop-promos develop-store develop-worn develop-creations develop" data-css="develop">
 <header class="rbx-header" id="header">
   <div class="header-row">
-    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/></svg></button>
+    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 28 28" aria-hidden="true"><path d="M5 8h18M5 14h18M5 20h18"/></svg></button>
     <a class="brand" href="/" aria-label="Radon home"><span class="brand-logo" aria-hidden="true"></span><span class="brand-name">Radon</span></a>
     <nav class="header-nav" aria-label="Main">
       <a href="/games">Games</a>
       <a href="/catalog">Catalog</a>
       <a href="/develop" aria-current="page">Develop</a>
-      <a href="/robux">R$</a>
+      <a href="/robux">ROBUX</a>
     </nav>
     <form class="header-search" id="header-search" action="/games" method="get" role="search">
       <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" role="combobox" aria-expanded="false" aria-controls="search-menu" aria-autocomplete="list">
-      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button>
+      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 28 28" aria-hidden="true"><path d="M19.6 11.8a7.8 7.8 0 1 1-15.6 0 7.8 7.8 0 0 1 15.6 0zM17.6 17.6l6.6 6.6M11.8 7.4a4.4 4.4 0 0 1 4.4 4.4"/></svg></button>
       <ul class="search-menu hidden" id="search-menu" role="listbox" aria-label="Search in"></ul>
     </form>
-    <div class="header-right"><button class="header-icon search-open" id="search-open" type="button" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button><div class="header-account" id="header-account"></div></div>
+    <div class="header-right"><button class="header-icon search-open" id="search-open" type="button" aria-label="Search"><svg class="icon" viewBox="0 0 28 28" aria-hidden="true"><path d="M19.6 11.8a7.8 7.8 0 1 1-15.6 0 7.8 7.8 0 0 1 15.6 0zM17.6 17.6l6.6 6.6M11.8 7.4a4.4 4.4 0 0 1 4.4 4.4"/></svg></button><div class="header-account" id="header-account"></div></div>
   </div>
 </header>
 <nav class="left-col" id="left-col" aria-label="Your pages"></nav>
@@ -52,12 +54,11 @@
 
 <footer class="site-footer">
   <nav class="footer-links" aria-label="Footer">
-    <a href="/games">Games</a>
-    <a href="/catalog">Catalog</a>
     <a href="/forum">Forum</a>
+    <a href="/badges">Badges</a>
     <a href="/download">Download</a>
     <a href="/help">Help</a>
-    <a href="/my/account#theme">Theme</a>
+    <a href="/help#privacy">Privacy</a>
     <a href="https://github.com/FilteredAsync/rbx2017-launcher">GitHub</a>
   </nav>
   <p class="footer-note">Radon is a fan project. It is not affiliated with or endorsed by Roblox Corporation.</p>

@@ -281,9 +281,13 @@ function assetCacheRoot() {
   return require('./core').rootPath('cache', 'server-assets');
 }
 
-// "assetCacheMB" in config/client.json (default 2048; 0 turns it off).
+// "assetCacheMB" in config/client.json (default 2048; 0 turns it off), or the
+// size picked in the launcher (Launcher/options.js cacheGB).
 function assetCacheLimit() {
   const config = require('./core').readJsonFile(require('./core').rootPath('config', 'client.json')) || {};
+  const picked = config.launcher && config.launcher.cacheGB;
+  if (config.assetCacheMB === undefined && picked === 'none') return Infinity;
+  if (config.assetCacheMB === undefined && picked > 0) return picked * 1024 ** 3;
   const mb = config.assetCacheMB === undefined ? 2048 : Number(config.assetCacheMB);
   return Number.isFinite(mb) && mb > 0 ? Math.round(mb * 1048576) : 0;
 }

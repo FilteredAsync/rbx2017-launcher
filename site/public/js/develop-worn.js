@@ -72,8 +72,8 @@
     function start() {
       var canvas = el('canvas');
       canvas.setAttribute('role', 'img');
-      canvas.setAttribute('aria-label', 'How it looks when worn');
-      canvas.title = 'Drag to turn';
+      canvas.setAttribute('aria-label', T('How it looks when worn'));
+      canvas.title = T('Drag to turn');
       frame.textContent = '';
       frame.appendChild(canvas);
       view = window.Avatar3D.create(canvas);

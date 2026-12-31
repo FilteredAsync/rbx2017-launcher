@@ -6,7 +6,7 @@
 #include <string.h>
 #include "shaders.inc"
 
-bool Tex::make(UINT width, UINT height, DXGI_FORMAT format, UINT bind, UINT samples) {
+bool Tex::make(UINT width, UINT height, DXGI_FORMAT format, UINT bind, UINT samples, UINT more) {
   free();
   D3D11_TEXTURE2D_DESC desc = {};
   desc.Width = w = std::max(width, 1u);
@@ -15,6 +15,7 @@ bool Tex::make(UINT width, UINT height, DXGI_FORMAT format, UINT bind, UINT samp
   desc.Format = format;
   desc.SampleDesc.Count = samples;
   desc.BindFlags = bind;
+  desc.MiscFlags = more;
   return SUCCEEDED(gDevice->CreateTexture2D(&desc, nullptr, &t))
     && (!(bind & D3D11_BIND_SHADER_RESOURCE) || SUCCEEDED(gDevice->CreateShaderResourceView(t, nullptr, &s)))
     && (!(bind & D3D11_BIND_UNORDERED_ACCESS) || SUCCEEDED(gDevice->CreateUnorderedAccessView(t, nullptr, &u)))
@@ -40,7 +41,7 @@ static int gMadeFor;
 static ID3D11Buffer *gBlock, *gFacts;
 static float gSeconds; // since the first frame
 static ID3D11SamplerState* gSampler[4];
-static ID3D11BlendState *gNoBlend, *gOver;
+static ID3D11BlendState *gNoBlend, *gOver, *gColorsOnly;
 static ID3D11DepthStencilState* gNoDepth;
 static ID3D11RasterizerState* gPlain;
 static std::unordered_map<const void*, ID3D11DeviceChild*> gShaders;
@@ -49,6 +50,10 @@ static int gTurn;            // which of the two bounce pictures is the old one
 static bool gHasLast, gDrew;
 static float gLastView[16];
 static unsigned gCount;
+
+static ID3D11Buffer* gMoveFacts;           // hlsl/motion.hlsl's
+static ID3D11InputLayout* gTwoPlaces;      // hlsl/moved.hlsl's
+static GameBlock gBefore;                  // the last frame DLSS had
 
 template <class T> static T* shader(const void* code, size_t size) {
   ID3D11DeviceChild*& made = gShaders[code];
@@ -93,6 +98,11 @@ void forgetDevice() {
   sunFree();
   effectsFree();
   toastFree();
+  movesFree(true);
+  dlssForgetDevice();
+  drop(gMoveFacts);
+  drop(gTwoPlaces);
+  drop(gColorsOnly);
   for (auto& made : gShaders) if (made.second) made.second->Release();
   gShaders.clear();
   drop(gBlock);
@@ -130,6 +140,9 @@ static bool tools() {
   blend.RenderTarget[0].DestBlend = blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
   blend.RenderTarget[0].BlendOp = blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
   gDevice->CreateBlendState(&blend, &gOver);
+  blend.RenderTarget[0].BlendEnable = FALSE;
+  blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+  gDevice->CreateBlendState(&blend, &gColorsOnly);
   D3D11_DEPTH_STENCIL_DESC depth = {};
   gDevice->CreateDepthStencilState(&depth, &gNoDepth);
   D3D11_RASTERIZER_DESC raster = {};
@@ -362,16 +375,9 @@ static bool constants() {
   return true;
 }
 
-void draw() {
-  gDrew = false;
-  if (!gFrame.light || !prepare()) { gUnderNow = false; return; }
-  if (gDepthReadOf != gFrame.depth) {
-    drop(gDepthRead);
-    if (!readable(gFrame.depth, &gDepthRead)) { gBroken = true; settingsChanged(); return; }
-    gDepthReadOf = gFrame.depth;
-  }
-  testFrameStart();
-  Kept kept;
+// The level's light and colors. -> the picture (other: one that is free), or
+// nullptr when there is nothing to work with.
+static Tex* lightUp(Kept& kept, Tex*& other) {
   copyPicture(tPicture);
   if (gLevel >= Medium) {
     sunDraw();
@@ -383,7 +389,7 @@ void draw() {
     sunMark(tMarks.r, kept.depth);
     tick("mask");
   }
-  if (!constants()) { testFrameEnd(); gUnderNow = false; return; }
+  if (!constants()) return nullptr;
 
   run(gSamples > 1 ? COMPUTE(DepthSamples) : COMPUTE(Depth), { gDepthRead, gUnderView, tMarks.s, tPicture.s }, tDepth, &tMask);
   run(COMPUTE(Normal), { tDepth.s }, tNormal);
@@ -434,7 +440,8 @@ void draw() {
   tick("glow");
   run(BY_LEVEL(Final), { tPicture.s, tLit.s, tDepth.s, faces.s, tGlowUp[0].s, tMask.s, tAir[0].s, tMirror.s, tEven[1].s, tBounceDepth[gTurn].s, gFrame.light }, tOut);
   tick("together");
-  Tex *picture = &tOut, *other = &tSpare;
+  Tex* picture = &tOut;
+  other = &tSpare;
   effectsRun(picture, other);
 #ifdef RADONFX_TESTS
   extern std::string gTestShow;
@@ -442,7 +449,90 @@ void draw() {
                      std::make_pair("normal", &tNormal), std::make_pair("air", &tAir[0]), std::make_pair("mirror", &tMirror), std::make_pair("bounce", &tEven[1]), std::make_pair("glow", &tGlowUp[0]) })
     if (gTestShow == one.first && one.second->s) { run(COMPUTE(Show), { one.second->s }, *other); std::swap(picture, other); }
 #endif
-  if (gSamples == 1) {
+  return picture;
+}
+
+// What takes a point of this picture (x, y, depth, 1) to the last one's. With
+// more digits than the game has: far from the middle of the world they count.
+static bool toLast(const float (*now)[4], const float (*before)[4], float* out) {
+  double a[4][8];
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 8; x++) a[y][x] = x < 4 ? now[y][x] : x - 4 == y;
+  for (int i = 0; i < 4; i++) {
+    int best = i;
+    for (int y = i + 1; y < 4; y++) if (fabs(a[y][i]) > fabs(a[best][i])) best = y;
+    if (fabs(a[best][i]) < 1e-12) return false;
+    for (int x = 0; x < 8; x++) std::swap(a[i][x], a[best][x]);
+    for (int x = 7; x >= i; x--) a[i][x] /= a[i][i];
+    for (int y = 0; y < 4; y++) if (y != i) for (int x = 7; x >= i; x--) a[y][x] -= a[y][i] * a[i][x];
+  }
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
+    double sum = 0;
+    for (int i = 0; i < 4; i++) sum += before[y][i] * a[i][x + 4];
+    out[y * 4 + x] = (float)sum;
+  }
+  return true;
+}
+
+// Smooth edges by DLSS (dlss.cpp): from this picture, the game's when null.
+// false: it did not come in time.
+struct MoveFacts { float toLast[16], size[4], shake[4]; };
+static bool dlssPass(Tex* picture, ID3D11DepthStencilView* depth) {
+  DlssPictures& p = dlssPictures();
+  if (picture) gContext->CopyResource(p.color.t, picture->t);
+  else copyPicture(p.color);
+  const GameBlock& game = gFrame.game;
+  // A jump of the camera (another place, a cut in a film): what was before does not help.
+  float away = 0, turned = 0;
+  for (int i = 0; i < 3; i++) {
+    away += (game.camera[i] - gBefore.camera[i]) * (game.camera[i] - gBefore.camera[i]);
+    turned += game.back[i] * gBefore.back[i];
+  }
+  const bool cut = !gHasLast || away > 900 || turned < 0.5f;
+  if (cut) gBefore = game;
+  MoveFacts facts;
+  if (!toLast(game.view, gBefore.view, facts.toLast)) return false;
+  const float w = (float)gFrame.width, h = (float)gFrame.height, size[4] = { w, h, 1 / w, 1 / h };
+  const float shake[4] = { 2 * dlssShaken()[0] / w, -2 * dlssShaken()[1] / h };
+  memcpy(facts.size, size, sizeof size);
+  memcpy(facts.shake, shake, sizeof shake);
+  if (!gMoveFacts) {
+    D3D11_BUFFER_DESC desc = { sizeof facts, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+    const D3D11_INPUT_ELEMENT_DESC two[2] = { { "NOW", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }, { "BEFORE", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 } };
+    if (FAILED(gDevice->CreateBuffer(&desc, nullptr, &gMoveFacts)) || FAILED(gDevice->CreateInputLayout(two, 2, kMovedVS, sizeof kMovedVS, &gTwoPlaces))) return false;
+  }
+  gContext->UpdateSubresource(gMoveFacts, 0, nullptr, &facts, 0, 0);
+  ID3D11ShaderResourceView* moved = movesDraw(gFrame.drawn, gBefore, depth, gMoveFacts, { shader<ID3D11VertexShader>(kMovedVS, sizeof kMovedVS), PIXEL(MovedPS), gTwoPlaces, gNoBlend });
+  if (!moved) return false;
+  tick("moves");
+  gContext->CSSetConstantBuffers(1, 1, &gMoveFacts);
+  run(gFrame.samples > 1 ? COMPUTE(MotionSamples) : COMPUTE(Motion), { gDepthRead, moved }, p.depth, &p.motion);
+  tick("motion");
+  gBefore = game;
+  const bool done = dlssRun(cut);
+  tick("dlss");
+  return done;
+}
+
+void draw() {
+  gDrew = false;
+  const bool dlss = dlssOn();
+  if (gBroken && !dlss) return;
+  const bool level = gLevel && !gBroken && gFrame.light && prepare();
+  if (!level) gUnderNow = false;
+  if (!level && (!dlss || !tools())) return;
+  if (gDepthReadOf != gFrame.depth) {
+    drop(gDepthRead);
+    if (!readable(gFrame.depth, &gDepthRead)) { gBroken = true; settingsChanged(); return; }
+    gDepthReadOf = gFrame.depth;
+  }
+  testFrameStart();
+  Kept kept;
+  Tex *other = nullptr, *picture = level ? lightUp(kept, other) : nullptr;
+  gUnderNow = false;
+  if (level && !picture) { testFrameEnd(); return; }
+  ID3D11ShaderResourceView* done = dlss && dlssPass(picture, kept.depth) ? dlssPictures().out.s : nullptr;
+  const bool colors = done != nullptr; // DLSS knows nothing of the alpha the game keeps there
+  if (!done && picture && gFrame.samples == 1) {
     run(COMPUTE(Edges), { picture->s }, *other);
     std::swap(picture, other);
     tick("edges");
@@ -450,30 +540,30 @@ void draw() {
   ID3D11ShaderResourceView* none[12] = {};
   gContext->CSSetShaderResources(0, 12, none);
   gContext->CSSetShader(nullptr, nullptr, 0);
+  if (!done && picture) done = picture->s;
 
-  if (gSamples == 1) gContext->CopyResource(gFrame.color, picture->t);
-  else {
+  if (done && !colors && gFrame.samples == 1) gContext->CopyResource(gFrame.color, picture->t);
+  else if (done) {
     // Every sample gets the finished color; the game goes on drawing over it with its own depth.
-    D3D11_VIEWPORT port = { 0, 0, (float)gWidth, (float)gHeight, 0, 1 };
+    D3D11_VIEWPORT port = { 0, 0, (float)gFrame.width, (float)gFrame.height, 0, 1 };
     gContext->OMSetRenderTargets(1, kept.targets, nullptr);
     gContext->RSSetViewports(1, &port);
     gContext->VSSetShader(shader<ID3D11VertexShader>(kFullVS, sizeof kFullVS), nullptr, 0);
     gContext->PSSetShader(PIXEL(FullPS), nullptr, 0);
     gContext->IASetInputLayout(nullptr);
     gContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    gContext->OMSetBlendState(gNoBlend, nullptr, ~0u);
+    gContext->OMSetBlendState(colors ? gColorsOnly : gNoBlend, nullptr, ~0u);
     gContext->OMSetDepthStencilState(gNoDepth, 0);
     gContext->RSSetState(gPlain);
-    gContext->PSSetShaderResources(0, 1, &picture->s);
+    gContext->PSSetShaderResources(0, 1, &done);
     gContext->Draw(3, 0);
   }
   tick("back");
   testFrameEnd();
   memcpy(gLastView, gFrame.game.view, sizeof gLastView);
   gHasLast = true;
-  gUnderNow = false;
   gCount++;
-  gDrew = !gBroken;
+  gDrew = level && !gBroken;
 }
 
 void card(ID3D11ShaderResourceView* picture, int width, int height, float left, float up) {

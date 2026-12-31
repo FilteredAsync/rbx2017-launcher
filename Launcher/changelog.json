@@ -1,5 +1,23 @@
 [
   {
+    "version": "3.0.0",
+    "date": "2026-12-31",
+    "title": "Closer to 2017",
+    "items": [
+      "The website and the launcher look much more like Roblox in July 2017: pages, icons and the ROBUX sign.",
+      "Badges on profiles, with the original pictures.",
+      "Radon speaks nine languages. Pick yours in Settings > General.",
+      "The game's own menu has a frame rate limit up to Unlimited, and the shaders.",
+      "DLSS 4 and 4.5 for GeForce RTX cards: smoother edges. Settings > Theme > Game Graphics.",
+      "SpecialService knows many more new objects and functions, prompts work in Studio, and there is a guide on Develop > Scripting.",
+      "Settings are sorted like they were on Roblox. Radon's own are under Radon Settings.",
+      "Pages Roblox did not have in 2017 are hidden until you turn on Radon tabs.",
+      "Standalone install: only Radon Player and Radon Studio in the Start menu. You play from the website.",
+      "The launcher is smaller, shows one loading window, and gets new pages by itself.",
+      "Logs go to the server after a game and are deleted after 2 hours. You can turn that off in Settings > General."
+    ]
+  },
+  {
     "version": "2.5.0",
     "date": "2026-12-29",
     "title": "Luau",

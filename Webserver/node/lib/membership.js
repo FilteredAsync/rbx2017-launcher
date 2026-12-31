@@ -92,6 +92,7 @@ function status(userId) {
     until: entry ? entry.until : null,
     autoRenew: Boolean(entry && entry.autoRenew),
     tiers: Object.keys(TIERS).map((key) => [key, tierInfo(key)]).map(([key, tier]) => ({ key, name: tier.name, price: tier.price, daily: tier.daily, days: TERM_DAYS })),
+    groups: require('./groups').JOIN_LIMITS, // how many one can be in
   };
 }
 
@@ -130,7 +131,7 @@ function checkIn(userId) {
   entry.paidDay = today();
   save();
   const tier = tierInfo(entry.tier);
-  robux().credit(Number(userId), tier.daily, `${tier.name} daily R$`, 'club');
+  robux().credit(Number(userId), tier.daily, `${tier.name} daily ROBUX`, 'club');
   return tier.daily;
 }
 

@@ -127,6 +127,10 @@ def collect(source):
     tracked = subprocess.run(['git', 'ls-files', '-z', 'Webserver/node', 'tools/linux'], cwd=ROOT, check=True, capture_output=True)
     for rel in filter(None, tracked.stdout.decode('utf-8').split('\0')):
         add(rel, os.path.join(ROOT, rel))
+    # The launcher's pages it hands out, signed (tools/build-launcher-ui.js).
+    pages = os.path.join(ROOT, 'share', 'launcher-pages.bundle')
+    subprocess.run(['node', os.path.join(ROOT, 'tools', 'build-launcher-ui.js'), pages], cwd=ROOT, check=True)
+    add('Webserver/node/launcherui/ui.bundle', pages)
     if 'tools/linux/allow-remote.sh' not in found:
         sys.exit('tools/linux is not complete (git add the new files first)')
 

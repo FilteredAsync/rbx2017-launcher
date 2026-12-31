@@ -24,6 +24,11 @@
 ; once the new files are there. An update that was cut off in between is put
 ; right when the launcher starts (cleanup.js restoreKept).
 ;
+; The installer asks how to install: the launcher, or standalone, only Radon
+; Player and Radon Studio in the Start menu (Launcher/installmode.js). That is
+; kept in config\install.ini. Silent installs and updates never ask: they go by
+; that file, and an update leaves the shortcuts as they are.
+;
 ; A real uninstall also removes what the launcher kept outside its folder:
 ; its app data (%APPDATA%\RobloxClient Launcher, with launcher.log; done by
 ; "deleteAppDataOnUninstall" in package.json), its update downloads
@@ -39,8 +44,94 @@
 !include "getProcessInfo.nsh"
 Var pid
 
+!ifndef STUDIO_LINK
+  !define STUDIO_LINK "$SMPROGRAMS\Radon Studio.lnk"
+!endif
+
 !ifndef BUILD_UNINSTALLER
   Var keptIn
+  Var installKind ; "launcher", "standalone", or nothing: not asked
+  Var pickLauncher
+  Var pickStandalone
+
+  ; Pages and functions come here, after the page for the folder: before that
+  ; the window's own macros are not there yet.
+  !macro customPageAfterChangeDir
+    !include "nsDialogs.nsh"
+    Page custom installKindPage installKindLeave
+
+    Function installKindPage
+      ${If} ${isUpdated}
+        Abort
+      ${EndIf}
+      ; Installed before: as it is now.
+      ${If} $installKind == ""
+        ReadINIStr $installKind "$INSTDIR\config\install.ini" "install" "mode"
+      ${EndIf}
+      ${If} $installKind == ""
+        ReadINIStr $installKind "$INSTDIR\${APP_FILENAME}\config\install.ini" "install" "mode"
+      ${EndIf}
+      !insertmacro MUI_HEADER_TEXT "Choose what to install" "You can change this later in the settings."
+      nsDialogs::Create 1018
+      Pop $0
+      ${If} $0 == "error"
+        Abort
+      ${EndIf}
+      ${NSD_CreateRadioButton} 0 12u 100% 12u "Launcher"
+      Pop $pickLauncher
+      ${NSD_CreateLabel} 12u 26u 95% 20u "Games, friends, chat and your avatar in a window of its own."
+      Pop $0
+      ${NSD_CreateRadioButton} 0 54u 100% 12u "Standalone"
+      Pop $pickStandalone
+      ${NSD_CreateLabel} 12u 68u 95% 20u "Radon Player and Radon Studio in the Start menu. You play from the website."
+      Pop $0
+      ${If} $installKind == "standalone"
+        ${NSD_Check} $pickStandalone
+        ${NSD_SetFocus} $pickStandalone
+      ${Else}
+        ${NSD_Check} $pickLauncher
+        ${NSD_SetFocus} $pickLauncher
+      ${EndIf}
+      nsDialogs::Show
+    FunctionEnd
+
+    Function installKindLeave
+      ${NSD_GetState} $pickStandalone $0
+      ${If} $0 == ${BST_CHECKED}
+        StrCpy $installKind "standalone"
+      ${Else}
+        StrCpy $installKind "launcher"
+      ${EndIf}
+    FunctionEnd
+  !macroend
+
+  ; The shortcuts were just made as the launcher's.
+  !macro standaloneShortcut LINK
+    ${If} ${FileExists} "${LINK}"
+      CreateShortCut "${LINK}" "$appExe" "--player" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+      WinShell::SetLnkAUMI "${LINK}" "${APP_ID}"
+    ${EndIf}
+  !macroend
+
+  !macro applyInstallKind
+    ${If} $installKind == ""
+      ReadINIStr $installKind "$INSTDIR\config\install.ini" "install" "mode"
+    ${Else}
+      CreateDirectory "$INSTDIR\config"
+      WriteINIStr "$INSTDIR\config\install.ini" "install" "mode" "$installKind"
+    ${EndIf}
+    ${If} $keepShortcuts == "false"
+      ${If} $installKind == "standalone"
+        !insertmacro standaloneShortcut "$newStartMenuLink"
+        !insertmacro standaloneShortcut "$newDesktopLink"
+        CreateShortCut "${STUDIO_LINK}" "$appExe" "--studio" "$INSTDIR\studio.ico" 0 "" "" "Make games with the 2017 Studio."
+        WinShell::SetLnkAUMI "${STUDIO_LINK}" "${APP_ID}"
+      ${Else}
+        Delete "${STUDIO_LINK}"
+      ${EndIf}
+    ${EndIf}
+    ClearErrors
+  !macroend
 
   !macro keepOverUpdate NAME
     ${If} ${FileExists} "$R2\${NAME}\*.*"
@@ -71,6 +162,7 @@ Var pid
     !insertmacro putBackAfterUpdate "offline-data"
     RMDir /r "$keptIn"
     ClearErrors
+    !insertmacro applyInstallKind
   !macroend
 !endif
 
@@ -102,6 +194,13 @@ Var pid
   Delete "${DIR}\log_*_*.txt"
   Delete "${DIR}\log_* 0, 299, 0, *"
   Delete "${DIR}\log_* 0, 300, 0, *"
+!macroend
+
+!macro customUnInstall
+  ${IfNot} ${isKeepShortcuts}
+    WinShell::UninstShortcut "${STUDIO_LINK}"
+    Delete "${STUDIO_LINK}"
+  ${EndIf}
 !macroend
 
 !macro customRemoveFiles

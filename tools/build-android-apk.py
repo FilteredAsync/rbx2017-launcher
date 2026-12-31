@@ -126,6 +126,46 @@ def no_crittercism(src):
         handle.write(text)
 
 
+def icon_goes_back(src):
+    """The app icon on a running app: show what was open, not the start page.
+
+    Android remembers how the app was opened. After a game link that is not
+    what the icon sends, so the icon would put a new splash screen, and then
+    the start page, on top of the game."""
+    path = os.path.join(src, 'smali', 'com', 'roblox', 'client', 'ActivitySplash.smali')
+    with open(path, encoding='utf-8', newline='') as handle:
+        text = handle.read()
+    nl = '\r\n' if '\r\n' in text else '\n'
+    head = f'    invoke-super {{p0, p1}}, Lcom/roblox/client/n;->onCreate(Landroid/os/Bundle;)V{nl}'
+    if text.count(head) != 1:
+        fail('the splash screen\'s start was not where expected.')
+    text = text.replace(head, head + nl.join([
+        '',
+        '    # radon: opened by the app icon on top of a running app: show what was open',
+        '    invoke-virtual {p0}, Lcom/roblox/client/ActivitySplash;->isTaskRoot()Z',
+        '    move-result v0',
+        '    if-nez v0, :radon_start',
+        '    invoke-virtual {p0}, Lcom/roblox/client/ActivitySplash;->getIntent()Landroid/content/Intent;',
+        '    move-result-object v0',
+        '    const-string v1, "android.intent.category.LAUNCHER"',
+        '    invoke-virtual {v0, v1}, Landroid/content/Intent;->hasCategory(Ljava/lang/String;)Z',
+        '    move-result v1',
+        '    if-eqz v1, :radon_start',
+        '    const-string v1, "android.intent.action.MAIN"',
+        '    invoke-virtual {v0}, Landroid/content/Intent;->getAction()Ljava/lang/String;',
+        '    move-result-object v0',
+        '    invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z',
+        '    move-result v0',
+        '    if-eqz v0, :radon_start',
+        '    invoke-virtual {p0}, Lcom/roblox/client/ActivitySplash;->finish()V',
+        '    return-void',
+        '    :radon_start',
+        '',
+    ]))
+    with open(path, 'w', encoding='utf-8', newline='') as handle:
+        handle.write(text)
+
+
 def manifest_and_name(src):
     path = os.path.join(src, 'AndroidManifest.xml')
     with open(path, encoding='utf-8', newline='') as handle:
@@ -294,6 +334,7 @@ def main():
             'robloxmobile://\\\\??(placeID=)?(\\\\d+)': 'rbx2017://\\\\??(placeID=)?(\\\\d+)',
         })
         no_crittercism(src)
+        icon_goes_back(src)
         manifest_and_name(src)
         patch_engine(src, domain, public_pem)
         resign_loading_script(src, server_key)

@@ -21,6 +21,7 @@ const admin = require('./admin');
 const announcements = require('./announcements');
 const updates = require('./updates');
 const datastore = require('./datastore');
+const gamelink = require('./gamelink');
 const games = require('./games');
 const gamethumbs = require('./gamethumbs');
 const placefile = require('./placefile');
@@ -50,6 +51,7 @@ const restorevalues = require('./restorevalues');
 const placeconvert = require('./placeconvert')({ assetBytes, log: (line) => console.log(`[converter] ${line}`) });
 const converter = require('./convertchild')({ assetBytes });
 const convertsettings = require('./convertsettings');
+const sitebadges = require('./sitebadges');
 const social = require('./social');
 const painter = require('./painter');
 const thumbs = require('./thumbs');
@@ -880,6 +882,8 @@ function joinCheck(ctx) {
   if (userId === null) return reply('no');
   if (moderation.activeBan(userId)) return reply('banned');
   const result = games.checkJoin(ctx.queryLower.key, userId);
+  const gameBan = result.game && gamelink.banOf(result.game.placeId, userId);
+  if (gameBan) return reply(`why ${gamelink.banText(gameBan)}`);
   if (core.assetConfig().allowNamedJoins === true) return reply('ok');
   if (result.answer !== 'ok') {
     const where = result.game ? `server ${result.game.id} (place ${result.game.placeId})` : 'a game server this web server does not know';
@@ -906,6 +910,24 @@ async function gameChat(ctx) {
   const userId = /^-?\d{1,15}$/.test(String(body.userId || '')) ? Number(body.userId) : 0;
   if (userId && typeof body.text === 'string') chatlines[body.open === true ? 'heard' : 'said'](game, userId, body.text.slice(0, 1000));
   return sendJson(ctx, 200, { kick: userId > 0 ? moderation.kicks([userId]) : [] });
+}
+
+// POST /game/combat?key=<game server's key> {list: [{winner, loser}]}: who got
+// whom with the classic weapons (lib/sitebadges.js).
+async function gameCombat(ctx) {
+  if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
+  const game = games.byJoinKey(ctx.queryLower.key);
+  if (!game) return sendJson(ctx, 403, { error: 'Only game servers can do that.' });
+  return sendJson(ctx, 200, { counted: sitebadges.combat((await jsonBody(ctx)).list) });
+}
+
+// POST /game/link/<what>?key=<game server's key>: what the servers of one game
+// share (lib/gamelink.js).
+async function gameLink(ctx, match) {
+  if (ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
+  const game = ctx.req.headers['x-launcher-proxy'] ? null : games.byJoinKey(ctx.queryLower.key);
+  if (!game) return sendJson(ctx, 403, { error: 'Only game servers can do that.' });
+  return sendJson(ctx, 200, gamelink.handle(game, match[1].toLowerCase(), await jsonBody(ctx, gamelink.BODY_LIMIT)));
 }
 
 // What a game server's anti-cheat found (lib/anticheat.js), and who of its
@@ -1334,13 +1356,13 @@ function robuxPage(ctx) {
   ].filter(Boolean);
   const balanceLine = player ? `<p class="bal">${esc(player.name)}, you have <b>R$ ${robux.balance(player.userId)}</b>.</p>` : '';
   sendUtf8(ctx, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Get R$</title>
+<html><head><meta charset="utf-8"><title>Get ROBUX</title>
 <style>body{margin:0;background:#f2f2f2;color:#191919;font-family:"Source Sans Pro",Arial,sans-serif}
 .box{max-width:460px;margin:40px auto;background:#fff;padding:24px 28px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 h1{margin:0 0 8px;font-size:26px;font-weight:400}p{font-size:16px;line-height:1.4}.bal{font-size:18px}
 ul{padding-left:20px;font-size:16px;line-height:1.6}.note{color:#757575;font-size:14px}</style></head>
-<body><div class="box"><h1>Get R$</h1>${balanceLine}
-<p>R$ can't be bought here. You earn it by playing:</p>
+<body><div class="box"><h1>Get ROBUX</h1>${balanceLine}
+<p>ROBUX can't be bought here. You earn it by playing:</p>
 <ul>${ways.map((way) => `<li>${esc(way)}</li>`).join('')}</ul>
 <p class="note">Close this window to go back to the game.</p></div></body></html>`);
 }
@@ -1850,7 +1872,7 @@ async function placesApi(ctx, match) {
       place = places.create({
         name: query.name, description: query.description, universeId: converted.universeId,
         enabled: query.enabled === '1' || query.enabled === 'true', bytes: converted.bytes, notes: converted.notes, from,
-        parentId: parent ? parent.placeId : null,
+        parentId: parent ? parent.placeId : null, importer: query.importer === '1',
       });
     } catch (error) {
       if (error.badParent) return sendJson(ctx, 400, { error: error.message });
@@ -1951,7 +1973,7 @@ async function placesApi(ctx, match) {
     }
     const place = places.update(placeId, {
       name: body.name, description: body.description, enabled: body.enabled, universeId: body.universeId,
-      teamCreate: body.teamCreate, creator: body.creator, keepRunning: body.keepRunning, maxPlayers: body.maxPlayers,
+      teamCreate: body.teamCreate, creator: body.creator, importer: body.importer === undefined ? undefined : body.importer === true, keepRunning: body.keepRunning, maxPlayers: body.maxPlayers,
       avatarType: body.avatarType, chatStyle: body.chatStyle, allowGear: body.allowGear, luau: body.luau, converter: body.converter, anticheat: body.anticheat,
       offByAdmin: body.enabled === undefined ? undefined : !body.enabled, access: body.access, price: body.price,
     });
@@ -2516,6 +2538,8 @@ const ROUTES = [
   ...studioassets.routes,
   ...studio.routes,
   ...require('./shaders').routes({ sendJson, sendFile }),
+  ...require('./launcherui').routes({ send, sendJson }),
+  ...require('./clientlogs').routes({ send, sendJson }, { playerFor: (ctx) => require('./accounts').fromRequest(ctx.req) }),
   ...launcher.routes,
   ...mobile.routes,
   ...xbox.routes,
@@ -2548,6 +2572,8 @@ const ROUTES = [
   [/^game\/join\.php$/i, join],
   [/^game\/join-check\/?$/i, joinCheck],
   [/^game\/chat\/?$/i, gameChat],
+  [/^game\/combat\/?$/i, gameCombat],
+  [/^game\/link\/([a-z]+)\/?$/i, gameLink],
   [/^game\/anticheat\/?$/i, gameAntiCheat],
   [new RegExp(`^game/join\\.lua${opt}$`, 'i'), joinLua],
   [/^game\/(join[123]\.php|joinbuildersclub\.php|joinnone\.php|joinoutrageousbuildersclub\.php|jointurbobuildersclub\.php|placelauncherr\.php)$/i, templateJoin],

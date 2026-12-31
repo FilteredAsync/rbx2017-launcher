@@ -21,8 +21,8 @@ function itemPicture(item, className) {
 // What buying a card's item means: the item, or the package a body part is from.
 function purchaseOf(item) {
   if (item.kind === 'bundle') return { kind: 'bundle', id: item.id, price: item.price, name: item.name, from: item.creator };
-  if (item.packageId) return { kind: 'bundle', id: item.packageId, price: item.packagePrice, name: item.packageName || 'its package', from: item.creator };
-  return { kind: 'asset', id: item.id, price: item.price, name: item.name || `Item ${item.id}`, from: item.creator };
+  if (item.packageId) return { kind: 'bundle', id: item.packageId, price: item.packagePrice, name: item.packageName || T('its package'), from: item.creator };
+  return { kind: 'asset', id: item.id, price: item.price, name: item.name || T('Item {0}', item.id), from: item.creator };
 }
 
 // Packages and body parts (sold in their package) have no page of their own.
@@ -31,7 +31,7 @@ const hasItemPage = (item) => item.kind !== 'bundle' && !item.packageId;
 function openItem(item) {
   if (hasItemPage(item)) { go('item', { id: String(item.id) }); return; }
   const buying = purchaseOf(item);
-  UI.openDialog({ title: item.name || buying.name, body: add(el('div', 'buy-box'), itemPicture(buying, 'buy-picture'), UI.priceNode(buying.price)), buttons: [button('Close', 'btn-secondary', UI.closeDialog)] });
+  UI.openDialog({ title: item.name || buying.name, body: add(el('div', 'buy-box'), itemPicture(buying, 'buy-picture'), UI.priceNode(buying.price)), buttons: [button(T('Close'), 'btn-secondary', UI.closeDialog)] });
 }
 
 // A 2017 catalog card: the picture (Limited on it), the name, who made it or
@@ -39,24 +39,24 @@ function openItem(item) {
 function itemCard(item) {
   const main = hasItemPage(item) ? a(() => openItem(item)) : el('div');
   const thumb = itemPicture(item);
-  if (item.limited) thumb.append(el('span', 'item-tag', 'Limited'));
-  const name = el('div', 'item-card-name', item.name || `Item ${item.id}`);
+  if (item.limited) thumb.append(el('span', 'item-tag', T('Limited')));
+  const name = el('div', 'item-card-name', item.name || T('Item {0}', item.id));
   name.title = item.name || '';
   const card = add(el('div', 'item-card'), add(main, thumb, name));
   const stock = item.limitedInfo;
-  if (stock && stock.from === 'stock' && stock.remaining > 0) card.append(el('div', 'item-card-label', `Remaining: ${number(stock.remaining)}`));
-  else if (item.creator) card.append(add(el('div', 'item-card-label'), 'By ', a(item.creatorId ? ['profile', { id: String(item.creatorId) }] : ['catalog', { category: 'all', creator: item.creator, era: 'any' }], null, item.creator)));
+  if (stock && stock.from === 'stock' && stock.remaining > 0) card.append(el('div', 'item-card-label', T('Remaining: {0}', number(stock.remaining))));
+  else if (item.creator) card.append(add(el('div', 'item-card-label'), Lang.fill(T('By {0}'), a(item.creatorId ? ['profile', { id: String(item.creatorId) }] : ['catalog', { category: 'all', creator: item.creator, era: 'any' }], null, item.creator))));
   else if (item.typeName) card.append(el('div', 'item-card-label', item.typeName));
   const buying = purchaseOf(item);
   let price = null;
-  if (item.owned === true && !item.limited) card.append(el('div', 'item-owned', 'Owned'));
+  if (item.owned === true && !item.limited) card.append(el('div', 'item-owned', T('Owned')));
   else if (item.price !== undefined || item.packageId) { price = UI.priceNode(buying.price); card.append(price); }
-  if (item.packageId) card.title = `${item.name || ''} (from ${buying.name})`;
+  if (item.packageId) card.title = T('{0} (from {1})', item.name || '', buying.name);
   if (me && item.owned === false && buying.price !== null && buying.price !== undefined && !hasItemPage(item)) {
-    const buy = button(buying.price === 0 ? 'Get' : 'Buy', 'btn-buy btn-xs', async () => {
+    const buy = button(buying.price === 0 ? T('Get') : T('Buy'), 'btn-buy btn-xs', async () => {
       if (!await buyItem(buying)) return;
       item.owned = true;
-      if (price) price.replaceWith(el('div', 'item-owned', 'Owned'));
+      if (price) price.replaceWith(el('div', 'item-owned', T('Owned')));
       buy.remove();
     });
     card.append(buy);
@@ -72,19 +72,22 @@ async function buyItem(buying, quiet) {
   const balance = robux ? robux.balance : null;
   if (!free && balance !== null && balance < buying.price) {
     UI.openDialog({
-      title: 'Not Enough R$',
-      body: add(el('p'), 'You need ', UI.priceNode(buying.price - balance, 'inline'), ' more to buy this.'),
-      buttons: [button('Get R$', 'btn-green', () => { UI.closeDialog(); go('robux', { tab: 'robux' }); }), button('Cancel', 'btn-secondary', UI.closeDialog)],
+      title: T('Not Enough ROBUX'),
+      body: add(el('p'), Lang.fill(T('You need {0} more to buy this.'), UI.priceNode(buying.price - balance, 'inline'))),
+      buttons: [button(T('Get ROBUX'), 'btn-green', () => { UI.closeDialog(); go('robux', { tab: 'robux' }); }), button(T('Cancel'), 'btn-secondary', UI.closeDialog)],
     });
     return false;
   }
-  const words = add(el('p', 'buy-words'), free ? 'Get ' : 'Would you like to buy ', el('b', null, buying.name), buying.from ? ` from ${buying.from}` : '', free ? ' for free?' : ' for ');
-  if (!free) add(words, UI.priceNode(buying.price, 'inline'), '?');
+  const name = el('b', null, buying.name);
+  const cost = free ? null : UI.priceNode(buying.price, 'inline');
+  const words = add(el('p', 'buy-words'), buying.from
+    ? Lang.fill(free ? T('Get {0} from {1} for free?') : T('Would you like to buy {0} from {1} for {2}?'), name, buying.from, cost)
+    : Lang.fill(free ? T('Get {0} for free?') : T('Would you like to buy {0} for {2}?'), name, null, cost));
   const yes = await UI.confirmBox({
-    title: free ? 'Get Item' : 'Buy Item',
+    title: free ? T('Get Item') : T('Buy Item'),
     body: add(el('div', 'buy-box'), words, itemPicture(buying, 'buy-picture'), buying.note ? el('p', 'text-secondary', buying.note) : null),
-    yes: free ? 'Get Now' : 'Buy Now',
-    foot: free || balance === null ? null : el('p', 'modal-foot', `Your balance after this will be R$ ${number(balance - buying.price)}.`),
+    yes: free ? T('Get Now') : T('Buy Now'),
+    foot: free || balance === null ? null : el('p', 'modal-foot', T('Your balance after this will be R$ {0}.', number(balance - buying.price))),
   });
   if (!yes) return false;
   const result = await ask(api.buy({ kind: buying.kind, id: buying.id, price: buying.price }));
@@ -93,9 +96,9 @@ async function buyItem(buying, quiet) {
   if (quiet) return true;
   await new Promise((resolve) => {
     UI.openDialog({
-      title: free ? 'You Got It' : 'Purchase Completed',
-      body: add(el('div', 'buy-box'), add(el('p', 'buy-words'), 'You own ', el('b', null, buying.name), ' now.'), itemPicture(buying, 'buy-picture')),
-      buttons: [button('Wear It', 'btn-primary', () => { UI.closeDialog(); go('avatar'); editor.wearBought(buying); }), button('Continue', 'btn-secondary', UI.closeDialog)],
+      title: free ? T('You Got It') : T('Purchase Completed'),
+      body: add(el('div', 'buy-box'), add(el('p', 'buy-words'), Lang.fill(T('You own {0} now.'), el('b', null, buying.name))), itemPicture(buying, 'buy-picture')),
+      buttons: [button(T('Wear It'), 'btn-primary', () => { UI.closeDialog(); go('avatar'); editor.wearBought(buying); }), button(T('Continue'), 'btn-secondary', UI.closeDialog)],
       onClose: resolve,
     });
   });
@@ -106,15 +109,15 @@ async function buyItem(buying, quiet) {
 // Answers come from the server's /api/catalog/search, the website's own.
 
 const CATALOG = [
-  ['all', 'All Categories', [['all', 'All Categories']]],
-  ['featured', 'Featured', [['all', 'All Featured Items'], ['accessories', 'Featured Accessories'], ['faces', 'Featured Faces'], ['gear', 'Featured Gear'], ['packages', 'Featured Packages']]],
-  ['collectibles', 'Collectibles', [['all', 'All Collectibles'], ['accessories', 'Collectible Accessories'], ['faces', 'Collectible Faces'], ['gear', 'Collectible Gear']]],
-  ['clothing', 'Clothing', [['all', 'All Clothing'], ['shirts', 'Shirts'], ['tshirts', 'T-Shirts'], ['pants', 'Pants'], ['packages', 'Packages']]],
-  ['bodyparts', 'Body Parts', [['all', 'All Body Parts'], ['heads', 'Heads'], ['faces', 'Faces'], ['packages', 'Packages']]],
-  ['gear', 'Gear', [['all', 'All Gear'], ['building', 'Building'], ['explosive', 'Explosive'], ['melee', 'Melee'], ['musical', 'Musical'], ['navigation', 'Navigation'], ['powerup', 'Power Up'], ['ranged', 'Ranged'], ['social', 'Social'], ['transport', 'Transport']]],
-  ['accessories', 'Accessories', [['all', 'All Accessories'], ['hats', 'Hats'], ['hair', 'Hair'], ['face', 'Face'], ['neck', 'Neck'], ['shoulder', 'Shoulder'], ['front', 'Front'], ['back', 'Back'], ['waist', 'Waist']]],
+  ['all', T('All Categories'), [['all', T('All Categories')]]],
+  ['featured', T('Featured'), [['all', T('All Featured Items')], ['accessories', T('Featured Accessories')], ['faces', T('Featured Faces')], ['gear', T('Featured Gear')], ['packages', T('Featured Packages')]]],
+  ['collectibles', T('Collectibles'), [['all', T('All Collectibles')], ['accessories', T('Collectible Accessories')], ['faces', T('Collectible Faces')], ['gear', T('Collectible Gear')]]],
+  ['clothing', T('Clothing'), [['all', T('All Clothing')], ['shirts', T('Shirts')], ['tshirts', T('T-Shirts')], ['pants', T('Pants')], ['packages', T('Packages')]]],
+  ['bodyparts', T('Body Parts'), [['all', T('All Body Parts')], ['heads', T('Heads')], ['faces', T('Faces')], ['packages', T('Packages')]]],
+  ['gear', T('Gear'), [['all', T('All Gear')], ['building', T('Building')], ['explosive', T('Explosive')], ['melee', T('Melee')], ['musical', T('Musical')], ['navigation', T('Navigation')], ['powerup', T('Power Up')], ['ranged', T('Ranged')], ['social', T('Social')], ['transport', T('Transport')]]],
+  ['accessories', T('Accessories'), [['all', T('All Accessories')], ['hats', T('Hats')], ['hair', T('Hair')], ['face', T('Face')], ['neck', T('Neck')], ['shoulder', T('Shoulder')], ['front', T('Front')], ['back', T('Back')], ['waist', T('Waist')]]],
 ];
-const CATALOG_SORTS = [['relevance', 'Relevance'], ['favorited', 'Most Favorited'], ['bestselling', 'Bestselling'], ['updated', 'Recently Updated'], ['price-asc', 'Price (Low to High)'], ['price-desc', 'Price (High to Low)']];
+const CATALOG_SORTS = [['relevance', T('Relevance')], ['favorited', T('Most Favorited')], ['bestselling', T('Bestselling')], ['updated', T('Recently Updated')], ['price-asc', T('Price (Low to High)')], ['price-desc', T('Price (High to Low)')]];
 // An item's place in the tree, by asset type (the item page's crumbs).
 const TYPE_PLACE = {
   8: ['accessories', 'hats'], 41: ['accessories', 'hair'], 42: ['accessories', 'face'], 43: ['accessories', 'neck'], 44: ['accessories', 'shoulder'],
@@ -144,10 +147,10 @@ definePage('catalog', {
   change(patch) { go('catalog', Object.assign({}, this.wanted, { page: 1 }, patch)); },
 
   frame(root) {
-    this.search = UI.input({ type: 'search', max: 50, placeholder: 'Search', label: 'Search the catalog', autocomplete: 'off' });
-    this.where = UI.select(CATALOG.map((entry) => [entry[0], entry[1]]), 'all', 'Category');
+    this.search = UI.input({ type: 'search', max: 50, placeholder: T('Search'), label: T('Search the catalog'), autocomplete: 'off' });
+    this.where = UI.select(CATALOG.map((entry) => [entry[0], entry[1]]), 'all', T('Category'));
     this.where.className = '';
-    const find = iconButton('search', 'Search', '');
+    const find = iconButton('search', T('Search'), '');
     find.type = 'submit';
     const form = add(el('form', 'catalog-search'), this.search, this.where, find);
     form.addEventListener('submit', (event) => {
@@ -155,25 +158,25 @@ definePage('catalog', {
       const category = this.where.value === 'featured' ? 'all' : this.where.value;
       this.change({ keyword: this.search.value.replace(/\s+/g, ' ').trim().slice(0, 50), category, sub: category === this.wanted.category ? this.wanted.sub : 'all', sort: '' });
     });
-    this.sort = UI.select(CATALOG_SORTS, 'favorited', 'Sort', (value) => this.change({ sort: value }));
+    this.sort = UI.select(CATALOG_SORTS, 'favorited', T('Sort'), (value) => this.change({ sort: value }));
     this.cats = el('ul', 'cat-menu');
     this.filterBox = el('div', 'filters');
     this.count = el('div', 'num-results');
     this.crumbList = el('ul', 'crumbs');
-    this.featured = add(el('h2', 'hidden'), 'Featured Items on ', el('b', null, 'Radon'));
+    this.featured = add(el('h2', 'hidden'), Lang.fill(T('Featured Items on {0}'), el('b', { translate: 'no' }, 'Radon')));
     this.grid = el('div', 'item-cards');
     this.pages = el('div');
     root.replaceChildren(
-      add(el('div', 'page-head'), el('h1', null, 'Catalog'), form, me ? button('Get R$', 'btn-green btn-sm', () => go('robux', { tab: 'robux' })) : null),
+      add(el('div', 'page-head'), el('h1', null, T('Catalog')), form, me ? button(T('Get ROBUX'), 'btn-green btn-sm', () => go('robux', { tab: 'robux' })) : null),
       add(el('div', 'catalog-content'),
-        add(el('aside', 'search-options'), el('h2', null, 'Category'), this.cats, el('h2', null, 'Filters'), this.filterBox),
+        add(el('aside', 'search-options'), el('h2', null, T('Category')), this.cats, el('h2', null, T('Filters')), this.filterBox),
         add(el('div', 'catalog-results'), add(el('div', 'breadcrumbs'), this.count, this.crumbList, add(el('div', 'sort-menu'), this.sort)), this.featured, this.grid, this.pages)));
   },
 
   tree() {
     const { wanted } = this;
     this.cats.replaceChildren(...CATALOG.map(([key, label, entries]) => {
-      const link = a(() => this.change({ category: key, sub: 'all' }), null, key === 'all' ? 'View All Items' : label);
+      const link = a(() => this.change({ category: key, sub: 'all' }), null, key === 'all' ? T('View All Items') : label);
       mark(link, wanted.category === key);
       const head = add(el('div', 'cat-head'), link);
       const item = add(el('li'), head);
@@ -190,7 +193,7 @@ definePage('catalog', {
         plus.textContent = opening ? '−' : '+';
       });
       plus.className = 'cat-toggle';
-      plus.setAttribute('aria-label', `Show or hide ${label}`);
+      plus.setAttribute('aria-label', T('Show or hide {0}', label));
       head.append(plus);
       return add(item, subs);
     }));
@@ -209,29 +212,29 @@ definePage('catalog', {
     const byEnter = (box, then) => box.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); then(); } });
 
     const fromRoblox = /^roblox$/i.test(wanted.creator);
-    const creator = UI.input({ max: 20, placeholder: 'Username', label: 'Creator name', value: fromRoblox ? '' : wanted.creator });
+    const creator = UI.input({ max: 20, placeholder: T('Username'), label: T('Creator name'), value: fromRoblox ? '' : wanted.creator });
     const pickCreator = () => { const name = creator.value.trim().replace(/[^A-Za-z0-9_ ]/g, ''); if (name) this.change({ creator: name, era: 'any' }); };
     byEnter(creator, pickCreator);
 
-    const min = UI.input({ type: 'number', placeholder: 'Min', label: 'Lowest price', value: wanted.min });
-    const max = UI.input({ type: 'number', placeholder: 'Max', label: 'Highest price', value: wanted.max });
+    const min = UI.input({ type: 'number', placeholder: T('Min'), label: T('Lowest price'), value: wanted.min });
+    const max = UI.input({ type: 'number', placeholder: T('Max'), label: T('Highest price'), value: wanted.max });
     const price = (box) => (/^\d{1,8}$/.test(box.value) ? box.value : '');
     const pickPrice = () => this.change({ min: price(min), max: price(max), free: false });
     for (const box of [min, max]) { box.min = '0'; byEnter(box, pickPrice); }
 
     this.filterBox.replaceChildren(
-      el('div', 'filter-label', 'Creator'),
-      radios('creator', [['', 'All Creators'], ['roblox', 'Roblox'], ['custom', '', add(el('div', 'filter-inline'), creator, button('Go', 'btn-secondary btn-xs', pickCreator))]], !wanted.creator ? '' : fromRoblox ? 'roblox' : 'custom',
+      el('div', 'filter-label', T('Creator')),
+      radios('creator', [['', T('All Creators')], ['roblox', 'Roblox'], ['custom', '', add(el('div', 'filter-inline'), creator, button(T('Go'), 'btn-secondary btn-xs', pickCreator))]], !wanted.creator ? '' : fromRoblox ? 'roblox' : 'custom',
         (value) => { if (value === 'custom') creator.focus(); else this.change({ creator: value === 'roblox' ? 'Roblox' : '' }); }),
-      el('div', 'filter-label', 'Price'),
-      radios('price', [['any', 'Any Price'], ['free', 'Free'], ['range', 'R$', add(el('div', 'filter-inline'), min, el('span', 'to', 'to'), max, button('Go', 'btn-secondary btn-xs', pickPrice))]], wanted.free ? 'free' : wanted.min || wanted.max ? 'range' : 'any',
+      el('div', 'filter-label', T('Price')),
+      radios('price', [['any', T('Any Price')], ['free', T('Free')], ['range', 'R$', add(el('div', 'filter-inline'), min, el('span', 'to', 'to'), max, button(T('Go'), 'btn-secondary btn-xs', pickPrice))]], wanted.free ? 'free' : wanted.min || wanted.max ? 'range' : 'any',
         (value) => { if (value === 'range') min.focus(); else this.change({ free: value === 'free', min: '', max: '' }); }),
-      el('div', 'filter-label', 'Made'),
+      el('div', 'filter-label', T('Made')),
       // Only clothes are made here.
-      radios('era', [['classic', 'Before 2018'], ['any', 'Any year'], ['here', 'On Radon']], wanted.era,
+      radios('era', [['classic', T('Before 2018')], ['any', T('Any year')], ['here', T('On Radon')]], wanted.era,
         (value) => this.change(Object.assign({ era: value }, value === 'here' && !['all', 'clothing'].includes(wanted.category) ? { category: 'clothing', sub: 'all' } : null))),
-      el('div', 'filter-label', 'Unavailable Items'),
-      radios('unavailable', [['hide', 'Hide'], ['show', 'Show']], wanted.unavailable ? 'show' : 'hide', (value) => this.change({ unavailable: value === 'show' })));
+      el('div', 'filter-label', T('Unavailable Items')),
+      radios('unavailable', [['hide', T('Hide')], ['show', T('Show')]], wanted.unavailable ? 'show' : 'hide', (value) => this.change({ unavailable: value === 'show' })));
   },
 
   crumbs() {
@@ -239,18 +242,18 @@ definePage('catalog', {
     const crumb = (text, patch, filter) => {
       const node = el('button', filter ? 'crumb-filter' : null, text);
       node.type = 'button';
-      if (filter) node.title = 'Remove this filter';
+      if (filter) node.title = T('Remove this filter');
       node.addEventListener('click', () => this.change(patch));
       return add(el('li'), node);
     };
-    const range = wanted.min && wanted.max ? `R$ ${number(wanted.min)} - ${number(wanted.max)}` : wanted.min ? `R$ ${number(wanted.min)} and up` : `R$ ${number(wanted.max)} and below`;
+    const range = wanted.min && wanted.max ? `R$ ${number(wanted.min)} - ${number(wanted.max)}` : wanted.min ? T('R$ {0} and up', number(wanted.min)) : T('R$ {0} and below', number(wanted.max));
     this.crumbList.replaceChildren(...[
       crumb(catalogCategory(wanted.category)[1], { sub: 'all' }),
       wanted.sub !== 'all' ? crumb(catalogSubName(wanted.category, wanted.sub), {}) : null,
       wanted.creator ? crumb(wanted.creator, { creator: '' }, true) : null,
-      wanted.free ? crumb('Free', { free: false }, true) : wanted.min || wanted.max ? crumb(range, { min: '', max: '' }, true) : null,
-      wanted.era !== 'classic' ? crumb(wanted.era === 'here' ? 'Made on Radon' : 'Any year', { era: 'classic' }, true) : null,
-      wanted.unavailable ? crumb('Unavailable shown', { unavailable: false }, true) : null,
+      wanted.free ? crumb(T('Free'), { free: false }, true) : wanted.min || wanted.max ? crumb(range, { min: '', max: '' }, true) : null,
+      wanted.era !== 'classic' ? crumb(wanted.era === 'here' ? T('Made on Radon') : T('Any year'), { era: 'classic' }, true) : null,
+      wanted.unavailable ? crumb(T('Unavailable shown'), { unavailable: false }, true) : null,
       wanted.keyword ? crumb(`“${wanted.keyword}”`, { keyword: '', sort: '' }, true) : null,
     ].filter(Boolean));
   },
@@ -269,9 +272,9 @@ definePage('catalog', {
     if (!got.ok) { this.grid.append(UI.emptyState(got.error)); return; }
     const { items = [], total = 0, page = 1, pages: last = 1, perPage = items.length } = got.data;
     this.grid.append(...items.map(itemCard));
-    if (!items.length) { this.grid.append(UI.emptyState(wanted.keyword ? 'No items found.' : 'Nothing here yet.')); return; }
+    if (!items.length) { this.grid.append(UI.emptyState(wanted.keyword ? T('No items found.') : T('Nothing here yet.'))); return; }
     const first = (page - 1) * perPage + 1;
-    add(this.count, el('span', null, `${number(first)} - ${number(first + items.length - 1)}`), el('span', null, `of ${plural(total, 'result', 'results')}`));
+    add(this.count, el('span', null, `${number(first)} - ${number(first + items.length - 1)}`), el('span', null, T('of {0}', plural(total, 'result', 'results'))));
     if (last > 1) this.pages.append(UI.pager(page, last, (to) => go('catalog', Object.assign({}, wanted, { page: to }))));
   },
 });
@@ -293,21 +296,21 @@ definePage('item', {
     root.replaceChildren();
     const place = TYPE_PLACE[item.typeId];
     if (place) {
-      root.append(add(el('ul', 'crumbs item-crumbs'), ...[['Catalog', {}], [catalogCategory(place[0])[1], { category: place[0] }], place[1] !== 'all' ? [catalogSubName(place[0], place[1]), { category: place[0], sub: place[1] }] : null]
+      root.append(add(el('ul', 'crumbs item-crumbs'), ...[[T('Catalog'), {}], [catalogCategory(place[0])[1], { category: place[0] }], place[1] !== 'all' ? [catalogSubName(place[0], place[1]), { category: place[0], sub: place[1] }] : null]
         .filter(Boolean).map(([label, params]) => add(el('li'), a(['catalog', params], null, label)))));
     }
     const picture = itemPicture({ kind: 'asset', id: item.id }, 'item-picture');
-    if (item.limited) picture.append(el('span', 'item-tag', 'Limited'));
+    if (item.limited) picture.append(el('span', 'item-tag', T('Limited')));
     const stock = item.limitedInfo;
     const action = el('div', 'item-action');
     const said = (text) => action.append(el('span', 'item-owned', text));
-    if (item.owned && !item.limited) add(action, button('Wear It', 'btn-secondary btn-lg', () => { go('avatar'); editor.wearBought({ kind: 'asset', id: item.id }); }), el('span', 'item-owned', 'You own this item'));
-    else if (item.limited && !item.classic) said('Only limiteds made before 2018 are sold here.');
+    if (item.owned && !item.limited) add(action, button(T('Wear It'), 'btn-secondary btn-lg', () => { go('avatar'); editor.wearBought({ kind: 'asset', id: item.id }); }), el('span', 'item-owned', T('You own this item')));
+    else if (item.limited && !item.classic) said(T('Only limiteds made before 2018 are sold here.'));
     else if (item.price !== null && item.price !== undefined) {
-      action.append(button(item.price === 0 ? 'Get' : 'Buy', 'btn-green btn-lg', async () => {
+      action.append(button(item.price === 0 ? T('Get') : T('Buy'), 'btn-green btn-lg', async () => {
         if (await buyItem({ kind: 'asset', id: item.id, price: item.price, name: item.name, from: item.creator }) && showing('item')) redraw();
       }));
-    } else if (item.limited) said(me ? 'Nobody is selling one right now.' : 'Not for sale right now.');
+    } else if (item.limited) said(me ? T('Nobody is selling one right now.') : T('Not for sale right now.'));
 
     const facts = el('dl', 'item-facts');
     const fact = (name, value, className) => {
@@ -315,18 +318,18 @@ definePage('item', {
       facts.append(add(el('div'), el('dt', null, name), add(el('dd', className), value)));
     };
     if (item.limited && item.classic && stock) {
-      fact('Left here', stock.remaining > 0 ? `${number(stock.remaining)} of ${number(stock.stock)}` : 'Sold out');
-      fact('Average price', stock.rap ? UI.priceNode(stock.rap) : null);
+      fact(T('Left here'), stock.remaining > 0 ? T('{0} of {1}', number(stock.remaining), number(stock.stock)) : T('Sold out'));
+      fact(T('Average price'), stock.rap ? UI.priceNode(stock.rap) : null);
     }
-    fact('Type', item.typeName);
-    fact('Created', item.created && UI.dayText(item.created));
-    fact('Updated', item.updated && UI.dayText(item.updated));
-    fact('Description', item.description, 'item-description about-text');
-    const info = add(el('div', 'item-info'), el('h1', null, item.name), add(el('p', 'item-by'), 'By ', a(item.creatorId ? ['profile', { id: String(item.creatorId) }] : ['catalog', { category: 'all', creator: item.creator, era: 'any' }], null, item.creator)),
-      add(el('div', 'item-buy'), add(el('dl', 'item-facts'), add(el('div'), el('dt', null, item.limited ? 'Best Price' : 'Price'), add(el('dd'), UI.priceNode(item.price)))), action), facts);
+    fact(T('Type'), item.typeName);
+    fact(T('Created'), item.created && UI.dayText(item.created));
+    fact(T('Updated'), item.updated && UI.dayText(item.updated));
+    fact(T('Description'), item.description, 'item-description about-text');
+    const info = add(el('div', 'item-info'), el('h1', null, item.name), add(el('p', 'item-by'), Lang.fill(T('By {0}'), a(item.creatorId ? ['profile', { id: String(item.creatorId) }] : ['catalog', { category: 'all', creator: item.creator, era: 'any' }], null, item.creator))),
+      add(el('div', 'item-buy'), add(el('dl', 'item-facts'), add(el('div'), el('dt', null, item.limited ? T('Best Price') : T('Price')), add(el('dd'), UI.priceNode(item.price)))), action), facts);
     // Made by a player here: the report is about them, with the item in it.
     if (me && item.creatorId && item.creatorId !== Number(me.account.userId)) {
-      info.append(add(el('div', 'report-line'), textButton('Report', () => reportPlayer({ userId: item.creatorId, name: item.name, about: `${item.typeName} ${item.id}, "${item.name}"` }), 'report-link')));
+      info.append(add(el('div', 'report-line'), textButton(T('Report'), () => reportPlayer({ userId: item.creatorId, name: item.name, about: `${item.typeName} ${item.id}, "${item.name}"` }), 'report-link')));
     }
     root.append(add(el('section', 'section-content item-page'), picture, info));
     if (item.limited && item.classic) this.resellers(root.appendChild(el('section', 'section')), item);
@@ -342,12 +345,12 @@ definePage('item', {
     if (owned.length) {
       const list = el('ul', 'stack-list');
       for (const copy of owned) list.append(copyRow(copy, () => redraw()));
-      add(section, el('h2', null, 'Your Copies'), list);
+      add(section, el('h2', null, T('Your Copies')), list);
     }
-    section.append(el('h2', null, 'Resellers'));
-    if (!listings.length) { section.append(UI.emptyState('Nobody is selling one right now.')); return; }
+    section.append(el('h2', null, T('Resellers')));
+    if (!listings.length) { section.append(UI.emptyState(T('Nobody is selling one right now.'))); return; }
     section.append(add(el('ul', 'stack-list'), ...listings.map((listing) => add(el('li', 'seller-row'), UI.avatarPicture(listing.seller.userId, listing.seller.name),
-      add(el('span', 'seller-name'), a(['profile', { id: String(listing.seller.userId) }], null, listing.seller.name), el('span', 'text-secondary', `Serial #${listing.serial}`)), UI.priceNode(listing.price)))));
+      add(el('span', 'seller-name'), a(['profile', { id: String(listing.seller.userId) }], null, listing.seller.name), el('span', 'text-secondary', T('Serial #{0}', listing.serial))), UI.priceNode(listing.price)))));
   },
 
   async moreFrom(section, item) {
@@ -356,44 +359,44 @@ definePage('item', {
     const got = await ask(api.browseCatalog(wanted));
     const others = (got.data.items || []).filter((other) => String(other.id) !== String(item.id)).slice(0, 7);
     if (at !== visit || !others.length) return;
-    add(section, UI.sectionHead(`More from ${item.creator}`, ['catalog', wanted]), add(el('div', 'item-cards one-row'), ...others.map(itemCard)));
+    add(section, UI.sectionHead(T('More from {0}', item.creator), ['catalog', wanted]), add(el('div', 'item-cards one-row'), ...others.map(itemCard)));
   },
 });
 
 // One of your copies of a limited: its price, on or off sale. Also on Trade.
 function copyRow(copy, done, name) {
-  const price = UI.input({ type: 'number', placeholder: 'Price', label: 'Price', value: copy.listed || '', className: 'text-input short' });
+  const price = UI.input({ type: 'number', placeholder: T('Price'), label: T('Price'), value: copy.listed || '', className: 'text-input short' });
   price.min = '1';
   const sell = async (value) => {
     const result = await ask(api.economy('POST', `limiteds/${copy.uaid}/sell`, { price: value }));
-    feedback(!result.ok ? result.error : value ? `On sale for R$ ${number(value)}. You get 70%.` : 'Taken off sale.', result.ok);
+    feedback(!result.ok ? result.error : value ? T('On sale for R$ {0}. You get 70%.', number(value)) : T('Taken off sale.'), result.ok);
     if (result.ok) done();
   };
-  return add(el('li', 'seller-row'), name || null, el('b', null, `#${copy.serial}`), el('span', 'text-secondary grow', copy.listed ? 'On sale' : 'Not on sale'), price,
-    button(copy.listed ? 'Change' : 'Sell', 'btn-secondary btn-sm', () => { if (Number(price.value) > 0) sell(Number(price.value)); else price.focus(); }), copy.listed ? button('Take Off Sale', 'btn-secondary btn-sm', () => sell(null)) : null);
+  return add(el('li', 'seller-row'), name || null, el('b', null, `#${copy.serial}`), el('span', 'text-secondary grow', copy.listed ? T('On sale') : T('Not on sale')), price,
+    button(copy.listed ? T('Change') : T('Sell'), 'btn-secondary btn-sm', () => { if (Number(price.value) > 0) sell(Number(price.value)); else price.focus(); }), copy.listed ? button(T('Take Off Sale'), 'btn-secondary btn-sm', () => sell(null)) : null);
 }
 
 // --- what someone owns ----------------------------------------------------------------------------------
 
 const INVENTORY = [
-  ['hats', 'Hats'], ['hair', 'Hair'], ['faces', 'Faces'], ['heads', 'Heads'], ['shirts', 'Shirts'], ['pants', 'Pants'],
-  ['tshirts', 'T-Shirts'], ['packages', 'Packages'], ['face', 'Face Accessories'], ['neck', 'Neck'], ['shoulder', 'Shoulder'],
-  ['front', 'Front'], ['back', 'Back'], ['waist', 'Waist'], ['torsos', 'Torsos'], ['rightarms', 'Right Arms'],
-  ['leftarms', 'Left Arms'], ['rightlegs', 'Right Legs'], ['leftlegs', 'Left Legs'], ['gear', 'Gear'],
+  ['hats', T('Hats')], ['hair', T('Hair')], ['faces', T('Faces')], ['heads', T('Heads')], ['shirts', T('Shirts')], ['pants', T('Pants')],
+  ['tshirts', T('T-Shirts')], ['packages', T('Packages')], ['face', T('Face Accessories')], ['neck', T('Neck')], ['shoulder', T('Shoulder')],
+  ['front', T('Front')], ['back', T('Back')], ['waist', T('Waist')], ['torsos', T('Torsos')], ['rightarms', T('Right Arms')],
+  ['leftarms', T('Left Arms')], ['rightlegs', T('Right Legs')], ['leftlegs', T('Left Legs')], ['gear', T('Gear')],
 ];
 
 definePage('inventory', {
   tab: null,
   async show(root, { id, name, category = 'hats' }) {
-    if (!id && !me) { accountNeeded(root, 'Sign up to own items.'); return; }
+    if (!id && !me) { accountNeeded(root, T('Sign up to own items.')); return; }
     const at = visit;
     const nav = el('nav', 'side-menu');
     const grid = add(el('div', 'item-cards'), UI.loadingState());
-    root.replaceChildren(el('h1', 'page-title', id && !(me && id === String(me.account.userId)) ? `${name || 'Player'}’s Inventory` : 'My Inventory'), add(el('div', 'side-layout'), nav, add(el('div', 'side-main'), grid)));
+    root.replaceChildren(el('h1', 'page-title', id && !(me && id === String(me.account.userId)) ? T('{0}’s Inventory', name || T('Player')) : T('My Inventory')), add(el('div', 'side-layout'), nav, add(el('div', 'side-main'), grid)));
     UI.sideMenu(nav, INVENTORY, category, (key) => go('inventory', Object.assign({}, current.params, { category: key }), { replace: true }));
     const got = await ask(api.inventory({ userId: id || me.account.userId, category }));
     if (at !== visit) return;
     const items = got.data.items || [];
-    grid.replaceChildren(...(items.length ? items.map(itemCard) : [UI.emptyState(got.ok ? 'Nothing here yet.' : got.error)]));
+    grid.replaceChildren(...(items.length ? items.map(itemCard) : [UI.emptyState(got.ok ? T('Nothing here yet.') : got.error)]));
   },
 });

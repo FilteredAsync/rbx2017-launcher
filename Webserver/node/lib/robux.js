@@ -250,7 +250,7 @@ function storePack(userId, amount, packName) {
   const left = Math.max(0, limit - paid);
   if (add > left) {
     if (entry.fresh) commit(entry);
-    return { error: limit === 0 ? 'The Robux store is off on this server.' : `That's more than today's limit. You can get ${left} more R$ today.`, left };
+    return { error: limit === 0 ? 'The Robux store is off on this server.' : `That's more than today's limit. You can get ${left} more ROBUX today.`, left };
   }
   entry.storeDay = day;
   entry.storePaid = paid + add;

@@ -7,16 +7,16 @@
 const Themes = window.LauncherThemes;
 let customThemes = []; // checked packs, oldest first
 
-const themePanel = settingsPanel('theme', 'Theme', { show: () => { showTheme(); showGraphics(); } });
-const themeBox = settingsPart(themePanel, 'Theme');
+const themePanel = settingsPanel('theme', T('Theme'), { show: () => { showTheme(); showGraphics(); } });
+const themeBox = settingsPart(themePanel, T('Theme'));
 const themeGrid = themeBox.appendChild(el('div', 'theme-grid'));
 themeGrid.setAttribute('role', 'group');
-themeGrid.setAttribute('aria-label', 'Theme');
+themeGrid.setAttribute('aria-label', T('Theme'));
 {
   const status = el('span', 'status');
   status.id = 'theme-status';
-  themeBox.append(add(el('div', 'button-row'), button('Make Your Own', 'btn-primary btn-sm', () => openThemeEditor(null)),
-    button('Import a Theme', 'btn-secondary btn-sm', importTheme), status));
+  themeBox.append(add(el('div', 'button-row'), button(T('Make Your Own'), 'btn-primary btn-sm', () => openThemeEditor(null)),
+    button(T('Import a Theme'), 'btn-secondary btn-sm', importTheme), status));
 }
 const themeMaker = themePanel.appendChild(el('section', 'section hidden'));
 
@@ -57,10 +57,10 @@ function themeCard(key, name, note, preview, actions) {
 function renderThemes() {
   const focused = document.activeElement && document.activeElement.classList.contains('theme-pick') ? document.activeElement.dataset.key : null;
   themeGrid.replaceChildren(
-    ...Themes.BUILTIN.map((theme) => themeCard(theme.id, theme.name, theme.id === Themes.DEFAULT ? 'Default' : '', themePreview(theme))),
-    ...customThemes.map((pack) => themeCard(Themes.CUSTOM + pack.id, pack.name, pack.author ? `By ${pack.author}` : '',
+    ...Themes.BUILTIN.map((theme) => themeCard(theme.id, T(theme.name), theme.id === Themes.DEFAULT ? T('Default') : '', themePreview(theme))),
+    ...customThemes.map((pack) => themeCard(Themes.CUSTOM + pack.id, pack.name, pack.author ? T('By {0}', pack.author) : '',
       themePreview(Themes.under(pack), ThemePack.compile(pack), pack.preview ? pack.assets[pack.preview] : null),
-      [['Edit', () => openThemeEditor(pack)], ['Export', () => exportTheme(pack, 'theme-status')], ['Remove', () => removeTheme(pack)]])),
+      [[T('Edit'), () => openThemeEditor(pack)], [T('Export'), () => exportTheme(pack, 'theme-status')], [T('Remove'), () => removeTheme(pack)]])),
   );
   showTheme();
   const again = focused && [...themeGrid.querySelectorAll('.theme-pick')].find((pick) => pick.dataset.key === focused);
@@ -111,7 +111,7 @@ async function loadThemes() {
 }
 
 async function removeTheme(pack) {
-  if (!await UI.confirmBox({ title: 'Remove Theme', text: `Remove “${pack.name}” from this PC?`, yes: 'Remove', className: 'btn-primary' })) return;
+  if (!await UI.confirmBox({ title: T('Remove Theme'), text: T('Remove “{0}” from this PC?', pack.name), yes: T('Remove'), className: 'btn-primary' })) return;
   const removed = await ask(api.removeTheme(pack.id));
   if (!removed.ok) { setStatus('theme-status', removed.error, 'error'); return; }
   if (themeEditor && themeEditor.id === pack.id) closeThemeEditor(true);
@@ -119,14 +119,14 @@ async function removeTheme(pack) {
   customThemes = customThemes.filter((entry) => entry.id !== pack.id);
   if (wasOn) setTheme(Themes.DEFAULT);
   renderThemes();
-  setStatus('theme-status', `Removed ${pack.name}.`);
+  setStatus('theme-status', T('Removed {0}.', pack.name));
 }
 
 async function exportTheme(pack, statusId) {
   setStatus(statusId, '');
   const saved = await ask(api.exportTheme(pack));
   if (!saved.ok) setStatus(statusId, saved.error, 'error');
-  else if (saved.data && saved.data.file) setStatus(statusId, `Saved ${saved.data.file}.`, 'good');
+  else if (saved.data && saved.data.file) setStatus(statusId, T('Saved {0}.', saved.data.file), 'good');
 }
 
 async function importTheme() {
@@ -139,7 +139,7 @@ async function importTheme() {
   customThemes = customThemes.filter((entry) => entry.id !== theme.id).concat([theme]);
   setTheme(Themes.CUSTOM + theme.id);
   renderThemes();
-  setStatus('theme-status', `${theme.name} is on.`, 'good');
+  setStatus('theme-status', T('{0} is on.', T(theme.name)), 'good');
 }
 
 // --- the maker -------------------------------------------------------------------------------------
@@ -148,9 +148,9 @@ async function importTheme() {
 // it can be exported and used on the site too. Leaving Settings keeps the
 // draft on, to see it on other pages; Cancel puts the old look back.
 const THEME_COLORS = [
-  ['--hdr', 'Header'], ['--hdr-text', 'Header text'], ['--page', 'Page'], ['--card', 'Cards'],
-  ['--text', 'Text'], ['--muted', 'Second text'], ['--link', 'Links'], ['--accent', 'Blue buttons'],
-  ['--play', 'Green buttons'], ['--side', 'Left column'], ['--side-text', 'Left column text'], ['--side-on-line', 'Chosen line'],
+  ['--hdr', T('Header')], ['--hdr-text', T('Header text')], ['--page', T('Page')], ['--card', T('Cards')],
+  ['--text', T('Text')], ['--muted', T('Second text')], ['--link', T('Links')], ['--accent', T('Blue buttons')],
+  ['--play', T('Green buttons')], ['--side', T('Left column')], ['--side-text', T('Left column text')], ['--side-on-line', T('Chosen line')],
 ];
 const THEME_FONTS = [
   ['Arial', 'Arial, Helvetica, sans-serif'],
@@ -232,12 +232,12 @@ function openThemeEditor(start) {
     node.value = String(value);
     return node;
   };
-  const name = row('Name', UI.input({ max: 40, value: start ? start.name : 'My theme' }), true);
-  const from = row('Starts from', UI.select(Themes.BUILTIN.map((theme) => [theme.id, theme.name]), baseTheme.id));
-  const fonts = [['Default', base.font], ...THEME_FONTS];
+  const name = row(T('Name'), UI.input({ max: 40, value: start ? start.name : T('My theme') }), true);
+  const from = row(T('Starts from'), UI.select(Themes.BUILTIN.map((theme) => [theme.id, T(theme.name)]), baseTheme.id));
+  const fonts = [[T('Default'), base.font], ...THEME_FONTS];
   const startFont = startVars['--font'];
-  if (startFont && !fonts.some(([, value]) => value === startFont)) fonts.unshift(['The theme’s own', startFont]);
-  const font = row('Font', UI.select(fonts.map(([label, value]) => [value, label]), startFont || base.font));
+  if (startFont && !fonts.some(([, value]) => value === startFont)) fonts.unshift([T('The theme’s own'), startFont]);
+  const font = row(T('Font'), UI.select(fonts.map(([label, value]) => [value, label]), startFont || base.font));
   const colors = {};
   for (const [key, label] of THEME_COLORS) {
     const input = el('input');
@@ -245,11 +245,11 @@ function openThemeEditor(start) {
     input.value = startVars[key] ? hexColor(startVars[key]) : base.colors[key];
     colors[key] = row(label, input);
   }
-  const radius = row('Corners', range(12, startVars['--r'] ? parseInt(startVars['--r'], 10) || 0 : base.radius));
+  const radius = row(T('Corners'), range(12, startVars['--r'] ? parseInt(startVars['--r'], 10) || 0 : base.radius));
   const dark = el('input');
   dark.type = 'checkbox';
   dark.checked = start && typeof start.dark === 'boolean' ? start.dark : Boolean(baseTheme.dark);
-  row('Dark', dark);
+  row(T('Dark'), dark);
 
   // The colors the maker sets (on top of the pack's own when editing one).
   const makerVars = () => {
@@ -269,7 +269,7 @@ function openThemeEditor(start) {
   };
   const draft = () => {
     const pack = {
-      rbx2017Theme: 1, name: name.value.trim() || 'My theme', base: from.value, dark: dark.checked,
+      rbx2017Theme: 1, name: name.value.trim() || T('My theme'), base: from.value, dark: dark.checked,
       targets: ['launcher', 'site'], vars: Object.assign({}, startVars, makerVars()),
     };
     if (start) {
@@ -298,7 +298,7 @@ function openThemeEditor(start) {
 
   const note = el('span', 'status');
   note.id = 'theme-editor-status';
-  const save = button('Save', 'btn-primary btn-sm', async () => {
+  const save = button(T('Save'), 'btn-primary btn-sm', async () => {
     save.disabled = true;
     setStatus('theme-editor-status', '');
     const kept = await ask(api.saveTheme(draft(), start ? start.id : null));
@@ -309,12 +309,12 @@ function openThemeEditor(start) {
     closeThemeEditor(false);
     setTheme(Themes.CUSTOM + theme.id);
     renderThemes();
-    setStatus('theme-status', `${theme.name} is on.`, 'good');
+    setStatus('theme-status', T('{0} is on.', T(theme.name)), 'good');
   });
-  themeMaker.replaceChildren(el('h2', null, start ? `Edit ${start.name}` : 'Make Your Own'),
+  themeMaker.replaceChildren(el('h2', null, start ? T('Edit {0}', start.name) : T('Make Your Own')),
     add(el('div', 'section-content'), form, add(el('div', 'button-row'), save,
-      button('Export', 'btn-secondary btn-sm', () => exportTheme(draft(), 'theme-editor-status')),
-      button('Cancel', 'btn-secondary btn-sm', () => closeThemeEditor(true)), note)));
+      button(T('Export'), 'btn-secondary btn-sm', () => exportTheme(draft(), 'theme-editor-status')),
+      button(T('Cancel'), 'btn-secondary btn-sm', () => closeThemeEditor(true)), note)));
   themeMaker.classList.remove('hidden');
   preview();
   name.focus({ preventScroll: true });
@@ -328,7 +328,7 @@ document.addEventListener('keydown', (event) => {
   event.preventDefault();
   closeThemeEditor(false);
   setTheme(Themes.DEFAULT);
-  feedback('The default theme is on.', true);
+  feedback(T('The default theme is on.'), true);
 }, true);
 
 renderThemes();

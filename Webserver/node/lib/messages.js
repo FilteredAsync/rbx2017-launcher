@@ -85,7 +85,7 @@ function send(from, to, subject, body, replyTo = null) {
   if (!(a > 0)) return { error: 'Guests cannot send messages.' };
   if (!(b > 0)) return { error: 'Nobody on this server has that name.' };
   if (a === b) return { error: "You can't send a message to yourself." };
-  if (require('./blocks').between(a, b)) return { error: "You can't send this player messages." };
+  if (require('./blocks').between(a, b) || !require('./accountsettings').allows(b, 'message', a)) return { error: "You can't send this player messages." };
   const title = oneLine(subject, MAX_SUBJECT + 1);
   const text = cleanBody(body);
   if (!title) return { error: 'Give it a subject.' };

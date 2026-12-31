@@ -23,6 +23,7 @@ const STEPS = [
   { key: 'luau', group: 'Scripts', label: 'Rewrite Luau into 2017 Lua', hint: 'Types, continue, x += 1, if-expressions, `strings`' },
   { key: 'standIns', group: 'Scripts', label: 'Stand-ins for newer classes and properties', hint: 'Also guards scripts that set newer properties' },
   { key: 'gamePatches', group: 'Scripts', label: 'Game-specific fixes' },
+  { key: 'newer', group: 'Objects', label: 'Newer instances through SpecialService', hint: 'ProximityPrompt, Highlight, UICorner, UIStroke, UIGradient, LinearVelocity...' },
   { key: 'attributes', group: 'Objects', label: 'Attributes as value objects', hint: 'In __2017Attributes folders' },
   { key: 'unionShapes', group: 'Objects', label: 'Union collision shaped like the union', hint: 'Off: solid boxes' },
   { key: 'coreGui', group: 'Objects', label: 'Drop the newer built-in core UI', hint: 'A RobloxGui copy in StarterGui' },

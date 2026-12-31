@@ -9,8 +9,8 @@
   var add = R.add;
 
   var WORDS = {
-    pass: { one: 'pass', title: 'Create a pass', example: 'VIP' },
-    product: { one: 'developer product', title: 'Create a developer product', example: '100 coins' },
+    pass: { one: 'pass', title: T('Create a pass'), example: 'VIP' },
+    product: { one: T('developer product'), title: T('Create a developer product'), example: T('100 coins') },
   };
   var MAX_PRICE = 1000000;
   var MAX_FILE = 25 * 1024 * 1024; // what may be picked; what is sent is cut down to a square of at most 420 px
@@ -33,14 +33,14 @@
 
   // A button that copies text() and says so for a moment.
   function copyButton(text, label, className) {
-    var node = el('button', className || 'btn btn-secondary btn-xs', label || 'Copy');
+    var node = el('button', className || 'btn btn-secondary btn-xs', label || T('Copy'));
     var timer = null;
     node.type = 'button';
     node.addEventListener('click', function (event) {
       event.stopPropagation();
-      copy(typeof text === 'function' ? text() : String(text)).then(function () { node.textContent = 'Copied'; }, function () { node.textContent = 'Press Ctrl+C'; });
+      copy(typeof text === 'function' ? text() : String(text)).then(function () { node.textContent = T('Copied'); }, function () { node.textContent = T('Press Ctrl+C'); });
       clearTimeout(timer);
-      timer = setTimeout(function () { node.textContent = label || 'Copy'; }, 1500);
+      timer = setTimeout(function () { node.textContent = label || T('Copy'); }, 1500);
     });
     return node;
   }
@@ -64,8 +64,8 @@
       copy(String(text)).then(function () {
         draw('M5 12.5l4.5 4.5L19.5 7');
         node.classList.add('done');
-        node.setAttribute('aria-label', 'Copied');
-      }, function () { R.promptBox({ title: label, label: 'Press Ctrl+C', value: String(text) }); });
+        node.setAttribute('aria-label', T('Copied'));
+      }, function () { R.promptBox({ title: label, label: T('Press Ctrl+C'), value: String(text) }); });
       clearTimeout(timer);
       timer = setTimeout(function () { draw(sheets); node.classList.remove('done'); node.setAttribute('aria-label', label); }, 1500);
     });
@@ -79,12 +79,12 @@
     var canvas = el('canvas');
     var file = el('input', 'sr-only');
     var say = el('p', 'ci-say');
-    var pick = R.button(current ? 'Change picture' : 'Choose picture', 'btn-secondary btn-sm', function () { file.click(); });
+    var pick = R.button(current ? T('Change picture') : T('Choose picture'), 'btn-secondary btn-sm', function () { file.click(); });
     var chosen = null; // { bitmap, type, side, x, y }: the square's corner in the picture
     file.type = 'file';
     file.accept = 'image/png,image/jpeg';
     file.tabIndex = -1;
-    file.setAttribute('aria-label', 'Picture');
+    file.setAttribute('aria-label', T('Picture'));
     say.setAttribute('role', 'status');
     canvas.className = 'hidden';
     if (current) {
@@ -93,7 +93,7 @@
       img.src = current;
       frame.appendChild(img);
     } else {
-      frame.appendChild(el('span', 'ci-none', 'PNG or JPG'));
+      frame.appendChild(el('span', 'ci-none', T('PNG or JPG')));
     }
     frame.appendChild(canvas);
     add(wrap, frame, pick, file, say);
@@ -109,19 +109,19 @@
     function take(picked) {
       say.textContent = '';
       if (!picked) return;
-      if (!/^image\/(?:png|jpeg)$/.test(picked.type)) { say.textContent = 'Use a PNG or JPG picture.'; return; }
-      if (picked.size > MAX_FILE) { say.textContent = 'That picture is too big.'; return; }
+      if (!/^image\/(?:png|jpeg)$/.test(picked.type)) { say.textContent = T('Use a PNG or JPG picture.'); return; }
+      if (picked.size > MAX_FILE) { say.textContent = T('That picture is too big.'); return; }
       createImageBitmap(picked).then(function (bitmap) {
         var side = Math.min(bitmap.width, bitmap.height);
         chosen = { bitmap: bitmap, type: picked.type, side: side, x: (bitmap.width - side) / 2, y: (bitmap.height - side) / 2 };
         paint();
         [].forEach.call(frame.querySelectorAll('img, .ci-none'), function (node) { node.remove(); });
         canvas.classList.remove('hidden');
-        pick.textContent = 'Change picture';
+        pick.textContent = T('Change picture');
         var loose = bitmap.width !== bitmap.height;
         frame.classList.toggle('loose', loose);
-        if (loose) say.textContent = 'Drag to move it.';
-      }, function () { say.textContent = "That picture can't be opened."; });
+        if (loose) say.textContent = T('Drag to move it.');
+      }, function () { say.textContent = T('That picture can\'t be opened.'); });
     }
 
     file.addEventListener('change', function () { take(file.files[0]); file.value = ''; });
@@ -176,15 +176,15 @@
     price.inputMode = 'numeric';
     var money = el('span', 'ci-money');
     add(money, el('span', null, 'R$'), price);
-    var priceField = R.field('Price', money);
+    var priceField = R.field(T('Price'), money);
     var gets = el('span', 'ci-gets');
     priceField.appendChild(gets);
-    var selling = R.checkLine('On sale', item ? item.forSale : true);
+    var selling = R.checkLine(T('On sale'), item ? item.forSale : true);
     var error = el('p', 'form-error hidden');
     error.setAttribute('role', 'alert');
     var fields = el('div', 'ci-fields');
-    add(fields, R.field('Name', name), R.field('Description', about), priceField, selling, error);
-    var submit = el('button', 'sr-only', 'Save');
+    add(fields, R.field(T('Name'), name), R.field(T('Description'), about), priceField, selling, error);
+    var submit = el('button', 'sr-only', T('Save'));
     submit.type = 'submit';
     submit.tabIndex = -1;
     add(form, picture.node, fields, submit);
@@ -195,8 +195,8 @@
     }
     function showShare() {
       var value = priceNow();
-      gets.textContent = value === null ? 'You get ' + Math.round(options.share * 100) + '% of each sale'
-        : 'You get R$ ' + R.number(Math.floor(value * options.share)) + ' for each sale';
+      gets.textContent = value === null ? T('You get {0}% of each sale', Math.round(options.share * 100))
+        : T('You get R$ {0} for each sale', R.number(Math.floor(value * options.share)));
     }
     price.addEventListener('input', showShare);
     showShare();
@@ -211,34 +211,34 @@
     function save() {
       if (busy) return;
       error.classList.add('hidden');
-      if (!name.value.trim()) return problem('Give it a name.', name);
-      if (priceNow() === null) return problem('Prices are whole numbers from R$ 1 to ' + R.number(MAX_PRICE) + '.', price);
+      if (!name.value.trim()) return problem(T('Give it a name.'), name);
+      if (priceNow() === null) return problem(T('Prices are whole numbers from R$ 1 to {0}.', R.number(MAX_PRICE)), price);
       var body = { name: name.value.trim(), description: about.value.trim(), price: priceNow(), forSale: selling.box.checked };
       var icon = picture.data();
       if (icon) body.icon = icon;
       if (!item) body.kind = options.kind;
       busy = true;
       yes.disabled = true;
-      yes.textContent = item ? 'Saving…' : 'Creating…';
+      yes.textContent = item ? T('Saving…') : T('Creating…');
       R.post(item ? 'creator/products/' + item.id : 'creator/games/' + options.gameId + '/products', body).then(function (result) {
         busy = false;
         yes.disabled = false;
-        yes.textContent = item ? 'Save' : 'Create';
-        if (!result.ok || !result.data.product) return problem(result.data.error || 'That did not work. Try again.');
+        yes.textContent = item ? T('Save') : T('Create');
+        if (!result.ok || !result.data.product) return problem(result.data.error || T('That did not work. Try again.'));
         var saved = result.data.product;
         var filtered = saved.name !== body.name || (saved.description || '') !== body.description;
         box.close();
         options.onSaved(saved, !item);
         if (!item) script(saved, true);
-        else R.feedback(filtered ? 'Saved. Some words were filtered out.' : 'Saved.', true);
+        else R.feedback(filtered ? T('Saved. Some words were filtered out.') : T('Saved.'), true);
       });
     }
     form.addEventListener('input', function () { error.classList.add('hidden'); });
     form.addEventListener('submit', function (event) { event.preventDefault(); save(); });
-    var yes = R.button(item ? 'Save' : 'Create', 'btn-primary', save);
+    var yes = R.button(item ? T('Save') : T('Create'), 'btn-primary', save);
     var box = R.openDialog({
-      title: item ? 'Edit ' + item.name : words.title, body: form, className: 'wide ci-dialog', focus: name,
-      buttons: [yes, R.button('Cancel', 'btn-secondary', R.closeDialog)],
+      title: item ? T('Edit {0}', item.name) : words.title, body: form, className: 'wide ci-dialog', focus: name,
+      buttons: [yes, R.button(T('Cancel'), 'btn-secondary', R.closeDialog)],
     });
   }
 
@@ -247,13 +247,13 @@
     var id = item.id;
     if (item.kind === 'pass') {
       return [
-        ['Ask a player to buy it', 'local MarketplaceService = game:GetService("MarketplaceService")\nMarketplaceService:PromptPurchase(player, ' + id + ')'],
-        ['Check who has it, in a server script', 'local GamePassService = game:GetService("GamePassService")\nif GamePassService:PlayerHasPass(player, ' + id + ') then print("has it") end'],
+        [T('Ask a player to buy it'), 'local MarketplaceService = game:GetService("MarketplaceService")\nMarketplaceService:PromptPurchase(player, ' + id + ')'],
+        [T('Check who has it, in a server script'), 'local GamePassService = game:GetService("GamePassService")\nif GamePassService:PlayerHasPass(player, ' + id + ') then print("has it") end'],
       ];
     }
     return [
-      ['Ask a player to buy it', 'local MarketplaceService = game:GetService("MarketplaceService")\nMarketplaceService:PromptProductPurchase(player, ' + id + ')'],
-      ['Hand it over, in a server script', 'local MarketplaceService = game:GetService("MarketplaceService")\nMarketplaceService.ProcessReceipt = function(receipt)\n'
+      [T('Ask a player to buy it'), 'local MarketplaceService = game:GetService("MarketplaceService")\nMarketplaceService:PromptProductPurchase(player, ' + id + ')'],
+      [T('Hand it over, in a server script'), 'local MarketplaceService = game:GetService("MarketplaceService")\nMarketplaceService.ProcessReceipt = function(receipt)\n'
         + '\tlocal player = game:GetService("Players"):GetPlayerByUserId(receipt.PlayerId)\n\tif not player then return Enum.ProductPurchaseDecision.NotProcessedYet end\n'
         + '\tif receipt.ProductId == ' + id + ' then\n\t\t-- give it to the player here\n\tend\n\treturn Enum.ProductPurchaseDecision.PurchaseGranted\nend'],
     ];
@@ -271,8 +271,8 @@
       code.tabIndex = 0;
       add(body, head, code);
     });
-    var done = R.button('Done', 'btn-primary', R.closeDialog);
-    R.openDialog({ title: isNew ? item.name + ' is ready' : item.name, body: body, className: 'wide ci-dialog', buttons: [done], focus: done });
+    var done = R.button(T('Done'), 'btn-primary', R.closeDialog);
+    R.openDialog({ title: isNew ? T('{0} is ready', item.name) : item.name, body: body, className: 'wide ci-dialog', buttons: [done], focus: done });
   }
 
   window.DevelopItems = { open: open, script: script, copy: copy, copyButton: copyButton, copyIcon: copyIcon, WORDS: WORDS };

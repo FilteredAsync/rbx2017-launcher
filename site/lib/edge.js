@@ -137,6 +137,7 @@ export function trimGame(game) {
     maxPlayers: count(game.maxPlayers) || null,
     playing: count(game.playing),
     price: count(game.price), // R$ to play it, 0: free
+    earning: count(game.earning), // its place among the games players spend the most in, 0: none
     online: game.canStart !== false,
     servers: (Array.isArray(game.servers) ? game.servers : [])
       .filter((s) => s && /^[0-9a-f]{8,64}$/i.test(String(s.id)))
@@ -237,6 +238,16 @@ export async function image(url, maxAge, forNow = false) {
   }
   const said = forNow ? /max-age=(\d{1,3})(?!\d)/.exec(response.headers.get('Cache-Control') || '') : null;
   return { status: 200, type, body: bytes, maxAge: said ? Math.min(maxAge, Math.max(5, Number(said[1]))) : maxAge };
+}
+
+// An SVG of the game server's own (lib/art.js there).
+export async function art(url) {
+  const response = await upstream(url);
+  if (response.status === 404) return { status: 404, type: 'text/plain; charset=utf-8', body: 'Not found', maxAge: 600 };
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const body = await response.text();
+  if (!body.startsWith('<svg') || body.length > 100000) return { status: 404, type: 'text/plain; charset=utf-8', body: 'Not a picture', maxAge: 600 };
+  return { status: 200, type: 'image/svg+xml', body, maxAge: 24 * 3600 };
 }
 
 // A mesh or picture the 3D avatar is drawn with, only if it really is one.

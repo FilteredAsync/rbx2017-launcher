@@ -93,7 +93,7 @@ module.exports = function uploadsApi({ sendJson, sendFile, jsonBody }) {
       return sendJson(ctx, 200, { trusted: trusted() });
     }
     const now = userassets.get(id);
-    if (now && body.was && now.status !== body.was) return sendJson(ctx, 409, { error: `Someone ${now.status === 'approved' ? 'approved' : 'turned down'} this already.` });
+    if (now && body.was && now.status !== body.was) return sendJson(ctx, 409, { error: now.status === 'approved' ? 'Someone approved this already.' : 'Someone turned down this already.' });
     if (now && body.version && now.version !== Number(body.version)) return sendJson(ctx, 409, { error: 'It was changed meanwhile. Look again.' });
     const who = admin.who(ctx);
     const by = (who && who.userId) || null;

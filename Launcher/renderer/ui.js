@@ -12,51 +12,7 @@ const UI = (function () {
   // Pictures come from the game server through the main process (account.js).
   const NET = 'launcher-net://server/';
 
-  // Our own icons on a 24 x 24 grid. s: lines, f: filled shapes, turn: upside down.
-  const ICONS = {
-    search: { s: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2' },
-    menu: { s: 'M3.5 6.5h17M3.5 12h17M3.5 17.5h17' },
-    up: { s: 'M3.5 10.5h4V20h-4zM7.5 11l3.4-7.2c1.6 0 2.5 1.1 2.3 2.6l-.5 3.1h5.6c1.2 0 2 1.1 1.8 2.2l-1.3 6.6c-.2 1-1 1.7-2 1.7H7.5' },
-    thumb: { f: 'M3 10.5h4V20H3zM8 11l3.2-7.4c1.7 0 2.7 1.2 2.4 2.8l-.5 2.9h5.3c1.3 0 2.2 1.2 1.9 2.4l-1.3 6.6c-.2 1-1.1 1.7-2.1 1.7H8z' },
-    down: { s: 'M3.5 10.5h4V20h-4zM7.5 11l3.4-7.2c1.6 0 2.5 1.1 2.3 2.6l-.5 3.1h5.6c1.2 0 2 1.1 1.8 2.2l-1.3 6.6c-.2 1-1 1.7-2 1.7H7.5', turn: true },
-    play: { f: 'M7 4.2v15.6L20 12z' },
-    prev: { s: 'M15 5l-7 7 7 7' },
-    next: { s: 'M9 5l7 7-7 7' },
-    caret: { s: 'M6 9.5l6 6 6-6' },
-    first: { s: 'M18 5l-7 7 7 7M6.5 5v14' },
-    last: { s: 'M6 5l7 7-7 7M17.5 5v14' },
-    home: { s: 'M3.5 11.5L12 4l8.5 7.5M6 10v10h4.5v-5.5h3V20H18V10' },
-    person: { s: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20c0-3.7 3.2-5.5 7.5-5.5s7.5 1.8 7.5 5.5z' },
-    mail: { s: 'M3.5 6h17v12.5h-17zM3.5 7l8.5 6.5L20.5 7' },
-    people: { s: 'M9 5.5a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM3 19c0-3 2.5-4.6 6-4.6s6 1.6 6 4.6zM15 5.7a3 3 0 1 1 1 5.9M17.5 14.6c2.2.5 3.5 2 3.5 4.4h-3' },
-    chat: { s: 'M3.5 5h17v11.5H11L7 20v-3.5H3.5z', f: 'M7.3 9.7h2v2h-2zM11 9.7h2v2h-2zM14.7 9.7h2v2h-2z' },
-    avatar: { s: 'M9 4L4 7l1.8 4L8 10v10h8V10l2.2 1L20 7l-5-3c-.4 1.4-1.5 2.2-3 2.2S9.4 5.4 9 4z' },
-    bag: { s: 'M5 9.5C5 6 7.5 4.5 12 4.5S19 6 19 9.5V20H5zM9 4.8V3h6v1.8M8.5 13.5h7V20M8.5 13.5V20M5 11h14' },
-    trade: { s: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4' },
-    groups: { s: 'M12 5.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6.5 19.5c0-3 2.2-4.7 5.5-4.7s5.5 1.7 5.5 4.7zM5.7 7.5a2 2 0 1 0-.2 4M2.5 16.5c0-1.7.8-2.9 2.6-3.2M18.3 7.5a2 2 0 1 1 .2 4M21.5 16.5c0-1.7-.8-2.9-2.6-3.2' },
-    forum: { s: 'M3.5 4h12.5v8.5H9L6 15.5v-3H3.5zM19 8.5h1.5V17H18v3l-3-3H9.5' },
-    coins: { s: 'M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5' },
-    bell: { s: 'M6 17v-6.5a6 6 0 0 1 12 0V17l1.5 1.5h-15zM10 21h4M12 4.5V3' },
-    cog: { s: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 5.7a6.3 6.3 0 1 0 0 12.6 6.3 6.3 0 0 0 0-12.6zM12 2.8v2.9M12 18.3v2.9M2.8 12h2.9M18.3 12h2.9M5.5 5.5l2 2M16.5 16.5l2 2M5.5 18.5l2-2M16.5 7.5l2-2' },
-    star: { s: 'M12 3.5l2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9L6.7 20l1.1-6L3.4 9.8l6-.8z' },
-    more: { f: 'M4 10.3h3.4v3.4H4zM10.3 10.3h3.4v3.4h-3.4zM16.6 10.3H20v3.4h-3.4z' },
-    close: { s: 'M5.5 5.5l13 13M18.5 5.5l-13 13' },
-    check: { s: 'M4.5 12.5l5 5 10-11' },
-    warn: { s: 'M12 4l9 16H3zM12 10v5M12 17.3v.4' },
-    lock: { s: 'M5.5 10.5h13V20h-13zM8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5M12 14v2.5' },
-    shield: { s: 'M12 3.5l7.5 2.7V12c0 4.3-3 7.2-7.5 8.7C7.5 19.2 4.5 16.3 4.5 12V6.2z' },
-    grid: { f: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
-    slides: { f: 'M6.5 5h11v14h-11zM2.5 7.5h2.5v9H2.5zM19 7.5h2.5v9H19z' },
-    pin: { s: 'M9 3.5h6l-1 6 3.5 4h-11l3.5-4zM12 13.5V21' },
-    flag: { s: 'M5.5 21V4h12l-2.5 4.5 2.5 4.5h-12' },
-    pencil: { s: 'M4.5 19.5l1-4.5L16 4.5l3.5 3.5L9 18.5zM13.5 7l3.5 3.5' },
-    game: { s: 'M3.5 7.5h17v9.5h-17zM8 10v4.5M5.8 12.2h4.4', f: 'M14 10h2v2h-2zM16.5 12.5h2v2h-2z' },
-    share: { s: 'M17 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM17 14.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8.3 10.9l6.4-2.8M8.3 13.1l6.4 2.8' },
-    refresh: { s: 'M19.5 12a7.5 7.5 0 1 1-2.3-5.4M17.5 3v4h-4' },
-    turnLeft: { s: 'M4.5 12a7.5 7.5 0 1 1 2.3 5.4M6.5 21v-4h4' },
-    turnRight: { s: 'M19.5 12a7.5 7.5 0 1 0-2.3 5.4M17.5 21v-4h-4' },
-    tools: { s: 'M4.5 4.5l5 1 4 4-4 4-4-4zM12.5 12.5l7 7M14.5 9.5l3-3 3 3-3 3z' },
-  };
+  const ICONS = window.RadonIcons; // icons.js
 
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -88,7 +44,7 @@ const UI = (function () {
     const ns = 'http://www.w3.org/2000/svg';
     const shape = ICONS[name];
     const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('viewBox', '0 0 28 28');
     svg.setAttribute('class', `icon${className ? ` ${className}` : ''}`);
     svg.setAttribute('aria-hidden', 'true');
     for (const kind of ['s', 'f']) {
@@ -96,7 +52,7 @@ const UI = (function () {
       const path = document.createElementNS(ns, 'path');
       path.setAttribute('d', shape[kind]);
       if (kind === 'f') path.setAttribute('class', 'solid');
-      if (shape.turn) path.setAttribute('transform', 'rotate(180 12 12)');
+      if (shape.turn) path.setAttribute('transform', 'rotate(180 14 14)');
       svg.append(path);
     }
     return svg;
@@ -129,8 +85,8 @@ const UI = (function () {
 
   // --- words and numbers ---------------------------------------------------------------------
 
-  const number = (value) => Number(value || 0).toLocaleString('en-US');
-  const plural = (n, one, many) => `${number(n)} ${n === 1 ? one : many}`;
+  const number = (value) => Number(value || 0).toLocaleString(Lang.locale);
+  const plural = (n, one, many) => T.count(n, number(n), one, many);
 
   // 12,345 -> "12K+", as the site counted in 2017.
   function short(value) {
@@ -152,7 +108,7 @@ const UI = (function () {
     try {
       return { ok: true, data: await promise };
     } catch (error) {
-      return { ok: false, data: {}, error: tooOld(error) ? "Your server doesn't have this yet." : message(error) };
+      return { ok: false, data: {}, error: tooOld(error) ? T('Your server doesn’t have this yet.') : T.server(message(error)) };
     }
   }
 
@@ -160,15 +116,15 @@ const UI = (function () {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return '';
     const now = new Date();
-    const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const time = date.toLocaleTimeString(Lang.locale, { hour: 'numeric', minute: '2-digit' });
     if (date.toDateString() === now.toDateString()) return time;
-    const day = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+    const day = date.toLocaleDateString(Lang.locale, { month: 'short', day: 'numeric', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
     return long ? `${day}, ${time}` : day;
   }
 
   function dayText(iso, month = 'short') {
     const date = new Date(iso);
-    return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-US', { month, day: 'numeric', year: 'numeric' });
+    return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(Lang.locale, { month, day: 'numeric', year: 'numeric' });
   }
 
   const megabytes = (bytes) => (bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(1)} GB` : `${Math.max(bytes ? 1 : 0, Math.round(bytes / 1048576))} MB`);
@@ -185,7 +141,7 @@ const UI = (function () {
   function loadingState() {
     const box = el('div', 'loading-dots');
     box.setAttribute('role', 'status');
-    box.setAttribute('aria-label', 'Loading');
+    box.setAttribute('aria-label', T('Loading'));
     return add(box, el('i'), el('i'), el('i'));
   }
 
@@ -197,7 +153,7 @@ const UI = (function () {
     bar.onclick = () => bar.classList.remove('on'); // it covers the top of the page
     if (!text) { bar.classList.remove('on'); return; }
     bar.textContent = '';
-    add(bar, el('span', null, text), iconButton('close', 'Close', 'feedback-close', () => {}));
+    add(bar, el('span', null, text), iconButton('close', T('Close'), 'feedback-close', () => {}));
     bar.className = `feedback ${good ? 'good' : 'bad'}`;
     void bar.offsetWidth; // so it slides again
     bar.classList.add('on');
@@ -227,7 +183,7 @@ const UI = (function () {
     box.setAttribute('aria-labelledby', 'dialog-title');
     const title = el('h2', null, options.title);
     title.id = 'dialog-title';
-    const cross = options.locked ? null : iconButton('close', 'Close', 'modal-close', closeDialog);
+    const cross = options.locked ? null : iconButton('close', T('Close'), 'modal-close', closeDialog);
     const body = add(el('div', 'modal-body'), options.body);
     add(box, add(el('div', 'modal-head'), title, cross), body);
     if (options.buttons && options.buttons.length) box.append(add(el('div', 'modal-buttons'), ...options.buttons));
@@ -267,8 +223,8 @@ const UI = (function () {
         className: options.wide ? 'wide' : '',
         foot: options.foot || null,
         buttons: [
-          button(options.yes || 'Yes', options.className || 'btn-green', () => answer(true)),
-          button(options.no || 'Cancel', 'btn-secondary', () => answer(false)),
+          button(options.yes || T('Yes'), options.className || 'btn-green', () => answer(true)),
+          button(options.no || T('Cancel'), 'btn-secondary', () => answer(false)),
         ],
         onClose: () => answer(false),
       });
@@ -295,7 +251,7 @@ const UI = (function () {
         body: form,
         buttons: [
           button(options.yes || 'OK', options.className || 'btn-primary', () => answer(box.value)),
-          button('Cancel', 'btn-secondary', () => answer(null)),
+          button(T('Cancel'), 'btn-secondary', () => answer(null)),
         ],
         onClose: () => answer(null),
       });
@@ -329,6 +285,23 @@ const UI = (function () {
     wrap.box.type = 'checkbox';
     wrap.box.checked = Boolean(checked);
     return add(wrap, wrap.box, label);
+  }
+
+  // 2017's switch. save(on) -> a promise; the switch goes back when it fails.
+  function toggle(label, on, save) {
+    const node = el('button', 'toggle');
+    node.type = 'button';
+    node.setAttribute('role', 'switch');
+    node.setAttribute('aria-label', label);
+    node.set = (value) => node.setAttribute('aria-checked', String(Boolean(value)));
+    node.set(on);
+    node.addEventListener('click', async () => {
+      const next = node.getAttribute('aria-checked') !== 'true';
+      node.set(next);
+      const result = await ask(save(next));
+      if (!result.ok) { node.set(!next); feedback(result.error); }
+    });
+    return node;
   }
 
   // options: [[value, label]]
@@ -401,7 +374,7 @@ const UI = (function () {
     bar.classList.toggle('empty', total === 0);
     bar.firstChild.style.width = `${share}%`;
     bar.setAttribute('role', 'img');
-    bar.title = total ? `${share}% liked, ${plural(total, 'vote', 'votes')}` : 'No votes yet';
+    bar.title = total ? T('{0}% liked, {1}', share, plural(total, 'vote', 'votes')) : T('No votes yet');
     bar.setAttribute('aria-label', bar.title);
   }
   const paintBars = () => document.querySelectorAll('.vote-bar[data-place]').forEach(paintBar);
@@ -412,7 +385,7 @@ const UI = (function () {
     if (!line) card.dataset.place = game.placeId;
     const name = el('span', 'game-card-name', game.name);
     name.title = game.name;
-    return add(card, gameThumb(game), name, game.price && !line ? priceNode(game.price, 'game-card-price') : null, el('span', 'game-card-players', line || `${number(game.playing)} Playing`),
+    return add(card, gameThumb(game), name, game.price && !line ? priceNode(game.price, 'game-card-price') : null, el('span', 'game-card-players', line || T('{0} Playing', number(game.playing))),
       add(el('span', 'game-card-vote'), icon('thumb'), voteBar(game.placeId), icon('thumb', 'thumb-down')));
   }
 
@@ -420,7 +393,7 @@ const UI = (function () {
   function paintPlayers(games) {
     for (const card of document.querySelectorAll('.game-card[data-place]')) {
       const game = games.find((entry) => String(entry.placeId) === card.dataset.place);
-      if (game) card.querySelector('.game-card-players').textContent = `${number(game.playing)} Playing`;
+      if (game) card.querySelector('.game-card-players').textContent = T('{0} Playing', number(game.playing));
     }
   }
 
@@ -428,15 +401,15 @@ const UI = (function () {
 
   // A heading, with a button on the right (See All).
   function sectionHead(title, more, moreText) {
-    return add(el('div', 'container-header'), el('h2', null, title), more ? a(more, 'btn btn-primary btn-xs btn-more', moreText || 'See All') : null);
+    return add(el('div', 'container-header'), el('h2', null, title), more ? a(more, 'btn btn-primary btn-xs btn-more', moreText || T('See All')) : null);
   }
 
   // Cards that scroll sideways, an arrow at each end.
   function scroller(nodes, className) {
     const track = add(el('div', 'game-row-track'), ...nodes);
     const by = (sign) => () => track.scrollBy({ left: sign * (track.clientWidth - 150), behavior: 'smooth' });
-    const prev = iconButton('prev', 'Scroll left', 'scroller prev', by(-1));
-    const next = iconButton('next', 'Scroll right', 'scroller next', by(1));
+    const prev = iconButton('prev', T('Scroll left'), 'scroller prev', by(-1));
+    const next = iconButton('next', T('Scroll right'), 'scroller next', by(1));
     prev.tabIndex = next.tabIndex = -1; // keys and controllers move along the cards instead
     const update = () => {
       prev.disabled = track.scrollLeft <= 2;
@@ -481,9 +454,11 @@ const UI = (function () {
     return { bar, panels, buttons, select, current: () => current };
   }
 
-  // The menu down the left of a page: a blue line on the chosen one.
+  // The menu down the left of a page: a blue line on the chosen one. An entry
+  // without a key is a heading.
   function sideMenu(nav, entries, current, onPick) {
     nav.replaceChildren(...entries.map(([key, label, count]) => {
+      if (key === null) return el('h3', 'side-heading', label);
       const link = el('button', 'side-tab', label);
       link.type = 'button';
       link.dataset.key = key;
@@ -497,19 +472,19 @@ const UI = (function () {
   // First, previous, page of pages, next, last. go(page) for each.
   function pager(page, pages, go) {
     const nav = el('nav', 'rbx-pager');
-    nav.setAttribute('aria-label', 'Pages');
+    nav.setAttribute('aria-label', T('Pages'));
     const arrow = (name, label, target, off) => {
       const node = iconButton(name, label, '', () => go(target));
       node.disabled = off;
       return node;
     };
-    const box = input({ type: 'number', value: page, label: 'Page' });
+    const box = input({ type: 'number', value: page, label: T('Page') });
     box.min = '1';
     box.max = String(pages);
     box.addEventListener('keydown', (event) => { if (event.key === 'Enter') go(Math.min(pages, Math.max(1, parseInt(box.value, 10) || 1))); });
-    return add(nav, arrow('first', 'First page', 1, page <= 1), arrow('prev', 'Previous page', page - 1, page <= 1),
-      el('span', null, 'Page'), box, el('span', null, `of ${number(pages)}`),
-      arrow('next', 'Next page', page + 1, page >= pages), arrow('last', 'Last page', pages, page >= pages));
+    return add(nav, arrow('first', T('First page'), 1, page <= 1), arrow('prev', T('Previous page'), page - 1, page <= 1),
+      el('span', null, T('Page')), box, el('span', null, T('of {0}', number(pages))),
+      arrow('next', T('Next page'), page + 1, page >= pages), arrow('last', T('Last page'), pages, page >= pages));
   }
 
   // --- menus under buttons --------------------------------------------------------------------------
@@ -558,14 +533,14 @@ const UI = (function () {
 
   // A small menu under a "..." button.
   function moreMenu(entries, label) {
-    const opener = iconButton('more', label || 'More', 'more-button');
+    const opener = iconButton('more', label || T('More'), 'more-button');
     return add(el('div', 'more-menu'), opener, popover(opener, (list) => menuRows(list, entries), 'menu-list'));
   }
 
   // --- people ----------------------------------------------------------------------------------------
 
-  const PRESENCE_TEXT = { studio: 'In Studio', online: 'Online', offline: 'Offline' };
-  const BC_NAMES = { BC: 'Builders Club', TBC: 'Turbo Builders Club', OBC: 'Outrageous Builders Club' };
+  const PRESENCE_TEXT = { studio: T('In Studio'), online: T('Online'), offline: T('Offline') };
+  const BC_NAMES = { BC: T('Builders Club'), TBC: T('Turbo Builders Club'), OBC: T('Outrageous Builders Club') };
 
   // presence: game | studio | online | offline. Servers before 1.8.0 only say who is in a game.
   function presenceOf(person) {
@@ -575,9 +550,9 @@ const UI = (function () {
 
   function presenceWord(person) {
     const presence = presenceOf(person);
-    if (presence !== 'game') return PRESENCE_TEXT[presence] || 'Offline';
+    if (presence !== 'game') return PRESENCE_TEXT[presence] || T('Offline');
     const where = person.online && person.online.gameName ? person.online : person;
-    return where.gameName ? `${where.gameName}${where.privateServer ? ' (private server)' : ''}` : 'In a game';
+    return where.gameName ? where.privateServer ? T('{0} (private server)', where.gameName) : where.gameName : T('In a game');
   }
 
   // Your own picture changes while the window is open: then it gets a new
@@ -606,17 +581,47 @@ const UI = (function () {
   }
 
   // The picture with the dot that says where they are.
-  const personPicture = (person, className, whole) => add(el('span', `picture-wrap p-${presenceOf(person)}`), avatarPicture(person.userId, person.name, className, whole), el('span', 'presence-dot'));
+  function personPicture(person, className, whole) {
+    const where = presenceOf(person);
+    return add(el('span', `picture-wrap p-${where}`), avatarPicture(person.userId, person.name, className, whole), add(el('span', 'presence-dot'), ICONS[`in-${where}`] ? icon(`in-${where}`) : null));
+  }
+
+  // The hat and its letters: blue, gold, black and orange.
 
   function bcTag(tier) {
     if (!BC_NAMES[tier]) return null;
-    const tag = el('span', `bc-tag bc-${tier.toLowerCase()}`, tier);
+    const tag = add(el('span', `bc-tag bc-${tier.toLowerCase()}`), icon(tier.toLowerCase()), el('b', null, tier));
     tag.title = BC_NAMES[tier];
     return tag;
   }
-  const adminTag = () => el('span', 'admin-tag', 'Admin');
+  const adminTag = () => el('span', 'admin-tag', T('Admin'));
 
-  // --- R$ --------------------------------------------------------------------------------------------
+  // --- ROBUX -----------------------------------------------------------------------------------------
+
+  // The Robux sign and the badge icons of 2017 are pictures only the server has
+  // (lib/art.js there; class has-art on <html>); without them, "R$" in a ring.
+  const ART = `${NET}api/launcher/art/`;
+  function findArt() {
+    const probe = new Image();
+    const found = (yes) => {
+      document.documentElement.classList.toggle('has-art', yes);
+      try { localStorage.setItem('rbx2017.art', yes ? '1' : ''); } catch (error) { /* asked again next time */ }
+    };
+    probe.onload = () => found(true);
+    probe.onerror = () => found(false);
+    probe.src = `${ART}robux.svg`;
+  }
+  try { if (localStorage.getItem('rbx2017.art')) document.documentElement.classList.add('has-art'); } catch (error) { /* no storage */ }
+  findArt();
+
+  // One of the badges players earn; a trophy where the server has no picture of it.
+  function badgePicture(key) {
+    const img = el('img', 'site-badge');
+    img.alt = '';
+    img.addEventListener('error', () => img.replaceWith(add(el('span', 'site-badge no-picture'), icon('trophy'))));
+    img.src = `${ART}badges/${encodeURIComponent(key)}.svg`;
+    return img;
+  }
 
   function rbxBadge(size) {
     const badge = el('span', `rbx-badge${size ? ` ${size}` : ''}`, 'R$');
@@ -624,14 +629,19 @@ const UI = (function () {
     return badge;
   }
 
-  // A price as the site shows one: the R$ mark and a green number.
+  // A price as the site shows one: the ROBUX mark and a green number.
   function priceNode(price, className) {
-    const node = el('span', `item-price${className ? ` ${className}` : ''}`);
-    if (price === null || price === undefined) { node.classList.add('off-sale'); node.textContent = 'Off Sale'; return node; }
-    if (price === 0) { node.textContent = 'Free'; return node; }
-    const said = el('span', null, number(price));
-    said.setAttribute('aria-label', `R$ ${number(price)}`);
-    return add(node, rbxBadge('small'), said);
+    if (price) return robuxNode(price, className);
+    const node = el('span', `item-price${className ? ` ${className}` : ''}`, price === 0 ? T('Free') : T('Off Sale'));
+    if (price !== 0) node.classList.add('off-sale');
+    return node;
+  }
+
+  // An amount of ROBUX (a balance, a value): 0 stays 0.
+  function robuxNode(amount, className) {
+    const said = el('span', null, number(amount));
+    said.setAttribute('aria-label', `${number(amount)} ROBUX`);
+    return add(el('span', `item-price${className ? ` ${className}` : ''}`), rbxBadge('small'), said);
   }
 
   // --- ads -------------------------------------------------------------------------------------------
@@ -643,7 +653,7 @@ const UI = (function () {
   const lastAds = {};
   function adSlot(size) {
     const slot = el('aside', `spot spot-${{ leaderboard: 'wide', skyscraper: 'tall', rectangle: 'box' }[size]} hidden`);
-    slot.setAttribute('aria-label', 'Advertisement');
+    slot.setAttribute('aria-label', T('Advertisement'));
     const show = (ad) => {
       const frame = a(() => {
         window.launcher.adClicked(ad.id);
@@ -653,10 +663,10 @@ const UI = (function () {
       }, 'spot-link');
       const img = el('img');
       [img.width, img.height] = AD_SIZES[size];
-      img.alt = ad.title || 'Advertisement';
+      img.alt = ad.title || T('Advertisement');
       img.addEventListener('error', () => { lastAds[size] = null; slot.classList.add('hidden'); });
       img.src = NET + String(ad.image).replace(/^\//, '');
-      slot.replaceChildren(add(frame, img), el('span', 'spot-note', 'Advertisement'));
+      slot.replaceChildren(add(frame, img), el('span', 'spot-note', T('Advertisement')));
       slot.classList.remove('hidden');
     };
     if (lastAds[size]) show(lastAds[size]);
@@ -690,10 +700,10 @@ const UI = (function () {
   return {
     NET, el, add, a, icon, button, textButton, iconButton, number, plural, short, message, tooOld, ask, whenText, dayText, megabytes, mbText, plainName,
     emptyState, loadingState, feedback, openDialog, closeDialog, dismissDialog, confirmBox, promptBox, dialogOpen: () => dialog,
-    field, input, checkLine, select, errorLine,
+    field, input, checkLine, toggle, select, errorLine,
     coverFor, thumbUrl, gameThumb, votes, voteBar, paintBar, paintBars, paintPlayers, gameCard, gameRow, gameGrid, skeletonCards, sectionHead, scroller,
     pageTabs, sideMenu, pager, popover, closePopover, popoverOpen: () => openPopover, menuRows, moreMenu,
-    presenceOf, presenceWord, avatarUrl, newAvatar, avatarPicture, personPicture, bcTag, adminTag, BC_NAMES, rbxBadge, priceNode, adSlot,
+    presenceOf, presenceWord, avatarUrl, newAvatar, avatarPicture, personPicture, bcTag, adminTag, BC_NAMES, rbxBadge, badgePicture, priceNode, robuxNode, findArt, adSlot,
     go: () => {}, // core.js
   };
 }());

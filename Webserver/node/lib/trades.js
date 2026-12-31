@@ -68,10 +68,11 @@ function sideProblem(side, owner, whose) {
   let value = 0;
   for (const uaid of side.uaids) {
     const copy = limiteds.copyOf(uaid);
-    if (!copy || copy.owner !== Number(owner)) return `${whose} no longer ${whose === 'You' ? 'have' : 'has'} one of those items.`;
+    if (!copy || copy.owner !== Number(owner)) return whose === 'You' ? 'You no longer have one of those items.' : 'They no longer have one of those items.';
     value += limiteds.rapOf(uaid);
   }
-  if (side.robux > Math.floor(value / 2)) return `R$ can be at most half the value of the items with it (R$ ${Math.floor(value / 2)}${whose === 'You' ? ' on your side' : ' on their side'}).`;
+  const most = Math.floor(value / 2);
+  if (side.robux > most) return whose === 'You' ? `The ROBUX on your side can be at most half the value of the items there (R$ ${most}).` : `The ROBUX on their side can be at most half the value of the items there (R$ ${most}).`;
   return null;
 }
 
@@ -84,7 +85,7 @@ function send(from, to, offer, request) {
   if (a === b) return { error: 'You can\'t trade with yourself.' };
   if (!bc(a)) return { error: 'Trading needs Builders Club.' };
   if (!bc(b)) return { error: 'They need Builders Club to trade.' };
-  if (require('./blocks').between(a, b)) return { error: 'You can\'t trade with this player.' };
+  if (require('./blocks').between(a, b) || !require('./accountsettings').allows(b, 'trade', a)) return { error: 'You can\'t trade with this player.' };
   const give = cleanSide(offer);
   const get = cleanSide(request);
   if (!give.uaids.length && !get.uaids.length) return { error: 'Put items in the trade.' };
@@ -140,7 +141,7 @@ function accept(tradeId, userId) {
   const fromPaid = trade.offer.robux ? robux().charge(trade.from, trade.offer.robux, `Trade #${trade.id}`) : { ok: true };
   if (!fromPaid.ok) {
     close(trade, 'invalid');
-    return { error: 'They no longer have the R$ in this trade.' };
+    return { error: 'They no longer have the ROBUX in this trade.' };
   }
   const toPaid = trade.request.robux ? robux().charge(trade.to, trade.request.robux, `Trade #${trade.id}`) : { ok: true };
   if (!toPaid.ok) {

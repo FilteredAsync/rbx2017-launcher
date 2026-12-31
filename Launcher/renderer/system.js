@@ -1,8 +1,8 @@
 'use strict';
 
-// Settings about this PC: Storage (game files, assets, what can be freed),
-// hosting a game and running the web server (only where the server is
-// installed), Setup, and About with the launcher's updates.
+// Settings about this PC: Storage (game files, assets, what can be freed, and
+// Setup), hosting a game and running the web server (only where the server is
+// installed), and About with the launcher's updates.
 
 const canHost = () => Boolean(state && state.canHost);
 
@@ -28,12 +28,12 @@ const statusLine = (id, className) => { const node = el('span', `status${classNa
 
 // --- Storage: the game files -------------------------------------------------------------------
 
-const storagePanel = settingsPanel('storage', 'Storage', { show: () => { showFiles(); showAssets(); showStorage(); } });
-const filesPart = settingsPart(storagePanel, 'Game Files');
+const storagePanel = settingsPanel('storage', T('Storage'), { show: () => { showInstallMode(); showFiles(); showAssets(); showStorage(); refreshChecks(); convertPart.parentNode.classList.toggle('hidden', !canHost()); } });
+const filesPart = settingsPart(storagePanel, T('Game Files'));
 const filesLead = filesPart.appendChild(el('p'));
 const filesServer = UI.input({ placeholder: 'https://play.example.com', className: 'text-input' });
-const filesField = filesPart.appendChild(UI.field('Server address', filesServer));
-const filesButton = button('Download', 'btn-green', downloadFiles);
+const filesField = filesPart.appendChild(UI.field(T('Server address'), filesServer));
+const filesButton = button(T('Download'), 'btn-green', downloadFiles);
 const filesBar = el('progress', 'hidden');
 filesBar.max = 1;
 add(filesPart, add(el('div', 'button-row'), filesButton, statusLine('files-status')), filesBar);
@@ -48,7 +48,7 @@ function showFiles() {
   if (downloadingFiles) return;
   filesField.classList.toggle('hidden', Boolean(state && state.fixedServer));
   if (!filesServer.value) filesServer.value = serverAddress();
-  filesLead.textContent = needed ? 'The game files are about 75 MB.' : 'Your server has a newer version of the game files.';
+  filesLead.textContent = needed ? T('The game files are about 75 MB.') : T('Your server has a newer version of the game files.');
 }
 
 // The first run: the game files come by themselves, whatever page is open, and
@@ -68,7 +68,7 @@ async function downloadFiles() {
   clearTimeout(filesAgain);
   filesAgain = null;
   downloadingFiles = true;
-  if (first) task('files', 'Getting the game…', { progress: null });
+  if (first) task('files', T('Getting the game…'), { progress: null });
   filesButton.disabled = true;
   filesBar.classList.remove('hidden');
   filesBar.removeAttribute('value');
@@ -79,13 +79,13 @@ async function downloadFiles() {
     downloadingFiles = false;
     setStatus('files-status', got.error, 'error');
     if (first) {
-      task('files', `The game did not download. ${got.error}`, { bad: true, action: ['Try Again', downloadFiles] });
+      task('files', T('The game did not download. {0}', got.error), { bad: true, action: [T('Try Again'), downloadFiles] });
       filesAgain = setTimeout(getFirstFiles, 30000);
     }
     return;
   }
-  setStatus('files-status', 'The game files are ready.', 'good');
-  if (first) task('files', 'The game is ready.', { done: true });
+  setStatus('files-status', T('The game files are ready.'), 'good');
+  if (first) task('files', T('The game is ready.'), { done: true });
   $('play-server').value = address;
   await api.setServer(address).catch(() => {});
   await refreshState();
@@ -98,57 +98,65 @@ async function downloadFiles() {
   }, 1500);
 }
 
-// Also while a game is starting: its loading screen says the same. The first
-// download shows on every page (also one that Play started).
+// The first download shows on every page (also one that Play started; the
+// loading screen has its own, games.js).
 api.onFilesProgress((info) => {
-  const starting = playStarting && loading;
   const first = Boolean(state && state.needsFiles);
-  const say = (text, onLoading, fraction) => {
+  const say = (text, fraction) => {
     setStatus('files-status', text);
-    if (first) task('files', fraction === undefined ? `Getting the game: ${text}` : `Getting the game, ${text}`, { progress: fraction === undefined ? null : fraction });
+    if (first) task('files', fraction === undefined ? T('Getting the game: {0}', text) : T('Getting the game, {0}', text), { progress: fraction === undefined ? null : fraction });
     if (fraction === undefined) filesBar.removeAttribute('value');
     else filesBar.value = fraction;
-    if (!starting) return;
-    setLoadingStatus(onLoading);
-    setLoadingBar(fraction === undefined ? null : fraction);
   };
   const [done, total] = [UI.mbText(info.received || 0), UI.mbText(info.total || 0)];
-  if (info.phase === 'checking') say('Contacting the server…', 'The server has new game files. Updating…');
-  if (info.phase === 'download') say(`${done} of ${total} MB`, `Updating the game files, ${done} of ${total} MB`, info.total ? info.received / info.total : 0);
-  if (info.phase === 'retry') say(`The connection dropped. Continuing from ${done} MB (try ${info.attempt})…`, `The connection dropped. Continuing the update from ${done} MB…`);
-  if (info.phase === 'unpack') say('Unpacking…', 'Installing the game files update…');
-  if (info.phase === 'done' && first) { task('files', 'The game is ready.', { done: true }); refreshState(); }
-  if (info.phase === 'done' && starting) setLoadingStatus('Game files updated. Joining the server…');
+  if (info.phase === 'checking') say(T('Contacting the server…'));
+  if (info.phase === 'download') say(T('{0} of {1} MB', done, total), info.total ? info.received / info.total : 0);
+  if (info.phase === 'retry') say(T('The connection dropped. Continuing from {0} MB (try {1})…', done, info.attempt));
+  if (info.phase === 'unpack') say(T('Unpacking…'));
+  if (info.phase === 'done' && first) { task('files', T('The game is ready.'), { done: true }); refreshState(); }
 });
 
 // --- Storage: assets of the games you play, and what can be deleted -----------------------------------
 
-const assetsPart = settingsPart(storagePanel, 'Game Assets');
-const assetsClear = button('Clear', 'btn-secondary btn-sm', async () => {
+const installPart = settingsPart(storagePanel, T('Installed as'));
+const installPick = UI.select([['launcher', T('Launcher')], ['standalone', T('Standalone')]], 'launcher', T('Installed as'), async (mode) => {
+  const done = await ask(api.setInstallMode(mode));
+  if (!done.ok) { feedback(done.error); return; }
+  state.installMode = done.data;
+  feedback(mode === 'standalone' ? T('The next time Radon Player opens the website, and Play there starts the game.') : T('Radon Player opens this window again.'), true);
+});
+settingLine(installPart, T('Launcher or standalone'), greyText(T('Standalone has no launcher window. You play from the website.')), installPick).classList.add('wide');
+const assetsPart = settingsPart(storagePanel, T('Game Downloads'));
+const assetsClear = button(T('Clear'), 'btn-secondary btn-sm', async () => {
   assetsClear.disabled = true;
   const cleared = await ask(api.clearAssetCache());
   if (!cleared.ok) feedback(cleared.error);
   showAssets();
 });
 const assetsText = statusLine('assets-status');
-settingLine(assetsPart, 'On this PC', assetsText, assetsClear);
+settingLine(assetsPart, T('On this PC'), assetsText, add(el('span', 'button-row'), a(['settings', { panel: 'general' }], 'btn btn-secondary btn-sm', T('Limit')), assetsClear));
+
+// Only an installed launcher that plays on its server has the choice.
+function showInstallMode() {
+  installPart.parentNode.classList.toggle('hidden', !(state && state.installMode));
+  if (state && state.installMode) installPick.value = state.installMode;
+}
 
 async function showAssets() {
   const got = await ask(api.assetCache());
   if (!got.ok) { setStatus('assets-status', got.error, 'error'); return; }
   const info = got.data;
-  setStatus('assets-status', info.limitBytes === 0 ? 'Turned off ("assetCacheMB": 0 in config\\client.json)' : `${UI.megabytes(info.bytes)} of up to ${UI.megabytes(info.limitBytes)}`);
-  assetsText.title = info.limitBytes === 0 ? '' : plural(info.files, 'file', 'files');
+  setStatus('assets-status', info.files ? UI.megabytes(info.bytes) : T('None'));
   assetsClear.disabled = info.files === 0;
 }
 
 const CLEANABLE = [
-  ['logs', 'Game logs and crash reports', 'Delete'],
-  ['updates', 'Launcher update files', 'Delete'],
-  ['leftovers', 'Unfinished downloads', 'Delete'],
-  ['studio', 'Studio', 'Remove'],
+  ['logs', T('Game logs and crash reports'), T('Delete')],
+  ['updates', T('Launcher update files'), T('Delete')],
+  ['leftovers', T('Unfinished downloads'), T('Delete')],
+  ['studio', T('Studio'), T('Remove')],
 ];
-const cleanPart = settingsPart(storagePanel, 'Free Up Space');
+const cleanPart = settingsPart(storagePanel, T('Free Up Space'));
 const cleanRows = {};
 let cleaning = false;
 for (const [kind, label, verb] of CLEANABLE) {
@@ -165,59 +173,59 @@ async function showStorage() {
     const part = got.data[kind];
     row.classList.toggle('hidden', !part);
     if (!part) continue;
-    size.textContent = part.files === 0 ? 'None' : UI.megabytes(part.bytes);
+    size.textContent = part.files === 0 ? T('None') : UI.megabytes(part.bytes);
     remove.disabled = cleaning || part.files === 0;
   }
 }
 
 async function clean(kind) {
   if (cleaning) return;
-  if (kind === 'studio' && !await UI.confirmBox({ title: 'Remove Studio', text: 'It downloads again the next time you open it.', yes: 'Remove', className: 'btn-primary' })) return;
+  if (kind === 'studio' && !await UI.confirmBox({ title: T('Remove Studio'), text: T('It downloads again the next time you open it.'), yes: T('Remove'), className: 'btn-primary' })) return;
   cleaning = true;
   for (const row of Object.values(cleanRows)) row.remove.disabled = true;
   const done = await ask(api.cleanStorage(kind));
   cleaning = false;
   if (!done.ok) feedback(done.error);
   else {
-    const kept = done.data.skipped ? ` ${plural(done.data.skipped, 'file is', 'files are')} in use and stayed.` : '';
-    feedback(`Freed ${UI.megabytes(done.data.bytes)}.${kept}`, true);
+    const kept = done.data.skipped ? ` ${T('Files still in use: {0}.', number(done.data.skipped))}` : '';
+    feedback(T('Freed {0}.', UI.megabytes(done.data.bytes)) + kept, true);
   }
   showStorage();
 }
 
 // --- Host a Game -------------------------------------------------------------------------------------
 
-const hostPanel = settingsPanel('host', 'Host a Game', { when: canHost, show: () => { fillHost(); loadHostPicture(); } });
-const hostPart = settingsPart(hostPanel, 'Host a Game');
+const hostPanel = settingsPanel('host', T('Host a Game'), { when: canHost, show: () => { fillHost(); loadHostPicture(); } });
+const hostPart = settingsPart(hostPanel, T('Host a Game'));
 const hostForm = hostPart.appendChild(el('form', 'form form-grid'));
 hostForm.addEventListener('submit', (event) => { event.preventDefault(); startHost(); });
 const host = {
   name: UI.input({ max: 100 }),
   place: UI.input({ max: 15 }),
   port: UI.input({ max: 5 }),
-  reach: UI.select([['tailscale', 'Tailscale'], ['custom', 'Another address']], 'tailscale'),
+  reach: UI.select([['tailscale', 'Tailscale'], ['custom', T('Another address')]], 'tailscale'),
   custom: UI.input({ placeholder: 'abc.gl.at.ply.gg:23456' }),
   central: UI.input({ placeholder: 'http://127.0.0.1' }),
   key: UI.input({ type: 'password', autocomplete: 'off' }),
 };
 host.place.inputMode = host.port.inputMode = 'numeric';
-const hostCustom = UI.field('Public game address', host.custom);
-const hostKey = UI.field('Host key', host.key, 'The last line of config\\host-key.txt on the web server PC');
-add(hostForm, UI.field('Game name', host.name), UI.field('Place ID', host.place), UI.field('Game port (UDP)', host.port),
-  UI.field('Players reach this PC through', host.reach), hostCustom, UI.field('Web server address', host.central), hostKey);
+const hostCustom = UI.field(T('Public game address'), host.custom);
+const hostKey = UI.field(T('Host key'), host.key, T('The last line of config\\host-key.txt on the web server PC'));
+add(hostForm, UI.field(T('Game name'), host.name), UI.field(T('Place ID'), host.place), UI.field(T('Game port (UDP)'), host.port),
+  UI.field(T('Players reach this PC through'), host.reach), hostCustom, UI.field(T('Web server address'), host.central), hostKey);
 const hostPicture = el('div', 'host-picture');
-const hostPictureRemove = button('Remove', 'btn-secondary btn-sm hidden', () => changeHostPicture('remove'));
-hostPart.append(add(el('div', 'host-picture-row'), hostPicture, add(el('div'), el('span', 'field-label', 'Thumbnail'),
-  add(el('div', 'button-row'), button('Choose Picture', 'btn-secondary btn-sm', () => changeHostPicture('pick')), hostPictureRemove), statusLine('thumb-status'))));
-const hostStart = button('Start', 'btn-green', startHost);
-const hostStop = button('Stop', 'btn-secondary danger hidden', stopHost);
+const hostPictureRemove = button(T('Remove'), 'btn-secondary btn-sm hidden', () => changeHostPicture('remove'));
+hostPart.append(add(el('div', 'host-picture-row'), hostPicture, add(el('div'), el('span', 'field-label', T('Thumbnail')),
+  add(el('div', 'button-row'), button(T('Choose Picture'), 'btn-secondary btn-sm', () => changeHostPicture('pick')), hostPictureRemove), statusLine('thumb-status'))));
+const hostStart = button(T('Start'), 'btn-green', startHost);
+const hostStop = button(T('Stop'), 'btn-secondary danger hidden', stopHost);
 const hostFacts = el('div', 'hidden');
 const hostAddress = el('span', 'selectable');
 const hostPlayers = el('span');
-settingLine(hostFacts, 'Address', hostAddress, null);
-settingLine(hostFacts, 'Players', hostPlayers, null);
+settingLine(hostFacts, T('Address'), hostAddress, null);
+settingLine(hostFacts, T('Players'), hostPlayers, null);
 add(hostPart, hostFacts, add(el('div', 'button-row'), hostStart, hostStop, statusLine('host-status')));
-hostPanel.append(logBox('host', 'Log', true));
+hostPanel.append(logBox('host', T('Log'), true));
 let hostFilled = false;
 let hostTimer = null;
 
@@ -254,10 +262,10 @@ host.place.addEventListener('input', loadHostPicture);
 async function startHost() {
   const port = Number(host.port.value);
   const custom = host.custom.value.trim();
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) { setStatus('host-status', 'The game port must be a number from 1024 to 65535.', 'error'); return; }
-  if (host.reach.value === 'custom' && !/^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]):\d{1,5}$/.test(custom)) { setStatus('host-status', 'The public game address must look like host:port.', 'error'); return; }
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) { setStatus('host-status', T('The game port must be a number from 1024 to 65535.'), 'error'); return; }
+  if (host.reach.value === 'custom' && !/^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]):\d{1,5}$/.test(custom)) { setStatus('host-status', T('The public game address must look like host:port.'), 'error'); return; }
   const config = {
-    gameName: host.name.value.trim() || 'My game',
+    gameName: host.name.value.trim() || T('My game'),
     placeId: host.place.value.trim() || '1818',
     gamePort: port,
     publicAddress: host.reach.value === 'tailscale' ? `tailscale:${port}` : custom,
@@ -265,7 +273,7 @@ async function startHost() {
   };
   if (hostNeedsKey()) config.hostKey = host.key.value.trim();
   hostStart.disabled = true;
-  setStatus('host-status', 'Starting, about 10 seconds…');
+  setStatus('host-status', T('Starting, about 10 seconds…'));
   const started = await ask(api.startHosting(config));
   hostStart.disabled = false;
   setStatus('host-status', started.ok ? '' : started.error, 'error');
@@ -275,7 +283,7 @@ async function startHost() {
 
 async function stopHost() {
   hostStop.disabled = true;
-  setStatus('host-status', 'Stopping…');
+  setStatus('host-status', T('Stopping…'));
   await ask(api.stopHosting());
   hostStop.disabled = false;
   setStatus('host-status', '');
@@ -285,7 +293,7 @@ async function stopHost() {
 
 async function paintHostPlayers() {
   const names = await api.players().catch(() => null);
-  hostPlayers.textContent = !Array.isArray(names) ? 'The game server is busy' : names.length ? names.join(', ') : 'Nobody yet';
+  hostPlayers.textContent = !Array.isArray(names) ? T('The game server is busy') : names.length ? names.join(', ') : T('Nobody yet');
 }
 
 // The thumbnail is kept on the web server for the place ID in the form.
@@ -301,14 +309,14 @@ function loadHostPicture() {
 function showHostPicture(dataUrl) {
   hostPicture.replaceChildren();
   hostPictureRemove.classList.toggle('hidden', !dataUrl);
-  if (!dataUrl) { hostPicture.append(UI.coverFor({ name: host.name.value || 'My game' })); return; }
+  if (!dataUrl) { hostPicture.append(UI.coverFor({ name: host.name.value || T('My game') })); return; }
   const img = el('img');
   img.alt = '';
   img.src = dataUrl;
   hostPicture.append(img);
 }
 async function changeHostPicture(action) {
-  setStatus('thumb-status', action === 'pick' ? 'Uploading…' : '');
+  setStatus('thumb-status', action === 'pick' ? T('Uploading…') : '');
   const done = await ask(api.hostThumbnail(pictureOptions(action)));
   setStatus('thumb-status', done.ok ? '' : done.error, 'error');
   if (!done.ok || done.data.canceled) return;
@@ -318,17 +326,17 @@ async function changeHostPicture(action) {
 
 // --- Web Server ------------------------------------------------------------------------------------------
 
-const webPanel = settingsPanel('server', 'Web Server', { when: canHost });
-const webPart = settingsPart(webPanel, 'Web Server');
+const webPanel = settingsPanel('server', T('Web Server'), { when: canHost });
+const webPart = settingsPart(webPanel, T('Web Server'));
 const webWord = el('b');
-const webStart = button('Start', 'btn-green btn-sm', async () => { webStart.disabled = true; await ask(api.startWeb()); refreshState(); findGames(); });
-const webStop = button('Stop', 'btn-secondary btn-sm', async () => { webStop.disabled = true; await ask(api.stopWeb()); refreshState(); });
-settingLine(webPart, 'Status', webWord, add(el('span', 'button-row'), webStart, webStop));
-settingLine(webPart, 'On this PC', el('code', null, 'http://127.0.0.1'));
+const webStart = button(T('Start'), 'btn-green btn-sm', async () => { webStart.disabled = true; await ask(api.startWeb()); refreshState(); findGames(); });
+const webStop = button(T('Stop'), 'btn-secondary btn-sm', async () => { webStop.disabled = true; await ask(api.stopWeb()); refreshState(); });
+settingLine(webPart, T('Status'), webWord, add(el('span', 'button-row'), webStart, webStop));
+settingLine(webPart, T('On this PC'), el('code', null, 'http://127.0.0.1'));
 const webTailscale = el('code');
-const webCopy = button('Copy', 'btn-secondary btn-sm', () => { if (state.web.tailscaleUrl) copyWith(webCopy, state.web.tailscaleUrl); });
-settingLine(webPart, 'For friends', webTailscale, webCopy);
-webPanel.append(logBox('web', 'Log', true));
+const webCopy = button(T('Copy'), 'btn-secondary btn-sm', () => { if (state.web.tailscaleUrl) copyWith(webCopy, state.web.tailscaleUrl); });
+settingLine(webPart, T('For friends'), webTailscale, webCopy);
+webPanel.append(logBox('web', T('Log'), true));
 
 // What runs on this PC, every time the state came in (app.js).
 function paintHosting() {
@@ -342,12 +350,12 @@ function paintHosting() {
     hostAddress.textContent = state.host.publicAddress;
     if (!hostTimer) { paintHostPlayers(); hostTimer = setInterval(paintHostPlayers, 8000); }
   } else if (hostTimer) { clearInterval(hostTimer); hostTimer = null; }
-  webWord.textContent = !state.web.running ? 'Stopped' : state.web.managed ? 'Running' : 'Running, started outside the launcher';
+  webWord.textContent = !state.web.running ? T('Stopped') : state.web.managed ? T('Running') : T('Running, started outside the launcher');
   webWord.className = state.web.running ? 'on' : '';
   webStart.classList.toggle('hidden', state.web.running);
   webStop.classList.toggle('hidden', !state.web.running);
   webStart.disabled = webStop.disabled = false;
-  webTailscale.textContent = state.web.tailscaleUrl || 'Tailscale is not connected';
+  webTailscale.textContent = state.web.tailscaleUrl || T('Tailscale is not connected');
   webCopy.disabled = !state.web.tailscaleUrl;
   paintHostFields();
 }
@@ -355,13 +363,12 @@ function paintHosting() {
 // --- Setup: what this PC needs, and place files from newer Studios ------------------------------------------
 
 const ACTION_LABELS = {
-  hosts: 'Add Hosts Entries',
-  firewall: 'Open Firewall',
-  'tailscale-download': 'Get Tailscale',
-  'download-files': 'Download',
+  hosts: T('Add Hosts Entries'),
+  firewall: T('Open Firewall'),
+  'tailscale-download': T('Get Tailscale'),
+  'download-files': T('Download'),
 };
-const setupPanel = settingsPanel('setup', 'Setup', { show: () => { refreshChecks(); convertPart.parentNode.classList.toggle('hidden', !canHost()); } });
-const checksPart = settingsPart(setupPanel, 'Setup', button('Check Again', 'btn-secondary btn-xs', () => refreshChecks()));
+const checksPart = settingsPart(storagePanel, T('Setup'), button(T('Check Again'), 'btn-secondary btn-xs', () => refreshChecks()));
 
 async function refreshChecks() {
   if (!checksPart.firstChild) checksPart.append(UI.loadingState());
@@ -369,41 +376,41 @@ async function refreshChecks() {
   checksPart.replaceChildren();
   if (!got.ok) { checksPart.append(UI.emptyState(got.error)); return; }
   for (const check of got.data) {
-    const fix = check.action ? button(ACTION_LABELS[check.action] || 'Fix', 'btn-secondary btn-sm', async () => {
-      if (check.action === 'download-files') { filesWanted = true; go('settings', { panel: 'storage' }); return; }
+    const fix = check.action ? button(ACTION_LABELS[check.action] || T('Fix'), 'btn-secondary btn-sm', async () => {
+      if (check.action === 'download-files') { filesWanted = true; showFiles(); $('pages').scrollTop = 0; return; }
       const started = await ask(api.runSetup(check.action));
       if (!started.ok) { feedback(started.error); return; }
-      fix.textContent = 'Started';
+      fix.textContent = T('Started');
       fix.disabled = true;
     }) : null;
-    if (fix && (check.action === 'hosts' || check.action === 'firewall')) fix.title = 'Asks Windows for permission';
-    checksPart.append(add(el('div', `check-row${check.ok ? ' ok' : ''}`), icon(check.ok ? 'check' : 'warn'), add(el('div', 'check-words'), el('div', null, check.label), el('div', 'text-secondary selectable', check.detail)), fix));
+    if (fix && (check.action === 'hosts' || check.action === 'firewall')) fix.title = T('Asks Windows for permission');
+    checksPart.append(add(el('div', `check-row${check.ok ? ' ok' : ''}`), icon(check.ok ? 'check' : 'warn'), add(el('div', 'check-words'), el('div', null, T.server(check.label)), el('div', 'text-secondary selectable', T.server(check.detail))), fix));
   }
 }
 
-const convertPart = settingsPart(setupPanel, 'Convert a Place File');
+const convertPart = settingsPart(storagePanel, T('Convert a Place File'));
 const convertId = UI.input({ max: 15, placeholder: '13822889' });
 convertId.inputMode = 'numeric';
 const convertReport = el('pre', 'log hidden');
-const convertInstall = button('Host This Place', 'btn-secondary hidden', installConverted);
+const convertInstall = button(T('Host This Place'), 'btn-secondary hidden', installConverted);
 let convertedPlace = null;
-add(convertPart, el('p', null, 'Makes a place saved by a newer Studio (.rbxlx) work in 2017.'),
-  add(el('div', 'form'), UI.field('Place ID on Roblox, if you know it', convertId)),
-  add(el('div', 'button-row'), button('Choose File', 'btn-primary', convertPlace), convertInstall, statusLine('convert-status')), convertReport);
+add(convertPart, el('p', null, T('Makes a place saved by a newer Studio (.rbxlx) work in 2017.')),
+  add(el('div', 'form'), UI.field(T('Place ID on Roblox, if you know it'), convertId)),
+  add(el('div', 'button-row'), button(T('Choose File'), 'btn-primary', convertPlace), convertInstall, statusLine('convert-status')), convertReport);
 
 async function convertPlace() {
   const placeId = convertId.value.trim();
-  if (placeId && !/^\d{1,15}$/.test(placeId)) { setStatus('convert-status', 'The place ID is a number, like 13822889.', 'error'); return; }
-  setStatus('convert-status', 'Converting…');
+  if (placeId && !/^\d{1,15}$/.test(placeId)) { setStatus('convert-status', T('The place ID is a number, like 13822889.'), 'error'); return; }
+  setStatus('convert-status', T('Converting…'));
   const got = await ask(api.convertPlace({ robloxPlaceId: placeId }));
   const result = got.ok ? got.data : { ok: false, error: got.error };
   if (result.canceled) { setStatus('convert-status', ''); return; }
   convertReport.classList.remove('hidden');
   convertInstall.classList.toggle('hidden', !result.ok);
   convertedPlace = result.ok ? result.output : null;
-  setStatus('convert-status', result.ok ? `Saved ${result.output.split(/[\\/]/).pop()}` : 'Could not convert it', result.ok ? 'good' : 'error');
+  setStatus('convert-status', result.ok ? T('Saved {0}', result.output.split(/[\\/]/).pop()) : T('Could not convert it'), result.ok ? 'good' : 'error');
   convertReport.textContent = result.ok
-    ? [...(result.universeId ? [`Universe ${result.universeId}`] : []), ...result.summary, '', `Saved to ${result.output}`].join('\n')
+    ? [...(result.universeId ? [T('Universe {0}', result.universeId)] : []), ...result.summary, '', T('Saved to {0}', result.output)].join('\n')
     : result.error;
 }
 
@@ -413,28 +420,28 @@ async function installConverted() {
   const result = got.ok ? got.data : { ok: false, error: got.error };
   if (result.canceled) return;
   convertInstall.classList.toggle('hidden', result.ok);
-  setStatus('convert-status', result.ok ? `Hosted from now on${result.backup ? ` (the old place is ${result.backup})` : ''}. Restart hosting to load it.` : result.error || 'Could not make it the hosted place.', result.ok ? 'good' : 'error');
+  setStatus('convert-status', result.ok ? (result.backup ? T('Hosted from now on (the old place is {0}). Restart hosting to load it.', result.backup) : T('Hosted from now on. Restart hosting to load it.')) : result.error || T('Could not make it the hosted place.'), result.ok ? 'good' : 'error');
 }
 
 // --- About and updates ----------------------------------------------------------------------------------------
 
-const aboutPanel = settingsPanel('about', 'About', { show: () => drawAbout() });
-const aboutPart = settingsPart(aboutPanel, 'About');
+const aboutPanel = settingsPanel('about', T('About'), { show: () => drawAbout() });
+const aboutPart = settingsPart(aboutPanel, T('About'));
 const aboutVersion = el('span', 'selectable');
 const aboutFiles = el('span', 'selectable');
 const aboutUpdate = el('span', 'text-secondary');
-const updateCheck = button('Check for Updates', 'btn-secondary btn-sm', async () => {
+const updateCheck = button(T('Check for Updates'), 'btn-secondary btn-sm', async () => {
   updateChecked = Date.now();
   const got = await ask(api.checkForUpdates());
   showUpdate(got.ok ? got.data : { state: 'error', message: got.error });
 });
-const updateRestart = button('Restart to Update', 'btn-green btn-sm hidden', restartToUpdate);
-settingLine(aboutPart, 'Launcher', aboutVersion, button('Update Log', 'btn-secondary btn-sm', () => showWhatsNew(null)));
-const aboutFilesRow = settingLine(aboutPart, 'Game files', aboutFiles, null);
-settingLine(aboutPart, 'Updates', aboutUpdate, add(el('span', 'button-row'), updateCheck, updateRestart));
-settingLine(aboutPart, 'Launcher log', greyText('Send it to your host when a game won’t start'), button('Open', 'btn-secondary btn-sm', () => api.openLauncherLog()));
-settingLine(aboutPart, 'Folders', '', add(el('span', 'button-row'), ...[['root', 'Launcher'], ['config', 'Config'], ['logs', 'Logs']].map(([which, label]) => button(label, 'btn-secondary btn-sm', () => api.openFolder(which)))));
-aboutPanel.append(logBox('play', 'Game Log'));
+const updateRestart = button(T('Restart to Update'), 'btn-green btn-sm hidden', restartToUpdate);
+settingLine(aboutPart, T('Launcher'), aboutVersion, button(T('Update Log'), 'btn-secondary btn-sm', () => showWhatsNew(null)));
+const aboutFilesRow = settingLine(aboutPart, T('Game files'), aboutFiles, null);
+settingLine(aboutPart, T('Updates'), aboutUpdate, add(el('span', 'button-row'), updateCheck, updateRestart));
+settingLine(aboutPart, T('Launcher log'), greyText(T('Send it to your host when a game won’t start')), button(T('Open'), 'btn-secondary btn-sm', () => api.openLauncherLog()));
+settingLine(aboutPart, T('Folders'), '', add(el('span', 'button-row'), ...[['root', T('Launcher')], ['config', T('Config')], ['logs', T('Logs')]].map(([which, label]) => button(label, 'btn-secondary btn-sm', () => api.openFolder(which)))));
+aboutPanel.append(logBox('play', T('Game Log')));
 
 let latestUpdate = null; // the newest update status from the main process
 let updateChecked = 0;
@@ -443,15 +450,15 @@ function drawAbout() {
   if (!state) return;
   aboutVersion.textContent = state.version;
   aboutFilesRow.classList.toggle('hidden', !state.filesVersion);
-  aboutFiles.textContent = state.filesVersion ? `Version ${state.filesVersion}` : '';
+  aboutFiles.textContent = state.filesVersion ? T('Version {0}', state.filesVersion) : '';
   const update = latestUpdate || state.update || {};
   const texts = {
-    checking: 'Checking…',
-    current: updateChecked ? `Up to date, checked at ${UI.whenText(new Date(updateChecked).toISOString())}` : 'Up to date',
-    downloading: `Downloading ${update.version || ''}, ${update.percent || 0}%`,
-    ready: `Version ${update.version} is ready`,
-    error: `Could not check: ${update.message || ''}`,
-    off: 'Off for this copy',
+    checking: T('Checking…'),
+    current: updateChecked ? T('Up to date, checked at {0}', UI.whenText(new Date(updateChecked).toISOString())) : T('Up to date'),
+    downloading: T('Downloading {0}, {1}%', update.version || '', update.percent || 0),
+    ready: T('Version {0} is ready', update.version),
+    error: T('Could not check: {0}', update.message || ''),
+    off: T('Off for this copy'),
   };
   aboutUpdate.textContent = texts[update.state] || '';
   updateCheck.classList.toggle('hidden', update.state === 'off' || update.state === 'ready');
@@ -464,11 +471,14 @@ function showUpdate(update) {
   latestUpdate = update || latestUpdate;
   const pill = $('update-pill');
   const word = update && update.state;
-  pill.classList.toggle('hidden', word !== 'downloading' && word !== 'ready');
-  pill.disabled = word !== 'ready';
-  if (word === 'downloading') pill.textContent = `Updating ${update.percent || 0}%`;
-  if (word === 'ready') pill.textContent = 'Restart to Update';
-  pill.title = update && update.version ? `Launcher ${update.version}` : '';
+  // The server has pages this launcher is too old for, and no update came yet.
+  const old = Boolean(state && state.pages && state.pages.tooOld) && word !== 'downloading' && word !== 'ready';
+  pill.classList.toggle('hidden', !old && word !== 'downloading' && word !== 'ready');
+  pill.disabled = word === 'downloading';
+  if (old) pill.textContent = T('New launcher available');
+  if (word === 'downloading') pill.textContent = T('Updating {0}%', update.percent || 0);
+  if (word === 'ready') pill.textContent = T('Restart to Update');
+  pill.title = update && update.version ? T('Launcher {0}', update.version) : '';
   drawAbout();
 }
 
@@ -476,7 +486,11 @@ async function restartToUpdate() {
   const done = await ask(api.installUpdate());
   if (!done.ok) feedback(done.error);
 }
-$('update-pill').addEventListener('click', restartToUpdate);
+$('update-pill').addEventListener('click', () => {
+  if (latestUpdate && latestUpdate.state === 'ready') { restartToUpdate(); return; }
+  go('settings', { panel: 'about' });
+  if (!updateCheck.disabled) updateCheck.click();
+});
 api.onUpdateStatus((update) => {
   if (update && update.state === 'current' && !updateChecked) updateChecked = Date.now();
   showUpdate(update);
@@ -490,12 +504,12 @@ async function showWhatsNew(version) {
   const entries = version ? changelog.filter((entry) => entry.version === version) : changelog;
   if (!entries.length) return;
   UI.openDialog({
-    title: version ? `What’s New in ${version}` : 'Update Log',
+    title: version ? T('What’s New in {0}', version) : T('Update Log'),
     className: 'wide',
     body: add(el('div', 'changelog'), ...entries.map((entry) => add(el('section', 'changelog-entry'),
       version ? null : add(el('h3'), el('span', null, entry.version), entry.date ? el('time', 'text-secondary', UI.dayText(`${entry.date}T12:00:00`, 'long')) : null),
       entry.title ? el('b', null, entry.title) : null,
       add(el('ul'), ...(entry.items || []).map((item) => el('li', null, item)))))),
-    buttons: [button('Close', 'btn-secondary', UI.closeDialog)],
+    buttons: [button(T('Close'), 'btn-secondary', UI.closeDialog)],
   });
 }

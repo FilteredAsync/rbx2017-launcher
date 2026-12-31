@@ -32,7 +32,7 @@ async function convert(bytes, shapesFor = null) {
   if (binary && input.xml.length > MAX_XML) return { bytes: rbxbinary.modelFor2017(bytes), how: 'repaired', notes: null };
   try {
     const unionShapes = shapesFor && ['Union', 'Intersect'].some((kind) => input.xml.includes(`class="${kind}Operation"`)) ? await shapesFor(input.xml) : new Map();
-    const result = placefile.convertPlace(input.xml, { unionShapes });
+    const result = placefile.convertPlace(input.xml, { unionShapes, model: true });
     return { bytes: rbxbinary.placeToStore(result.output).bytes, how: 'converted', notes: result.summary };
   } catch (error) {
     if (!binary) throw error;

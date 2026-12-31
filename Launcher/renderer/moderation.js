@@ -39,19 +39,19 @@ setInterval(checkModeration, MODERATION_MS);
 function moderationFacts(ban) {
   const facts = el('dl', 'notice-facts');
   const fact = (name, value, className) => { if (value) facts.append(add(el('div'), el('dt', null, name), el('dd', className, value))); };
-  fact('Reviewed', UI.whenText(ban.at, true));
-  fact('Reason', ban.reason);
-  fact('Moderator note', ban.note);
-  fact('Offending item', ban.text, 'notice-item');
+  fact(T('Reviewed'), UI.whenText(ban.at, true));
+  fact(T('Reason'), ban.reason);
+  fact(T('Moderator note'), ban.note);
+  fact(T('Offending item'), ban.text, 'notice-item');
   if (ban.type === 'ban') {
-    fact('Ends', !ban.until ? 'Never' : `${UI.dayText(ban.until, 'long')}${banIsOver(ban) ? '' : ` (${banLength(Date.parse(ban.until) - Date.now())} left)`}`);
+    fact(T('Ends'), !ban.until ? T('Never') : banIsOver(ban) ? UI.dayText(ban.until, 'long') : T('{0} ({1} left)', UI.dayText(ban.until, 'long'), banLength(Date.parse(ban.until) - Date.now())));
   }
   return facts;
 }
 
 // "I will follow the rules", then the button that says so to the server.
 function agreement(label) {
-  const line = UI.checkLine('I will follow the rules', false);
+  const line = UI.checkLine(T('I will follow the rules'), false);
   const yes = button(label, 'btn-green', async () => {
     yes.disabled = true;
     const done = await ask(api.acknowledge());
@@ -69,16 +69,16 @@ function agreement(label) {
 let warningDialog = null;
 function warn() {
   hideBan();
-  const { line, yes } = agreement('Continue');
+  const { line, yes } = agreement(T('Continue'));
   const about = moderation;
   const appeal = el('div');
   if (about.appeal) appeal.append(appealBox(about));
-  else if (about.canAppeal) appeal.append(textButton('Appeal this warning', () => { appeal.replaceChildren(appealBox(about)); appeal.querySelector('textarea').focus(); }));
+  else if (about.canAppeal) appeal.append(textButton(T('Appeal this warning'), () => { appeal.replaceChildren(appealBox(about)); appeal.querySelector('textarea').focus(); }));
   warningDialog = UI.openDialog({
-    title: 'Warning',
+    title: T('Warning'),
     className: 'wide',
     locked: true,
-    body: add(el('div'), el('p', null, `Something on your account broke the rules, ${me.account.name}.`), moderationFacts(about), line, appeal),
+    body: add(el('div'), el('p', null, T('Something on your account broke the rules, {0}.', me.account.name)), moderationFacts(about), line, appeal),
     buttons: [yes],
     focus: line.box,
     onClose: () => { warningDialog = null; },
@@ -98,41 +98,41 @@ function drawBan() {
   const ban = moderation;
   const over = banIsOver(ban);
   const card = add(el('section', 'section-content notice'),
-    el('h1', null, ban.until ? `Banned for ${banLength(Date.parse(ban.until) - Date.parse(ban.at))}` : 'Banned'),
-    el('p', null, `Your account broke the rules, ${me.account.name}.`), moderationFacts(ban));
+    el('h1', null, ban.until ? T('Banned for {0}', banLength(Date.parse(ban.until) - Date.parse(ban.at))) : T('Banned')),
+    el('p', null, T('Your account broke the rules, {0}.', me.account.name)), moderationFacts(ban));
   if (over) {
-    const { line, yes } = agreement('Reactivate My Account');
+    const { line, yes } = agreement(T('Reactivate My Account'));
     add(card, line, yes);
   }
   const brand = add(el('div', 'brand'), el('span', 'brand-logo'), el('span', 'brand-name', 'Radon'));
-  $('ban').replaceChildren(add(el('div', 'notice-page'), brand, card, appealBox(ban), add(el('p', 'notice-out'), button('Log Out', 'btn-secondary btn-sm', () => signOut()))));
+  $('ban').replaceChildren(add(el('div', 'notice-page'), brand, card, appealBox(ban), add(el('p', 'notice-out'), button(T('Log Out'), 'btn-secondary btn-sm', () => signOut()))));
   $('ban').classList.remove('hidden');
   const first = focusables($('ban'))[0];
   if (first) first.focus({ preventScroll: true });
 }
 
-const APPEAL_WORDS = { open: 'Waiting for an answer', accepted: 'Accepted', denied: 'Denied' };
+const APPEAL_WORDS = { open: T('Waiting for an answer'), accepted: T('Accepted'), denied: T('Denied') };
 function appealBox(ban) {
-  const box = add(el('section', `form notice-appeal${ban.type === 'ban' ? ' section-content' : ''}`), el('h2', null, 'Appeal'));
+  const box = add(el('section', `form notice-appeal${ban.type === 'ban' ? ' section-content' : ''}`), el('h2', null, T('Appeal')));
   const past = ban.appeal;
   if (past) {
     add(box, add(el('div', 'appeal-head'), el('b', null, APPEAL_WORDS[past.status] || past.status), el('span', 'text-secondary', UI.whenText(past.at, true))),
-      el('p', 'about-text', past.text), past.answer ? add(el('blockquote', 'appeal-answer'), el('b', null, 'Answer'), el('p', 'about-text', past.answer)) : null);
+      el('p', 'about-text', past.text), past.answer ? add(el('blockquote', 'appeal-answer'), el('b', null, T('Answer')), el('p', 'about-text', past.answer)) : null);
   }
   if (ban.canAppeal) {
     const text = UI.input({ rows: 5, max: 1000 });
-    const send = button('Send Appeal', 'btn-primary', async () => {
-      if (text.value.trim().length < 10) { feedback('Write a little more first.'); text.focus(); return; }
+    const send = button(T('Send Appeal'), 'btn-primary', async () => {
+      if (text.value.trim().length < 10) { feedback(T('Write a little more first.')); text.focus(); return; }
       send.disabled = true;
       const sent = await ask(api.appeal({ id: ban.id, text: text.value }));
       send.disabled = false;
       if (!sent.ok) { feedback(sent.error); return; }
-      feedback('Appeal sent.', true);
+      feedback(T('Appeal sent.'), true);
       if (sent.data.moderation) showModeration(sent.data.moderation);
       else checkModeration();
     });
-    add(box, UI.field('Why should this change?', text), add(el('div', 'form-buttons'), send));
+    add(box, UI.field(T('Why should this change?'), text), add(el('div', 'form-buttons'), send));
   }
-  if (ban.discord) box.append(add(el('p', 'appeal-discord'), button('Appeal on Discord', 'btn-secondary btn-sm', () => ask(api.openPage(ban.discord)).then((opened) => { if (!opened.ok) feedback(opened.error); }))));
+  if (ban.discord) box.append(add(el('p', 'appeal-discord'), button(T('Appeal on Discord'), 'btn-secondary btn-sm', () => ask(api.openPage(ban.discord)).then((opened) => { if (!opened.ok) feedback(opened.error); }))));
   return box;
 }

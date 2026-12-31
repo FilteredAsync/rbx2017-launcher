@@ -33,6 +33,7 @@ const gamepatches = require('./gamepatches');
 const attributes = require('./attributes');
 const luaulower = require('./luaulower');
 const apidump = require('./apidump');
+const newerinstances = require('./specialservice/fromplace');
 
 const LOCAL = 'http://localhost./';
 // The engines the converter knows (options.engine). Games run on 2017.
@@ -287,6 +288,7 @@ function convertScript(source, counts, scriptName, api, options) {
   const compat = luacompat.convertSource(text, {
     api, attributes: counts.attributesInUse, newerProperties: counts.newerProperties,
     lower: luau, standIns: stepOn(options, 'standIns'),
+    special: counts.newerClasses.size > 0 ? (given, marked) => newerinstances.rewrite(given, { classes: counts.newerClasses, marked }) : null,
   });
   if (compat.changes.length > 0) {
     text = compat.text;
@@ -1062,6 +1064,8 @@ function convertPlace(input, options) {
   // scripts there run once a player holds the tool.
   const guiScripts = new Set();
   let filtering = false;
+  counts.newerInstances = new Map();
+  counts.newerClasses = stepOn(options, 'newer') ? newerinstances.classesIn(input, { api, scripts: !options.model }) : new Set();
   if (standIns) for (const piece of pieces(input)) luacompat.newerPropertyNames(piece.toString('latin1'), counts.newerProperties, { api });
   for (const piece of pieces(dropSharedStrings(input, counts))) {
     // Latin-1 keeps every byte as it was; only ASCII markup is touched.
@@ -1113,7 +1117,7 @@ function convertPlace(input, options) {
         props = props.replace(/<!\[CDATA\[[\s\S]*?\]\]>|(<BinaryString\s+name="[^"]*")(?:\s*(\/>)|>\s*<!\[CDATA\[([A-Za-z0-9+/=\s]*)\]\]>\s*<\/BinaryString>)/g,
           (all, tag, empty, value) => (tag === undefined ? all : `${tag}>${empty ? '' : value}</BinaryString>`));
       }
-      if (known !== null && !known.has(className)) counts.unknownClasses.set(className, (counts.unknownClasses.get(className) || 0) + 1);
+      if (known !== null && !known.has(className) && !counts.newerClasses.has(className)) counts.unknownClasses.set(className, (counts.unknownClasses.get(className) || 0) + 1);
       // Attributes -> Value objects in a __2017Attributes child (lib/attributes.js).
       let attributeItems = '';
       const [, serialized] = [...props.matchAll(/<!\[CDATA\[[\s\S]*?\]\]>|<BinaryString\s+name="AttributesSerialize">([^<]+)<\/BinaryString>/g)].find((found) => found[1] !== undefined) || [];
@@ -1132,6 +1136,12 @@ function convertPlace(input, options) {
         }
       }
       let converted = convertProperties(className, props, options, counts);
+      // A ProximityPrompt and the like, for SpecialService (lib/specialservice/fromplace.js).
+      if (counts.newerClasses.has(className)) {
+        const made = newerinstances.convert(className, open, converted, api);
+        counts.newerInstances.set(className, (counts.newerInstances.get(className) || 0) + 1);
+        return made.open + made.props + close + made.children + attributeItems;
+      }
       // A UIListLayout that wraps (Wraps, 2023) -> a UIGridLayout of the same name.
       if (className === 'UIListLayout' && stepOn(options, 'wrapLists') && /<bool\s+name="Wraps">\s*true\s*<\/bool>/.test(props)) {
         const pad = /<UDim\s+name="Padding">\s*<S>([^<]*)<\/S>\s*<O>([^<]*)<\/O>\s*<\/UDim>/.exec(props);
@@ -1462,6 +1472,7 @@ function summarize(counts, options) {
   if (counts.collisionGroups > 0) lines.push(`  the place's ${counts.collisionGroups} collision groups written the ${year} way`);
   if (counts.movement) lines.push(`  a server script (ServerScriptService.__2017Movement) gives players the place's walk speed ${counts.movement.walk} and jump power ${counts.movement.jump}`);
   changed(counts.wrappingLists, 'wrapping lists (UIListLayout.Wraps) -> grids of the same name');
+  if (counts.newerInstances.size > 0) lines.push(`  newer instances through SpecialService: ${[...counts.newerInstances].map(([name, n]) => `${name} x${n}`).join(", ")}`);
   if (counts.standIns.size > 0) lines.push(`  newer classes as the nearest 2017 one: ${[...counts.standIns].map(([from, to]) => `${from} -> ${to}`).join(", ")}`);
   if (counts.madeFolders.size > 0) {
     lines.push(`  ${[...counts.madeFolders].map(([name, n]) => `${n} ${name}${n === 1 ? '' : 's'}`).join(', ')} where the ${year} engine does not allow them (it would refuse the whole place) -> folders of the same name`);

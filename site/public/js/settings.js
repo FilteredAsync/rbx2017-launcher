@@ -1,37 +1,50 @@
-// Settings: Account Info, Security, Builders Club and Theme, down the left
-// as in 2017. Theme works signed out too.
+// Settings: 2017's own tabs down the left, then Radon's (General, Theme and
+// About), which work signed out too.
 (function () {
   'use strict';
   var R = window.Rbx;
   var $ = R.$, el = R.el, add = R.add, a = R.a, button = R.button, number = R.number;
   var MIN_PASSWORD = 6;
-  var PROVIDER = { discord: 'Discord', roblox: 'Roblox' };
+  var PROVIDER = { discord: T('Discord'), roblox: T('Roblox') };
 
   function settingsPage() {
     var root = $('settings-root');
     root.appendChild(R.loadingState());
     R.loadMe(true).then(function (me) {
       var signedIn = Boolean(me && me.account);
-      var TABS = signedIn ? [['account', 'Account Info'], ['security', 'Security'], ['bc', 'Builders Club'], ['theme', 'Theme']] : [['theme', 'Theme']];
+      var TABS = (signedIn ? [['account', T('Account Info')], ['security', T('Security')], ['privacy', T('Privacy')], ['billing', T('Billing')], ['notifications', T('Notifications')]] : [])
+        .concat([[null, T('Radon Settings')], ['general', T('General')], ['theme', T('Theme')], ['about', T('About')]]);
       var nav = el('nav', 'side-menu');
-      nav.setAttribute('aria-label', 'Settings');
+      nav.setAttribute('aria-label', T('Settings'));
       var panel = el('div', 'side-main');
       root.textContent = '';
       root.appendChild(add(el('div', 'side-layout'), nav, panel));
       function show(key) {
-        if (!TABS.some(function (tab) { return tab[0] === key; })) key = TABS[0][0];
+        if (key === 'bc') key = 'billing'; // where it was before
+        if (!key || !TABS.some(function (tab) { return tab[0] === key; })) key = signedIn ? 'account' : 'general';
         R.sideMenu(nav, TABS, key, function (tab) { return '#' + tab; });
         panel.textContent = '';
         if (key === 'theme') {
-          if (!signedIn) panel.appendChild(add(el('p'), a('/login?next=' + encodeURIComponent('/my/account'), null, 'Log in'), ' for your account settings.'));
+          if (!signedIn) panel.appendChild(add(el('p'), a('/login?next=' + encodeURIComponent('/my/account'), null, T('Log in for your account settings.'))));
           R.themeSettings(panel);
-        } else if (key === 'bc') {
-          R.club(panel.appendChild(el('div')));
+        } else if (key === 'billing') {
+          billing(panel, me);
+        } else if (key === 'about') {
+          about(panel);
+        } else if (key === 'general' && !signedIn) {
+          general(panel, null);
+        } else if (key === 'general' || key === 'privacy' || key === 'notifications') {
+          panel.appendChild(R.loadingState());
+          R.call('GET', 'account/settings').then(function (result) {
+            panel.textContent = '';
+            if (!result.ok) { panel.appendChild(R.emptyState(result.data.error || T('Could not load your settings.'))); return; }
+            ({ general: general, privacy: privacy, notifications: notifications })[key](panel, result.data);
+          });
         } else {
           panel.appendChild(R.loadingState());
           R.call('GET', 'account/security').then(function (result) {
             panel.textContent = '';
-            if (!result.ok) { panel.appendChild(R.emptyState(result.data.error || 'Could not load your settings.')); return; }
+            if (!result.ok) { panel.appendChild(R.emptyState(result.data.error || T('Could not load your settings.'))); return; }
             if (key === 'security') security(panel, result.data); else account(panel, me, result.data);
           });
         }
@@ -47,6 +60,84 @@
     return box;
   }
 
+  // ---- privacy, notifications ----
+  var WHO = [['everyone', T('Everyone')], ['friends', T('Friends')], ['nobody', T('No one')]];
+
+  function pick(label, options, value, save) {
+    var select = el('select', 'select-input');
+    select.setAttribute('aria-label', label);
+    options.forEach(function (option) { var node = el('option', null, option[1]); node.value = option[0]; select.appendChild(node); });
+    select.value = value;
+    select.addEventListener('change', function () {
+      save(select.value).then(function (result) {
+        if (!result || result.ok) { value = select.value; return; }
+        select.value = value;
+        R.feedback(result.data.error || T('That did not work. Try again.'));
+      });
+    });
+    return select;
+  }
+
+  function change(part, key, value) {
+    var body = {};
+    body[part] = {};
+    body[part][key] = value;
+    return R.post('account/settings', body);
+  }
+
+  function privacy(panel, data) {
+    var contact = part(panel, T('Contact Settings'));
+    var other = part(panel, T('Other Settings'));
+    [[contact, 'message', T('Who can message me?')], [contact, 'chat', T('Who can chat with me?')], [other, 'join', T('Who can follow me into games?')],
+      [other, 'trade', T('Who can trade with me?')], [other, 'inventory', T('Who can see my inventory?')]].forEach(function (entry) {
+      var options = entry[1] === 'chat' ? WHO.slice(1) : WHO; // only friends chat
+      line(entry[0], entry[2], null, pick(entry[2], options, data.privacy[entry[1]], function (value) { return change('privacy', entry[1], value); }));
+    });
+  }
+
+  function noticeLine(box, name, key, data) {
+    line(box, name, null, R.toggle(name, data.notices[key], function (on) { return change('notices', key, on); }));
+  }
+
+  function notifications(panel, data) {
+    var box = part(panel, T('Notify me about'));
+    [[T('Messages and chat'), 'messages'], [T('Friend requests'), 'friends'], [T('Trades'), 'trades']].forEach(function (entry) { noticeLine(box, entry[0], entry[1], data); });
+  }
+
+  // ---- billing: Robux and Builders Club ----
+  function billing(panel, me) {
+    var box = part(panel, T('My Balance'));
+    line(box, 'ROBUX', me.robux ? R.robuxNode(me.robux.balance, 'inline') : '-', a('/my/transactions', 'btn btn-secondary btn-sm', T('Transactions')));
+    var club = panel.appendChild(el('section', 'section'));
+    club.appendChild(el('h2', null, T('Builders Club')));
+    R.club(club.appendChild(el('div')));
+  }
+
+  // ---- Radon Settings ----
+  function general(panel, data) {
+    var box = part(panel, T('General'));
+    var languages = [['', T('Same as this browser')]].concat(Object.keys(window.Lang.LANGUAGES).map(function (code) { return [code, window.Lang.LANGUAGES[code][0]]; }));
+    line(box, T('Language'), null, pick(T('Language'), languages, window.Lang.chosen, function (code) {
+      try { if (code) localStorage.setItem(window.Lang.KEY, code); else localStorage.removeItem(window.Lang.KEY); } catch (error) { /* this page only */ }
+      // The account remembers it too, for the launcher.
+      return Promise.resolve(data ? R.post('account/settings', { language: code }) : null).then(function () { location.reload(); });
+    }));
+    line(box, T('Radon tabs'), el('span', 'text-secondary', T('Pages and tabs Roblox did not have in 2017, in purple.')), R.toggle(T('Radon tabs'), 'extras' in document.documentElement.dataset, function (on) {
+      if (on) document.documentElement.dataset.extras = ''; else delete document.documentElement.dataset.extras;
+      try { if (on) localStorage.setItem('rbx2017.extras', '1'); else localStorage.removeItem('rbx2017.extras'); } catch (error) { /* this page only */ }
+      return { ok: true };
+    }));
+    if (data) noticeLine(box, T('Message notifications'), 'messages', data);
+  }
+
+  function about(panel) {
+    var box = part(panel, T('About Radon'));
+    line(box, T('Radon Player'), el('span', 'text-secondary', T('Windows, Linux')), a('/download', 'btn btn-secondary btn-sm', T('Download')));
+    line(box, T('Help'), null, a('/help', 'btn btn-secondary btn-sm', T('Open')));
+    line(box, T('Source code'), null, a('https://github.com/FilteredAsync/rbx2017-launcher', 'btn btn-secondary btn-sm', T('GitHub')));
+    box.appendChild(el('p', 'text-secondary about-note', T('Radon is a fan project. It is not affiliated with or endorsed by Roblox Corporation.')));
+  }
+
   function editButton(label, onClick) {
     var node = el('button', 'edit-button');
     node.type = 'button';
@@ -59,7 +150,7 @@
 
   // Name on the left, value, and what you can do on the right.
   function line(box, name, value, action) {
-    var row = add(el('div', 'setting-row'), el('span', 'setting-name', name), typeof value === 'string' ? el('span', 'setting-value', value) : add(el('span', 'setting-value'), value), add(el('span', 'setting-action'), action));
+    var row = add(el('div', 'setting-row'), el('span', 'setting-name', name), value === null ? null : typeof value === 'string' ? el('span', 'setting-value', value) : add(el('span', 'setting-value'), value), add(el('span', 'setting-action'), action));
     box.appendChild(row);
     return row;
   }
@@ -77,12 +168,12 @@
     var code = null;
     if (options.secure) {
       password = passwordInput();
-      form.appendChild(R.field('Password', password));
+      form.appendChild(R.field(T('Password'), password));
     }
     function askCode() {
       if (code) { code.select(); return; }
       code = R.input({ max: 20, autocomplete: 'one-time-code' });
-      form.insertBefore(R.field('Code from your app, or a backup code', code), error);
+      form.insertBefore(R.field(T('Code from your app, or a backup code'), code), error);
       code.focus();
     }
     var error = form.appendChild(el('p', 'form-error hidden'));
@@ -90,8 +181,8 @@
     function say(text) { error.textContent = text; error.classList.remove('hidden'); }
     function submit(event) {
       if (event) event.preventDefault();
-      if (password && !password.value) { say('Type your password.'); return; }
-      if (code && !code.value.trim()) { say('Type a code.'); return; }
+      if (password && !password.value) { say(T('Type your password.')); return; }
+      if (code && !code.value.trim()) { say(T('Type a code.')); return; }
       var proof = password ? { password: password.value } : {};
       if (code) proof.code = code.value.trim();
       var asked = options.send(proof);
@@ -101,7 +192,7 @@
         go.disabled = false;
         if (!result.ok) {
           // The first time the new field says it all.
-          if (result.data.needCode && !code) error.classList.add('hidden'); else say(result.data.error || 'That did not work.');
+          if (result.data.needCode && !code) error.classList.add('hidden'); else say(result.data.error || T('That did not work.'));
           if (result.data.needCode) askCode();
           return;
         }
@@ -115,7 +206,7 @@
     var hidden = form.appendChild(el('button', 'sr-only', options.yes));
     hidden.type = 'submit';
     hidden.tabIndex = -1;
-    return R.openDialog({ title: options.title, body: form, buttons: [go, button('Cancel', 'btn-secondary', R.closeDialog)], foot: options.foot });
+    return R.openDialog({ title: options.title, body: form, buttons: [go, button(T('Cancel'), 'btn-secondary', R.closeDialog)], foot: options.foot });
   }
 
   function passwordInput() { return R.input({ type: 'password', autocomplete: 'current-password', max: 200 }); }
@@ -123,35 +214,35 @@
   // ---- account info ----
   function account(panel, me, data) {
     function redraw(fresh) { panel.textContent = ''; account(panel, me, fresh); }
-    var info = part(panel, 'Account Info');
-    line(info, 'Username', me.account.name, editButton('Change username', function () { changeName(me, data, panel); }));
-    line(info, 'Password', '••••••••', editButton('Change password', changePassword));
-    if (data.username.previous.length) line(info, 'Past usernames', data.username.previous.join(', '));
+    var info = part(panel, T('Account Info'));
+    line(info, T('Username'), me.account.name, editButton(T('Change username'), function () { changeName(me, data, panel); }));
+    line(info, T('Password'), '••••••••', editButton(T('Change password'), changePassword));
+    if (data.username.previous.length) line(info, T('Past usernames'), data.username.previous.join(', '));
 
-    var personal = part(panel, 'Personal');
-    var bio = R.input({ rows: 4, max: 200, label: 'About you', placeholder: 'Say something about yourself' });
+    var personal = part(panel, T('Personal'));
+    var bio = R.input({ rows: 4, max: 200, label: T('About you'), placeholder: T('Say something about yourself') });
     bio.className = 'text-input';
     bio.disabled = true;
     R.call('GET', 'profile/' + me.account.userId).then(function (result) { bio.value = result.ok ? result.data.bio || '' : ''; bio.disabled = !result.ok; });
-    add(personal, bio, add(el('div', 'form-buttons'), button('Save', 'btn-secondary btn-sm', function () {
-      R.post('profile', { bio: bio.value }).then(function (result) { R.feedback(result.ok ? 'Saved.' : (result.data.error || 'That did not work.'), result.ok); });
+    add(personal, bio, add(el('div', 'form-buttons'), button(T('Save'), 'btn-secondary btn-sm', function () {
+      R.post('profile', { bio: bio.value }).then(function (result) { R.feedback(result.ok ? T('Saved.') : (result.data.error || T('That did not work.')), result.ok); });
     })));
 
-    var links = part(panel, 'Linked Accounts');
+    var links = part(panel, T('Linked Accounts'));
     ['discord', 'roblox'].forEach(function (provider) {
       var linked = data.links[provider];
-      if (provider === 'discord' && !linked && !data.providers.discord) { line(links, 'Discord', el('span', 'text-secondary', 'Not available yet')); return; }
-      line(links, PROVIDER[provider], linked ? linked.username : el('span', 'text-secondary', 'Not linked'),
-        linked ? button('Unlink', 'btn-secondary btn-sm', function () { unlink(provider, linked, redraw); }) : button('Link', 'btn-secondary btn-sm', function () { link(provider, data, redraw); }));
+      if (provider === 'discord' && !linked && !data.providers.discord) { line(links, T('Discord'), el('span', 'text-secondary', T('Not available yet'))); return; }
+      line(links, PROVIDER[provider], linked ? linked.username : el('span', 'text-secondary', T('Not linked')),
+        linked ? button(T('Unlink'), 'btn-secondary btn-sm', function () { unlink(provider, linked, redraw); }) : button(T('Link'), 'btn-secondary btn-sm', function () { link(provider, data, redraw); }));
     });
   }
 
   function changeName(me, data, panel) {
     if (data.username.balance < data.username.price) {
       R.openDialog({
-        title: 'Change Username',
-        body: add(el('p'), 'A new username costs ', R.priceNode(data.username.price, 'inline'), '. You have ', R.robuxNode(data.username.balance || 0, 'inline'), '.'),
-        buttons: [a('/robux', 'btn btn-green', 'Get R$'), button('Cancel', 'btn-secondary', R.closeDialog)],
+        title: T('Change Username'),
+        body: add(el('p'), Lang.fill(T('A new username costs {0}. You have {1}.'), R.priceNode(data.username.price, 'inline'), R.robuxNode(data.username.balance || 0, 'inline'))),
+        buttons: [a('/robux', 'btn btn-green', T('Get ROBUX')), button(T('Cancel'), 'btn-secondary', R.closeDialog)],
       });
       return;
     }
@@ -159,17 +250,17 @@
     name.spellcheck = false;
     var password = passwordInput();
     formDialog({
-      title: 'Change Username', yes: 'Buy', className: 'btn-green',
-      intro: add(el('p'), 'A new username costs ', R.priceNode(data.username.price, 'inline'), '.'),
-      fields: [{ label: 'New username', input: name }, { label: 'Password', input: password }],
-      foot: el('p', 'modal-foot', 'Your balance after this will be R$ ' + number(data.username.balance - data.username.price) + '.'),
+      title: T('Change Username'), yes: T('Buy'), className: 'btn-green',
+      intro: add(el('p'), Lang.fill(T('A new username costs {0}.'), R.priceNode(data.username.price, 'inline'))),
+      fields: [{ label: T('New username'), input: name }, { label: T('Password'), input: password }],
+      foot: el('p', 'modal-foot', T('Your balance after this will be R$ {0}.', number(data.username.balance - data.username.price))),
       send: function () {
-        if (!/^[A-Za-z0-9_]{3,20}$/.test(name.value.trim())) return 'Usernames are 3 to 20 letters, digits or underscores.';
-        if (!password.value) return 'Type your password.';
+        if (!/^[A-Za-z0-9_]{3,20}$/.test(name.value.trim())) return T('Usernames are 3 to 20 letters, digits or underscores.');
+        if (!password.value) return T('Type your password.');
         return R.post('account/username', { name: name.value.trim(), password: password.value });
       },
       done: function (result) {
-        R.feedback('You are ' + result.account.name + ' now.', true);
+        R.feedback(T('You are {0} now.', result.account.name), true);
         R.refreshMe().then(function (fresh) {
           R.call('GET', 'account/security').then(function (next) { if (next.ok && fresh.account) { panel.textContent = ''; account(panel, fresh, next.data); } });
         });
@@ -182,23 +273,23 @@
     var next = R.input({ type: 'password', autocomplete: 'new-password', max: 200 });
     var again = R.input({ type: 'password', autocomplete: 'new-password', max: 200 });
     formDialog({
-      title: 'Change Password', yes: 'Update',
-      fields: [{ label: 'Current password', input: current }, { label: 'New password', input: next }, { label: 'New password again', input: again }],
+      title: T('Change Password'), yes: T('Update'),
+      fields: [{ label: T('Current password'), input: current }, { label: T('New password'), input: next }, { label: T('New password again'), input: again }],
       send: function () {
-        if (!current.value || !next.value) return 'Type your current and new password.';
-        if (next.value.length < MIN_PASSWORD) return 'Pick a new password of at least ' + MIN_PASSWORD + ' characters.';
-        if (next.value !== again.value) return 'The new passwords don’t match.';
+        if (!current.value || !next.value) return T('Type your current and new password.');
+        if (next.value.length < MIN_PASSWORD) return T('Pick a new password of at least {0} characters.', MIN_PASSWORD);
+        if (next.value !== again.value) return T('The new passwords don’t match.');
         return R.post('password', { current: current.value, password: next.value });
       },
-      done: function () { R.feedback('Password changed. You were logged out everywhere else.', true); },
+      done: function () { R.feedback(T('Password changed. You were logged out everywhere else.'), true); },
     });
   }
 
   // ---- linking Discord and Roblox ----
   function unlink(provider, linked, redraw) {
     formDialog({
-      title: 'Unlink ' + PROVIDER[provider], yes: 'Unlink', secure: true,
-      intro: el('p', null, linked.username + ' will no longer be linked.'),
+      title: T('Unlink {0}', PROVIDER[provider]), yes: T('Unlink'), secure: true,
+      intro: el('p', null, T('{0} will no longer be linked.', linked.username)),
       send: function (proof) { return R.post('account/unlink', Object.assign({ provider: provider }, proof)); },
       done: redraw,
     });
@@ -207,7 +298,7 @@
   function link(provider, data, redraw) {
     if (provider === 'roblox' && !data.providers.roblox) { linkByProfile(redraw); return; }
     formDialog({
-      title: 'Link ' + PROVIDER[provider], yes: 'Next', secure: true,
+      title: T('Link {0}', PROVIDER[provider]), yes: T('Next'), secure: true,
       send: function (proof) { return R.post('account/link', Object.assign({ provider: provider }, proof)); },
       done: function (step) { waitForLink(provider, step.url, redraw); },
     });
@@ -216,7 +307,7 @@
   // Discord's or Roblox's page opens beside this one and ends with a question
   // there. This looks again when you come back, and now and then.
   function waitForLink(provider, url, redraw) {
-    var open = a(url, 'btn btn-primary', 'Open ' + PROVIDER[provider]);
+    var open = a(url, 'btn btn-primary', T('Open {0}', PROVIDER[provider]));
     open.target = '_blank';
     open.rel = 'noopener noreferrer';
     var timer = null;
@@ -224,14 +315,14 @@
       R.call('GET', 'account/security').then(function (fresh) {
         if (timer === null || !fresh.ok || !fresh.data.links[provider]) return;
         R.closeDialog();
-        R.feedback(PROVIDER[provider] + ' is linked.', true);
+        R.feedback(T('{0} is linked.', PROVIDER[provider]), true);
         redraw(fresh.data);
       });
     }
     R.openDialog({
-      title: 'Link ' + PROVIDER[provider],
-      body: el('p', null, 'Say yes on ' + PROVIDER[provider] + '’s page, then come back.'),
-      buttons: [open, button('Cancel', 'btn-secondary', R.closeDialog)],
+      title: T('Link {0}', PROVIDER[provider]),
+      body: el('p', null, T('Say yes on {0}’s page, then come back.', PROVIDER[provider])),
+      buttons: [open, button(T('Cancel'), 'btn-secondary', R.closeDialog)],
       onClose: function () { clearInterval(timer); timer = null; window.removeEventListener('focus', look); },
     });
     timer = setInterval(function () { if (!document.hidden) look(); }, 6000);
@@ -242,33 +333,33 @@
   function linkByProfile(redraw) {
     var name = R.input({ max: 20, autocomplete: 'off' });
     formDialog({
-      title: 'Link Roblox', yes: 'Next', secure: true,
-      fields: [{ label: 'Your Roblox username', input: name }],
-      send: function (proof) { return name.value.trim() ? R.post('account/link', Object.assign({ provider: 'roblox', username: name.value.trim() }, proof)) : 'Type your Roblox username.'; },
+      title: T('Link Roblox'), yes: T('Next'), secure: true,
+      fields: [{ label: T('Your Roblox username'), input: name }],
+      send: function (proof) { return name.value.trim() ? R.post('account/link', Object.assign({ provider: 'roblox', username: name.value.trim() }, proof)) : T('Type your Roblox username.'); },
       done: function (step) {
         var phrase = el('p', 'link-phrase', step.phrase);
-        var profile = a(/^https:\/\/www\.roblox\.com\//.test(step.profileUrl) ? step.profileUrl : 'https://www.roblox.com/', null, step.username + '’s profile');
+        var profile = a(/^https:\/\/www\.roblox\.com\//.test(step.profileUrl) ? step.profileUrl : 'https://www.roblox.com/', null, T('{0}’s profile', step.username));
         profile.target = '_blank';
         profile.rel = 'noopener noreferrer';
-        var body = add(el('div'), add(el('p'), 'Put these words in the About of ', profile, ' on Roblox, then come back.'), phrase, el('p', 'form-error hidden'));
-        var check = button('Check', 'btn-primary', function () {
+        var body = add(el('div'), add(el('p'), Lang.fill(T('Put these words in the About of {0} on Roblox, then come back.'), profile)), phrase, el('p', 'form-error hidden'));
+        var check = button(T('Check'), 'btn-primary', function () {
           check.disabled = true;
           R.post('account/link/check', { provider: 'roblox' }).then(function (result) {
             check.disabled = false;
-            if (result.ok) { R.closeDialog(); R.feedback('Roblox is linked. You can take the words out again.', true); redraw(result.data); return; }
-            body.lastChild.textContent = result.data.error || 'That did not work.';
+            if (result.ok) { R.closeDialog(); R.feedback(T('Roblox is linked. You can take the words out again.'), true); redraw(result.data); return; }
+            body.lastChild.textContent = result.data.error || T('That did not work.');
             body.lastChild.classList.remove('hidden');
           });
         });
-        var copy = button('Copy', 'btn-secondary', function () { copyText(step.phrase, copy); });
-        R.openDialog({ title: 'Link Roblox', body: body, buttons: [check, copy] });
+        var copy = button(T('Copy'), 'btn-secondary', function () { copyText(step.phrase, copy); });
+        R.openDialog({ title: T('Link Roblox'), body: body, buttons: [check, copy] });
       },
     });
   }
 
   function copyText(text, node) {
     if (!navigator.clipboard) return;
-    navigator.clipboard.writeText(text).then(function () { node.textContent = 'Copied'; }, function () {});
+    navigator.clipboard.writeText(text).then(function () { node.textContent = T('Copied'); }, function () {});
   }
 
   // ---- security: two-step verification ----
@@ -282,27 +373,27 @@
       R.call('GET', 'account/security').then(function (result) { if (result.ok) redraw(Object.assign({}, result.data, { backupCodes: codes || null })); });
     }
     var two = data.twoStep;
-    var box = part(panel, '2-Step Verification');
-    box.appendChild(add(el('div', 'step-state' + (two.enabled ? ' on' : '')), R.icon('shield'), add(el('div'), el('b', null, two.enabled ? 'On' : 'Off'),
-      el('p', 'text-secondary', two.enabled ? 'Logging in takes your password and a second step. In Studio, on phones and on Xbox, type a code right after your password.' : 'Protect your account with a second step when you log in.'))));
-    line(box, 'Authenticator app', el('span', 'text-secondary', two.totp ? 'On' : 'Authy, Google Authenticator or similar'),
-      two.totp ? button('Turn Off', 'btn-secondary btn-sm', turnOff) : button('Set Up', 'btn-primary btn-sm', setUp));
+    var box = part(panel, T('2-Step Verification'));
+    box.appendChild(add(el('div', 'step-state' + (two.enabled ? ' on' : '')), R.icon('shield'), add(el('div'), el('b', null, two.enabled ? T('On') : T('Off')),
+      el('p', 'text-secondary', two.enabled ? T('Logging in takes your password and a second step. In Studio, on phones and on Xbox, type a code right after your password.') : T('Protect your account with a second step when you log in.')))));
+    line(box, T('Authenticator app'), el('span', 'text-secondary', two.totp ? T('On') : T('Authy, Google Authenticator or similar')),
+      two.totp ? button(T('Turn Off'), 'btn-secondary btn-sm', turnOff) : button(T('Set Up'), 'btn-primary btn-sm', setUp));
     ['discord', 'roblox'].forEach(function (provider) {
       var linked = data.links[provider];
       // Only while the provider's own sign-in works here: that is what answers.
       if (!data.providers[provider] && !two[provider]) return;
-      line(box, PROVIDER[provider], el('span', 'text-secondary', two[provider] ? 'On, ' + (linked ? linked.username : '') : linked ? linked.username : 'Not linked'),
-        linked || two[provider] ? button(two[provider] ? 'Turn Off' : 'Turn On', 'btn-secondary btn-sm', function () { useProvider(provider, !two[provider]); })
-          : a('#account', 'btn btn-secondary btn-sm', 'Link'));
+      line(box, PROVIDER[provider], el('span', 'text-secondary', two[provider] ? [T('On'), linked && linked.username].filter(Boolean).join(', ') : linked ? linked.username : T('Not linked')),
+        linked || two[provider] ? button(two[provider] ? T('Turn Off') : T('Turn On'), 'btn-secondary btn-sm', function () { useProvider(provider, !two[provider]); })
+          : a('#account', 'btn btn-secondary btn-sm', T('Link')));
     });
-    if (two.enabled) line(box, 'Backup codes', el('span', 'text-secondary', two.backupLeft + ' left'), button('New Codes', 'btn-secondary btn-sm', newCodes));
+    if (two.enabled) line(box, T('Backup codes'), el('span', 'text-secondary', T('{0} left', two.backupLeft)), button(T('New Codes'), 'btn-secondary btn-sm', newCodes));
 
-    var pass = part(panel, 'Password');
-    line(pass, 'Password', '••••••••', button('Change', 'btn-secondary btn-sm', changePassword));
+    var pass = part(panel, T('Password'));
+    line(pass, T('Password'), '••••••••', button(T('Change'), 'btn-secondary btn-sm', changePassword));
 
     function setUp() {
       formDialog({
-        title: 'Set Up Authenticator', yes: 'Next', secure: true,
+        title: T('Set Up Authenticator'), yes: T('Next'), secure: true,
         send: function (proof) { return R.post('account/2fa/start', proof); },
         done: scan,
       });
@@ -310,16 +401,16 @@
 
     function scan(start) {
       var qr = el('img', 'qr');
-      qr.alt = 'QR code';
+      qr.alt = T('QR code');
       qr.src = 'data:image/svg+xml,' + encodeURIComponent(start.qr);
       var key = el('code', 'setup-key', String(start.secret).replace(/(.{4})(?=.)/g, '$1 '));
       var code = R.input({ max: 7, autocomplete: 'one-time-code', placeholder: '000000' });
       code.inputMode = 'numeric';
       formDialog({
-        title: 'Set Up Authenticator', yes: 'Verify',
-        intro: add(el('div', 'setup-box'), el('p', null, 'Scan this with your authenticator app.'), qr, add(el('p', 'text-secondary'), 'Or type this key: ', key)),
-        fields: [{ label: 'Code from the app', input: code }],
-        send: function () { return /^\d{6}$/.test(code.value.replace(/\s/g, '')) ? R.post('account/2fa/enable', { code: code.value.replace(/\s/g, '') }) : 'Type the 6 digits.'; },
+        title: T('Set Up Authenticator'), yes: T('Verify'),
+        intro: add(el('div', 'setup-box'), el('p', null, T('Scan this with your authenticator app.')), qr, add(el('p', 'text-secondary'), T('Or type this key:') + ' ', key)),
+        fields: [{ label: T('Code from the app'), input: code }],
+        send: function () { return /^\d{6}$/.test(code.value.replace(/\s/g, '')) ? R.post('account/2fa/enable', { code: code.value.replace(/\s/g, '') }) : T('Type the 6 digits.'); },
         done: function (result) { reload(result.backupCodes); },
       });
     }
@@ -328,15 +419,15 @@
       var password = passwordInput();
       var code = R.input({ max: 20, autocomplete: 'one-time-code' });
       formDialog({
-        title: 'Turn Off Authenticator', yes: 'Turn Off', fields: [{ label: 'Password', input: password }, { label: 'Code from the app, or a backup code', input: code }],
-        send: function () { return password.value && code.value.trim() ? R.post('account/2fa/disable', { password: password.value, code: code.value.trim() }) : 'Type your password and a code.'; },
+        title: T('Turn Off Authenticator'), yes: T('Turn Off'), fields: [{ label: T('Password'), input: password }, { label: T('Code from the app, or a backup code'), input: code }],
+        send: function () { return password.value && code.value.trim() ? R.post('account/2fa/disable', { password: password.value, code: code.value.trim() }) : T('Type your password and a code.'); },
         done: function () { reload(); },
       });
     }
 
     function useProvider(provider, on) {
       formDialog({
-        title: on ? 'Use ' + PROVIDER[provider] : 'Turn Off ' + PROVIDER[provider], yes: on ? 'Turn On' : 'Turn Off', secure: true,
+        title: on ? T('Use {0}', PROVIDER[provider]) : T('Turn Off {0}', PROVIDER[provider]), yes: on ? T('Turn On') : T('Turn Off'), secure: true,
         send: function (proof) { return R.post('account/2fa/provider', Object.assign({ provider: provider, on: on }, proof)); },
         done: redraw,
       });
@@ -344,7 +435,7 @@
 
     function newCodes() {
       formDialog({
-        title: 'New Backup Codes', yes: 'Make Codes', secure: true, intro: el('p', null, 'Your old codes stop working.'),
+        title: T('New Backup Codes'), yes: T('Make Codes'), secure: true, intro: el('p', null, T('Your old codes stop working.')),
         send: function (proof) { return R.post('account/2fa/backup', proof); },
         done: function (result) { reload(result.backupCodes); },
       });
@@ -354,10 +445,10 @@
   function showCodes(codes) {
     var list = el('ul', 'backup-codes');
     codes.forEach(function (code) { list.appendChild(el('li', null, code)); });
-    var copy = button('Copy', 'btn-secondary', function () { copyText(codes.join('\n'), copy); });
+    var copy = button(T('Copy'), 'btn-secondary', function () { copyText(codes.join('\n'), copy); });
     R.openDialog({
-      title: 'Backup Codes', body: add(el('div'), el('p', null, 'Keep these somewhere safe. Each one lets you in once if you lose your phone.'), list),
-      buttons: [button('Done', 'btn-primary', R.closeDialog), copy],
+      title: T('Backup Codes'), body: add(el('div'), el('p', null, T('Keep these somewhere safe. Each one lets you in once if you lose your phone.')), list),
+      buttons: [button(T('Done'), 'btn-primary', R.closeDialog), copy],
     });
   }
 

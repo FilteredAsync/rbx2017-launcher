@@ -21,22 +21,22 @@
 
   // ---- parts the chat page uses too ----
   function sameDay(one, two) { return new Date(one).toDateString() === new Date(two).toDateString(); }
-  function clock(iso) { return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
-  function monthDay(iso) { return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
+  function clock(iso) { return new Date(iso).toLocaleTimeString(Lang.locale, { hour: 'numeric', minute: '2-digit' }); }
+  function monthDay(iso) { return new Date(iso).toLocaleDateString(Lang.locale, { month: 'short', day: 'numeric' }); }
   function partner(convo) { return convo.members.filter(function (m) { return !m.self; })[0] || convo.members[0]; }
   function lastLine(convo) {
-    if (!convo.last) return convo.type === 'group' ? 'No messages yet' : R.presenceWord(partner(convo));
-    return (convo.last.mine ? 'You: ' : convo.type === 'group' ? convo.last.name + ': ' : '') + convo.last.text;
+    if (!convo.last) return convo.type === 'group' ? T('No messages yet') : R.presenceWord(partner(convo));
+    return (convo.last.mine ? T('You:') + ' ' : convo.type === 'group' ? convo.last.name + ': ' : '') + convo.last.text;
   }
 
   // The messages as rows: a line for each day, and names on groups' first ones.
   function messageRows(messages, group) {
-    if (!messages.length) return [el('p', 'chat-none', 'Say hi!')];
+    if (!messages.length) return [el('p', 'chat-none', T('Say hi!'))];
     var rows = [];
     messages.forEach(function (m, i) {
       var before = messages[i - 1];
       var newDay = !before || !sameDay(before.at, m.at);
-      if (newDay) rows.push(el('p', 'chat-day', (sameDay(m.at, Date.now()) ? 'Today' : monthDay(m.at)) + ' | ' + clock(m.at)));
+      if (newDay) rows.push(el('p', 'chat-day', (sameDay(m.at, Date.now()) ? T('Today') : monthDay(m.at)) + ' | ' + clock(m.at)));
       var run = !newDay && before.from === m.from && new Date(m.at) - new Date(before.at) < RUN;
       var bubble = el('span', 'chat-msg-text', m.text);
       bubble.title = R.whenText(m.at, true);
@@ -54,21 +54,21 @@
     var chosen = {};
     var grid = add(el('div', 'picker-grid'), R.loadingState());
     var name = R.input({ max: 50 });
-    var nameField = add(el('div', 'hidden'), R.field('Group name', name));
-    var yes = button(inIt ? 'Add' : 'Chat', 'btn-primary', function () {
+    var nameField = add(el('div', 'hidden'), R.field(T('Group name'), name));
+    var yes = button(inIt ? T('Add') : T('Chat'), 'btn-primary', function () {
       var ids = Object.keys(chosen).map(Number);
-      if (!ids.length) { R.feedback('Pick a friend first.'); return; }
+      if (!ids.length) { R.feedback(T('Pick a friend first.')); return; }
       yes.disabled = true;
       done(ids, name.value).then(function (error) {
         yes.disabled = false;
         if (error) R.feedback(error); else R.closeDialog();
       });
     });
-    R.openDialog({ title: inIt ? 'Add Friends' : 'New Chat', body: add(el('div', 'chat-picker form'), nameField, grid), buttons: [yes, button('Cancel', 'btn-secondary', R.closeDialog)] });
+    R.openDialog({ title: inIt ? T('Add Friends') : T('New Chat'), body: add(el('div', 'chat-picker form'), nameField, grid), buttons: [yes, button(T('Cancel'), 'btn-secondary', R.closeDialog)] });
     R.call('GET', 'friends/all').then(function (result) {
       grid.textContent = '';
       var list = (result.data.friends || []).filter(function (f) { return !(inIt || []).some(function (m) { return m.userId === f.userId; }); });
-      if (!list.length) { grid.appendChild(el('p', 'chat-none', !result.ok ? result.data.error || 'Could not load friends.' : inIt ? 'All your friends are in it already.' : 'No friends yet.')); return; }
+      if (!list.length) { grid.appendChild(el('p', 'chat-none', !result.ok ? result.data.error || T('Could not load friends.') : inIt ? T('All your friends are in it already.') : T('No friends yet.'))); return; }
       list.forEach(function (friend) {
         var chip = el('button', 'picker-friend');
         chip.type = 'button';
@@ -85,12 +85,12 @@
   // The chat for the friends picked: { id } or { error }.
   function chatWith(ids, title) {
     return R.call('POST', ids.length === 1 ? 'talk/chat/start' : 'talk/chat/group', ids.length === 1 ? { userId: ids[0] } : { userIds: ids, title: title }).then(function (r) {
-      if (!r.ok) return { error: r.data.error || 'That did not work.' };
-      if (r.data.rejected && r.data.rejected.length) R.feedback('Couldn’t add ' + r.data.rejected.join(', ') + '.');
+      if (!r.ok) return { error: r.data.error || T('That did not work.') };
+      if (r.data.rejected && r.data.rejected.length) R.feedback(T('Couldn’t add {0}.', r.data.rejected.join(', ')));
       return { id: r.data.conversation.id };
     });
   }
-  function typingText(names) { return names && names.length ? names.join(', ') + (names.length === 1 ? ' is' : ' are') + ' typing…' : ''; }
+  function typingText(names) { return names && names.length ? (names.length === 1 ? T('{0} is typing…', names[0]) : T('{0} are typing…', names.join(', '))) : ''; }
 
   // ---- the dock ----
   function startDock(me) {
@@ -116,14 +116,14 @@
     root.id = 'chat-dock';
     var count = el('span', 'menu-count hidden');
     count.id = 'dock-count'; // site.js showCounts
-    var tab = add(el('button', 'dock-title'), icon('chat'), el('span', null, 'Chat'), count);
+    var tab = add(el('button', 'dock-title'), icon('chat'), el('span', null, T('Chat')), count);
     tab.type = 'button';
     tab.addEventListener('click', function () { showList(!listOpen, true); });
-    var find = R.input({ max: 30, placeholder: 'Search friends', autocomplete: 'off', label: 'Search friends' });
+    var find = R.input({ max: 30, placeholder: T('Search friends'), autocomplete: 'off', label: T('Search friends') });
     find.addEventListener('input', drawList);
     var listBox = el('div', 'chat-list');
-    var list = add(el('section', 'dock-panel dock-list closed'), add(el('header', 'dock-head'), tab, iconButton('pencil', 'New Chat', newChat)), add(el('div', 'dock-find'), icon('search'), find), listBox);
-    list.setAttribute('aria-label', 'Chat');
+    var list = add(el('section', 'dock-panel dock-list closed'), add(el('header', 'dock-head'), tab, iconButton('pencil', T('New Chat'), newChat)), add(el('div', 'dock-find'), icon('search'), find), listBox);
+    list.setAttribute('aria-label', T('Chat'));
     root.appendChild(list);
     document.body.appendChild(root);
     document.body.classList.add('has-dock');
@@ -156,7 +156,7 @@
       askedAt = Date.now();
       return R.call('GET', 'talk/chat').then(function (result) {
         asking = false;
-        listError = result.ok ? '' : result.data.error || 'Could not load chats.';
+        listError = result.ok ? '' : result.data.error || T('Could not load chats.');
         if (result.ok) {
           loaded = true;
           convos = result.data.conversations || [];
@@ -189,7 +189,7 @@
         row.appendChild(add(el('span', 'chat-item-side'), c.last ? el('time', null, sameDay(c.last.at, Date.now()) ? clock(c.last.at) : monthDay(c.last.at)) : null, c.unread ? el('span', 'menu-count', c.unread) : null));
         listBox.appendChild(row);
       });
-      if (!listBox.firstChild) listBox.appendChild(el('p', 'chat-none', listError || (!loaded ? 'Loading…' : q ? 'Nobody by that name.' : 'Add friends to chat with them.')));
+      if (!listBox.firstChild) listBox.appendChild(el('p', 'chat-none', listError || (!loaded ? T('Loading…') : q ? T('Nobody by that name.') : T('Add friends to chat with them.'))));
     }
     function chatRow(person, title, line, onClick) {
       var row = add(el('button', 'chat-item'), R.personPicture(person), add(el('span', 'chat-item-words'), el('b', null, title), el('span', null, line)));
@@ -226,7 +226,7 @@
       R.call('GET', 'talk/chat/' + win.id).then(function (result) {
         win.reading = false;
         if (windows.indexOf(win) < 0) return;
-        if (!result.ok) { shut(win); if (focus) R.feedback(result.data.error || 'Could not open it.'); return; }
+        if (!result.ok) { shut(win); if (focus) R.feedback(result.data.error || T('Could not open it.')); return; }
         win.shown = result.data.messages || [];
         win.lastSeq = win.shown.length ? win.shown[win.shown.length - 1].seq : 0;
         win.oldest = win.shown.length ? win.shown[0].seq : 0;
@@ -271,7 +271,7 @@
     function older(win) {
       R.call('GET', 'talk/chat/' + win.id + '?before=' + win.oldest).then(function (result) {
         if (windows.indexOf(win) < 0) return;
-        if (!result.ok) { R.feedback(result.data.error || 'That did not work.'); return; }
+        if (!result.ok) { R.feedback(result.data.error || T('That did not work.')); return; }
         var before = result.data.messages || [];
         win.hasOlder = before.length >= 50;
         if (before.length) { win.shown = before.concat(win.shown); win.oldest = before[0].seq; }
@@ -320,29 +320,29 @@
       win.facts = facts;
       var group = c.type === 'group';
       var other = partner(c);
-      var state = group ? c.members.length + ' people' : (other.presence || 'offline') === 'offline' ? '' : R.presenceWord(other);
+      var state = group ? R.plural(c.members.length, 'person', 'people') : (other.presence || 'offline') === 'offline' ? '' : R.presenceWord(other);
       var title = add(el('button', 'dock-title'), R.personPicture(other), add(el('span', 'dock-words'), el('b', null, c.title), state ? el('span', null, state) : null), win.closed && c.unread ? el('span', 'menu-count', c.unread) : null);
       title.type = 'button';
-      title.title = win.closed ? 'Open' : 'Minimize';
+      title.title = win.closed ? T('Open') : T('Minimize');
       title.setAttribute('aria-expanded', win.closed ? 'false' : 'true');
       title.addEventListener('click', function () { fold(win, !win.closed); });
       win.head.textContent = '';
       win.head.classList.toggle('new', Boolean(win.closed && c.unread));
       win.head.appendChild(title);
       if (!win.closed) {
-        var gear = iconButton('cog', 'Options');
+        var gear = iconButton('cog', T('Options'));
         win.head.appendChild(add(el('div', 'more-menu'), gear, R.popover(gear, function (box) {
-          c.members.filter(function (m) { return !m.self; }).forEach(function (m) { box.appendChild(a(R.profileUrl(m.userId), null, group ? m.name : 'View Profile')); });
+          c.members.filter(function (m) { return !m.self; }).forEach(function (m) { box.appendChild(a(R.profileUrl(m.userId), null, group ? m.name : T('View Profile'))); });
           if (!group) {
-            var complain = el('button', null, 'Report Abuse');
+            var complain = el('button', null, T('Report Abuse'));
             complain.type = 'button';
             complain.addEventListener('click', function () { R.report({ about: 'chat', id: win.id }, c.title); });
             box.appendChild(complain);
             return;
           }
-          [['Add Friends', function () { pickFriends(win.convo.members, function (ids) { return change(win, 'add', { userIds: ids }); }); }, 'menu-line'], ['Rename', function () { rename(win); }]]
-            .concat(c.isOwner ? c.members.filter(function (m) { return !m.self; }).map(function (m) { return ['Remove ' + m.name, function () { removeMember(win, m); }]; }) : [])
-            .concat([['Leave', function () { leave(win); }]]).forEach(function (entry) {
+          [[T('Add Friends'), function () { pickFriends(win.convo.members, function (ids) { return change(win, 'add', { userIds: ids }); }); }, 'menu-line'], [T('Rename'), function () { rename(win); }]]
+            .concat(c.isOwner ? c.members.filter(function (m) { return !m.self; }).map(function (m) { return [T('Remove {0}', m.name), function () { removeMember(win, m); }]; }) : [])
+            .concat([[T('Leave'), function () { leave(win); }]]).forEach(function (entry) {
               var node = el('button', entry[2] || null, entry[0]);
               node.type = 'button';
               node.addEventListener('click', entry[1]);
@@ -350,7 +350,7 @@
             });
         }, 'menu-list')));
       }
-      win.head.appendChild(iconButton('close', 'Close', function () { shut(win); }));
+      win.head.appendChild(iconButton('close', T('Close'), function () { shut(win); }));
     }
 
     // The box to type in, or why there is none; what is being typed stays.
@@ -362,7 +362,7 @@
         return;
       }
       if (win.input) return;
-      var input = R.input({ max: maxText, placeholder: 'Send a message', autocomplete: 'off', label: 'Message ' + win.convo.title });
+      var input = R.input({ max: maxText, placeholder: T('Send a message'), autocomplete: 'off', label: T('Message {0}', win.convo.title) });
       var form = add(el('form', 'chat-form'), input);
       var typed = 0;
       var sending = false;
@@ -379,7 +379,7 @@
         sending = true;
         R.call('POST', 'talk/chat/' + win.id + '/send', { text: text }).then(function (r) {
           sending = false;
-          if (!r.ok) { R.feedback(r.data.error || 'Not sent.'); return; }
+          if (!r.ok) { R.feedback(r.data.error || T('Not sent.')); return; }
           if (input.value.trim() === text) input.value = '';
           typed = 0;
           talkedAt = Date.now();
@@ -397,7 +397,7 @@
       var box = win.box;
       var near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
       box.textContent = '';
-      if (win.hasOlder) box.appendChild(button('Older messages', 'btn-secondary btn-xs chat-older', function () { older(win); }));
+      if (win.hasOlder) box.appendChild(button(T('Older messages'), 'btn-secondary btn-xs chat-older', function () { older(win); }));
       messageRows(win.shown, win.convo.type === 'group').forEach(function (row) { box.appendChild(row); });
       if (stick || near) box.scrollTop = box.scrollHeight;
     }
@@ -405,25 +405,25 @@
     // ---- groups, and new chats ----
     function change(win, verb, body) {
       return R.call('POST', 'talk/chat/' + win.id + '/' + verb, body).then(function (r) {
-        if (!r.ok) return r.data.error || 'That did not work.';
-        if (r.data.rejected && r.data.rejected.length) R.feedback('Couldn’t add ' + r.data.rejected.join(', ') + '.');
+        if (!r.ok) return r.data.error || T('That did not work.');
+        if (r.data.rejected && r.data.rejected.length) R.feedback(T('Couldn’t add {0}.', r.data.rejected.join(', ')));
         load();
         return '';
       });
     }
     function tell(error) { if (error) R.feedback(error); return !error; }
     function rename(win) {
-      R.promptBox({ title: 'Rename Group', label: 'Name', value: win.convo.customTitle || '', max: 50, yes: 'Save' }).then(function (name) {
+      R.promptBox({ title: T('Rename Group'), label: T('Name'), value: win.convo.customTitle || '', max: 50, yes: T('Save') }).then(function (name) {
         if (name !== null) change(win, 'rename', { title: name }).then(tell);
       });
     }
     function removeMember(win, member) {
-      R.confirmBox({ title: 'Remove from Group', text: 'Remove ' + member.name + ' from this group?', yes: 'Remove', className: 'btn-primary' }).then(function (yes) {
+      R.confirmBox({ title: T('Remove from Group'), text: T('Remove {0} from this group?', member.name), yes: T('Remove'), className: 'btn-primary' }).then(function (yes) {
         if (yes) change(win, 'remove', { userId: member.userId }).then(tell);
       });
     }
     function leave(win) {
-      R.confirmBox({ title: 'Leave Group', text: 'Leave “' + win.convo.title + '”?', yes: 'Leave', className: 'btn-primary' }).then(function (yes) {
+      R.confirmBox({ title: T('Leave Group'), text: T('Leave “{0}”?', win.convo.title), yes: T('Leave'), className: 'btn-primary' }).then(function (yes) {
         if (yes) change(win, 'leave', {}).then(function (error) { if (tell(error)) shut(win); });
       });
     }

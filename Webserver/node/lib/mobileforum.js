@@ -16,7 +16,7 @@ const accounts = require('./accounts');
 const forums = require('./forums');
 const look = require('./mobilelook');
 
-const { escapeHtml } = look;
+const { escapeHtml, escapeOwn } = look;
 
 module.exports = function mobileForum({ page, send, q, redirect, sameSite, form, backTo, NEXT }) {
   const nameOf = (userId) => {
@@ -38,9 +38,9 @@ module.exports = function mobileForum({ page, send, q, redirect, sameSite, form,
 
   function index(ctx) {
     if (ctx.method !== 'GET') return NEXT;
-    return page(ctx, 'Forums', `<h1>Forums</h1>${forums.sections().map((section) => `${look.head(escapeHtml(section.name))}<div class="list">${section.forums.map((f) => `<a class="line whole" href="/Forum/ShowForum.aspx?ForumID=${f.id}">`
-      + `<b>${escapeHtml(f.name)}</b><span>${escapeHtml(f.description)}</span><div class="sub">${count(f.threads, 'thread', 'threads')} · ${count(f.posts, 'post', 'posts')}</div>`
-      + `${f.last ? `<div class="sub cut">Last post ${escapeHtml(when(f.last.at))} by ${escapeHtml(nameOf(f.last.by))}</div>` : ''}</a>`).join('')}</div>`).join('')}`);
+    return page(ctx, 'Forums', `<h1>Forums</h1>${forums.sections().map((section) => `${look.head(escapeOwn(section.name))}<div class="list">${section.forums.map((f) => `<a class="line whole" href="/Forum/ShowForum.aspx?ForumID=${f.id}">`
+      + `<b>${escapeOwn(f.name)}</b><span>${escapeOwn(f.description)}</span><div class="sub">${count(f.threads, 'thread', 'threads')} · ${count(f.posts, 'post', 'posts')}</div>`
+      + `${f.last ? `<div class="sub cut">Last post ${escapeOwn(when(f.last.at))} by ${escapeHtml(nameOf(f.last.by))}</div>` : ''}</a>`).join('')}</div>`).join('')}`);
   }
 
   function showForum(ctx) {
@@ -50,10 +50,10 @@ module.exports = function mobileForum({ page, send, q, redirect, sameSite, form,
     const who = accounts.fromRequest(ctx.req);
     const result = forums.threadsOf(f.id, { page: q(ctx, 'page') });
     const canPost = who && (!f.adminOnly || forums.isAdmin(who.userId));
-    return page(ctx, f.name, `${title(`${FORUMS} › ${escapeHtml(f.section)}`, escapeHtml(f.name))}${look.note(ctx)}${canPost ? `<p style="margin-bottom:12px"><a class="b grey" href="/Forum/AddPost.aspx?ForumID=${f.id}">New Thread</a></p>` : ''}`
+    return page(ctx, f.name, `${title(`${FORUMS} › ${escapeOwn(f.section)}`, escapeOwn(f.name))}${look.note(ctx)}${canPost ? `<p style="margin-bottom:12px"><a class="b grey" href="/Forum/AddPost.aspx?ForumID=${f.id}">New Thread</a></p>` : ''}`
       + (result.threads.length ? `<div class="list">${result.threads.map((t) => `<a class="line whole" href="/Forum/ShowPost.aspx?PostID=${t.id}"><b>${t.locked ? `${look.ICONS.lock} ` : ''}${escapeHtml(t.title)}</b>`
         + `<div class="sub cut">${t.pinned ? '<span class="owned">Pinned</span> · ' : ''}${escapeHtml(nameOf(t.author))} · ${count(t.posts.length - 1, 'reply', 'replies')} · ${count(t.views, 'view', 'views')}</div>`
-        + `<div class="sub">Last post ${escapeHtml(when(t.lastPostAt))}</div></a>`).join('')}</div>` : look.empty('No threads yet.'))
+        + `<div class="sub">Last post ${escapeOwn(when(t.lastPostAt))}</div></a>`).join('')}</div>` : look.empty('No threads yet.'))
       + pager(result, (n) => `/Forum/ShowForum.aspx?ForumID=${f.id}&page=${n}`));
   }
 
@@ -64,11 +64,11 @@ module.exports = function mobileForum({ page, send, q, redirect, sameSite, form,
     const f = forums.forum(t.forumId);
     const who = accounts.fromRequest(ctx.req);
     const result = forums.postsOf(t, { page: q(ctx, 'page') === 'last' ? 1e9 : q(ctx, 'page') });
-    let body = `${title(`${FORUMS} › <a href="/Forum/ShowForum.aspx?ForumID=${f.id}">${escapeHtml(f.name)}</a>`, `${t.locked ? `${look.ICONS.lock} ` : ''}${escapeHtml(t.title)}`)}${look.note(ctx)}`;
+    let body = `${title(`${FORUMS} › <a href="/Forum/ShowForum.aspx?ForumID=${f.id}">${escapeOwn(f.name)}</a>`, `${t.locked ? `${look.ICONS.lock} ` : ''}${escapeHtml(t.title)}`)}${look.note(ctx)}`;
     body += `<div class="list">${result.posts.map((p) => {
       const mine = who && p.author === who.userId && !p.deleted;
       return `<div class="line" style="align-items:flex-start"><a href="/users/${p.author}/profile">${look.face(p.author)}</a><div class="t"><a class="cut" href="/users/${p.author}/profile">${escapeHtml(nameOf(p.author))}</a>`
-        + `<div class="sub">${count(forums.postCount(p.author), 'post', 'posts')} · ${escapeHtml(when(p.at))}${p.edited ? ' · edited' : ''}</div>`
+        + `<div class="sub">${count(forums.postCount(p.author), 'post', 'posts')} · ${escapeOwn(when(p.at))}${p.edited ? ' · edited' : ''}</div>`
         + `<div class="text">${p.deleted ? '<span class="sub">This post was deleted.</span>' : escapeHtml(p.text)}</div>`
         + `${mine ? `<form method="post" action="/Forum/DeletePost.aspx"><input type="hidden" name="postId" value="${p.id}"><div class="btns"><button class="b grey xs">Delete</button></div></form>` : ''}</div></div>`;
     }).join('')}</div>${pager(result, (n) => `/Forum/ShowPost.aspx?PostID=${t.id}&page=${n}`)}`;
@@ -83,7 +83,7 @@ module.exports = function mobileForum({ page, send, q, redirect, sameSite, form,
     const who = accounts.fromRequest(ctx.req);
     const f = forums.forum(q(ctx, 'ForumID'));
     if (!who || !f) return page(ctx, 'Forums', look.empty(who ? 'No such forum.' : 'Sign in to the app first.'));
-    return page(ctx, 'New Thread', `${title(`${FORUMS} › <a href="/Forum/ShowForum.aspx?ForumID=${f.id}">${escapeHtml(f.name)}</a>`, 'New Thread')}${look.note(ctx)}`
+    return page(ctx, 'New Thread', `${title(`${FORUMS} › <a href="/Forum/ShowForum.aspx?ForumID=${f.id}">${escapeOwn(f.name)}</a>`, 'New Thread')}${look.note(ctx)}`
       + `<form class="form card" method="post" action="/Forum/AddPost.aspx"><input type="hidden" name="forumId" value="${f.id}">`
       + `<label>Title<input type="text" name="title" maxlength="${forums.MAX_TITLE}" value="${escapeHtml(q(ctx, 'title').slice(0, forums.MAX_TITLE))}"></label>`
       + `<label>Post<textarea name="text" rows="8" maxlength="${forums.MAX_TEXT}"></textarea></label><button class="b">Post Thread</button></form>`);

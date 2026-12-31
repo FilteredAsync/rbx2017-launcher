@@ -89,6 +89,7 @@ async function points(root) {
 
 const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const SHADERS = fs.readFileSync(path.join(NODE, 'shaders', 'radonfx.dll'));
+const DLSS = fs.readFileSync(path.join(NODE, 'shaders', 'radondlss.exe'));
 
 // A zip without compression.
 function zip(files) {
@@ -125,10 +126,11 @@ async function gameFiles(root) {
   fs.writeFileSync(path.join(root, 'downloads', 'client-files.zip'), zip({ 'Client/RobloxPlayerBeta.exe': exe, 'Client/fmod.dll': dll, 'Client/content/a.txt': Buffer.from('x') }));
   check('the DLL of the game graphics', shaders.info(), { sha256: sha256(SHADERS), size: SHADERS.length });
   check('none', shaders.info(path.join(root, 'nothing.dll')), null);
+  check('the DLL starts exactly our program for DLSS', SHADERS.includes(Buffer.from(sha256(DLSS), 'hex')) || SHADERS.includes(sha256(DLSS)), true);
 
   const game = { 'RobloxPlayerBeta.exe': sha256(exe), 'fmod.dll': sha256(dll) };
   const start = async (files) => { const answer = await guard.start({ userId: 77, name: 'Someone' }, { platform: 'win32', files }); return answer.pass ? 'ok' : [answer.error, Boolean(answer.repair)]; };
-  const changed = 'The game files on this PC were changed. Download them again (Settings > Network).';
+  const changed = 'The game files on this PC were changed. Download them again (Settings > Storage).';
   check('the game files, as older launchers say', await start(game), 'ok');
   check('with our d3d11.dll', await start(Object.assign({ 'd3d11.dll': sha256(SHADERS) }, game)), 'ok');
   check('with another d3d11.dll', await start(Object.assign({ 'D3D11.dll': sha256(Buffer.from('other')) }, game)), ['The game graphics have changed. Press Play again.', false]);
@@ -175,8 +177,10 @@ async function server(root) {
 
     // The game graphics' DLL (lib/shaders.js), before the launcher's own requests.
     const about = await call('GET', '/api/launcher/shaders');
-    check('game graphics', [about.status, about.data.sha256, about.data.size], [200, sha256(SHADERS), SHADERS.length]);
+    check('game graphics', [about.status, about.data.sha256, about.data.size, about.data.idle], [200, sha256(SHADERS), SHADERS.length, true]);
     check('its DLL', (await call('GET', about.data.url)).bytes.equals(SHADERS), true);
+    check('the program for DLSS', [about.data.dlss.sha256, about.data.dlss.size], [sha256(DLSS), DLSS.length]);
+    check('and its file', (await call('GET', about.data.dlss.url)).bytes.equals(DLSS), true);
     check('only to look at', (await call('POST', '/api/launcher/shaders', { json: {} })).status, 405);
 
     // Pictures: one player with a saved one, one without.

@@ -566,6 +566,23 @@ function visitsIn(days) {
   return total;
 }
 
+// The games players spent the most in over the last 30 days, best first:
+// { "<placeId>": 1, ... }. Only the order leaves the server, and it is
+// counted again once an hour.
+let earning = { at: 0, ranks: {} };
+function earningRanks() {
+  if (Date.now() - earning.at < 60 * 60 * 1000) return earning.ranks;
+  const total = {};
+  for (let back = 0; back < 30; back++) {
+    const data = day(dayOf(Date.now() - back * DAY));
+    for (const [id, game] of Object.entries(data ? data.games : {})) if (game.robux > 0) total[id] = (total[id] || 0) + game.robux;
+  }
+  const ranks = {};
+  Object.keys(total).sort((a, b) => total[b] - total[a]).forEach((id, index) => { ranks[id] = index + 1; });
+  earning = { at: Date.now(), ranks };
+  return ranks;
+}
+
 // The games a player was in last, newest first (Recently Played), from the last 60 days.
 function recentGames(userId, max = 12) {
   const at = new Map();
@@ -582,4 +599,4 @@ function recentGames(userId, max = 12) {
   return [...at].sort((a, b) => b[1] - a[1]).slice(0, max).map(([placeId]) => placeId);
 }
 
-module.exports = { seen, minute, played, lastPlayed, spent, overview, game, visits, visitsIn, recentGames, rangeOf, viewRange, flush };
+module.exports = { seen, minute, played, lastPlayed, spent, overview, game, visits, visitsIn, earningRanks, recentGames, rangeOf, viewRange, flush };

@@ -1,7 +1,7 @@
 {
   "name": "robloxclient-launcher",
   "productName": "Radon Player",
-  "version": "2.5.0",
+  "version": "3.0.0",
   "description": "Play on the 2017 client.",
   "author": "Radon",
   "main": "main.js",
@@ -30,9 +30,24 @@
       "output": "dist-installer",
       "buildResources": "build"
     },
+    "beforePack": "./build/ui-stamp.js",
+    "afterPack": "./build/trim.js",
+    "electronLanguages": [
+      "en-US"
+    ],
     "files": [
       "main.js",
       "preload.js",
+      "interface.js",
+      "uibundle.js",
+      "options.js",
+      "accountsettings.js",
+      "gamecache.js",
+      "logsender.js",
+      "scrub.js",
+      "installmode.js",
+      "standalone.js",
+      "ui-build.json",
       "gamefiles.js",
       "unzip.js",
       "legacy.js",
@@ -43,6 +58,7 @@
       "embed.js",
       "guard.js",
       "shaders.js",
+      "dlss.js",
       "effects/**/*",
       "exeicon.js",
       "offline.js",
@@ -54,7 +70,9 @@
       "default-server.txt",
       "package.json",
       "renderer/**/*",
-      "!renderer/roblox-logo*.png"
+      "!renderer/roblox-logo*.png",
+      "!node_modules/undici{,/**}",
+      "!node_modules/@fastify{,/**}"
     ],
     "extraFiles": [
       {
@@ -70,6 +88,10 @@
       {
         "from": "../config/README.txt",
         "to": "config/README.txt"
+      },
+      {
+        "from": "build/studio.ico",
+        "to": "studio.ico"
       }
     ],
     "win": {

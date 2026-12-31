@@ -14,50 +14,8 @@
   var GAME_HOST = 'rbx2017.com';
   var DISCORD = 'https://discord.gg/wSc6drqbkJ';
 
-  // Our own icons on a 24 x 24 grid. s: lines, f: filled shapes, turn: upside down.
-  var ICONS = {
-    search: { s: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2' },
-    menu: { s: 'M3.5 6.5h17M3.5 12h17M3.5 17.5h17' },
-    up: { s: 'M3.5 10.5h4V20h-4zM7.5 11l3.4-7.2c1.6 0 2.5 1.1 2.3 2.6l-.5 3.1h5.6c1.2 0 2 1.1 1.8 2.2l-1.3 6.6c-.2 1-1 1.7-2 1.7H7.5' },
-    thumb: { f: 'M3 10.5h4V20H3zM8 11l3.2-7.4c1.7 0 2.7 1.2 2.4 2.8l-.5 2.9h5.3c1.3 0 2.2 1.2 1.9 2.4l-1.3 6.6c-.2 1-1.1 1.7-2.1 1.7H8z' },
-    down: { s: 'M3.5 10.5h4V20h-4zM7.5 11l3.4-7.2c1.6 0 2.5 1.1 2.3 2.6l-.5 3.1h5.6c1.2 0 2 1.1 1.8 2.2l-1.3 6.6c-.2 1-1 1.7-2 1.7H7.5', turn: true },
-    play: { f: 'M7 4.2v15.6L20 12z' },
-    prev: { s: 'M15 5l-7 7 7 7' },
-    next: { s: 'M9 5l7 7-7 7' },
-    caret: { s: 'M6 9.5l6 6 6-6' },
-    first: { s: 'M18 5l-7 7 7 7M6.5 5v14' },
-    last: { s: 'M6 5l7 7-7 7M17.5 5v14' },
-    home: { s: 'M3.5 11.5L12 4l8.5 7.5M6 10v10h4.5v-5.5h3V20H18V10' },
-    person: { s: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20c0-3.7 3.2-5.5 7.5-5.5s7.5 1.8 7.5 5.5z' },
-    mail: { s: 'M3.5 6h17v12.5h-17zM3.5 7l8.5 6.5L20.5 7' },
-    people: { s: 'M9 5.5a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM3 19c0-3 2.5-4.6 6-4.6s6 1.6 6 4.6zM15 5.7a3 3 0 1 1 1 5.9M17.5 14.6c2.2.5 3.5 2 3.5 4.4h-3' },
-    chat: { s: 'M3.5 5h17v11.5H11L7 20v-3.5H3.5z', f: 'M7.3 9.7h2v2h-2zM11 9.7h2v2h-2zM14.7 9.7h2v2h-2z' },
-    avatar: { s: 'M9 4L4 7l1.8 4L8 10v10h8V10l2.2 1L20 7l-5-3c-.4 1.4-1.5 2.2-3 2.2S9.4 5.4 9 4z' },
-    bag: { s: 'M5 9.5C5 6 7.5 4.5 12 4.5S19 6 19 9.5V20H5zM9 4.8V3h6v1.8M8.5 13.5h7V20M8.5 13.5V20M5 11h14' },
-    trade: { s: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4' },
-    groups: { s: 'M12 5.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6.5 19.5c0-3 2.2-4.7 5.5-4.7s5.5 1.7 5.5 4.7zM5.7 7.5a2 2 0 1 0-.2 4M2.5 16.5c0-1.7.8-2.9 2.6-3.2M18.3 7.5a2 2 0 1 1 .2 4M21.5 16.5c0-1.7-.8-2.9-2.6-3.2' },
-    forum: { s: 'M3.5 4h12.5v8.5H9L6 15.5v-3H3.5zM19 8.5h1.5V17H18v3l-3-3H9.5' },
-    coins: { s: 'M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5' },
-    bell: { s: 'M6 17v-6.5a6 6 0 0 1 12 0V17l1.5 1.5h-15zM10 21h4M12 4.5V3' },
-    cog: { s: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 5.7a6.3 6.3 0 1 0 0 12.6 6.3 6.3 0 0 0 0-12.6zM12 2.8v2.9M12 18.3v2.9M2.8 12h2.9M18.3 12h2.9M5.5 5.5l2 2M16.5 16.5l2 2M5.5 18.5l2-2M16.5 7.5l2-2' },
-    star: { s: 'M12 3.5l2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9L6.7 20l1.1-6L3.4 9.8l6-.8z' },
-    starred: { f: 'M12 3.5l2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9L6.7 20l1.1-6L3.4 9.8l6-.8z' },
-    more: { f: 'M4 10.3h3.4v3.4H4zM10.3 10.3h3.4v3.4h-3.4zM16.6 10.3H20v3.4h-3.4z' },
-    close: { s: 'M5.5 5.5l13 13M18.5 5.5l-13 13' },
-    check: { s: 'M4.5 12.5l5 5 10-11' },
-    lock: { s: 'M5.5 10.5h13V20h-13zM8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5M12 14v2.5' },
-    shield: { s: 'M12 3.5l7.5 2.7V12c0 4.3-3 7.2-7.5 8.7C7.5 19.2 4.5 16.3 4.5 12V6.2z' },
-    grid: { f: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
-    slides: { f: 'M6.5 5h11v14h-11zM2.5 7.5h2.5v9H2.5zM19 7.5h2.5v9H19z' },
-    pin: { s: 'M9 3.5h6l-1 6 3.5 4h-11l3.5-4zM12 13.5V21' },
-    flag: { s: 'M5.5 21V4h12l-2.5 4.5 2.5 4.5h-12' },
-    pencil: { s: 'M4.5 19.5l1-4.5L16 4.5l3.5 3.5L9 18.5zM13.5 7l3.5 3.5' },
-    // Where someone is, white in a colored circle on their picture.
-    'in-online': { f: 'M12 5.5a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8zM5.5 19c0-3.4 2.7-5.2 6.5-5.2s6.5 1.8 6.5 5.2z' },
-    'in-game': { s: 'M7 8h10a3.5 3.5 0 0 1 3.5 3.8l-.4 3.4c-.2 1.7-2.3 2.1-3.3.8L15.6 14H8.4l-1.2 2c-1 1.3-3.1.9-3.3-.8l-.4-3.4A3.5 3.5 0 0 1 7 8zM8.3 9.8v2.6M7 11.1h2.6', f: 'M14.6 10.2h1.8V12h-1.8z' },
-    'in-studio': { s: 'M5 19l7.5-7.5M12 7.5a4 4 0 0 1 5-3L14.8 7l2.2 2.2L19.5 7a4 4 0 0 1-6 4.5' },
-    game: { s: 'M3.5 7.5h17v9.5h-17zM8 10v4.5M5.8 12.2h4.4', f: 'M14 10h2v2h-2zM16.5 12.5h2v2h-2z' },
-  };
+  // Our own icons (js/icons.js), drawn after the 2017 site's: 28 x 28, two-pixel lines.
+  var ICONS = window.RadonIcons;
 
   // ---- small helpers ----
   function $(id) { return document.getElementById(id); }
@@ -69,7 +27,7 @@
     return node;
   }
 
-  // el() with children: add(el('p'), 'By ', link) -> the p.
+  // el() with children: add(el('p'), icon, link) -> the p.
   function add(node) {
     for (var i = 1; i < arguments.length; i++) {
       var child = arguments[i];
@@ -89,7 +47,7 @@
     var ns = 'http://www.w3.org/2000/svg';
     var shape = ICONS[name];
     var svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('viewBox', '0 0 28 28');
     svg.setAttribute('class', 'icon' + (className ? ' ' + className : ''));
     svg.setAttribute('aria-hidden', 'true');
     ['s', 'f'].forEach(function (kind) {
@@ -97,7 +55,7 @@
       var path = document.createElementNS(ns, 'path');
       path.setAttribute('d', shape[kind]);
       if (kind === 'f') path.setAttribute('class', 'solid');
-      if (shape.turn) path.setAttribute('transform', 'rotate(180 12 12)');
+      if (shape.turn) path.setAttribute('transform', 'rotate(180 14 14)');
       svg.appendChild(path);
     });
     return svg;
@@ -110,7 +68,7 @@
     return node;
   }
 
-  function number(value) { return Number(value || 0).toLocaleString('en-US'); }
+  function number(value) { return Number(value || 0).toLocaleString(Lang.locale); }
 
   // 12,345 -> "12K+", as the site counted in 2017.
   function short(value) {
@@ -121,12 +79,12 @@
     return Math.floor(n / 1000000000) + 'B+';
   }
 
-  function plural(n, one, many) { return number(n) + ' ' + (n === 1 ? one : many); }
+  function plural(n, one, many) { return T.count(n, number(n), one, many); }
   // What follows "You get 70%, 3 days later". buyer: { minutes, days, within }, as the server's rules say.
   function buyerRule(buyer) {
     if (!buyer || !(buyer.minutes > 0)) return '';
-    var time = buyer.minutes % 60 === 0 ? plural(buyer.minutes / 60, 'hour', 'hours') : buyer.minutes + ' minutes';
-    return ' Clothes only pay when the buyer has played ' + time + ' on ' + plural(buyer.days, 'day', 'days') + '. New players have ' + buyer.within + ' days for that.';
+    var time = buyer.minutes % 60 === 0 ? plural(buyer.minutes / 60, 'hour', 'hours') : T('{0} minutes', buyer.minutes);
+    return ' ' + T('Clothes only pay when the buyer has played {0} on {1}. New players have {2} days for that.', time, plural(buyer.days, 'day', 'days'), buyer.within);
   }
 
   function slug(name) {
@@ -164,19 +122,39 @@
     var date = new Date(iso);
     if (isNaN(date.getTime())) return '';
     var now = new Date();
-    var time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    var time = date.toLocaleTimeString(Lang.locale, { hour: 'numeric', minute: '2-digit' });
     if (date.toDateString() === now.toDateString()) return time;
-    var day = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+    var day = date.toLocaleDateString(Lang.locale, { month: 'short', day: 'numeric', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
     return long ? day + ', ' + time : day;
   }
 
+  function shortDate(iso) { return new Date(iso).toLocaleDateString(Lang.locale); }
+
   function dayText(iso, month) {
     var date = new Date(iso);
-    return isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-US', { month: month || 'short', day: 'numeric', year: 'numeric' });
+    return isNaN(date.getTime()) ? '' : date.toLocaleDateString(Lang.locale, { month: month || 'short', day: 'numeric', year: 'numeric' });
   }
 
   // ---- asking the site's API ----
-  var OFFLINE = "Couldn't reach the site. Check your connection.";
+  var OFFLINE = T('Couldn\'t reach the site. Check your connection.');
+
+  // Names and lines in the answers that the server wrote, not a player: in the
+  // player's language.
+  var SERVER_WORDS = [[/^badges/, ['name', 'text', 'group']], [/^membership/, ['name']], [/^forum/, ['name', 'description', 'section'], /^(?:sections|forums|forum|\d+)$/]];
+  function inWords(path, data) {
+    if (!data || typeof data !== 'object' || Lang.code === 'en') return data;
+    if (data.error) data.error = T.server(data.error);
+    SERVER_WORDS.forEach(function (rule) {
+      if (!rule[0].test(path)) return;
+      (function walk(at) {
+        Object.keys(at).forEach(function (key) {
+          if (typeof at[key] === 'string') { if (rule[1].indexOf(key) !== -1) at[key] = T.server(at[key]); }
+          else if (at[key] && typeof at[key] === 'object' && (!rule[2] || rule[2].test(key))) walk(at[key]);
+        });
+      })(data);
+    });
+    return data;
+  }
 
   // Public answers, asked once per page.
   var requests = {};
@@ -184,7 +162,7 @@
     if (!requests[path]) {
       requests[path] = fetch('/api/' + path, { headers: { Accept: 'application/json' } }).then(function (response) {
         return response.json().catch(function () { return null; }).then(function (data) {
-          return { ok: response.ok, status: response.status, stale: response.headers.get('X-Stale') === '1', data: data };
+          return { ok: response.ok, status: response.status, stale: response.headers.get('X-Stale') === '1', data: inWords(path, data) };
         });
       }, function () {
         return { ok: false, status: 0, stale: false, data: null };
@@ -207,7 +185,7 @@
           storeMe(null);
           if (document.body.dataset.page !== 'not-approved') location.href = '/not-approved';
         }
-        return { ok: response.ok, status: response.status, data: data || {} };
+        return { ok: response.ok, status: response.status, data: inWords(path, data) || {} };
       });
     }, function () { return { ok: false, status: 0, data: { error: OFFLINE } }; });
   }
@@ -259,12 +237,22 @@
   function byName(x, y) { return plainName(x.name).localeCompare(plainName(y.name), 'en', { sensitivity: 'base' }); }
 
   var SORTS = {
-    popular: { title: 'Popular', compare: function (x, y) { return y.playing - x.playing || rating(y) - rating(x) || byName(x, y); } },
-    'top-rated': { title: 'Top Rated', compare: function (x, y) { return rating(y) - rating(x) || totalVotes(y) - totalVotes(x) || byName(x, y); } },
-    recent: { title: 'Recently Added', compare: function (x, y) { return Number(y.placeId) - Number(x.placeId); } },
-    az: { title: 'A to Z', compare: byName },
+    popular: { title: T('Popular'), compare: function (x, y) { return y.playing - x.playing || rating(y) - rating(x) || byName(x, y); } },
+    'top-earning': { title: T('Top Earning'), only: function (game) { return game.earning > 0; }, compare: function (x, y) { return x.earning - y.earning; } },
+    'top-rated': { title: T('Top Rated'), compare: function (x, y) { return rating(y) - rating(x) || totalVotes(y) - totalVotes(x) || byName(x, y); } },
+    // Well liked by many, a different order each day.
+    recommended: { title: T('Recommended'), compare: function (x, y) { return liking(y) - liking(x) || byName(x, y); } },
+    recent: { title: T('Recently Added'), compare: function (x, y) { return Number(y.placeId) - Number(x.placeId); } },
+    az: { title: T('A to Z'), compare: byName },
   };
-  function sorted(games, sort) { return games.slice().sort(SORTS[sort].compare); }
+  function liking(game) {
+    var day = Math.floor(Date.now() / 86400000);
+    return rating(game) * Math.log(3 + totalVotes(game)) * (0.6 + ((Number(game.placeId) * 7919 + day * 104729) % 1000) / 1250);
+  }
+  function sorted(games, sort) {
+    var only = SORTS[sort].only;
+    return (only ? games.filter(only) : games.slice()).sort(SORTS[sort].compare);
+  }
 
   // ---- messages on the page ----
   function emptyState(text) { return el('div', 'empty-state', text); }
@@ -272,7 +260,7 @@
   function loadingState() {
     var box = el('div', 'loading-dots');
     box.setAttribute('role', 'status');
-    box.setAttribute('aria-label', 'Loading');
+    box.setAttribute('aria-label', T('Loading'));
     add(box, el('i'), el('i'), el('i'));
     return box;
   }
@@ -292,7 +280,7 @@
     bar.textContent = '';
     var close = el('button', 'feedback-close');
     close.type = 'button';
-    close.setAttribute('aria-label', 'Close');
+    close.setAttribute('aria-label', T('Close'));
     close.appendChild(icon('close'));
     close.addEventListener('click', function () { bar.classList.remove('on'); });
     add(bar, el('span', null, text), close);
@@ -305,8 +293,8 @@
   function offlineAlert(result, container) {
     if (result.games && !result.stale) return;
     var alert = el('div', 'alert', result.games
-      ? "The game server isn't answering right now. This list may be out of date."
-      : "Can't reach the game server right now. Try again in a few minutes.");
+      ? T('The game server isn\'t answering right now. This list may be out of date.')
+      : T('Can\'t reach the game server right now. Try again in a few minutes.'));
     alert.setAttribute('role', 'status');
     container.insertBefore(alert, container.firstChild);
   }
@@ -336,7 +324,7 @@
     title.id = 'dialog-title';
     var cross = el('button', 'modal-close');
     cross.type = 'button';
-    cross.setAttribute('aria-label', 'Close');
+    cross.setAttribute('aria-label', T('Close'));
     cross.appendChild(icon('close'));
     cross.addEventListener('click', closeDialog);
     add(head, title, cross);
@@ -388,8 +376,8 @@
         body: body,
         foot: options.foot || null,
         buttons: [
-          button(options.yes || 'Yes', options.className || 'btn-green', function () { answer(true); }),
-          button(options.no || 'Cancel', 'btn-secondary', function () { answer(false); }),
+          button(options.yes || T('Yes'), options.className || 'btn-green', function () { answer(true); }),
+          button(options.no || T('Cancel'), 'btn-secondary', function () { answer(false); }),
         ],
         onClose: function () { answer(false); },
       });
@@ -421,7 +409,7 @@
         body: form,
         buttons: [
           button(options.yes || 'OK', options.className || 'btn-primary', function () { answer(input.value); }),
-          button('Cancel', 'btn-secondary', function () { answer(null); }),
+          button(T('Cancel'), 'btn-secondary', function () { answer(null); }),
         ],
         onClose: function () { answer(null); },
       });
@@ -435,18 +423,18 @@
   function report(what, name) {
     var form = el('form', 'form');
     var why = el('select');
-    REPORT_REASONS.forEach(function (reason) { why.appendChild(el('option', null, reason)); });
+    REPORT_REASONS.forEach(function (reason) { why.appendChild(el('option', null, T(reason))).value = reason; });
     var words = input({ rows: 4, max: 500 });
-    add(form, field('What is wrong?', why), field('Tell us more', words));
+    add(form, field(T('What is wrong?'), why), field(T('Tell us more'), words));
     form.addEventListener('submit', function (event) { event.preventDefault(); });
-    confirmBox({ title: 'Report ' + name, body: form, yes: 'Send', className: 'btn-primary' }).then(function (yes) {
+    confirmBox({ title: T('Report {0}', name), body: form, yes: T('Send'), className: 'btn-primary' }).then(function (yes) {
       if (!yes) return;
       post('report', Object.assign({ reason: why.value, text: words.value }, what)).then(function (result) {
-        feedback(result.ok ? 'Reported. Thanks.' : (result.data.error || 'That did not work.'), result.ok);
+        feedback(result.ok ? T('Reported. Thanks.') : (result.data.error || T('That did not work.')), result.ok);
       });
     });
   }
-  function reportLink(what, name) { return button('Report Abuse', 'link-button report-link', function () { report(what, name); }); }
+  function reportLink(what, name, label) { return button(label || T('Report Abuse'), 'link-button report-link', function () { report(what, name); }); }
 
   // A form's label over its input -> the label node.
   function field(label, input, note) {
@@ -479,6 +467,27 @@
     return wrap;
   }
 
+  // An on/off switch; saved(on) -> Promise of a result, back to how it was when that fails.
+  function toggle(label, on, save) {
+    var node = el('button', 'toggle');
+    node.type = 'button';
+    node.setAttribute('role', 'switch');
+    node.setAttribute('aria-label', label);
+    function draw() { node.setAttribute('aria-checked', on ? 'true' : 'false'); }
+    node.addEventListener('click', function () {
+      on = !on;
+      draw();
+      Promise.resolve(save(on)).then(function (result) {
+        if (!result || result.ok) return;
+        on = !on;
+        draw();
+        feedback(result.data.error || T('That did not work. Try again.'));
+      });
+    });
+    draw();
+    return node;
+  }
+
   // ---- game cards and rows ----
   function voteBar(placeId) {
     var bar = el('span', 'vote-bar empty');
@@ -493,7 +502,7 @@
     var fill = bar.firstChild;
     bar.classList.toggle('empty', total === 0);
     fill.style.width = total ? Math.round((v.up / total) * 100) + '%' : '0';
-    var label = total ? Math.round((v.up / total) * 100) + '% liked, ' + plural(total, 'vote', 'votes') : 'No votes yet';
+    var label = total ? T('{0}% liked, {1}', Math.round((v.up / total) * 100), plural(total, 'vote', 'votes')) : T('No votes yet');
     bar.setAttribute('role', 'img');
     bar.setAttribute('aria-label', label);
     bar.title = label;
@@ -532,14 +541,14 @@
     name.title = game.name;
     card.appendChild(name);
     if (game.price) card.appendChild(robuxNode(game.price, 'game-card-price'));
-    card.appendChild(el('span', 'game-card-players', number(game.playing) + ' Playing'));
+    card.appendChild(el('span', 'game-card-players', T('{0} Playing', number(game.playing))));
     var vote = el('span', 'game-card-vote');
     var bar = voteBar(game.placeId);
     add(vote, icon('thumb'), bar, icon('thumb', 'thumb-down'));
     card.appendChild(vote);
     // With the mouse on it: the votes in color, how many, and whose game it is.
     card.appendChild(add(el('span', 'game-card-more'), add(el('span', 'game-card-counts'), el('span', 'up'), el('span', 'down')),
-      game.creator ? add(el('span', 'game-card-by'), 'By ', el('span', null, game.creator)) : null));
+      game.creator ? add(el('span', 'game-card-by'), Lang.fill(T('By {0}'), el('span', null, game.creator))) : null));
     paintBar(bar);
     return card;
   }
@@ -556,7 +565,7 @@
   function sectionHead(title, moreHref, moreText) {
     var head = el('div', 'container-header');
     head.appendChild(el('h2', null, title));
-    if (moreHref) head.appendChild(a(moreHref, 'btn btn-primary btn-xs btn-more', moreText || 'See All'));
+    if (moreHref) head.appendChild(a(moreHref, 'btn btn-primary btn-xs btn-more', moreText || T('See All')));
     return head;
   }
 
@@ -566,8 +575,8 @@
     var prev = el('button', 'scroller prev');
     var next = el('button', 'scroller next');
     prev.type = next.type = 'button';
-    prev.setAttribute('aria-label', 'Scroll left');
-    next.setAttribute('aria-label', 'Scroll right');
+    prev.setAttribute('aria-label', T('Scroll left'));
+    next.setAttribute('aria-label', T('Scroll right'));
     prev.appendChild(icon('prev'));
     next.appendChild(icon('next'));
     var track = el('div', 'game-row-track');
@@ -650,18 +659,24 @@
   function sideMenu(nav, entries, current, hrefFor, onPick) {
     nav.textContent = '';
     entries.forEach(function (entry) {
+      if (!entry[0]) { nav.appendChild(el('span', 'side-heading', entry[1])); return; }
       var link = a(hrefFor(entry[0]), 'side-tab', entry[1]);
       if (entry[2]) link.appendChild(el('span', 'menu-count', entry[2]));
       if (entry[0] === current) link.setAttribute('aria-current', 'page');
       if (onPick) link.addEventListener('click', function (event) { event.preventDefault(); onPick(entry[0]); });
       nav.appendChild(link);
     });
+    // On a phone the menu is a row that scrolls: the open tab is in view.
+    requestAnimationFrame(function () {
+      var open = nav.querySelector('[aria-current]');
+      if (open && nav.scrollWidth > nav.clientWidth) nav.scrollLeft += open.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - open.offsetWidth) / 2;
+    });
   }
 
   // First, previous, page of pages, next, last. go(page) for each.
   function pager(page, pages, go) {
     var nav = el('nav', 'rbx-pager');
-    nav.setAttribute('aria-label', 'Pages');
+    nav.setAttribute('aria-label', T('Pages'));
     function arrow(name, label, target, off) {
       var node = el('button');
       node.type = 'button';
@@ -671,21 +686,21 @@
       node.addEventListener('click', function () { go(target); });
       nav.appendChild(node);
     }
-    arrow('first', 'First page', 1, page <= 1);
-    arrow('prev', 'Previous page', page - 1, page <= 1);
-    nav.appendChild(el('span', null, 'Page'));
+    arrow('first', T('First page'), 1, page <= 1);
+    arrow('prev', T('Previous page'), page - 1, page <= 1);
+    nav.appendChild(el('span', null, T('Page')));
     var box = el('input');
     box.type = 'number';
     box.min = '1';
     box.max = String(pages);
     box.value = String(page);
-    box.setAttribute('aria-label', 'Page');
+    box.setAttribute('aria-label', T('Page'));
     box.addEventListener('keydown', function (event) {
       if (event.key === 'Enter') go(Math.min(pages, Math.max(1, parseInt(box.value, 10) || 1)));
     });
-    add(nav, box, el('span', null, 'of ' + number(pages)));
-    arrow('next', 'Next page', page + 1, page >= pages);
-    arrow('last', 'Last page', pages, page >= pages);
+    add(nav, box, el('span', null, T('of {0}', number(pages))));
+    arrow('next', T('Next page'), page + 1, page >= pages);
+    arrow('last', T('Last page'), pages, page >= pages);
     return nav;
   }
 
@@ -694,7 +709,7 @@
     var wrap = el('div', 'more-menu');
     var open = el('button', 'more-button');
     open.type = 'button';
-    open.setAttribute('aria-label', label || 'More');
+    open.setAttribute('aria-label', label || T('More'));
     open.setAttribute('aria-haspopup', 'true');
     open.appendChild(icon('more'));
     var list = popover(open, function (box) {
@@ -756,12 +771,12 @@
       : 'rbx2017://play/' + game.placeId + '?host=' + encodeURIComponent(GAME_HOST) + (serverId ? '&server=' + serverId : '');
     var body = el('div', 'play-box');
     var spinner = loadingState();
-    var status = el('p', null, android ? game.name : serverId || privateId ? 'Joining a server.' : 'Finding a server.');
-    var help = el('p', 'play-help hidden', android ? 'Nothing happened? You need the Radon app.' : 'Nothing happened? You need the launcher first.');
-    var get = a('/download', 'btn btn-green btn-lg hidden', android ? 'Get the app' : 'Download the launcher');
-    var inLauncher = a(link, 'btn btn-secondary hidden', 'Open the launcher');
+    var status = el('p', null, android ? game.name : serverId || privateId ? T('Joining a server.') : T('Finding a server.'));
+    var help = el('p', 'play-help hidden', android ? T('Nothing happened? You need the Radon app.') : T('Nothing happened? You need the launcher first.'));
+    var get = a('/download', 'btn btn-green btn-lg hidden', android ? T('Get the app') : T('Download the launcher'));
+    var inLauncher = a(link, 'btn btn-secondary hidden', T('Open the launcher'));
     add(body, spinner, status, help, get, inLauncher);
-    var box = openDialog({ title: android ? 'Opening the app' : 'Starting ' + game.name, body: body, className: 'play-dialog', buttons: [button('Close', 'btn-secondary', closeDialog)] });
+    var box = openDialog({ title: android ? T('Opening the app') : T('Starting {0}', game.name), body: body, className: 'play-dialog', buttons: [button(T('Close'), 'btn-secondary', closeDialog)] });
 
     function open(target) {
       location.href = target;
@@ -782,25 +797,25 @@
         if (!box.open()) return;
         var data = result.data;
         if (result.ok && data.starting && tries < 90) {
-          status.textContent = data.message || 'Starting a server…';
+          status.textContent = data.message || T('Starting a server…');
           setTimeout(function () { ask(tries + 1); }, data.retryMs || 2000);
           return;
         }
         if (result.ok && data.ticket === null) {
-          status.textContent = 'Opening the game.';
+          status.textContent = T('Opening the game.');
           open(link + '&launch=client');
           return;
         }
         // Without a direct way in the launcher would look for an open server.
         if (result.ok && data.ticket && data.game && (!privateId || data.game.connect)) {
-          status.textContent = 'Playing as ' + data.name + '.';
+          status.textContent = T('Playing as {0}.', data.name);
           open(link + '&launch=client&ticket=' + data.ticket + '&game=' + encodeURIComponent(data.game.id)
             + (data.game.connect ? '&connect=' + data.game.connect : ''));
           return;
         }
         spinner.classList.add('hidden');
-        box.title.textContent = "Couldn't start " + game.name;
-        status.textContent = data.error || 'Try again in a minute.';
+        box.title.textContent = T('Couldn\'t start {0}', game.name);
+        status.textContent = data.error || T('Try again in a minute.');
         // It would look for an open server instead of the private one.
         if (!privateId) inLauncher.classList.remove('hidden');
       });
@@ -862,7 +877,7 @@
     return loadMe().then(function (me) {
       if (me && me.account) return me;
       if (me && me.offline) {
-        if (root) { root.textContent = ''; root.appendChild(emptyState("The game server isn't answering. Try again in a minute.")); }
+        if (root) { root.textContent = ''; root.appendChild(emptyState(T('The game server isn\'t answering. Try again in a minute.'))); }
         return null;
       }
       location.href = loginUrl();
@@ -878,12 +893,12 @@
   }
 
   // ---- people ----
-  var PRESENCE_TEXT = { studio: 'In Studio', online: 'Online', offline: 'Offline' };
-  var BC_NAMES = { BC: 'Builders Club', TBC: 'Turbo Builders Club', OBC: 'Outrageous Builders Club' };
+  var PRESENCE_TEXT = { studio: T('In Studio'), online: T('Online'), offline: T('Offline') };
+  var BC_NAMES = { BC: T('Builders Club'), TBC: T('Turbo Builders Club'), OBC: T('Outrageous Builders Club') };
 
   function presenceWord(person) {
-    if (person.presence === 'game') return person.online && person.online.gameName ? person.online.gameName : person.gameName || 'In a game';
-    return PRESENCE_TEXT[person.presence] || 'Offline';
+    if (person.presence === 'game') return person.online && person.online.gameName ? person.online.gameName : person.gameName || T('In a game');
+    return PRESENCE_TEXT[person.presence] || T('Offline');
   }
 
   // Your picture as you last redrew it (js/avatar.js): browsers and the edge
@@ -928,14 +943,37 @@
     return wrap;
   }
 
+  // The hat and its letters: blue, gold, black and orange.
   function bcTag(tier) {
     if (!BC_NAMES[tier]) return null;
-    var tag = el('span', 'bc-tag bc-' + tier.toLowerCase(), tier);
+    var tag = add(el('span', 'bc-tag bc-' + tier.toLowerCase()), icon(tier.toLowerCase()), el('b', null, tier));
     tag.title = BC_NAMES[tier];
     return tag;
   }
 
-  function adminTag() { return el('span', 'admin-tag', 'Admin'); }
+  function adminTag() { return el('span', 'admin-tag', T('Admin')); }
+
+  // The Robux sign. The real one is a picture only the game server has
+  // (/api/art, class has-art on <html>); without it, "R$" in a ring.
+  function findArt() {
+    var probe = new Image();
+    function found(yes) {
+      document.documentElement.classList.toggle('has-art', yes);
+      try { localStorage.setItem('rbx2017.art', yes ? '1' : ''); } catch (error) { /* asked again on the next page */ }
+    }
+    probe.onload = function () { found(true); };
+    probe.onerror = function () { found(false); };
+    probe.src = '/api/art/robux.svg';
+  }
+
+  // One of the website's badges; a trophy where the server has no picture of it.
+  function badgePicture(key) {
+    var img = el('img', 'site-badge');
+    img.alt = '';
+    img.addEventListener('error', function () { img.replaceWith(add(el('span', 'site-badge no-picture'), icon('trophy'))); });
+    img.src = '/api/art/badges/' + encodeURIComponent(key) + '.svg';
+    return img;
+  }
 
   function rbxBadge(size) {
     var badge = el('span', 'rbx-badge' + (size ? ' ' + size : ''), 'R$');
@@ -943,15 +981,15 @@
     return badge;
   }
 
-  // A price as the site shows one: the R$ mark and a green number.
+  // A price as the site shows one: the ROBUX mark and a green number.
   function priceNode(price, className) {
     if (price) return robuxNode(price, className);
-    var node = el('span', 'item-price' + (className ? ' ' + className : ''), price === 0 ? 'Free' : 'Off Sale');
+    var node = el('span', 'item-price' + (className ? ' ' + className : ''), price === 0 ? T('Free') : T('Off Sale'));
     if (price !== 0) node.classList.add('off-sale');
     return node;
   }
 
-  // An amount of R$ (a balance, a value): 0 stays 0.
+  // An amount of ROBUX (a balance, a value): 0 stays 0.
   function robuxNode(amount, className) {
     var said = el('span', null, number(amount));
     said.setAttribute('aria-label', 'R$ ' + number(amount));
@@ -960,14 +998,14 @@
 
   // ---- the bar's search: "x" in Games / Players / Catalog / Groups, the page's own kind first ----
   var SEARCH_IN = [
-    ['Games', function (q) { return '/games?q=' + encodeURIComponent(q); }],
-    ['Players', function (q) { return '/users/friends?q=' + encodeURIComponent(q.replace(/[^A-Za-z0-9_]/g, '')); }],
-    ['Catalog', function (q) { return '/catalog?keyword=' + encodeURIComponent(q); }],
-    ['Groups', function (q) { return '/groups?q=' + encodeURIComponent(q); }],
-    ['Library', function (q) { return '/develop/library?search=' + encodeURIComponent(q); }],
+    [T('Games'), function (q) { return '/games?q=' + encodeURIComponent(q); }],
+    [T('Players'), function (q) { return '/users/friends?q=' + encodeURIComponent(q.replace(/[^A-Za-z0-9_]/g, '')); }],
+    [T('Catalog'), function (q) { return '/catalog?keyword=' + encodeURIComponent(q); }],
+    [T('Groups'), function (q) { return '/groups?q=' + encodeURIComponent(q); }],
+    [T('Library'), function (q) { return '/develop/library?search=' + encodeURIComponent(q); }],
   ];
 
-  var SEARCH_FIRST = { catalog: 'Catalog', item: 'Catalog', inventory: 'Catalog', friends: 'Players', profile: 'Players', groups: 'Groups', group: 'Groups', library: 'Library', 'library-item': 'Library' };
+  var SEARCH_FIRST = { catalog: T('Catalog'), item: T('Catalog'), inventory: T('Catalog'), friends: T('Players'), profile: T('Players'), groups: T('Groups'), group: T('Groups'), library: T('Library'), 'library-item': T('Library') };
 
   function fillSearch() {
     var form = $('header-search');
@@ -992,7 +1030,7 @@
         option.id = 'search-in-' + i;
         option.setAttribute('role', 'option');
         option.setAttribute('aria-selected', i === chosen ? 'true' : 'false');
-        add(option, 'Search “', el('b', null, q), '” in ' + kind[0]);
+        add(option, Lang.fill(T('Search “{0}” in {1}'), el('b', null, q), kind[0]));
         option.addEventListener('mousedown', function (event) { event.preventDefault(); go(i); });
         menu.appendChild(option);
       });
@@ -1028,16 +1066,16 @@
 
   // ---- the left column: your pages ----
   var LEFT_PAGES = [
-    ['home', 'Home', function () { return '/home'; }],
-    ['person', 'Profile', function (me) { return profileUrl(me.account.userId); }],
-    ['mail', 'Messages', function () { return '/my/messages'; }, 'nav-messages'],
-    ['people', 'Friends', function () { return '/users/friends'; }, 'nav-friends'],
-    ['chat', 'Chat', function () { return '/chat'; }, 'nav-chat'],
-    ['avatar', 'Avatar', function () { return '/my/avatar'; }],
-    ['bag', 'Inventory', function (me) { return '/users/' + me.account.userId + '/inventory'; }],
-    ['trade', 'Trade', function () { return '/my/trades'; }],
-    ['groups', 'Groups', function () { return '/groups'; }],
-    ['forum', 'Forum', function () { return '/forum'; }],
+    ['home', T('Home'), function () { return '/home'; }],
+    ['person', T('Profile'), function (me) { return profileUrl(me.account.userId); }],
+    ['mail', T('Messages'), function () { return '/my/messages'; }, 'nav-messages'],
+    ['people', T('Friends'), function () { return '/users/friends'; }, 'nav-friends'],
+    ['chat', T('Chat'), function () { return '/chat'; }, 'nav-chat', 'radon-only'],
+    ['avatar', T('Avatar'), function () { return '/my/avatar'; }],
+    ['bag', T('Inventory'), function (me) { return '/users/' + me.account.userId + '/inventory'; }],
+    ['trade', T('Trade'), function () { return '/my/trades'; }, 'nav-trades'],
+    ['groups', T('Groups'), function () { return '/groups'; }],
+    ['forum', T('Forum'), function () { return '/forum'; }],
   ];
 
   function renderLeftCol(me) {
@@ -1055,7 +1093,7 @@
     col.appendChild(user);
     var list = el('ul');
     LEFT_PAGES.forEach(function (entry) {
-      var item = el('li');
+      var item = el('li', 'nav-' + entry[0] + (entry[4] ? ' ' + entry[4] : ''));
       var link = a(entry[2](me));
       link.appendChild(icon(entry[0]));
       link.appendChild(el('span', null, entry[1]));
@@ -1069,7 +1107,7 @@
       list.appendChild(item);
     });
     col.appendChild(list);
-    col.appendChild(a('/membership', 'btn btn-primary left-col-bc', me.membership ? 'Builders Club' : 'Upgrade Now'));
+    col.appendChild(a('/membership', 'btn btn-primary left-col-bc', me.membership ? T('Builders Club') : T('Upgrade Now')));
     if (counts) showCounts(counts);
   }
 
@@ -1091,7 +1129,7 @@
     document.addEventListener('keydown', function (event) { if (event.key === 'Escape') set(false); });
   }
 
-  // ---- the bar's right side: notifications, R$ and the gear ----
+  // ---- the bar's right side: notifications, ROBUX and the gear ----
   function headerButton(name, label) {
     var node = el('button', 'header-icon');
     node.type = 'button';
@@ -1110,15 +1148,15 @@
     if (!me || me.offline) return;
     if (!me.account) {
       var page = document.body.dataset.page;
-      if (page !== 'signup') box.appendChild(a('/signup', 'header-link', 'Sign Up'));
-      if (page !== 'login') box.appendChild(a(page === 'home' || page === 'signup' ? '/login' : loginUrl(), 'header-link', 'Log In'));
+      if (page !== 'signup') box.appendChild(a('/signup', 'header-link', T('Sign Up')));
+      if (page !== 'login') box.appendChild(a(page === 'home' || page === 'signup' ? '/login' : loginUrl(), 'header-link', T('Log In')));
       return;
     }
     var name = a(profileUrl(me.account.userId), 'header-name', me.account.name);
     box.appendChild(name);
 
     var bellWrap = el('div', 'header-item');
-    var bell = headerButton('bell', 'Notifications');
+    var bell = headerButton('bell', T('Notifications'));
     var bellCount = el('span', 'header-count hidden');
     bellCount.id = 'bell-count';
     bell.appendChild(bellCount);
@@ -1132,18 +1170,18 @@
       money.title = 'R$ ' + number(me.robux.balance);
       money.setAttribute('aria-label', 'R$ ' + number(me.robux.balance));
       money.setAttribute('aria-haspopup', 'true');
-      add(money, rbxBadge('outline'), el('span', null, short(me.robux.balance)));
+      add(money, rbxBadge('white'), el('span', null, short(me.robux.balance)));
       add(moneyWrap, money, popover(money, function (list) {
-        add(list, a('/robux', null, 'Earn R$'), a('/my/transactions', null, 'Transactions'), a('/membership', null, 'Builders Club'));
+        add(list, a('/robux', null, number(me.robux.balance) + ' ROBUX'), a('/my/transactions', null, T('Transactions')), a('/robux', null, T('Earn ROBUX')), a('/membership', null, T('Builders Club')));
       }, 'menu-list'));
       box.appendChild(moneyWrap);
     }
 
     var gearWrap = el('div', 'header-item');
-    var gear = headerButton('cog', 'Settings');
+    var gear = headerButton('cog', T('Settings'));
     add(gearWrap, gear, popover(gear, function (list) {
-      add(list, a('/my/account', null, 'Settings'), a('/help', null, 'Help'), a('/download', null, 'Download'));
-      var out = el('button', null, 'Log Out');
+      add(list, a('/my/account', null, T('Settings')), a('/help', null, T('Help')), a('/download', null, T('Download')));
+      var out = el('button', null, T('Log Out'));
       out.type = 'button';
       out.addEventListener('click', logOut);
       list.appendChild(out);
@@ -1155,11 +1193,13 @@
   // What's new for you: friend requests (answered right here), unread
   // messages and unread chats.
   function fillNotifications(list) {
-    list.appendChild(el('div', 'notifications-head', 'Notifications'));
+    list.appendChild(el('div', 'notifications-head', T('Notifications')));
     var body = el('div', 'notifications-body');
+    var want = (counts && counts.notices) || {};
     body.appendChild(loadingState());
     list.appendChild(body);
-    Promise.all([call('GET', 'friends/all'), call('GET', 'talk/messages?folder=inbox&page=1'), call('GET', 'talk/chat')]).then(function (all) {
+    Promise.all([call('GET', 'friends/all'), call('GET', 'talk/messages?folder=inbox&page=1'), call('GET', 'talk/chat'),
+      want.trades !== false && counts && counts.trades ? call('GET', 'trades?kind=inbound') : { ok: false }]).then(function (all) {
       body.textContent = '';
       var rows = 0;
       function row(person, text, href, when) {
@@ -1173,14 +1213,14 @@
         body.appendChild(line);
         return line;
       }
-      (all[0].ok && all[0].data.incoming || []).slice(0, 10).forEach(function (person) {
-        var line = row(person, 'wants to be your friend.', profileUrl(person.userId));
+      (want.friends !== false && all[0].ok && all[0].data.incoming || []).slice(0, 10).forEach(function (person) {
+        var line = row(person, T('wants to be your friend.'), profileUrl(person.userId));
         var buttons = el('div', 'notification-buttons');
         ['accept', 'decline'].forEach(function (verb) {
-          buttons.appendChild(button(verb === 'accept' ? 'Accept' : 'Ignore', (verb === 'accept' ? 'btn-primary' : 'btn-secondary') + ' btn-xs', function () {
+          buttons.appendChild(button(verb === 'accept' ? T('Accept') : T('Ignore'), (verb === 'accept' ? 'btn-primary' : 'btn-secondary') + ' btn-xs', function () {
             call('POST', 'friends/' + verb, { userId: String(person.userId) }).then(function (result) {
               buttons.textContent = '';
-              buttons.appendChild(el('span', 'text-secondary', result.ok ? (verb === 'accept' ? 'You are friends now.' : 'Ignored.') : (result.data.error || 'That did not work.')));
+              buttons.appendChild(el('span', 'text-secondary', result.ok ? (verb === 'accept' ? T('You are friends now.') : T('Ignored.')) : (result.data.error || T('That did not work.'))));
               refreshCounts();
               if (result.ok) document.dispatchEvent(new Event('friends-changed'));
             });
@@ -1189,13 +1229,16 @@
         line.lastChild.after(buttons);
         line.classList.add('has-buttons');
       });
-      (all[1].ok && all[1].data.messages || []).filter(function (m) { return !m.read && !m.mine; }).slice(0, 5).forEach(function (m) {
-        row(m.from, 'sent you a message: ' + m.subject, '/my/messages?m=' + m.id, m.at);
+      (want.messages !== false && all[1].ok && all[1].data.messages || []).filter(function (m) { return !m.read && !m.mine; }).slice(0, 5).forEach(function (m) {
+        row(m.from, T('sent you a message: {0}', m.subject), '/my/messages?m=' + m.id, m.at);
       });
-      (all[2].ok && all[2].data.conversations || []).filter(function (c) { return c.unread && c.last; }).slice(0, 5).forEach(function (c) {
-        row({ userId: c.last.from, name: c.last.name }, 'in chat: ' + c.last.text, '/chat?c=' + c.id, c.last.at);
+      (want.messages !== false && all[2].ok && all[2].data.conversations || []).filter(function (c) { return c.unread && c.last; }).slice(0, 5).forEach(function (c) {
+        row({ userId: c.last.from, name: c.last.name }, T('in chat: {0}', c.last.text), '/chat?c=' + c.id, c.last.at);
       });
-      if (!rows) body.appendChild(el('p', 'notifications-none', all[0].ok ? 'Nothing new.' : (all[0].data.error || 'Could not load these.')));
+      (all[3].ok && all[3].data.trades || []).slice(0, 5).forEach(function (trade) {
+        row(trade.from, T('sent you a trade.'), '/my/trades', trade.created);
+      });
+      if (!rows) body.appendChild(el('p', 'notifications-none', all[0].ok ? T('Nothing new.') : (all[0].data.error || T('Could not load these.'))));
     });
   }
 
@@ -1203,15 +1246,16 @@
   var counts = null;
   function showCounts(next) {
     counts = next;
-    var total = (next.chat || 0) + (next.messages || 0) + (next.friendRequests || 0);
+    var want = next.notices || {};
+    var total = (want.messages === false ? 0 : (next.chat || 0) + (next.messages || 0)) + (want.friends === false ? 0 : next.friendRequests || 0) + (want.trades === false ? 0 : next.trades || 0);
     var bell = $('bell-count');
     if (bell) { bell.textContent = total > 99 ? '99+' : String(total); bell.classList.toggle('hidden', !total); }
-    [['friends', next.friendRequests], ['messages', next.messages], ['chat', next.chat]].forEach(function (pair) {
+    [['friends', next.friendRequests], ['messages', next.messages], ['chat', next.chat], ['trades', next.trades]].forEach(function (pair) {
       var node = $('nav-' + pair[0]);
       if (node) { node.textContent = pair[1] > 99 ? '99+' : String(pair[1] || 0); node.classList.toggle('hidden', !pair[1]); }
     });
     var dock = $('dock-count');
-    if (dock) { dock.textContent = String(next.chat || 0); dock.classList.toggle('hidden', !next.chat); }
+    if (dock) { dock.textContent = String(next.chat || 0); dock.classList.toggle('hidden', !next.chat || want.messages === false); }
   }
   function refreshCounts() {
     return call('GET', 'talk/counts').then(function (result) { if (result.ok) showCounts(result.data); });
@@ -1287,7 +1331,7 @@
   // -> the slot's node, filled in or removed once the server has answered.
   function adSlot(size) {
     var slot = el('aside', 'spot spot-' + SHAPES[size]);
-    slot.setAttribute('aria-label', 'Advertisement');
+    slot.setAttribute('aria-label', T('Advertisement'));
     slot.classList.toggle('hidden', !adMemory(size));
     call('GET', 'spots?shape=' + SHAPES[size]).then(function (result) {
       var ad = result.ok ? result.data.ad : null;
@@ -1303,7 +1347,7 @@
         var frame = href ? a(href, 'spot-link') : el('span', 'spot-link');
         if (href && /^https:/.test(href)) { frame.target = '_blank'; frame.rel = 'noopener nofollow sponsored'; }
         var img = el('img');
-        img.alt = ad.title || 'Advertisement';
+        img.alt = ad.title || T('Advertisement');
         img.width = AD_SIZES[size][0];
         img.height = AD_SIZES[size][1];
         img.addEventListener('error', function () { adMemory(size, false); slot.remove(); });
@@ -1316,7 +1360,7 @@
         }
         slot.textContent = '';
         slot.appendChild(frame);
-        slot.appendChild(el('span', 'spot-note', 'Advertisement'));
+        slot.appendChild(add(el('span', 'spot-note'), el('span', null, T('Advertisement')), reportLink({ about: 'ad', id: String(ad.id) }, ad.title || T('this ad'), T('Report'))));
       }
       adMemory(size, true);
       slot.classList.remove('hidden');
@@ -1348,8 +1392,8 @@
   }
 
   window.Rbx = {
-    $: $, el: el, add: add, a: a, icon: icon, button: button, field: field, input: input, checkLine: checkLine,
-    number: number, short: short, plural: plural, buyerRule: buyerRule, slug: slug, whenText: whenText, dayText: dayText,
+    $: $, el: el, add: add, a: a, icon: icon, button: button, field: field, input: input, checkLine: checkLine, toggle: toggle,
+    number: number, short: short, plural: plural, buyerRule: buyerRule, slug: slug, whenText: whenText, dayText: dayText, shortDate: shortDate,
     gameUrl: gameUrl, profileUrl: profileUrl, loginUrl: loginUrl, thumbUrl: thumbUrl, coverFor: coverFor,
     getJson: getJson, call: call, post: post,
     votes: votes, loadGames: loadGames, loadVotes: loadVotes, gamesWithVotes: gamesWithVotes, SORTS: SORTS, sorted: sorted,
@@ -1359,10 +1403,12 @@
     openDialog: openDialog, closeDialog: closeDialog, confirmBox: confirmBox, promptBox: promptBox,
     play: play, loadMe: loadMe, storeMe: storeMe, refreshMe: refreshMe, safeNext: safeNext, signedInOnly: signedInOnly, logOut: logOut,
     presenceWord: presenceWord, avatarPicture: avatarPicture, avatarUrl: avatarUrl, newAvatar: newAvatar, personPicture: personPicture, bcTag: bcTag, adminTag: adminTag, BC_NAMES: BC_NAMES,
-    rbxBadge: rbxBadge, priceNode: priceNode, robuxNode: robuxNode, showCounts: showCounts, refreshCounts: refreshCounts,
+    rbxBadge: rbxBadge, badgePicture: badgePicture, priceNode: priceNode, robuxNode: robuxNode, showCounts: showCounts, refreshCounts: refreshCounts,
     adSlot: adSlot, pages: pages, DISCORD: DISCORD,
   };
 
+  window.Lang.page(document.body);
+  findArt();
   fillSearch();
   navToggle();
   placeAds();

@@ -8,7 +8,7 @@
 
 // Fills in what Electron 22 (the Windows 7 build) lacks; first, before anything uses fetch.
 const legacy = require('./legacy');
-const { app, BrowserWindow, ipcMain, shell, clipboard, dialog, protocol, screen, globalShortcut, Notification, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, clipboard, dialog, protocol, screen, globalShortcut, Notification, nativeImage, net: electronNet } = require('electron');
 const { spawn, spawnSync } = require('child_process');
 const dns = require('dns').promises;
 const crypto = require('crypto');
@@ -18,10 +18,16 @@ const os = require('os');
 const path = require('path');
 const bootstrapper = require('./bootstrapper');
 const { LINK_SCHEME, linkIn, linkPlay } = require('./playlink');
+const launcherPages = require('./interface');
+const installMode = require('./installmode');
 
 // Settings, themes, music and the log stay where they were when this was the
 // "RobloxClient Launcher" (up to 2.2.0). First, before anything opens them.
-const APP_DATA = path.join(app.getPath('appData'), 'RobloxClient Launcher');
+// RADON_TEST_DATA: a test copy, with a folder of its own. It leaves the PC's
+// rbx2017:// links and the updates to the installed launcher.
+const TEST_COPY = Boolean(process.env.RADON_TEST_DATA);
+const APP_ID = TEST_COPY ? 'com.rbx2017.launcher.test' : 'com.rbx2017.launcher';
+const APP_DATA = TEST_COPY ? path.resolve(process.env.RADON_TEST_DATA) : path.join(app.getPath('appData'), 'RobloxClient Launcher');
 fs.mkdirSync(APP_DATA, { recursive: true });
 app.setPath('userData', APP_DATA);
 
@@ -34,6 +40,7 @@ app.setPath('userData', APP_DATA);
 protocol.registerSchemesAsPrivileged([
   { scheme: 'launcher-media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
   { scheme: 'launcher-net', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: launcherPages.SCHEME, privileges: { standard: true, secure: true } }, // the pages (interface.js)
 ]);
 
 // The RobloxClient folder: the first folder above this app that has the client.
@@ -79,7 +86,7 @@ let quitWithStudioConfirmed = false;
 let hostSession = null;
 let playSession = null;
 let webChild = null;
-// The bootstrapper's window while a game is starting (bootstrapper.js), else null.
+// The bootstrapper while a game is starting (bootstrapper.js), else null.
 let boot = null;
 // The player chose to quit: a game that ends now brings no window back.
 let quitting = false;
@@ -126,6 +133,134 @@ function logger(area) {
     if (LOG_FILE_AREAS.has(area)) writeLogFile(area, String(line));
     send('log', { area, line: String(line), time: new Date().toLocaleTimeString() });
   };
+}
+
+// --- the launcher's own settings (options.js) -----------------------------------------
+let optionsModule = null;
+function launcherOptions() {
+  if (!optionsModule) {
+    const joining = lib('joining');
+    optionsModule = require('./options')({ load: () => joining.loadConfig(), save: (config) => joining.saveConfig(config) });
+  }
+  return optionsModule;
+}
+
+function changeOptions(change) {
+  const options = launcherOptions().set(change);
+  if (change && 'cacheGB' in change) trimGameCache();
+  return options;
+}
+
+// --- logs to the server after a game or a failure (logsender.js) ----------------------
+let logsModule = null;
+function logs() {
+  if (!logsModule) {
+    logsModule = require('./logsender')({
+      dir: path.join(app.getPath('userData'), 'unsent-logs'), launcherLog: launcherLogFile, gameLogDirs: () => lib('joining').clientLogDirs(),
+      version: app.getVersion(), system: `${process.platform === 'win32' ? 'Windows' : 'Linux'} ${os.release()}`,
+      on: () => launcherOptions().get().sendLogs, post: (bytes) => account.sendLogs(account.serverUrl(), bytes),
+      scrub: require('./scrub')({ names: [os.userInfo().username, os.hostname()], home: os.homedir() }), log: logger('launcher'),
+    });
+  }
+  return logsModule;
+}
+// What the server itself answered (a private game, a full server) is no failure.
+function joinFailed(error) {
+  if (!(error.status >= 400 && error.status < 500) && !error.offline) logs().failed('join', error.message);
+}
+function launcherFailed(what, error) {
+  const text = `${what}: ${error && error.stack ? error.stack : error}`;
+  writeLogFile('launcher', text);
+  if (app.isReady()) logs().failed('launcher', text);
+}
+// Electron still shows its own message; this only writes it down.
+process.on('uncaughtExceptionMonitor', (error) => launcherFailed('Error in the launcher', error));
+process.on('unhandledRejection', (error) => launcherFailed('Error in the launcher (not waited for)', error));
+
+// --- standalone: no launcher window (installmode.js, standalone.js) ----------------------
+let installModule = null;
+function installKind() {
+  if (!installModule) {
+    // A test copy gets shortcuts of its own.
+    const startMenu = TEST_COPY ? path.join(APP_DATA, 'start-menu') : path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+    if (TEST_COPY) fs.mkdirSync(startMenu, { recursive: true });
+    const studioIcon = path.join(path.dirname(process.execPath), 'studio.ico');
+    installModule = installMode({
+      file: path.join(ROOT, 'config', 'install.ini'), exe: process.execPath, startMenu, desktop: TEST_COPY ? '' : app.getPath('desktop'),
+      studioIcon: fs.existsSync(studioIcon) ? studioIcon : '', shell: app.isPackaged && process.platform === 'win32' ? shell : null, appId: APP_ID, log: logger('launcher'),
+    });
+  }
+  return installModule;
+}
+// A launcher window that is open stays one until it is closed.
+const isStandalone = () => installKind().mode() === 'standalone' && !(win && !win.isDestroyed());
+
+function setInstallMode(mode) {
+  installKind().set(mode);
+  if (!TEST_COPY) standalone().tasks(mode === 'standalone');
+  if (process.platform === 'linux') registerLinkScheme();
+  logger('launcher')(`Installed as: ${mode}.`);
+  return mode;
+}
+
+// The small windows' language until one is picked.
+const pcLanguage = () => require('./options').languageOf(launcherPages.pcLanguages(app));
+
+let standaloneModule = null;
+function standalone() {
+  if (!standaloneModule) {
+    let progress = null;
+    onStudioProgress = (info) => { if (progress) progress(info); };
+    const graphics = require('./shaders').LEVELS.map((level) => [level, { off: 'Off', low: 'Low', medium: 'Medium', high: 'High', rays: 'Ray tracing' }[level] || level]);
+    const now = (note = '') => {
+      const { cacheGB, sendLogs, language } = launcherOptions().get();
+      const { level, rate } = gameShaders().info();
+      return { levels: process.platform === 'win32' ? graphics : [], graphics: level, rate: process.platform === 'win32' ? rate : null, cacheGB, sendLogs, language: language || pcLanguage(), mode: installKind().mode(), version: app.getVersion(), note };
+    };
+    standaloneModule = require('./standalone')({
+      BrowserWindow, ipcMain, dialog, app, bootstrapper, icon: windowIcon(), site: 'https://www.rbx2017.com', log: logger('play'),
+      openPage: (url) => (TEST_COPY ? logger('launcher')(`Would open ${url}`) : shell.openExternal(url)),
+      studio: {
+        files: studioFiles, running: studioRunning, url: () => account.serverUrl(), open: () => openStudio(account.serverUrl()),
+        onProgress: (show) => { progress = show; return () => { progress = null; }; },
+      },
+      settings: {
+        get: () => now(),
+        openLog: () => { shell.showItemInFolder(launcherLogFile()); },
+        async set({ graphics: level, rate, mode, ...options }) {
+          let note = '';
+          if (Object.keys(options).length) changeOptions(options);
+          if (level !== undefined || rate !== undefined) note = (await gameShaders().set({ level, rate }, account.serverUrl())).problem || '';
+          if (mode !== undefined && setInstallMode(mode) === 'launcher') {
+            setTimeout(() => { showWindow(); standalone().closeSettings(); }, 300);
+          }
+          return now(note);
+        },
+      },
+    });
+  }
+  return standaloneModule;
+}
+let onStudioProgress = () => {};
+
+// Without a window, the launcher ends by itself when nothing is left to do.
+let doneTimer = null;
+function quitWhenDone() {
+  if (doneTimer) return;
+  let quiet = 0;
+  doneTimer = setInterval(() => {
+    const working = !isStandalone() || playSession || boot || linkPlaying || standalone().busy() || studioFiles().isBusy() || gameFiles().isBusy()
+      || (studioWatchModule && studioWatchModule.held()) || ['checking', 'downloading'].includes(updateStatus.state) || logs().sending();
+    quiet = working ? 0 : quiet + 1;
+    if (quiet >= 3) app.quit();
+  }, 2000);
+}
+
+// --- the window's pages (interface.js) ----------------------------------------------
+// Set when the app is ready. Never replaced while something is going on.
+let pages = null;
+function busyNow() {
+  return Boolean(playSession || boot || hostSession || linkPlaying || gameFiles().isBusy() || studioFiles().isBusy() || (offlineFilesModule && offlineFilesModule.isBusy()));
 }
 
 function canConnect(port, host, timeoutMs = 800) {
@@ -475,6 +610,7 @@ async function followMovedServer() {
   account.carrySession(url, target);
   syncMenuMusic(target);
   send('server-moved', { from: url, to: target });
+  pages.check();
   send('status-changed');
   return true;
 }
@@ -548,7 +684,15 @@ function sendPresence(state) {
 function startPresence() {
   if (presenceTimer) return;
   sendPresence();
-  presenceTimer = setInterval(() => { sendPresence(); checkFriendNews(); checkTalkNews(); }, 30000);
+  accountPrefs().look();
+  presenceTimer = setInterval(() => { sendPresence(); accountPrefs().look().then(() => { checkFriendNews(); checkTalkNews(); }); }, 30000);
+}
+
+// Which of them the player wants (accountsettings.js).
+let prefsModule = null;
+function accountPrefs() {
+  if (!prefsModule) prefsModule = require('./accountsettings')({ account, server: () => account.serverUrl(), onThisPc: () => launcherOptions().get() });
+  return prefsModule;
 }
 
 // --- friend notifications -------------------------------------------------------------------
@@ -570,10 +714,10 @@ async function checkFriendNews() {
   if (looking || !Notification.isSupported()) return;
   const named = (list, id) => ((list || []).find((person) => person.userId === id) || {}).name || 'Someone';
   for (const id of now.incoming) {
-    if (!before.incoming.has(id)) notify('Friend request', `${named(data.incoming, id)} wants to be your friend.`);
+    if (!before.incoming.has(id)) notify('friends', 'Friend request', `${named(data.incoming, id)} wants to be your friend.`);
   }
   for (const id of now.friends) {
-    if (!before.friends.has(id) && before.outgoing.has(id)) notify('New friend', `${named(data.friends, id)} accepted your friend request.`);
+    if (!before.friends.has(id) && before.outgoing.has(id)) notify('friends', 'New friend', `${named(data.friends, id)} accepted your friend request.`);
   }
 }
 
@@ -601,15 +745,18 @@ async function checkTalkNews() {
   const fresh = (chats.conversations || []).filter((c) => c.last && !c.last.mine && c.unread > 0 && c.last.seq > (before.last.get(c.id) || 0));
   for (const c of fresh.slice(0, 3)) {
     const who = c.type === 'group' ? `${c.last.name} in ${c.title}` : c.last.name;
-    notify(who, c.last.text.slice(0, 120), 'chat');
+    notify('messages', who, c.last.text.slice(0, 120), 'chat');
   }
   const letters = (inbox.messages || []).filter((m) => m.id > before.newest && !m.read && !m.mine);
-  for (const m of letters.slice(0, 2)) notify(`Message from ${m.from.name}`, m.subject, 'messages');
+  for (const m of letters.slice(0, 2)) notify('messages', `Message from ${m.from.name}`, m.subject, 'messages');
 }
 
-function notify(title, body, viewName = 'players') {
+// kind: 'friends' | 'messages', as the player's settings name them.
+function notify(kind, title, body, viewName = 'players') {
+  if (!accountPrefs().wants(kind)) return;
   const note = new Notification({ title, body, silent: false });
   note.on('click', () => {
+    if (isStandalone()) standalone().page({ chat: '/chat', messages: '/my/messages' }[viewName] || '/users/friends');
     if (!win || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
     win.show();
@@ -631,6 +778,9 @@ function checkMovedServer() {
 // page), and the project's, from announcements.json in the GitHub repository,
 // which still reach players while their server is down.
 const PROJECT_NEWS_URL = 'https://raw.githubusercontent.com/FilteredAsync/rbx2017-launcher/main/announcements.json';
+// For GitHub's file server: Node refuses its certificate (UNABLE_TO_GET_ISSUER_CERT),
+// Electron's own fetch asks Windows. (Electron 22, for Windows 7, has none.)
+const systemFetch = (...args) => (electronNet.fetch ? electronNet.fetch(...args) : fetch(...args));
 
 function cleanNews(list, source) {
   if (!Array.isArray(list)) return [];
@@ -651,7 +801,7 @@ function cleanNews(list, source) {
 async function listAnnouncements() {
   const [server, project] = await Promise.all([
     account.announcements().then((data) => cleanNews(data.announcements, 'server'), () => null),
-    fetch(PROJECT_NEWS_URL, { signal: AbortSignal.timeout(8000), cache: 'no-store' })
+    systemFetch(PROJECT_NEWS_URL, { signal: AbortSignal.timeout(8000), cache: 'no-store' })
       .then((response) => (response.ok ? response.json() : {}))
       .then((data) => cleanNews(data && data.announcements, 'project'), () => []),
   ]);
@@ -674,7 +824,7 @@ function studioFiles() {
       kind: 'studio',
       normalizeUrl: (url) => lib('proxy').normalizeCentralUrl(url),
       canPlay: () => fs.existsSync(STUDIO_EXE()),
-      onProgress: (info) => send('studio-progress', info),
+      onProgress: (info) => { send('studio-progress', info); onStudioProgress(info); },
       log: logger('play'),
     });
   }
@@ -769,7 +919,7 @@ async function openStudio(centralUrl) {
   const linux = process.platform === 'linux';
   const joining = lib('joining');
   const url = lib('proxy').normalizeCentralUrl(centralUrl || (joining.loadConfig() || {}).centralUrl || '');
-  if (url === null) throw new Error('Enter your server address first (GAMES tab).');
+  if (url === null) throw new Error('Set your server address first (Settings, Account Info).');
   const log = logger('play');
   const files = studioFiles();
   if (!fs.existsSync(STUDIO_EXE())) {
@@ -836,6 +986,8 @@ function gameShaders() {
     shadersModule = require('./shaders')({
       dir: path.join(app.getPath('userData'), 'shaders'), log: logger('play'),
       ownDll: path.join(ROOT, 'Webserver', 'node', 'shaders', 'radonfx.dll'),
+      exe: () => lib('joining').clientExe(), hasRows: (exe) => lib('gamemenu').hasRows(exe), onPick: () => holdKeys(),
+      dlss: { fetchNvidia: systemFetch },
     });
   }
   return shadersModule;
@@ -1006,6 +1158,28 @@ function cleaner() {
   return cleanerModule;
 }
 
+// What games downloaded, kept to the size picked in Settings > General (gamecache.js).
+let cacheModule = null;
+function gameCache() {
+  if (!cacheModule) {
+    const local = process.platform === 'linux' ? lib('clientwine').localAppData() : lib('joining').PROFILE_LOCAL_APPDATA;
+    cacheModule = require('./gamecache')({ client: path.join(local, 'Temp', 'Roblox', 'http'), assets: lib('proxy').assetCacheRoot() });
+  }
+  return cacheModule;
+}
+const cacheInUse = () => Boolean(playSession || boot || lib('proxy').proxyActive() || studioAlive());
+
+async function trimGameCache() {
+  const limit = require('./gamecache').limitOf(launcherOptions().get().cacheGB);
+  if (limit === null || cacheInUse()) return;
+  try {
+    const gone = await gameCache().trim(limit);
+    if (gone.files) logger('launcher')(`Game downloads: ${gone.files} old files removed (${megabytes(gone.bytes)}).`);
+  } catch (error) {
+    logger('launcher')(`Game downloads could not be tidied: ${error.message}`);
+  }
+}
+
 function megabytes(bytes) {
   return `${Math.round(bytes / 1048576)} MB`;
 }
@@ -1018,6 +1192,7 @@ async function tidyAtStart() {
   } catch (error) {
     log(`Tidy-up failed: ${error.message}`);
   }
+  await trimGameCache();
 }
 
 async function cleanStorage(kind) {
@@ -1271,8 +1446,10 @@ function registerIpc() {
     ipcMain, dialog, window: () => win, serverUrl: () => account.serverUrl(),
     documents: () => app.getPath('documents'), isPlaying: () => playSession !== null,
   });
-  ipcMain.handle('files:download', (event, centralUrl) => downloadGameFiles(centralUrl));
-  ipcMain.handle('studio:open', (event, centralUrl) => openStudio(centralUrl));
+  // Programs come from the built-in server, whatever address the page names.
+  const programsFrom = (centralUrl) => (fixedServer() ? account.serverUrl() : centralUrl);
+  ipcMain.handle('files:download', (event, centralUrl) => downloadGameFiles(programsFrom(centralUrl)));
+  ipcMain.handle('studio:open', (event, centralUrl) => openStudio(programsFrom(centralUrl)));
   ipcMain.handle('games:thumbnail', (event, options) => gameThumbnail(options && options.centralUrl, options && options.placeId, options && options.version));
   ipcMain.handle('host:thumbnail', (event, options) => hostThumbnail(options || {}));
   ipcMain.handle('state', async () => {
@@ -1285,6 +1462,8 @@ function registerIpc() {
       host: hostSession ? { active: true, gameId: hostSession.gameId, publicAddress: hostSession.publicAddress } : { active: false },
       play: { active: Boolean(playSession) },
       clientConfig: joining.loadConfig(),
+      options: launcherOptions().get(),
+      installMode: app.isPackaged && fixedServer() && !capabilities().canHost ? installKind().mode() : null, // null: nothing to choose
       hostConfig: hosting.loadConfig(),
       hasLocalHostKey: Boolean(hosting.localHostKey()),
       hasMusic: musicStamp() !== null,
@@ -1295,6 +1474,7 @@ function registerIpc() {
       needsFiles: !capabilities().canPlay && !capabilities().canHost,
       gettingFiles: gameFiles().isBusy(),
       update: updateStatus,
+      pages: pages.state(),
       filesVersion: (installedFiles() || {}).version || null,
     };
   });
@@ -1370,26 +1550,34 @@ function registerIpc() {
     if (playSession) playSession.stop();
   };
   joinGameFor = (options, log) => joinFromLauncher(options, log);
-  // Every Play on the server, from the window and from the website, goes
-  // through the bootstrapper's window.
+  // Every Play on the server goes through the bootstrapper: on the launcher's
+  // own loading page, or in its small window, for the website's Play and when
+  // Settings > General says so. Then the launcher is away until the game closes.
   async function joinFromLauncher(options, log) {
     if (playSession) throw new Error('The client is already running. Close it first.');
     if (boot) throw new Error('A game is already starting.');
     wearClientIcon(true);
-    boot = bootstrapper.open({
-      BrowserWindow, ipcMain, icon: windowIcon(),
-      parent: !options.link && win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() ? win : null,
-      onCancel: () => cancelPlay(),
-    });
+    const inFront = !options.link && win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+    const away = Boolean(inFront && launcherOptions().get().loadingWindow === 'window');
+    if (inFront && options.fromPage && !away) {
+      boot = bootstrapper.inside({ ipcMain, pages: win.webContents, onCancel: () => cancelPlay() });
+    } else {
+      boot = bootstrapper.open({
+        BrowserWindow, ipcMain, icon: windowIcon(), parent: inFront && !away ? win : null, language: launcherOptions().get().language || pcLanguage(),
+        onCancel: () => cancelPlay(),
+        onShown: () => { if (away && !win.isDestroyed()) win.hide(); },
+      });
+    }
     // Ready by the time the game's window has to be found, or asked to close.
     if (process.platform === 'win32') {
       embedder().warmUp();
       guardian().warmUp();
     }
     try {
-      return await startJoin(options, log);
+      return await startJoin(Object.assign({}, options, { away, embed: options.embed && !away }), log);
     } catch (error) {
       closeBoot();
+      if (away && !playSession) showWindow();
       if (!playSession && guardModule) guardModule.stop();
       if (!playSession) gameShaders().ended(null);
       if (!playSession) wearClientIcon(false);
@@ -1399,8 +1587,9 @@ function registerIpc() {
   // preset: a join ticket made elsewhere (the website's Play), { ticket, name, game }.
   // local: { url, exe } for offline play (the server on this PC, its own client copy).
   // link: from the website, so the launcher comes to the front afterwards.
+  // away: the launcher's window is hidden until then.
   async function startJoin(options, log) {
-    const { request, game, embed, local = null, link = false } = options;
+    const { request, game, embed, local = null, link = false, away = false } = options;
     let { guest, preset = null } = options;
     const joining = lib('joining');
     const url = local ? local.url : account.serverUrl();
@@ -1456,10 +1645,11 @@ function registerIpc() {
       if (ui) ui.show({ text: bootstrapper.TEXT.start, value: null });
     }
     const session = await joining.joinGame({
-      centralUrl: url, ticket: ticket.ticket, name: ticket.name, game: target, log, exe: local ? local.exe : null, extraEnv: graphics.env,
+      centralUrl: url, ticket: ticket.ticket, name: ticket.name, game: target, log, exe: local ? local.exe : null, extraEnv: graphics.env, menu: graphics.menu,
       closeWindow: process.platform === 'win32' ? (pid) => embedder().close(pid) : null,
     });
     playSession = session;
+    const startedAt = Date.now();
     if (graphics.note) send('shaders-note', graphics.note);
     let closedFor = null; // why the protection closed the game
     if (guarded && process.platform === 'win32') {
@@ -1482,7 +1672,7 @@ function registerIpc() {
     const inside = embed && process.platform === 'win32';
     if (inside) embedClient(session);
     if (ui) {
-      if (!link) ui.lock(); // the launcher's loading screen has the button from here
+      if (!link && !away) ui.lock(); // the launcher's loading screen has the button from here
       closeBootWithGame(session);
     }
     // joinGame logs how the client closed; a client that closed soon after
@@ -1493,12 +1683,16 @@ function registerIpc() {
       (error) => { problem = error.message; return null; },
     ).then((outcome) => {
       const said = gameShaders().ended(outcome);
+      const how = outcome || {};
+      if (!local) logs().game({ startedAt, seconds: (Date.now() - startedAt) / 1000, code: how.code, stopped: how.stopped, problem: closedFor || problem, game: { placeId: target.placeId, name: target.name || (game && game.name) } });
       if (said && problem) problem = `${problem} ${said}`;
       else if (said) sendWhenLoaded('shaders-note', said);
       playSession = null;
       closeBoot();
       wearClientIcon(false);
       gameClosed();
+      trimGameCache();
+      if (away && !quitting) showWindow();
       if (link && !quitting) {
         // Cancelled before the game's window was there: as if never started.
         if (!joinCancelled) showWindow();
@@ -1513,9 +1707,14 @@ function registerIpc() {
   ipcMain.handle('play:join', async (event, options) => {
     const log = logger('play');
     try {
-      return await joinFromLauncher(options || {}, log);
+      // Only what a page may ask for: "local" and "preset" name programs and tickets.
+      const { request, game, guest, embed } = options || {};
+      return await joinFromLauncher({ request, game, guest, embed, fromPage: true }, log);
     } catch (error) {
-      if (!/^Cancelled\.?$/.test(error.message)) log(`Could not join: ${error.message}`);
+      if (!/^Cancelled\.?$/.test(error.message)) {
+        log(`Could not join: ${error.message}`);
+        joinFailed(error);
+      }
       throw error;
     }
   });
@@ -1585,13 +1784,12 @@ function registerIpc() {
     return true;
   });
 
-  // Game assets kept on this PC by the local proxy (lib/proxycache.js).
-  ipcMain.handle('assets:cache', () => {
-    const proxy = lib('proxy');
-    return Object.assign(lib('proxycache').usage(proxy.assetCacheRoot()), { limitBytes: proxy.assetCacheLimit() });
-  });
-  ipcMain.handle('assets:clear', () => {
-    if (playSession || lib('proxy').proxyActive()) throw new Error('Close the game and Studio first.');
+  // Game assets kept on this PC by the local proxy (lib/proxycache.js)
+  // and by the game itself (gamecache.js).
+  ipcMain.handle('assets:cache', () => gameCache().usage());
+  ipcMain.handle('assets:clear', async () => {
+    if (cacheInUse()) throw new Error('Close the game and Studio first.');
+    await gameCache().clear();
     lib('proxycache').clear(lib('proxy').assetCacheRoot());
     return true;
   });
@@ -1654,6 +1852,8 @@ function registerIpc() {
   ipcMain.handle('link:take', () => { const link = pendingLink; pendingLink = null; return link; });
   ipcMain.handle('game:page', (event, placeId) => account.gamePage(account.serverUrl(), placeId));
   ipcMain.handle('game:vote', (event, placeId, vote) => account.vote(account.serverUrl(), placeId, vote));
+  ipcMain.handle('game:favorite', (event, placeId, on) => account.favorite(account.serverUrl(), placeId, on));
+  ipcMain.handle('games:home', () => account.homeGames(account.serverUrl()));
   ipcMain.handle('game:buy', (event, placeId, price) => account.buyGame(account.serverUrl(), placeId, price));
   ipcMain.handle('robux:get', () => account.robux(account.serverUrl()));
 
@@ -1673,18 +1873,23 @@ function registerIpc() {
     syncMenuMusic(url);
     return url;
   });
+  ipcMain.handle('options:set', (event, change) => changeOptions(change));
+  ipcMain.handle('install:mode', (event, mode) => setInstallMode(String(mode)));
+  ipcMain.handle('account:settings', (event, change) => (change ? accountPrefs().set(change) : accountPrefs().get()));
   ipcMain.handle('auth:current', () => account.current());
   ipcMain.handle('auth:signin', async (event, options) => {
     const result = await account.signIn(options || {});
     syncMenuMusic();
     sendPresence();
     friendSnapshot = null;
+    accountPrefs().forget();
     checkFriendNews();
     return result;
   });
   ipcMain.handle('auth:signout', async () => {
     await sendPresence({ state: 'offline' });
     friendSnapshot = null;
+    accountPrefs().forget();
     return account.signOut();
   });
   ipcMain.handle('avatar:get', () => account.avatar());
@@ -1841,9 +2046,10 @@ function createWindow({ behind = false } = {}) {
       nodeIntegration: false,
       sandbox: true,
       autoplayPolicy: 'no-user-gesture-required',
+      additionalArguments: [`--pc-languages=${launcherPages.pcLanguages(app).join(',')}`],
     },
   });
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  pages.show(win);
   windowBehind = behind;
   if (behind && process.platform === 'win32') {
     // Minimising a window that was never shown makes it the active one first,
@@ -1857,7 +2063,10 @@ function createWindow({ behind = false } = {}) {
   }
   // Windows is shutting down or the player signs out: the game saves its
   // settings only when it is asked to close.
-  win.on('session-end', () => { if (playSession) playSession.stop(); });
+  win.on('session-end', () => {
+    if (playSession) playSession.stop();
+    logs().closing(); // Windows ends the launcher here
+  });
   for (const name of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore']) {
     win.on(name, () => relayoutGame());
   }
@@ -1947,11 +2156,11 @@ let pendingLink = null;
 // Installed (packaged) launchers only: one run from source would otherwise
 // take the links from the installed one.
 function registerLinkScheme() {
-  if (!app.isPackaged) return;
+  if (!app.isPackaged || TEST_COPY) return;
   let ok;
   if (process.platform === 'linux') {
     try {
-      ok = require('./linux').registerLinks({ scheme: LINK_SCHEME, name: 'Radon Player', icon: path.join(process.resourcesPath, 'icon.png'), root: ROOT });
+      ok = require('./linux').registerLinks({ scheme: LINK_SCHEME, name: 'Radon Player', icon: path.join(process.resourcesPath, 'icon.png'), root: ROOT, standalone: installKind().mode() === 'standalone' });
     } catch (error) {
       ok = false;
     }
@@ -1964,6 +2173,7 @@ function registerLinkScheme() {
 // The window, made on first need (a launcher started by a website Play link has
 // none at first), or brought to the front.
 function showWindow() {
+  if (isStandalone()) return;
   if (!win || win.isDestroyed()) {
     createWindow();
     startPresence();
@@ -1983,6 +2193,7 @@ function showWindow() {
 
 // To the window's page, also when it is still loading.
 function sendWhenLoaded(channel, payload) {
+  if (channel === 'play-failed' && isStandalone()) standalone().say(payload.text);
   if (!win || win.isDestroyed()) return;
   if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => send(channel, payload));
   else send(channel, payload);
@@ -2006,6 +2217,7 @@ async function playFromLink(link) {
     const { canPlay, canHost } = capabilities();
     const plan = linkPlay(link, { canPlay: canPlay || !canHost, serverUrl: url, signedIn: account.signedIn(url) });
     // The window explains these (and follows a server that moved).
+    if (plan.window && isStandalone()) throw new Error('That game is on another server.');
     if (plan.window) {
       log('A website Play link needs the launcher: opening it.');
       showWindow();
@@ -2017,14 +2229,20 @@ async function playFromLink(link) {
   } catch (error) {
     if (error.cancelled || /^Cancelled\.?$/.test(error.message)) return;
     log(`Could not start the game from the website: ${error.message}`);
+    joinFailed(error);
     const owner = win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() ? win : null;
+    if (isStandalone()) {
+      await standalone().say(error.message);
+      return;
+    }
     const options = { type: 'error', message: 'Could not start the game.', detail: error.message, buttons: ['Open the launcher', 'Close'], defaultId: 1, cancelId: 1, noLink: true };
     const answer = await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
     if (answer.response === 0) showWindow();
   } finally {
     linkPlaying = false;
     // Cancelled or closed, and nothing was open before.
-    if (!win || win.isDestroyed()) app.quit();
+    if (isStandalone()) quitWhenDone();
+    else if (!win || win.isDestroyed()) app.quit();
   }
 }
 
@@ -2034,7 +2252,7 @@ async function playBehind(options, log) {
   await joinGameFor(Object.assign({}, options, { link: true }), log);
   // Open already, or the game is over (Cancel, a client that did not start).
   if ((win && !win.isDestroyed()) || !playSession) return;
-  createWindow({ behind: true });
+  if (!isStandalone()) createWindow({ behind: true });
   startPresence();
 }
 
@@ -2048,21 +2266,22 @@ async function resumePlay({ options, version }) {
   const log = logger('play');
   updatePutOff = version; // asked already; if it did not install, just play
   log(`Going on with the game after the launcher update (${app.getVersion()}).`);
-  linkPlaying = Boolean(options.link);
+  linkPlaying = Boolean(options.link) || isStandalone();
   try {
-    if (options.link) {
+    if (linkPlaying) {
       // The website's ticket may have run out meanwhile.
       if (!options.preset) options.guest = !account.signedIn(account.serverUrl());
       await playBehind(options, log);
     } else {
       showWindow();
       if (win.webContents.isLoading()) await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
-      await joinGameFor(options, log);
+      await joinGameFor(Object.assign({}, options, { fromPage: false }), log); // that page does not show it
     }
   } catch (error) {
     showWindow();
     if (error.cancelled || /^Cancelled\.?$/.test(error.message)) return;
     log(`Could not start the game: ${error.message}`);
+    joinFailed(error);
     sendWhenLoaded('play-failed', { text: error.message, game: options.game });
   } finally {
     linkPlaying = false;
@@ -2085,7 +2304,7 @@ if (!app.requestSingleInstanceLock()) {
   pendingLink = linkIn(process.argv);
   app.on('second-instance', (event, argv) => {
     const link = linkIn(argv);
-    if (!app.isReady()) {
+    if (!pages) {
       if (link) pendingLink = link;
       return;
     }
@@ -2093,15 +2312,34 @@ if (!app.requestSingleInstanceLock()) {
       playFromLink(link);
       return;
     }
+    const action = installMode.actionIn(argv);
+    if (isStandalone()) {
+      if (link) openGamePage(link);
+      else standalone().run(action);
+      return;
+    }
+    if (action === 'studio') openStudioAlone();
     showWindow();
     deliverLink(link);
   });
 }
 
+// A share link without the launcher's window: the game's page on the website.
+function openGamePage(link) {
+  standalone().page(`/games/${link.placeId}`);
+}
+// "Radon Studio" was pinned and the launcher's window is back since: both.
+function openStudioAlone() {
+  openStudio(account.serverUrl()).catch((error) => logger('play')(`Could not open Studio: ${error.message}`));
+}
+
 // Windows shows notifications under the installed app's ID (package.json build.appId).
-if (process.platform === 'win32') app.setAppUserModelId('com.rbx2017.launcher');
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 // The offline game server (offline.js) saves its players and stops with the launcher.
-app.on('will-quit', () => { if (offlineModule) offlineModule.stop(); });
+app.on('will-quit', () => {
+  if (offlineModule) offlineModule.stop();
+  if (logsModule) logsModule.closing();
+});
 
 // The game inside the launcher's window (embed.js) showed only black: with
 // DirectComposition, Chromium's picture of the page is drawn over the child
@@ -2110,7 +2348,7 @@ app.on('will-quit', () => { if (offlineModule) offlineModule.stop(); });
 // for some players. Without DirectComposition, the game is on top again.
 if (process.platform === 'win32') app.commandLine.appendSwitch('disable-direct-composition');
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (ROOT === null) {
     dialog.showErrorBox('Radon Player', 'Put it inside the RobloxClient folder (next to Client, Server and Webserver).');
     app.quit();
@@ -2135,19 +2373,35 @@ app.whenReady().then(() => {
   }
   applyFixedServer();
   registerLinkScheme();
+  const shown = launcherPages({ app, BrowserWindow, protocol, ipcMain, log: logger('launcher'), server: () => account.serverUrl(), busy: busyNow, send, crashed: (text) => logs().failed('page', text) });
+  await shown.start();
+  pages = shown;
   registerIpc();
   const resumed = bootstrapper.takeResume(resumeFile());
   const link = !resumed && pendingLink && pendingLink.launch === 'client' ? pendingLink : null;
   if (link) pendingLink = null;
+  const alone = isStandalone();
+  const action = installMode.actionIn(process.argv);
   if (!resumed && !link) showWindow();
   startStudioWatch();
   const files = installedFiles();
   logger('launcher')(`Launcher ${app.getVersion()} started (${app.isPackaged ? 'installed' : 'from source'}, ${process.platform === 'win32' ? 'Windows' : process.platform === 'linux' ? 'Linux' : process.platform} ${os.release()}, folder ${ROOT}, `
     + `game files ${files ? files.version : capabilities().canPlay ? 'local' : 'none'}, server ${(lib('joining').loadConfig() || {}).centralUrl || 'not set'}).`);
+  logs().started();
   // Before the first update check, which may download into the updater's
   // folder, and before a game's files are updated.
   const tidied = Promise.race([tidyAtStart(), new Promise((resolve) => setTimeout(resolve, 2000))]);
   setupUpdates();
+  if (alone) {
+    if (!TEST_COPY) standalone().tasks(true);
+    if (!resumed && !link) {
+      if (checkForUpdatesNow) checkForUpdatesNow();
+      if (pendingLink) openGamePage(pendingLink);
+      else if (action || !process.argv.includes('--updated')) tidied.then(() => standalone().run(action));
+      pendingLink = null;
+    }
+    quitWhenDone();
+  } else if (action === 'studio') openStudioAlone();
   if (resumed) {
     tidied.then(() => resumePlay(resumed));
   } else if (link) {
@@ -2160,10 +2414,23 @@ app.whenReady().then(() => {
   setTimeout(() => syncMenuMusic(), 3000);
   setTimeout(checkMovedServer, 4000);
   setInterval(checkMovedServer, 10 * 60 * 1000);
+  setTimeout(pages.check, 6000);
+  setInterval(pages.check, 20 * 60 * 1000);
+}).catch((error) => {
+  // Without a window nobody would know, and the next start would only find this one.
+  launcherFailed('The launcher did not start', error);
+  if (win && !win.isDestroyed()) return;
+  dialog.showErrorBox('Radon Player', `Radon could not start. ${error.message}\n\nInstall it again from www.rbx2017.com/download.`);
+  app.quit();
 });
 
 // While a website link starts a game there may be no window for a moment.
-app.on('window-all-closed', () => { if (!linkPlaying) app.quit(); });
+// A standalone one ends by itself (quitWhenDone).
+app.on('window-all-closed', () => {
+  if (!pages) return; // starting: that was only the window that moves the pages' settings (interface.js)
+  if (isStandalone()) quitWhenDone();
+  else if (!linkPlaying) app.quit();
+});
 
 // --- launcher updates -------------------------------------------------------------
 // Installed launchers update themselves from the newest GitHub release
@@ -2214,7 +2481,7 @@ async function updateLauncherBeforePlay(options, ui, log) {
 }
 
 function setupUpdates() {
-  if (!app.isPackaged || !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return;
+  if (!app.isPackaged || TEST_COPY || !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return;
   let autoUpdater;
   try {
     ({ autoUpdater } = require('electron-updater'));

@@ -9,6 +9,7 @@ const { electronDist, ...base } = require('../package.json').build;
 module.exports = {
   ...base,
   electronVersion: '22.3.27',
+  files: base.files.filter((entry) => !entry.startsWith('!node_modules/')), // undici is fetch() there (legacy.js)
   publish: base.publish.map((target) => ({ ...target, channel: 'win7' })),
   nsis: { ...base.nsis, artifactName: 'Radon-Setup-Win7-${version}.${ext}' },
 };

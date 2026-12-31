@@ -214,7 +214,11 @@ function attach(place, parent, parentId) {
 // the Studio owner for games made here ("owner"); for imported Roblox games
 // the original creator, looked up from the universe ID by lib/creators.js
 // ("roblox"), or a name typed on /manage ("manual"). An empty typed name
-// means "nobody": no lookup, and the client shows no creator.
+// means "nobody": no lookup. Games nobody is known for, and those put there
+// on /manage (place.importer), are by "Importer" ("importer"), an account
+// nobody can have (lib/accounts.js); the ID stays the original creator's, since
+// a game's scripts may look at it.
+const IMPORTER = 'Importer';
 function creatorOf(place) {
   if (!place) return null;
   if (place.owner && place.owner.userId) {
@@ -228,11 +232,12 @@ function creatorOf(place) {
   }
   const creator = place.creator;
   // A subplace with no creator of its own: its game's.
-  if (creator === undefined && place.parentId) {
+  if ((creator === undefined || place.importer) && place.parentId) {
     const parent = load().places[String(place.parentId)];
-    return parent && !parent.parentId ? creatorOf(parent) : null;
+    if (parent && !parent.parentId) return creatorOf(parent);
   }
-  if (!creator || !creator.name) return null;
+  const unknown = !creator || !creator.name;
+  if (unknown || place.importer) return { id: unknown ? 0 : Number(creator.id) || 0, name: IMPORTER, type: !unknown && creator.type === 'Group' ? 'Group' : 'User', source: 'importer' };
   return {
     id: Number(creator.id) || 0,
     name: String(creator.name),
@@ -282,6 +287,9 @@ function describe(placeId, place, library) {
     editors: Array.isArray(place.editors) ? place.editors.map((e) => ({ userId: Number(e.userId), name: String(e.name || '') })) : [],
     // Who made it, as the game client and the launcher show it (creatorOf).
     creator: creatorOf(place),
+    // On /manage: "Under Importer", and who made it originally.
+    importer: place.importer === true,
+    credit: place.creator ? String(place.creator.name || '') : '',
     // Team Create: Studio opens it on a shared cloud edit server.
     teamCreate: Boolean(place.teamCreate),
     // Where the current version came from: "teamcreate" (autosaves of a
@@ -389,7 +397,7 @@ function removeOldVersion(placeId, versionId, savedAt) {
 // A new place from an already converted .rbxlx -> its description.
 // parentId: make it a subplace of that game (checked first: a bad one
 // throws with badParent: true and stores nothing).
-function create({ name, description, universeId, enabled, access, bytes, notes, from, owner, parentId }) {
+function create({ name, description, universeId, enabled, access, bytes, notes, from, owner, parentId, importer }) {
   const library = load();
   const parentKey = placeKey(parentId);
   if (parentKey !== null) {
@@ -416,6 +424,7 @@ function create({ name, description, universeId, enabled, access, bytes, notes, 
     notes: Array.isArray(notes) ? notes.slice(0, 60) : [],
   };
   if (owner && owner.userId) library.places[placeId].owner = { userId: Number(owner.userId), name: String(owner.name || '') };
+  else if (importer === true) library.places[placeId].importer = true;
   if (access === 'private') library.places[placeId].private = true;
   if (parentKey !== null) attach(library.places[placeId], library.places[parentKey], parentKey);
   library.nextPlaceId = id + 1;
@@ -509,9 +518,12 @@ function update(placeId, fields) {
   // A typed creator name (/manage); empty means "nobody".
   if (fields.creator !== undefined && fields.creator !== null) {
     const name = cleanText(fields.creator, 60);
-    const current = creatorOf(place);
     // Unchanged (or still empty) leaves a looked-up creator, or the lookup, alone.
-    if (current ? (current.source !== 'owner' && name !== current.name) : name !== '') place.creator = { name, source: 'manual' };
+    if (!(place.owner && place.owner.userId) && name !== (place.creator ? String(place.creator.name || '') : '')) place.creator = { name, source: 'manual' };
+  }
+  if (fields.importer !== undefined) {
+    if (fields.importer === true) place.importer = true;
+    else delete place.importer;
   }
   place.updatedAt = now();
   save(library);

@@ -42,7 +42,7 @@ static void fillTables() {
 }
 
 // Where the functions are in those tables (d3d11.h's order).
-enum DeviceSlot { CreateBufferSlot = 3, CreateTexture2DSlot = 5, CreateViewSlot = 7, CreateVertexShaderSlot = 12, CreatePixelShaderSlot = 15 };
+enum DeviceSlot { CreateBufferSlot = 3, CreateTexture2DSlot = 5, CreateViewSlot = 7, CreateVertexShaderSlot = 12, CreatePixelShaderSlot = 15, CheckSamplesSlot = 30 };
 enum ContextSlot {
   SetPixelShaderSlot = 9, SetVertexShaderSlot = 11, DrawIndexedSlot = 12, DrawSlot = 13, MapSlot = 14,
   DrawInstancedSlot = 20, SetTargetsSlot = 33, SetDepthStateSlot = 36, UpdateSlot = 48, ClearDepthSlot = 53,
@@ -79,7 +79,14 @@ static Kind recall(void* shader) {
 
 static HRESULT STDMETHODCALLTYPE onCreateVertexShader(ID3D11Device* d, const void* code, SIZE_T size, ID3D11ClassLinkage* linkage, ID3D11VertexShader** out) {
   HRESULT result = device(CreateVertexShaderSlot, d, code, size, linkage, out);
-  if (SUCCEEDED(result) && out && *out && !gInside) remember(*out, kindOf(code, size));
+  if (SUCCEEDED(result) && out && *out && !gInside) {
+    const Kind kind = kindOf(code, size);
+    remember(*out, kind);
+    if (kind == Moving) {
+      std::lock_guard<std::mutex> lock(gLock);
+      movesShader(*out, code, size);
+    }
+  }
   return result;
 }
 static HRESULT STDMETHODCALLTYPE onCreatePixelShader(ID3D11Device* d, const void* code, SIZE_T size, ID3D11ClassLinkage* linkage, ID3D11PixelShader** out) {
@@ -99,6 +106,13 @@ static HRESULT STDMETHODCALLTYPE onCreateTexture2D(ID3D11Device* d, const D3D11_
     if (SUCCEEDED(result)) return result;
   }
   return device(CreateTexture2DSlot, d, wish, data, out);
+}
+
+// With DLSS the game's own smooth edges only cost time: it is told the card has none.
+static HRESULT STDMETHODCALLTYPE onCheckSamples(ID3D11Device* d, DXGI_FORMAT format, UINT count, UINT* levels) {
+  HRESULT result = device(CheckSamplesSlot, d, format, count, levels);
+  if (!gInside && count > 1 && levels && dlssWanted()) *levels = 0;
+  return result;
 }
 
 static ID3D11ShaderResourceView* gLight;
@@ -132,9 +146,12 @@ static ID3D11DepthStencilState* gDepthState;
 static bool gSolid; // what is drawn now also writes the depth
 static Kind gSurface = Other, gShape = Other;
 
+static bool busy() { return gLevel || dlssWanted(); }
+
 static void drawNow() {
   gDone = true;
-  if (!gHaveBlock || gBroken || !gLevel) return;
+  if (!gHaveBlock || !busy()) return;
+  const bool aside = dlssOn();
   {
     std::lock_guard<std::mutex> lock(gLock);
     if ((gFrame.light = gLight)) gLight->AddRef();
@@ -143,6 +160,8 @@ static void drawNow() {
   draw();
   gInside = false;
   drop(gFrame.light);
+  // What comes now is drawn where it is.
+  if (aside) context(UpdateSlot, gContext, (ID3D11Resource*)gBlockBuffer, 0u, (const D3D11_BOX*)nullptr, (const void*)&gFrame.game, 0u, 0u);
 }
 
 // Signs come after us: from then on they are drawn with our shader for them.
@@ -201,7 +220,7 @@ static bool isWorld(ID3D11RenderTargetView* color, ID3D11DepthStencilView* depth
 }
 
 static void STDMETHODCALLTYPE onSetTargets(ID3D11DeviceContext* c, UINT count, ID3D11RenderTargetView* const* views, ID3D11DepthStencilView* depth) {
-  if (!gInside && gLevel) {
+  if (!gInside && busy()) {
     if (gWorld && gSawSky && !gDone) drawNow();
     if (gWorld && gDone) {
       gInside = true;
@@ -223,17 +242,21 @@ static void STDMETHODCALLTYPE onClearDepth(ID3D11DeviceContext* c, ID3D11DepthSt
     settingsLook();
     toastNewFrame();
     gInside = false;
-    if (!gLevel) gWorld = false; // switched off: from here on nobody looks at what the game draws on
+    if (!busy()) gWorld = false; // switched off: from here on nobody looks at what the game draws on
     if (gWorld && view == gDepthView) {
       gHaveBlock = gSawSky = gSawWater = gDone = false;
       sunNewFrame();
+      movesNewFrame();
+      gInside = true;
+      dlssNewFrame();
+      gInside = false;
     }
   }
   context(ClearDepthSlot, c, view, flags, depth, stencil);
 }
 
 static void STDMETHODCALLTYPE onUpdate(ID3D11DeviceContext* c, ID3D11Resource* resource, UINT part, const D3D11_BOX* box, const void* data, UINT row, UINT slice) {
-  if (!gInside && gLevel && data) {
+  if (!gInside && busy() && data) {
     if (!box) {
       if (resource != gBlockBuffer) {
         D3D11_RESOURCE_DIMENSION shape;
@@ -250,7 +273,14 @@ static void STDMETHODCALLTYPE onUpdate(ID3D11DeviceContext* c, ID3D11Resource* r
       // Only a view with perspective is the world's.
       if (resource == gBlockBuffer && gWorld) {
         const GameBlock* block = (const GameBlock*)data;
-        if (block->view[3][0] || block->view[3][1] || block->view[3][2]) { gFrame.game = *block; gHaveBlock = true; }
+        if (block->view[3][0] || block->view[3][1] || block->view[3][2]) {
+          gFrame.game = gFrame.drawn = *block;
+          gHaveBlock = true;
+          if (!gDone && dlssOn()) {
+            dlssShake(gFrame.drawn);
+            data = &gFrame.drawn;
+          }
+        }
       }
     }
     sunWrote(resource);
@@ -271,7 +301,7 @@ static bool before() {
     toastDraw();
     gInside = false;
   }
-  if (!gLevel) return true;
+  if (!busy()) return true;
   // The soft spots under players: the real shadows are in their place.
   if (gSurface == Blob) return gLevel < Medium || gBroken || !sunShines();
   if (!gWorld) return true;
@@ -288,12 +318,14 @@ static bool before() {
   }
   if (gSurface == Sign && gDone && !gOurSign) ourSign();
   // Our own shade is on: not twice.
-  return gSurface != Shade || gBroken;
+  return gSurface != Shade || gBroken || !gLevel;
 }
 
 static void STDMETHODCALLTYPE onDrawIndexed(ID3D11DeviceContext* c, UINT count, UINT start, INT base) {
   if (before()) context(DrawIndexedSlot, c, count, start, base);
-  if (!gInside && gWorld && gSolid && gLevel >= Medium && !gSawSky && gShape >= Still) sunSaw(gVertexShader, gShape, gSurface, count, start, base);
+  if (gInside || !gWorld || !gSolid || gSawSky || gShape < Still) return;
+  if (gLevel >= Medium) sunSaw(gVertexShader, gShape, gSurface, count, start, base);
+  if (gShape == Moving && dlssOn()) movesSaw(gVertexShader, count, start, base);
 }
 static void STDMETHODCALLTYPE onDraw(ID3D11DeviceContext* c, UINT count, UINT start) {
   if (before()) context(DrawSlot, c, count, start);
@@ -337,6 +369,7 @@ void hook(ID3D11Device* d, ID3D11DeviceContext* c) {
     gDeviceTable[CreateViewSlot] = (void*)onCreateView;
     gDeviceTable[CreateVertexShaderSlot] = (void*)onCreateVertexShader;
     gDeviceTable[CreatePixelShaderSlot] = (void*)onCreatePixelShader;
+    gDeviceTable[CheckSamplesSlot] = (void*)onCheckSamples;
     gContextTable[SetPixelShaderSlot] = (void*)onSetPixelShader;
     gContextTable[SetVertexShaderSlot] = (void*)onSetVertexShader;
     gContextTable[DrawIndexedSlot] = (void*)onDrawIndexed;

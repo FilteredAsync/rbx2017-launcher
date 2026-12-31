@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scripting - Radon</title>
-<meta name="description" content="Luau, newer functions and SpecialService in Radon games.">
+<meta name="description" content="Luau, newer functions, newer instances and SpecialService in Radon games.">
 <link rel="canonical" href="https://www.rbx2017.com/develop/scripting">
 <meta name="theme-color" content="#0074bd">
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
@@ -14,111 +14,1595 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@300;400;600;700&amp;display=swap">
-<script src="/js/theme.js?v=cc85d94e38"></script>
-<link rel="stylesheet" href="/css/site.css?v=2ef2030359">
-<link rel="stylesheet" href="/css/develop.css?v=adf0360c94">
-<script src="/js/site.js?v=fa04150474" defer></script>
-<script src="/js/dock.js?v=8d827d0757" defer></script>
+<script src="/js/theme.js?v=50b921de2e"></script>
+<script src="/js/i18n.js?v=a9b0e883a2" data-lang="a3f7f2da6c"></script>
+<link rel="stylesheet" href="/css/site.css?v=54a843519f">
+<link rel="stylesheet" href="/css/develop.css?v=1847b0cf38">
+<script src="/js/icons.js?v=70253a9401" defer></script>
+<script src="/js/site.js?v=91681508b4" defer></script>
+<script src="/js/dock.js?v=76538f2c68" defer></script>
+<script src="/js/scripting.js?v=53e8747145" defer></script>
 </head>
-<body data-page="scripting" data-css="develop">
+<body data-page="scripting" data-js="scripting" data-css="develop">
 <header class="rbx-header" id="header">
   <div class="header-row">
-    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/></svg></button>
+    <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="left-col" aria-expanded="false"><svg class="icon" viewBox="0 0 28 28" aria-hidden="true"><path d="M5 8h18M5 14h18M5 20h18"/></svg></button>
     <a class="brand" href="/" aria-label="Radon home"><span class="brand-logo" aria-hidden="true"></span><span class="brand-name">Radon</span></a>
     <nav class="header-nav" aria-label="Main">
       <a href="/games">Games</a>
       <a href="/catalog">Catalog</a>
       <a href="/develop" aria-current="page">Develop</a>
-      <a href="/robux">R$</a>
+      <a href="/robux">ROBUX</a>
     </nav>
     <form class="header-search" id="header-search" action="/games" method="get" role="search">
       <input type="search" name="q" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" role="combobox" aria-expanded="false" aria-controls="search-menu" aria-autocomplete="list">
-      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button>
+      <button type="submit" aria-label="Search"><svg class="icon" viewBox="0 0 28 28" aria-hidden="true"><path d="M19.6 11.8a7.8 7.8 0 1 1-15.6 0 7.8 7.8 0 0 1 15.6 0zM17.6 17.6l6.6 6.6M11.8 7.4a4.4 4.4 0 0 1 4.4 4.4"/></svg></button>
       <ul class="search-menu hidden" id="search-menu" role="listbox" aria-label="Search in"></ul>
     </form>
-    <div class="header-right"><button class="header-icon search-open" id="search-open" type="button" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3l5.2 5.2"/></svg></button><div class="header-account" id="header-account"></div></div>
+    <div class="header-right"><button class="header-icon search-open" id="search-open" type="button" aria-label="Search"><svg class="icon" viewBox="0 0 28 28" aria-hidden="true"><path d="M19.6 11.8a7.8 7.8 0 1 1-15.6 0 7.8 7.8 0 0 1 15.6 0zM17.6 17.6l6.6 6.6M11.8 7.4a4.4 4.4 0 0 1 4.4 4.4"/></svg></button><div class="header-account" id="header-account"></div></div>
   </div>
 </header>
 <nav class="left-col" id="left-col" aria-label="Your pages"></nav>
 
 <main class="container-main sc-page">
-  <h1 class="page-title">Scripting</h1>
+<h1 class="page-title">Scripting</h1>
+<div class="sc-row">
+<nav class="sc-side" id="sc-side" aria-label="Contents">
+<input class="text-input" id="sc-search" type="search" placeholder="Search" aria-label="Search" autocomplete="off" maxlength="60" hidden>
+<ul id="sc-hits" lang="en" translate="no" hidden></ul>
+<div id="sc-index" lang="en" translate="no">
+<h2>Start here</h2>
+<ul>
+<li><a href="#start">Scripting in Radon</a></li>
+<li><a href="#marks">The first line of a script</a></li>
+<li><a href="#SpecialService">SpecialService</a></li>
+<li><a href="#instances">Newer instances</a></li>
+<li><a href="#problems">When something doesn't work</a></li>
+</ul>
+<h2>In the world</h2>
+<ul>
+<li><a href="#ProximityPrompt">ProximityPrompt</a></li>
+<li><a href="#Highlight">Highlight</a></li>
+<li><a href="#Beam">Beam</a></li>
+<li><a href="#Atmosphere">Atmosphere</a></li>
+<li><a href="#ProximityPromptService">ProximityPromptService</a></li>
+<li><a href="#Zone">Zone</a></li>
+</ul>
+<h2>Physics</h2>
+<ul>
+<li><a href="#LinearVelocity">LinearVelocity</a></li>
+<li><a href="#AngularVelocity">AngularVelocity</a></li>
+<li><a href="#RigidConstraint">RigidConstraint</a></li>
+</ul>
+<h2>Motion</h2>
+<ul>
+<li><a href="#Tweens">Tweens</a></li>
+<li><a href="#Sounds">Sounds</a></li>
+<li><a href="#Spring">Spring</a></li>
+<li><a href="#Sequence">Sequence</a></li>
+</ul>
+<h2>Interface</h2>
+<ul>
+<li><a href="#UICorner">UICorner</a></li>
+<li><a href="#UIStroke">UIStroke</a></li>
+<li><a href="#UIGradient">UIGradient</a></li>
+<li><a href="#Interface-sizes">Interface sizes</a></li>
+</ul>
+<h2>Characters</h2>
+<ul>
+<li><a href="#Moving-characters">Moving characters</a></li>
+<li><a href="#Characters-of-players">Characters of players</a></li>
+<li><a href="#Path">Path</a></li>
+</ul>
+<h2>Players</h2>
+<ul>
+<li><a href="#Bans">Bans</a></li>
+</ul>
+<h2>Chat</h2>
+<ul>
+<li><a href="#TextChatService">TextChatService</a></li>
+<li><a href="#Chat-commands-and-messages">Chat commands and messages</a></li>
+<li><a href="#TextChatCommand">TextChatCommand</a></li>
+</ul>
+<h2>Saving</h2>
+<ul>
+<li><a href="#Saving-data">Saving data</a></li>
+<li><a href="#ProfileStore">ProfileStore</a></li>
+<li><a href="#Profile">Profile</a></li>
+<li><a href="#Leaderboard">Leaderboard</a></li>
+</ul>
+<h2>Between servers</h2>
+<ul>
+<li><a href="#MessagingService">MessagingService</a></li>
+<li><a href="#MemoryStoreService">MemoryStoreService</a></li>
+<li><a href="#Teleports">Teleports</a></li>
+<li><a href="#MemoryStoreSortedMap">MemoryStoreSortedMap</a></li>
+<li><a href="#MemoryStoreHashMap">MemoryStoreHashMap</a></li>
+<li><a href="#MemoryStoreQueue">MemoryStoreQueue</a></li>
+<li><a href="#TeleportOptions">TeleportOptions</a></li>
+</ul>
+<h2>Everyday helpers</h2>
+<ul>
+<li><a href="#Numbers-lists-and-time">Numbers, lists and time</a></li>
+<li><a href="#Cleaner">Cleaner</a></li>
+<li><a href="#Signal">Signal</a></li>
+</ul>
+<h2>Newer functions</h2>
+<ul>
+<li><a href="#Finding-objects">Finding objects</a></li>
+<li><a href="#Attributes">Attributes</a></li>
+<li><a href="#Tags">Tags</a></li>
+<li><a href="#Models">Models</a></li>
+<li><a href="#Rays-and-boxes">Rays and boxes</a></li>
+<li><a href="#Events">Events</a></li>
+</ul>
+<h2>Libraries</h2>
+<ul>
+<li><a href="#task">task</a></li>
+<li><a href="#table">table</a></li>
+<li><a href="#string">string</a></li>
+<li><a href="#math">math</a></li>
+<li><a href="#coroutine">coroutine</a></li>
+<li><a href="#os">os</a></li>
+<li><a href="#Vector3">Vector3</a></li>
+<li><a href="#Vector2">Vector2</a></li>
+<li><a href="#UDim2">UDim2</a></li>
+<li><a href="#CFrame">CFrame</a></li>
+<li><a href="#Color3">Color3</a></li>
+<li><a href="#DateTime">DateTime</a></li>
+<li><a href="#Random">Random</a></li>
+<li><a href="#bit32">bit32</a></li>
+<li><a href="#buffer">buffer</a></li>
+</ul>
+<h2>Stand-ins</h2>
+<ul>
+<li><a href="#Stand-ins">Classes that become others</a></li>
+<li><a href="#Enums">Newer enums</a></li>
+</ul>
+</div>
+</nav>
+<div class="sc-main" id="sc-main" lang="en" translate="no">
+<h2 class="sc-group">Start here</h2>
+<section class="sc-item" id="start">
+<h3>Scripting in Radon</h3>
+<p>Games here run on the Roblox of 2017. Your scripts can still use Luau, many newer functions and newer instances like ProximityPrompt.</p>
+<p class="sc-note">You don't have to switch anything on. Write <code>count += 1</code>, <code>workspace:Raycast(...)</code> or <code>Instance.new("Highlight")</code> in any script, and it works in the game and in Studio's tests.</p>
+<div class="sc-example"><h4>Try this first <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> prompt = Instance.new(<span class="ls">"ProximityPrompt"</span>)
+prompt.ActionText = <span class="ls">"Say hello"</span>
+prompt.Parent = script.Parent
 
-  <section class="section">
-    <h2>One script</h2>
-    <p>Put a mark on its first line. In Studio, the Radon buttons under PLUGINS do it for you.</p>
-    <table class="sc-table">
-      <tr><td><code>--!luau</code></td><td>Written in Luau: types, <code>+=</code>, <code>continue</code>, <code>`text {value}`</code>.</td></tr>
-      <tr><td><code>--!backports</code></td><td>Stays Lua, and can use functions from after 2017, like <code>table.find</code> and <code>GetDescendants</code>.</td></tr>
-    </table>
-  </section>
+prompt.Triggered:Connect(<span class="lk">function</span>(player)
+	print(<span class="ls">"Hello "</span> .. player.Name)
+<span class="lk">end</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="marks">
+<h3>The first line of a script</h3>
+<p>Tells Radon how to run this script. The buttons Luau and Newer functions under PLUGINS in Studio write it for you.</p>
+<table class="sc-table sc-cols2">
+<tr><th>First line</th><th></th></tr>
+<tr><td><code>--!luau</code></td><td>The whole script is Luau: types, <code>+=</code>, <code>continue</code>, <code>if</code> in the middle of a line, text like <code>`{n} coins`</code>.</td></tr>
+<tr><td><code>--!backports</code></td><td>It stays the Lua of 2017, and can use everything newer on this page.</td></tr>
+<tr><td><code>--!lua51</code></td><td>It runs exactly as you wrote it, with nothing newer.</td></tr>
+<tr><td><code>(none)</code></td><td>Radon looks at what the script uses.</td></tr>
+</table>
+<p class="sc-note">To make every script of a game Luau, turn on Luau in the game's settings on Develop.</p>
+</section>
+<section class="sc-item" id="SpecialService">
+<h3>SpecialService</h3>
+<p>What newer Roblox doesn't have either: saved profiles, chat commands, springs and more. It is there in every game that asks for it.</p>
+<table class="sc-table sc-cols2">
+<tr><td><code>Special:Name(...)</code></td><td>How its functions are called on this page. <code>Special.Name(...)</code> works too.</td></tr>
+<tr><td><code>Special.Instance.new(class)</code></td><td>The same as <code>Instance.new(class)</code>, for scripts with --!lua51 on top.</td></tr>
+<tr><td><code>Special.typeof(value)</code></td><td>The type of a value, like "Vector3" or "Instance".</td></tr>
+</table>
+<div class="sc-example"><h4>Ask for it <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
 
-  <section class="section">
-    <h2>The whole game</h2>
-    <p>Turn on Luau in the game's settings on <a href="/develop">Develop</a>. Every script then runs as Luau, in new servers and in Studio.</p>
-  </section>
+print(Special:FormatNumber(1234567))</code></pre></div>
+</section>
+<section class="sc-item" id="instances">
+<h3>Newer instances</h3>
+<p>ProximityPrompt, Highlight, UICorner and the others here behave like real ones in your scripts: FindFirstChild, IsA, Clone, Changed, tweens and saving in the place file.</p>
+<p class="sc-note">In Studio, select a part and click SpecialService under PLUGINS. That window inserts them and changes their properties, and it has this reference with its examples.</p>
+<p class="sc-note">The Explorer shows them as StringValues with the name of their class.</p>
+<p class="sc-note">The command bar and scripts with --!lua51 on top also see a StringValue.</p>
+<p class="sc-note">Places from newer Studio keep theirs when you upload them.</p>
+</section>
+<section class="sc-item" id="problems">
+<h3>When something doesn't work</h3>
+<p>Look into the output (F9 in the game, VIEW &gt; Output in Studio).</p>
+<table class="sc-table sc-cols2">
+<tr><th>It says</th><th>What to do</th></tr>
+<tr><td><code>ActionText is not a valid member of StringValue</code></td><td>The script has --!lua51 on top. Take that line away.</td></tr>
+<tr><td><code>Unable to create an Instance of type "..."</code></td><td>Radon doesn't have this class. The ones on this page work.</td></tr>
+<tr><td><code>2017 has no ..., and Radon has no stand-in for it</code></td><td>This function is not here. Look for another way on this page.</td></tr>
+<tr><td><code>... only works in Scripts, not in LocalScripts</code></td><td>Do it in a Script, and tell it with a RemoteEvent what you want.</td></tr>
+<tr><td><code>Radon did not answer. Try again</code></td><td>Put the call into Special:Retry(3, f).</td></tr>
+</table>
+<p class="sc-note">These are not here at all: ViewportFrame, VideoFrame, EditableImage, voice chat, parallel Luau.</p>
+</section>
+<h2 class="sc-group">In the world</h2>
+<section class="sc-item" id="ProximityPrompt">
+<h3>ProximityPrompt <span class="sc-what">Instance</span></h3>
+<p>Shows a key to press when a player is near. Put it in a part, an attachment or a model.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="ProximityPrompt.ActionText"><td><code>ActionText</code></td><td><code>string</code></td><td><code>"Interact"</code></td><td>What pressing the key does.</td></tr>
+<tr id="ProximityPrompt.ObjectText"><td><code>ObjectText</code></td><td><code>string</code></td><td><code>""</code></td><td>What it belongs to. A small line above ActionText.</td></tr>
+<tr id="ProximityPrompt.KeyboardKeyCode"><td><code>Keyboard<wbr>Key<wbr>Code</code></td><td><code>KeyCode</code></td><td><code>E</code></td><td>The key.</td></tr>
+<tr id="ProximityPrompt.GamepadKeyCode"><td><code>GamepadKeyCode</code></td><td><code>KeyCode</code></td><td><code>ButtonX</code></td><td>The button on a controller.</td></tr>
+<tr id="ProximityPrompt.HoldDuration"><td><code>HoldDuration</code></td><td><code>number</code></td><td><code>0</code></td><td>How many seconds the key has to be held.</td></tr>
+<tr id="ProximityPrompt.MaxActivationDistance"><td><code>Max<wbr>Activation<wbr>Distance</code></td><td><code>number</code></td><td><code>10</code></td><td>How near a player has to be, in studs.</td></tr>
+<tr id="ProximityPrompt.RequiresLineOfSight"><td><code>Requires<wbr>Line<wbr>Of<wbr>Sight</code></td><td><code>bool</code></td><td><code>true</code></td><td>Hides it while something is between the camera and the part.</td></tr>
+<tr id="ProximityPrompt.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: nobody sees it.</td></tr>
+<tr id="ProximityPrompt.Exclusivity"><td><code>Exclusivity</code></td><td><code>Proximity<wbr>Prompt<wbr>Exclusivity</code></td><td><code>OnePerButton</code></td><td>Which ones show when several are near: the nearest of each key, the nearest of all, or every one.</td></tr>
+<tr id="ProximityPrompt.ClickablePrompt"><td><code>Clickable<wbr>Prompt</code></td><td><code>bool</code></td><td><code>true</code></td><td>Players can click or tap it too.</td></tr>
+<tr id="ProximityPrompt.UIOffset"><td><code>UIOffset</code></td><td><code>Vector2</code></td><td><code>0, 0</code></td><td>Moves it on the screen, in pixels.</td></tr>
+<tr id="ProximityPrompt.Style"><td><code>Style</code></td><td><code>Proximity<wbr>Prompt<wbr>Style</code></td><td><code>Default</code></td><td>Custom draws nothing, so you can draw your own when PromptShown fires.</td></tr>
+</table>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="ProximityPrompt.InputHoldBegin"><td><code>InputHoldBegin()</code></td><td></td><td>Presses it for the player, for your own buttons. Only in LocalScripts.</td></tr>
+<tr id="ProximityPrompt.InputHoldEnd"><td><code>InputHoldEnd()</code></td><td></td><td>Lets go again.</td></tr>
+</table>
+<table class="sc-table sc-cols2">
+<tr><th>Event</th><th></th></tr>
+<tr id="ProximityPrompt.Triggered"><td><code>Triggered(player)</code></td><td>A player used it.</td></tr>
+<tr id="ProximityPrompt.TriggerEnded"><td><code>TriggerEnded(player)</code></td><td>They let go of the key after that.</td></tr>
+<tr id="ProximityPrompt.PromptButtonHoldBegan"><td><code>Prompt<wbr>Button<wbr>Hold<wbr>Began(player)</code></td><td>They started to hold the key.</td></tr>
+<tr id="ProximityPrompt.PromptButtonHoldEnded"><td><code>Prompt<wbr>Button<wbr>Hold<wbr>Ended(player)</code></td><td>They stopped holding it.</td></tr>
+<tr id="ProximityPrompt.PromptShown"><td><code>PromptShown(inputType)</code></td><td>It appeared. Only in LocalScripts.</td></tr>
+<tr id="ProximityPrompt.PromptHidden"><td><code>PromptHidden()</code></td><td>It went away. Only in LocalScripts.</td></tr>
+</table>
+<p class="sc-note">Scripts can set these, but nothing happens: AutoLocalize, RootLocalizationTable.</p>
+<div class="sc-example"><h4>A door <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> door = script.Parent
+door.Anchored = <span class="lk">true</span>
 
-  <section class="section">
-    <h2>SpecialService</h2>
-    <p>Works in any script, plain Lua too.</p>
-    <pre class="sc-code"><code>local Special = game:GetService("SpecialService")
+<span class="lk">local</span> prompt = Instance.new(<span class="ls">"ProximityPrompt"</span>)
+prompt.ActionText = <span class="ls">"Open"</span>
+prompt.ObjectText = <span class="ls">"Door"</span>
+prompt.Parent = door
 
-local prompt = Special.Instance.new("ProximityPrompt")
-prompt.ActionText = "Open"
-prompt.Parent = workspace.Chest
-prompt.Triggered:Connect(function(player)
-	print(player.Name .. " opened it")
-end)</code></pre>
-  </section>
+prompt.Triggered:Connect(<span class="lk">function</span>(player)
+	<span class="lk">local</span> open = prompt.ActionText == <span class="ls">"Open"</span>
+	door.Transparency = open <span class="lk">and</span> 0.7 <span class="lk">or</span> 0
+	door.CanCollide = <span class="lk">not</span> open
+	prompt.ActionText = open <span class="lk">and</span> <span class="ls">"Close"</span> <span class="lk">or</span> <span class="ls">"Open"</span>
+	print(player.Name .. <span class="ls">" used the door"</span>)
+<span class="lk">end</span>)</code></pre></div>
+<div class="sc-example"><h4>Hold a key for two seconds <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> prompt = Instance.new(<span class="ls">"ProximityPrompt"</span>)
+prompt.ActionText = <span class="ls">"Search"</span>
+prompt.KeyboardKeyCode = Enum.KeyCode.F
+prompt.HoldDuration = 2
+prompt.Parent = script.Parent
 
-  <section class="section">
-    <h2>Special.Instance.new</h2>
-    <p>Makes every normal class, and these newer ones. Use <code>Special.Instance.from(object)</code> on one you found with <code>FindFirstChild</code>.</p>
-    <table class="sc-table">
-      <tr><td><code>ProximityPrompt</code></td><td>Shows a key to press near a part.</td></tr>
-      <tr><td><code>Highlight</code></td><td>Colors and outlines a model, up to 200 parts.</td></tr>
-      <tr><td><code>Beam</code></td><td>A curved line between two attachments. No textures.</td></tr>
-      <tr><td><code>UICorner, UIStroke</code></td><td>Rounded corners and outlines. Use them on solid colors: pictures keep square corners.</td></tr>
-      <tr><td><code>UIGradient</code></td><td>One color from the middle of the gradient.</td></tr>
-      <tr><td><code>LinearVelocity, AngularVelocity</code></td><td>Move and turn a part.</td></tr>
-      <tr><td><code>RigidConstraint</code></td><td>Holds two attachments together.</td></tr>
-      <tr><td><code>Atmosphere</code></td><td>Fog.</td></tr>
-      <tr><td><code>WorldModel, Actor</code></td><td>Become a Model.</td></tr>
-      <tr><td><code>CanvasGroup</code></td><td>Becomes a Frame.</td></tr>
-      <tr><td><code>UnreliableRemoteEvent</code></td><td>Becomes a RemoteEvent.</td></tr>
-    </table>
-  </section>
+prompt.PromptButtonHoldBegan:Connect(<span class="lk">function</span>(player)
+	print(player.Name .. <span class="ls">" is searching"</span>)
+<span class="lk">end</span>)
+prompt.Triggered:Connect(<span class="lk">function</span>(player)
+	print(player.Name .. <span class="ls">" found something"</span>)
+<span class="lk">end</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="Highlight">
+<h3>Highlight <span class="sc-what">Instance</span></h3>
+<p>Colors and outlines a part or a model, up to 200 parts of it. Put it in what it should light up, or set Adornee.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="Highlight.Adornee"><td><code>Adornee</code></td><td><code>Instance</code></td><td></td><td>What it lights up. Empty: what it is in.</td></tr>
+<tr id="Highlight.FillColor"><td><code>FillColor</code></td><td><code>Color3</code></td><td><code>1, 0, 0</code></td><td>The color on it.</td></tr>
+<tr id="Highlight.FillTransparency"><td><code>Fill<wbr>Transparency</code></td><td><code>number</code></td><td><code>0.5</code></td><td>1 leaves only the outline.</td></tr>
+<tr id="Highlight.OutlineColor"><td><code>OutlineColor</code></td><td><code>Color3</code></td><td><code>1, 1, 1</code></td><td>The color around it.</td></tr>
+<tr id="Highlight.OutlineTransparency"><td><code>Outline<wbr>Transparency</code></td><td><code>number</code></td><td><code>0</code></td><td>1 leaves only the fill.</td></tr>
+<tr id="Highlight.DepthMode"><td><code>DepthMode</code></td><td><code>Highlight<wbr>Depth<wbr>Mode</code></td><td><code>AlwaysOnTop</code></td><td>AlwaysOnTop shows through walls, Occluded doesn't.</td></tr>
+<tr id="Highlight.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: nothing is drawn.</td></tr>
+</table>
+<p class="sc-note">The outline goes around every part, not around the whole model. Meshes and unions are outlined as boxes.</p>
+<div class="sc-example"><h4>Light up a part while the mouse is on it <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> part = script.Parent
+part.Anchored = <span class="lk">true</span>
 
-  <section class="section">
-    <h2>Functions</h2>
-    <table class="sc-table">
-      <tr><td><code>GetDescendants(object)</code></td><td>Also <code>GetAncestors(object)</code> and <code>FindFirstDescendant(object, name)</code>.</td></tr>
-      <tr><td><code>SetAttribute(object, name, value)</code></td><td>Also <code>GetAttribute</code>, <code>GetAttributes</code> and <code>GetAttributeChangedSignal</code>.</td></tr>
-      <tr><td><code>AddTag(object, tag)</code></td><td>Also <code>RemoveTag</code>, <code>HasTag</code>, <code>GetTags</code> and <code>GetTagged(tag)</code>.</td></tr>
-      <tr><td><code>PivotTo(model, cframe)</code></td><td>Also <code>GetPivot</code>, <code>ScaleTo(model, scale)</code> and <code>GetBoundingBox</code>.</td></tr>
-      <tr><td><code>Raycast(from, direction, params)</code></td><td>With <code>Special.RaycastParams.new()</code>.</td></tr>
-      <tr><td><code>GetPartBoundsInBox(cframe, size)</code></td><td>Also <code>GetPartBoundsInRadius(position, radius)</code> and <code>GetPartsInPart(part)</code>.</td></tr>
-      <tr><td><code>Once(event, f)</code></td><td>Runs once, then disconnects.</td></tr>
-      <tr><td><code>Tween(object, seconds, properties)</code></td><td>Starts a tween and returns it.</td></tr>
-      <tr><td><code>Debounce(f, seconds)</code></td><td>A function that ignores calls that come too soon.</td></tr>
-      <tr><td><code>GetPlayerFromPart(part)</code></td><td>The player whose character it belongs to.</td></tr>
-      <tr><td><code>DeepCopy(table)</code></td><td>Also <code>Shuffle(list)</code> and <code>Choose(list)</code>.</td></tr>
-      <tr><td><code>FormatNumber(1234567)</code></td><td><code>1,234,567</code>. <code>ShortNumber</code> gives <code>1.2M</code>, <code>FormatTime(83)</code> gives <code>1:23</code>.</td></tr>
-      <tr><td><code>Lerp(a, b, t)</code></td><td>Numbers, vectors, colors, CFrames.</td></tr>
-      <tr><td><code>Special.Signal.new()</code></td><td>An event of your own: <code>Connect</code>, <code>Fire</code>, <code>Wait</code>.</td></tr>
-      <tr><td><code>Special.task, .table, .string, .math, .Random</code></td><td>The newer versions of these libraries.</td></tr>
-    </table>
-  </section>
+<span class="lk">local</span> highlight = Instance.new(<span class="ls">"Highlight"</span>)
+highlight.FillColor = Color3.fromRGB(0, 162, 255)
+highlight.Enabled = <span class="lk">false</span>
+highlight.Parent = part
+
+<span class="lk">local</span> click = Instance.new(<span class="ls">"ClickDetector"</span>, part)
+click.MouseHoverEnter:Connect(<span class="lk">function</span>()
+	highlight.Enabled = <span class="lk">true</span>
+<span class="lk">end</span>)
+click.MouseHoverLeave:Connect(<span class="lk">function</span>()
+	highlight.Enabled = <span class="lk">false</span>
+<span class="lk">end</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="Beam">
+<h3>Beam <span class="sc-what">Instance</span></h3>
+<p>A curved band of color between two attachments. It leaves each one along its red arrow.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="Beam.Attachment0"><td><code>Attachment0</code></td><td><code>Instance</code></td><td></td><td>Where it starts.</td></tr>
+<tr id="Beam.Attachment1"><td><code>Attachment1</code></td><td><code>Instance</code></td><td></td><td>Where it ends.</td></tr>
+<tr id="Beam.Color"><td><code>Color</code></td><td><code>ColorSequence</code></td><td><code>1, 1, 1</code></td><td>From start to end.</td></tr>
+<tr id="Beam.Transparency"><td><code>Transparency</code></td><td><code>NumberSequence</code></td><td><code>0.5</code></td><td>From start to end.</td></tr>
+<tr id="Beam.Width0"><td><code>Width0</code></td><td><code>number</code></td><td><code>1</code></td><td>At the start, in studs.</td></tr>
+<tr id="Beam.Width1"><td><code>Width1</code></td><td><code>number</code></td><td><code>1</code></td><td>At the end.</td></tr>
+<tr id="Beam.CurveSize0"><td><code>CurveSize0</code></td><td><code>number</code></td><td><code>0</code></td><td>How far it bends at the start.</td></tr>
+<tr id="Beam.CurveSize1"><td><code>CurveSize1</code></td><td><code>number</code></td><td><code>0</code></td><td>How far it bends at the end.</td></tr>
+<tr id="Beam.Segments"><td><code>Segments</code></td><td><code>number</code></td><td><code>10</code></td><td>Straight pieces it is made of, up to 30.</td></tr>
+<tr id="Beam.FaceCamera"><td><code>FaceCamera</code></td><td><code>bool</code></td><td><code>false</code></td><td>Always turns its wide side to the player.</td></tr>
+<tr id="Beam.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: nothing is drawn.</td></tr>
+</table>
+<p class="sc-note">Scripts can set these, but nothing happens: Brightness, LightEmission, LightInfluence, Texture, TextureLength, TextureMode, TextureSpeed, ZOffset.</p>
+<div class="sc-example"><h4>A rainbow between two parts <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> part = script.Parent
+part.Anchored = <span class="lk">true</span>
+
+<span class="lk">local</span> a = Instance.new(<span class="ls">"Attachment"</span>, part)
+<span class="lk">local</span> b = Instance.new(<span class="ls">"Attachment"</span>, part)
+b.Position = Vector3.new(16, 0, 0)
+
+<span class="lk">local</span> beam = Instance.new(<span class="ls">"Beam"</span>)
+beam.Attachment0 = a
+beam.Attachment1 = b
+beam.Width0 = 2
+beam.Width1 = 2
+beam.Segments = 20
+beam.Color = ColorSequence.new(Color3.new(1, 0, 0), Color3.new(0, 0, 1))
+beam.Transparency = NumberSequence.new(0)
+beam.FaceCamera = <span class="lk">true</span>
+beam.Parent = part</code></pre></div>
+</section>
+<section class="sc-item" id="Atmosphere">
+<h3>Atmosphere <span class="sc-what">Instance</span></h3>
+<p>Haze in the distance, drawn with 2017's fog. Put it in Lighting.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="Atmosphere.Density"><td><code>Density</code></td><td><code>number</code></td><td><code>0.395</code></td><td>0 is clear, 1 is thick.</td></tr>
+<tr id="Atmosphere.Haze"><td><code>Haze</code></td><td><code>number</code></td><td><code>0</code></td><td>Brings the fog nearer, from 0 to 10.</td></tr>
+<tr id="Atmosphere.Color"><td><code>Color</code></td><td><code>Color3</code></td><td><code>0.78, 0.78, 0.78</code></td><td>The color of the fog.</td></tr>
+</table>
+<p class="sc-note">Scripts can set these, but nothing happens: Decay, Glare, Offset.</p>
+<div class="sc-example"><h4>A foggy morning <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> fog = Instance.new(<span class="ls">"Atmosphere"</span>)
+fog.Density = 0.7
+fog.Color = Color3.fromRGB(200, 210, 220)
+fog.Parent = game:GetService(<span class="ls">"Lighting"</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="ProximityPromptService">
+<h3>ProximityPromptService <span class="sc-what">Service</span></h3>
+<p>Every prompt of the game in one place.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="ProximityPromptService.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: no prompt shows. Set it in a LocalScript.</td></tr>
+<tr id="ProximityPromptService.MaxPromptsVisible"><td><code>Max<wbr>Prompts<wbr>Visible</code></td><td><code>number</code></td><td><code>16</code></td><td>The most that show at once.</td></tr>
+</table>
+<table class="sc-table sc-cols2">
+<tr><th>Event</th><th></th></tr>
+<tr id="ProximityPromptService.PromptTriggered"><td><code>Prompt<wbr>Triggered(prompt, player)</code></td><td>A player used one.</td></tr>
+<tr id="ProximityPromptService.PromptTriggerEnded"><td><code>Prompt<wbr>Trigger<wbr>Ended(prompt, player)</code></td><td>They let go of the key after that.</td></tr>
+<tr id="ProximityPromptService.PromptButtonHoldBegan"><td><code>Prompt<wbr>Button<wbr>Hold<wbr>Began(prompt, player)</code></td><td>They started to hold the key.</td></tr>
+<tr id="ProximityPromptService.PromptButtonHoldEnded"><td><code>Prompt<wbr>Button<wbr>Hold<wbr>Ended(prompt, player)</code></td><td>They stopped holding it.</td></tr>
+<tr id="ProximityPromptService.PromptShown"><td><code>PromptShown(prompt, inputType)</code></td><td>One appeared. Only in LocalScripts.</td></tr>
+<tr id="ProximityPromptService.PromptHidden"><td><code>PromptHidden(prompt)</code></td><td>One went away. Only in LocalScripts.</td></tr>
+</table>
+<div class="sc-example"><h4>One script for all coins <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Prompts = game:GetService(<span class="ls">"ProximityPromptService"</span>)
+
+<span class="lk">for</span> i = 1, 3 <span class="lk">do</span>
+	<span class="lk">local</span> coin = Instance.new(<span class="ls">"Part"</span>)
+	coin.Name = <span class="ls">"Coin"</span>
+	coin.Anchored = <span class="lk">true</span>
+	coin.Size = Vector3.new(2, 2, 2)
+	coin.Position = Vector3.new(i * 8, 3, 0)
+	coin.Parent = workspace
+	<span class="lk">local</span> prompt = Instance.new(<span class="ls">"ProximityPrompt"</span>)
+	prompt.ActionText = <span class="ls">"Take"</span>
+	prompt.Parent = coin
+<span class="lk">end</span>
+
+Prompts.PromptTriggered:Connect(<span class="lk">function</span>(prompt, player)
+	<span class="lk">if</span> prompt.Parent.Name == <span class="ls">"Coin"</span> <span class="lk">then</span>
+		prompt.Parent:Destroy()
+		print(player.Name .. <span class="ls">" took a coin"</span>)
+	<span class="lk">end</span>
+<span class="lk">end</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="Zone">
+<h3>Zone <span class="sc-what">Object</span> <span class="sc-new">New</span></h3>
+<p>From Special.Zone.new(part). Tells who is in a part, or in any part of a model or folder. More reliable than Touched.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Zone.GetPlayers"><td><code>GetPlayers()</code></td><td><code>list</code></td><td>Who is in it now.</td></tr>
+<tr id="Zone.Contains"><td><code>Contains(position)</code></td><td><code>bool</code></td><td>Is this place in it?</td></tr>
+<tr id="Zone.Destroy"><td><code>Destroy()</code></td><td></td><td>Stops looking.</td></tr>
+</table>
+<table class="sc-table sc-cols2">
+<tr><th>Event</th><th></th></tr>
+<tr id="Zone.PlayerEntered"><td><code>PlayerEntered(player)</code></td><td>Somebody came in.</td></tr>
+<tr id="Zone.PlayerLeft"><td><code>PlayerLeft(player)</code></td><td>Somebody went out, died or left.</td></tr>
+</table>
+<p class="sc-note">It looks four times a second, and only once you use one of the events.</p>
+<div class="sc-example"><h4>A safe zone <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+<span class="lk">local</span> part = script.Parent
+part.Anchored = <span class="lk">true</span>
+part.CanCollide = <span class="lk">false</span>
+part.Transparency = 0.7
+part.Size = Vector3.new(20, 12, 20)
+
+<span class="lk">local</span> zone = Special.Zone.new(part)
+zone.PlayerEntered:Connect(<span class="lk">function</span>(player)
+	print(player.Name .. <span class="ls">" is safe"</span>)
+	Special:ShowMessage(player, <span class="ls">"You are safe here."</span>)
+	Instance.new(<span class="ls">"ForceField"</span>, player.Character)
+<span class="lk">end</span>)
+zone.PlayerLeft:Connect(<span class="lk">function</span>(player)
+	print(player.Name .. <span class="ls">" is not safe anymore"</span>)
+	<span class="lk">local</span> shield = player.Character <span class="lk">and</span> player.Character:FindFirstChildOfClass(<span class="ls">"ForceField"</span>)
+	<span class="lk">if</span> shield <span class="lk">then</span> shield:Destroy() <span class="lk">end</span>
+<span class="lk">end</span>)</code></pre></div>
+</section>
+<h2 class="sc-group">Physics</h2>
+<section class="sc-item" id="LinearVelocity">
+<h3>LinearVelocity <span class="sc-what">Instance</span></h3>
+<p>Moves a part at one speed. Put it in the part and set Attachment0.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="LinearVelocity.Attachment0"><td><code>Attachment0</code></td><td><code>Instance</code></td><td></td><td>An attachment in the part it moves.</td></tr>
+<tr id="LinearVelocity.VectorVelocity"><td><code>VectorVelocity</code></td><td><code>Vector3</code></td><td><code>0, 0, 0</code></td><td>Which way and how fast, in studs a second.</td></tr>
+<tr id="LinearVelocity.VelocityConstraintMode"><td><code>Velocity<wbr>Constraint<wbr>Mode</code></td><td><code>Velocity<wbr>Constraint<wbr>Mode</code></td><td><code>Vector</code></td><td>Line: it only moves the part along LineDirection, and the part can still fall or be pushed. Plane: along two directions.</td></tr>
+<tr id="LinearVelocity.LineDirection"><td><code>LineDirection</code></td><td><code>Vector3</code></td><td><code>1, 0, 0</code></td><td>For Line: which way.</td></tr>
+<tr id="LinearVelocity.LineVelocity"><td><code>LineVelocity</code></td><td><code>number</code></td><td><code>0</code></td><td>For Line: how fast.</td></tr>
+<tr id="LinearVelocity.PrimaryTangentAxis"><td><code>Primary<wbr>Tangent<wbr>Axis</code></td><td><code>Vector3</code></td><td><code>1, 0, 0</code></td><td>For Plane: the first direction.</td></tr>
+<tr id="LinearVelocity.SecondaryTangentAxis"><td><code>Secondary<wbr>Tangent<wbr>Axis</code></td><td><code>Vector3</code></td><td><code>0, 0, 1</code></td><td>For Plane: the second direction.</td></tr>
+<tr id="LinearVelocity.PlaneVelocity"><td><code>PlaneVelocity</code></td><td><code>Vector2</code></td><td><code>0, 0</code></td><td>For Plane: how fast along each.</td></tr>
+<tr id="LinearVelocity.MaxForce"><td><code>MaxForce</code></td><td><code>number</code></td><td><code>inf</code></td><td>How strong it is.</td></tr>
+<tr id="LinearVelocity.ForceLimitsEnabled"><td><code>Force<wbr>Limits<wbr>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: MaxForce doesn't count.</td></tr>
+<tr id="LinearVelocity.RelativeTo"><td><code>RelativeTo</code></td><td><code>Actuator<wbr>Relative<wbr>To</code></td><td><code>World</code></td><td>Attachment0: the direction turns with the part.</td></tr>
+<tr id="LinearVelocity.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: the part is let go.</td></tr>
+</table>
+<p class="sc-note">Scripts can set these, but nothing happens: Attachment1, Color, ForceLimitMode, MaxAxesForce, MaxPlanarAxesForce, ReactionForceEnabled, Visible.</p>
+<div class="sc-example"><h4>A platform that goes up and down <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> part = script.Parent
+part.Anchored = <span class="lk">false</span>
+
+<span class="lk">local</span> mover = Instance.new(<span class="ls">"LinearVelocity"</span>)
+mover.Attachment0 = Instance.new(<span class="ls">"Attachment"</span>, part)
+mover.Parent = part
+
+<span class="lk">while</span> <span class="lk">true</span> <span class="lk">do</span>
+	mover.VectorVelocity = Vector3.new(0, 4, 0)
+	wait(3)
+	mover.VectorVelocity = Vector3.new(0, -4, 0)
+	wait(3)
+<span class="lk">end</span></code></pre></div>
+</section>
+<section class="sc-item" id="AngularVelocity">
+<h3>AngularVelocity <span class="sc-what">Instance</span></h3>
+<p>Turns a part at one speed. Put it in the part and set Attachment0.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="AngularVelocity.Attachment0"><td><code>Attachment0</code></td><td><code>Instance</code></td><td></td><td>An attachment in the part it turns.</td></tr>
+<tr id="AngularVelocity.AngularVelocity"><td><code>Angular<wbr>Velocity</code></td><td><code>Vector3</code></td><td><code>0, 0, 0</code></td><td>Around which way and how fast, in radians a second.</td></tr>
+<tr id="AngularVelocity.MaxTorque"><td><code>MaxTorque</code></td><td><code>number</code></td><td><code>inf</code></td><td>How strong it is.</td></tr>
+<tr id="AngularVelocity.RelativeTo"><td><code>RelativeTo</code></td><td><code>Actuator<wbr>Relative<wbr>To</code></td><td><code>World</code></td><td>Attachment0: the direction turns with the part.</td></tr>
+<tr id="AngularVelocity.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: the part is let go.</td></tr>
+</table>
+<p class="sc-note">Scripts can set these, but nothing happens: Attachment1, Color, ReactionTorqueEnabled, Visible.</p>
+<div class="sc-example"><h4>A spinning part <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> part = script.Parent
+part.Anchored = <span class="lk">false</span>
+
+<span class="lk">local</span> spinner = Instance.new(<span class="ls">"AngularVelocity"</span>)
+spinner.Attachment0 = Instance.new(<span class="ls">"Attachment"</span>, part)
+spinner.AngularVelocity = Vector3.new(0, 3, 0)
+spinner.Parent = part</code></pre></div>
+</section>
+<section class="sc-item" id="RigidConstraint">
+<h3>RigidConstraint <span class="sc-what">Instance</span></h3>
+<p>Holds two attachments together, so their parts move as one.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="RigidConstraint.Attachment0"><td><code>Attachment0</code></td><td><code>Instance</code></td><td></td><td>An attachment in the first part.</td></tr>
+<tr id="RigidConstraint.Attachment1"><td><code>Attachment1</code></td><td><code>Instance</code></td><td></td><td>An attachment in the second part. It moves to the first.</td></tr>
+<tr id="RigidConstraint.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: the parts come apart.</td></tr>
+</table>
+<p class="sc-note">Scripts can set these, but nothing happens: Color, DestructionEnabled, DestructionForce, DestructionTorque, Visible.</p>
+<div class="sc-example"><h4>A sign on a pole <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> pole = script.Parent
+<span class="lk">local</span> sign = Instance.new(<span class="ls">"Part"</span>, workspace)
+sign.Size = Vector3.new(4, 2, 0.4)
+
+<span class="lk">local</span> top = Instance.new(<span class="ls">"Attachment"</span>, pole)
+top.Position = Vector3.new(0, pole.Size.Y / 2 + 1, 0)
+
+<span class="lk">local</span> hold = Instance.new(<span class="ls">"RigidConstraint"</span>)
+hold.Attachment0 = top
+hold.Attachment1 = Instance.new(<span class="ls">"Attachment"</span>, sign)
+hold.Parent = pole</code></pre></div>
+</section>
+<h2 class="sc-group">Motion</h2>
+<section class="sc-item" id="Tweens">
+<h3>Tweens <span class="sc-what">SpecialService</span></h3>
+<p>Shorter than TweenService, and for newer instances too.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Tweens.Tween"><td><code>Special:Tween(object, seconds, properties, style, direction)</code></td><td><code>Tween</code></td><td>Starts at once.</td></tr>
+<tr id="Tweens.TweenSequence"><td><code>Special:TweenSequence(steps, times)</code></td><td><code>Sequence</code></td><td>One after the other. A step is {object, seconds, properties, style, direction}, a number of seconds to wait, a function, or {together = {step, step}}. times: how often, math.huge for ever.</td></tr>
+<tr id="Tweens.Lerp"><td><code>Special:Lerp(a, b, t)</code></td><td><code>value</code></td><td>Between two numbers, vectors, colors or CFrames. t = 0.5 is the middle.</td></tr>
+</table>
+<div class="sc-example"><h4>A lift <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+<span class="lk">local</span> lift = script.Parent
+lift.Anchored = <span class="lk">true</span>
+<span class="lk">local</span> down = lift.CFrame
+
+Special:TweenSequence({
+	{lift, 2, {CFrame = down + Vector3.new(0, 15, 0)}},
+	<span class="lk">function</span>() print(<span class="ls">"The lift is up"</span>) <span class="lk">end</span>,
+	2,
+	{lift, 2, {CFrame = down}},
+	2,
+}, math.huge)</code></pre></div>
+</section>
+<section class="sc-item" id="Sounds">
+<h3>Sounds <span class="sc-what">SpecialService</span> <span class="sc-new">New</span></h3>
+<p>In a LocalScript only that player hears it, in a Script everybody.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Sounds.PlaySound"><td><code>Special:PlaySound(id, options)</code></td><td><code>Sound</code></td><td>Plays it once and removes it. options can have Volume, Speed, Looped, MaxDistance, SoundGroup, and Parent: a part, to hear it from there.</td></tr>
+<tr id="Sounds.FadeSound"><td><code>Special:FadeSound(sound, volume, seconds)</code></td><td><code>Tween</code></td><td>Makes it louder or quieter. It starts by itself, and stops at 0.</td></tr>
+</table>
+<div class="sc-example"><h4>A click, and music that fades in <span class="sc-what">LocalScript in StarterPlayerScripts</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+
+Special:PlaySound(<span class="ls">"rbxasset://sounds/electronicpingshort.wav"</span>, {Volume = 1})
+
+<span class="lk">local</span> music = Special:PlaySound(<span class="ls">"rbxasset://sounds/action_swim.mp3"</span>, {Looped = <span class="lk">true</span>, Volume = 0})
+Special:FadeSound(music, 0.5, 2)
+wait(4)
+print(<span class="ls">"The music is at "</span> .. music.Volume)
+Special:FadeSound(music, 0, 2)</code></pre></div>
+</section>
+<section class="sc-item" id="Spring">
+<h3>Spring <span class="sc-what">Object</span> <span class="sc-new">New</span></h3>
+<p>From Special.Spring.new(value, speed, damping). A number, Vector2 or Vector3 that swings to its Target. Good for cameras, doors and buttons.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="Spring.Target"><td><code>Target</code></td><td><code>number</code></td><td></td><td>Where it goes. Set it whenever you like.</td></tr>
+<tr id="Spring.Position"><td><code>Position</code></td><td><code>number</code></td><td></td><td>Where it is now.</td></tr>
+<tr id="Spring.Velocity"><td><code>Velocity</code></td><td><code>number</code></td><td></td><td>How fast it moves now.</td></tr>
+<tr id="Spring.Speed"><td><code>Speed</code></td><td><code>number</code></td><td><code>10</code></td><td>Higher is faster.</td></tr>
+<tr id="Spring.Damping"><td><code>Damping</code></td><td><code>number</code></td><td><code>1</code></td><td>1 stops at the target, 0.3 swings around it for a while.</td></tr>
+</table>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Spring.Push"><td><code>Push(velocity)</code></td><td></td><td>Gives it a push. It swings back.</td></tr>
+<tr id="Spring.IsResting"><td><code>IsResting()</code></td><td><code>bool</code></td><td>true when it has stopped.</td></tr>
+<tr id="Spring.Follow"><td><code>Follow(object, property)</code></td><td><code>connection</code></td><td>Keeps a property where the spring is.</td></tr>
+</table>
+<div class="sc-example"><h4>A button that jumps when the mouse is on it <span class="sc-what">LocalScript in a ScreenGui</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+
+<span class="lk">local</span> button = Instance.new(<span class="ls">"TextButton"</span>)
+button.Text = <span class="ls">"Shop"</span>
+button.TextSize = 20
+button.Position = UDim2.new(0, 20, 0, 300)
+button.Parent = script.Parent
+
+<span class="lk">local</span> size = Special.Spring.new(100, 20, 0.4)
+game:GetService(<span class="ls">"RunService"</span>).RenderStepped:Connect(<span class="lk">function</span>()
+	button.Size = UDim2.new(0, size.Position, 0, size.Position / 2)
+<span class="lk">end</span>)
+
+button.MouseEnter:Connect(<span class="lk">function</span>() size.Target = 130 <span class="lk">end</span>)
+button.MouseLeave:Connect(<span class="lk">function</span>() size.Target = 100 <span class="lk">end</span>)
+size:Push(500)
+wait(3)
+print(<span class="ls">"It is "</span> .. math.floor(size.Position + 0.5) .. <span class="ls">" wide"</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="Sequence">
+<h3>Sequence <span class="sc-what">Object</span> <span class="sc-new">New</span></h3>
+<p>From Special:TweenSequence(steps, times).</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="Sequence.Playing"><td><code>Playing</code></td><td><code>bool</code></td><td><code>true</code></td><td>false when it is over.</td></tr>
+</table>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Sequence.Stop"><td><code>Stop()</code></td><td></td><td>Stops where it is.</td></tr>
+<tr id="Sequence.Wait"><td><code>Wait()</code></td><td></td><td>Waits until it is over.</td></tr>
+</table>
+<table class="sc-table sc-cols2">
+<tr><th>Event</th><th></th></tr>
+<tr id="Sequence.Completed"><td><code>Completed(finished)</code></td><td>It is over. finished is false after Stop.</td></tr>
+</table>
+</section>
+<h2 class="sc-group">Interface</h2>
+<section class="sc-item" id="UICorner">
+<h3>UICorner <span class="sc-what">Instance</span></h3>
+<p>Rounds the corners of the Frame, button or label it is in.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="UICorner.CornerRadius"><td><code>CornerRadius</code></td><td><code>UDim</code></td><td><code>0, 8</code></td><td>How round: a share of the shorter side, and pixels. UDim.new(1, 0) makes a circle.</td></tr>
+</table>
+<p class="sc-note">Pictures keep square corners.</p>
+<div class="sc-example"><h4>A round button <span class="sc-what">LocalScript in a ScreenGui</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> button = Instance.new(<span class="ls">"TextButton"</span>)
+button.Text = <span class="ls">"Play"</span>
+button.TextSize = 24
+button.TextColor3 = Color3.new(1, 1, 1)
+button.BackgroundColor3 = Color3.fromRGB(2, 183, 87)
+button.Position = UDim2.new(0.5, -80, 0, 20)
+button.Size = UDim2.new(0, 160, 0, 50)
+button.Parent = script.Parent
+
+<span class="lk">local</span> corner = Instance.new(<span class="ls">"UICorner"</span>)
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = button</code></pre></div>
+</section>
+<section class="sc-item" id="UIStroke">
+<h3>UIStroke <span class="sc-what">Instance</span></h3>
+<p>An outline around a Frame or picture, or around the letters of a label or button.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="UIStroke.Color"><td><code>Color</code></td><td><code>Color3</code></td><td><code>0, 0, 0</code></td><td>The color of the line.</td></tr>
+<tr id="UIStroke.Thickness"><td><code>Thickness</code></td><td><code>number</code></td><td><code>1</code></td><td>In pixels. Around letters it is always 1.</td></tr>
+<tr id="UIStroke.Transparency"><td><code>Transparency</code></td><td><code>number</code></td><td><code>0</code></td><td>1 hides it.</td></tr>
+<tr id="UIStroke.ApplyStrokeMode"><td><code>Apply<wbr>Stroke<wbr>Mode</code></td><td><code>Apply<wbr>Stroke<wbr>Mode</code></td><td><code>Contextual</code></td><td>Border: around the box, also on text.</td></tr>
+<tr id="UIStroke.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: no line.</td></tr>
+</table>
+<p class="sc-note">Scripts can set these, but nothing happens: BorderOffset, BorderStrokePosition, LineJoinMode, StrokeSizingMode, ZIndex.</p>
+<div class="sc-example"><h4>A framed panel <span class="sc-what">LocalScript in a ScreenGui</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> panel = Instance.new(<span class="ls">"Frame"</span>)
+panel.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+panel.Position = UDim2.new(0.5, -100, 0, 90)
+panel.Size = UDim2.new(0, 200, 0, 80)
+panel.Parent = script.Parent
+
+<span class="lk">local</span> corner = Instance.new(<span class="ls">"UICorner"</span>, panel)
+
+<span class="lk">local</span> line = Instance.new(<span class="ls">"UIStroke"</span>)
+line.Color = Color3.fromRGB(0, 162, 255)
+line.Thickness = 3
+line.Parent = panel</code></pre></div>
+</section>
+<section class="sc-item" id="UIGradient">
+<h3>UIGradient <span class="sc-what">Instance</span></h3>
+<p>Lets the background go from one color to another.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="UIGradient.Color"><td><code>Color</code></td><td><code>ColorSequence</code></td><td><code>1, 1, 1</code></td><td>Mixed with the object's own color, so give that white.</td></tr>
+<tr id="UIGradient.Transparency"><td><code>Transparency</code></td><td><code>NumberSequence</code></td><td><code>0</code></td><td>From start to end.</td></tr>
+<tr id="UIGradient.Rotation"><td><code>Rotation</code></td><td><code>number</code></td><td><code>0</code></td><td>0 goes to the right, 90 down. Others are rounded to these four directions.</td></tr>
+<tr id="UIGradient.Offset"><td><code>Offset</code></td><td><code>Vector2</code></td><td><code>0, 0</code></td><td>Moves the colors along: 1 is the whole width.</td></tr>
+<tr id="UIGradient.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: one color again.</td></tr>
+</table>
+<p class="sc-note">It is drawn in 24 steps. Text and pictures keep their own colors.</p>
+<div class="sc-example"><h4>A sunset <span class="sc-what">LocalScript in a ScreenGui</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> sky = Instance.new(<span class="ls">"Frame"</span>)
+sky.BackgroundColor3 = Color3.new(1, 1, 1)
+sky.BorderSizePixel = 0
+sky.Position = UDim2.new(0.5, -100, 0, 190)
+sky.Size = UDim2.new(0, 200, 0, 100)
+sky.Parent = script.Parent
+
+<span class="lk">local</span> gradient = Instance.new(<span class="ls">"UIGradient"</span>)
+gradient.Rotation = 90
+gradient.Color = ColorSequence.new(Color3.fromRGB(80, 40, 140), Color3.fromRGB(255, 150, 60))
+gradient.Parent = sky</code></pre></div>
+</section>
+<section class="sc-item" id="Interface-sizes">
+<h3>Interface sizes <span class="sc-what">SpecialService</span> <span class="sc-new">New</span></h3>
+<p>What AutomaticSize does in newer Roblox.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Interface-sizes.AutoSize"><td><code>Special:AutoSize(object, axis, padding)</code></td><td><code>function</code></td><td>Makes a Frame, label or button as big as what is in it, and keeps it so. axis: "X", "Y" or "XY". A ScrollingFrame gets its CanvasSize. The function it returns ends it.</td></tr>
+</table>
+<div class="sc-example"><h4>A list that grows <span class="sc-what">LocalScript in a ScreenGui</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+
+<span class="lk">local</span> list = Instance.new(<span class="ls">"ScrollingFrame"</span>)
+list.Position = UDim2.new(1, -220, 0, 100)
+list.Size = UDim2.new(0, 200, 0, 150)
+list.Parent = script.Parent
+Instance.new(<span class="ls">"UIListLayout"</span>, list)
+Special:AutoSize(list, <span class="ls">"Y"</span>)
+
+<span class="lk">for</span> i = 1, 12 <span class="lk">do</span>
+	<span class="lk">local</span> row = Instance.new(<span class="ls">"TextLabel"</span>)
+	row.Text = <span class="ls">"Line "</span> .. i
+	row.Size = UDim2.new(1, 0, 0, 30)
+	row.Parent = list
+<span class="lk">end</span>
+wait(1)
+print(<span class="ls">"The list is "</span> .. list.CanvasSize.Y.Offset .. <span class="ls">" high"</span>)</code></pre></div>
+</section>
+<h2 class="sc-group">Characters</h2>
+<section class="sc-item" id="Moving-characters">
+<h3>Moving characters <span class="sc-what">SpecialService</span> <span class="sc-new">New</span></h3>
+<p>For enemies, pets and shopkeepers.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Moving-characters.WalkTo"><td><code>Special:WalkTo(character, goal, options)</code></td><td><code>bool, text</code></td><td>Walks around walls and jumps where it has to, to a place or to a part that may move. true when it got there, or false and why. options can have Distance = 4 and Timeout = 60.</td></tr>
+<tr id="Moving-characters.StopWalking"><td><code>Special:StopWalking(character)</code></td><td></td><td>Ends that walk.</td></tr>
+<tr id="Moving-characters.CreateCharacter"><td><code>Special:Create<wbr>Character(userId)</code></td><td><code>Model</code></td><td>A character that looks like this player.</td></tr>
+<tr id="Moving-characters.PlayAnimation"><td><code>Special:PlayAnimation(character, animationId, options)</code></td><td><code>AnimationTrack</code></td><td>options can have Looped, Speed, Weight, FadeTime and Priority.</td></tr>
+<tr id="Moving-characters.GetPlayerFromPart"><td><code>Special:Get<wbr>Player<wbr>From<wbr>Part(part)</code></td><td><code>Player</code></td><td>The player whose character this part belongs to, or nil. For Touched.</td></tr>
+</table>
+<p class="sc-note">One character can only do one walk: a second WalkTo ends the first.</p>
+<p class="sc-note">CreateCharacter makes the six-part body (R6).</p>
+<div class="sc-example"><h4>A zombie that follows the nearest player <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+
+<span class="lk">local</span> zombie = Special:CreateCharacter(1)
+zombie.Name = <span class="ls">"Zombie"</span>
+zombie.Parent = workspace
+zombie:MoveTo(Vector3.new(30, 5, -30))
+
+<span class="lk">while</span> zombie.Parent <span class="lk">and</span> zombie.Humanoid.Health &gt; 0 <span class="lk">do</span>
+	<span class="lk">local</span> best, bestDistance = <span class="lk">nil</span>, 200
+	<span class="lk">for</span> _, player <span class="lk">in</span> ipairs(game.Players:GetPlayers()) <span class="lk">do</span>
+		<span class="lk">local</span> root = player.Character <span class="lk">and</span> player.Character:FindFirstChild(<span class="ls">"HumanoidRootPart"</span>)
+		<span class="lk">local</span> distance = root <span class="lk">and</span> (root.Position - zombie.HumanoidRootPart.Position).magnitude <span class="lk">or</span> 1000
+		<span class="lk">if</span> distance &lt; bestDistance <span class="lk">then</span> best, bestDistance = root, distance <span class="lk">end</span>
+	<span class="lk">end</span>
+	<span class="lk">if</span> best <span class="lk">then</span>
+		<span class="lk">local</span> there = Special:WalkTo(zombie, best, {Distance = 5, Timeout = 10})
+		<span class="lk">if</span> there <span class="lk">then</span>
+			print(<span class="ls">"The zombie got "</span> .. best.Parent.Name)
+			best.Parent.Humanoid:TakeDamage(10)
+		<span class="lk">end</span>
+	<span class="lk">end</span>
+	wait(1)
+<span class="lk">end</span></code></pre></div>
+</section>
+<section class="sc-item" id="Characters-of-players">
+<h3>Characters of players <span class="sc-new">New</span></h3>
+<p>For statues, shopkeepers and enemies.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Characters-of-players.CreateHumanoidModelFromUserId"><td><code>Players:Create<wbr>Humanoid<wbr>Model<wbr>From<wbr>User<wbr>Id(userId)</code></td><td><code>Model</code></td><td>The same as Special:CreateCharacter(userId).</td></tr>
+</table>
+<div class="sc-example"><h4>A statue of a player <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> statue = game.Players:CreateHumanoidModelFromUserId(1)
+statue.Parent = workspace
+statue:MoveTo(Vector3.new(-30, 5, 0))
+<span class="lk">for</span> _, part <span class="lk">in</span> ipairs(statue:GetDescendants()) <span class="lk">do</span>
+	<span class="lk">if</span> part:IsA(<span class="ls">"BasePart"</span>) <span class="lk">then</span> part.Anchored = <span class="lk">true</span> <span class="lk">end</span>
+<span class="lk">end</span>
+print(<span class="ls">"A statue of "</span> .. statue.Name)</code></pre></div>
+</section>
+<section class="sc-item" id="Path">
+<h3>Path <span class="sc-what">Object</span></h3>
+<p>From PathfindingService:CreatePath(options). options can have AgentCanJump = false.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="Path.Status"><td><code>Status</code></td><td><code>PathStatus</code></td><td></td><td>Success when there is a way.</td></tr>
+</table>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Path.ComputeAsync"><td><code>ComputeAsync(from, to)</code></td><td></td><td>Looks for a way between two places, up to 512 studs.</td></tr>
+<tr id="Path.GetWaypoints"><td><code>GetWaypoints()</code></td><td><code>list</code></td><td>{Position, Action}. Action is "Walk", or "Jump" where the character has to jump to get there.</td></tr>
+<tr id="Path.CheckOcclusionAsync"><td><code>Check<wbr>Occlusion<wbr>Async(start)</code></td><td><code>number</code></td><td>2017's own check, see Blocked.</td></tr>
+</table>
+<table class="sc-table sc-cols2">
+<tr><th>Event</th><th></th></tr>
+<tr id="Path.Blocked"><td><code>Blocked(index)</code></td><td>Something came in the way, before that waypoint.</td></tr>
+<tr id="Path.Unblocked"><td><code>Unblocked(index)</code></td><td>It is free again.</td></tr>
+</table>
+<p class="sc-note">Other options, like AgentRadius, are ignored: 2017 always plans for a normal character.</p>
+<p class="sc-note">Special:WalkTo(character, goal) does all of this for you.</p>
+<div class="sc-example"><h4>Show the way <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> PathfindingService = game:GetService(<span class="ls">"PathfindingService"</span>)
+
+<span class="lk">local</span> path = PathfindingService:CreatePath()
+path:ComputeAsync(Vector3.new(0, 3, 20), Vector3.new(60, 3, 60))
+<span class="lk">if</span> path.Status == Enum.PathStatus.Success <span class="lk">then</span>
+	<span class="lk">for</span> _, point <span class="lk">in</span> ipairs(path:GetWaypoints()) <span class="lk">do</span>
+		<span class="lk">local</span> dot = Instance.new(<span class="ls">"Part"</span>)
+		dot.Anchored = <span class="lk">true</span>
+		dot.CanCollide = <span class="lk">false</span>
+		dot.Size = Vector3.new(1, 1, 1)
+		dot.Position = point.Position
+		dot.Parent = workspace
+	<span class="lk">end</span>
+	print(<span class="ls">"The way has "</span> .. #path:GetWaypoints() .. <span class="ls">" points"</span>)
+<span class="lk">end</span></code></pre></div>
+</section>
+<h2 class="sc-group">Players</h2>
+<section class="sc-item" id="Bans">
+<h3>Bans <span class="sc-new">New</span></h3>
+<p>Keeps players out of your game, in all its servers. Only in Scripts.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Bans.BanAsync"><td><code>Players:BanAsync(config)</code></td><td></td><td>config: UserIds, a list; Duration in seconds, or -1 for good; DisplayReason, which the player reads; PrivateReason, only for you.</td></tr>
+<tr id="Bans.UnbanAsync"><td><code>Players:UnbanAsync(config)</code></td><td></td><td>config: UserIds.</td></tr>
+<tr id="Bans.GetBanHistoryAsync"><td><code>Players:Get<wbr>Ban<wbr>History<wbr>Async(userId)</code></td><td><code>pages</code></td><td>GetCurrentPage gives {Ban, Duration, StartTime, DisplayReason, PrivateReason, Active}, the newest first.</td></tr>
+</table>
+<div class="sc-example"><h4>Ban with a command <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+<span class="lk">local</span> Players = game:GetService(<span class="ls">"Players"</span>)
+
+Special:AddCommand(<span class="ls">"ban"</span>, <span class="lk">function</span>(player, words)
+	<span class="lk">local</span> ok, id = pcall(<span class="lk">function</span>() <span class="lk">return</span> Players:GetUserIdFromNameAsync(words[1]) <span class="lk">end</span>)
+	<span class="lk">if</span> <span class="lk">not</span> ok <span class="lk">then</span> <span class="lk">return</span> <span class="ls">"There is no "</span> .. words[1] .. <span class="ls">"."</span> <span class="lk">end</span>
+	Players:BanAsync({
+		UserIds = {id},
+		Duration = 60 * 60 * 24,
+		DisplayReason = <span class="ls">"Come back tomorrow."</span>,
+		PrivateReason = <span class="ls">"Banned by "</span> .. player.Name,
+	})
+	<span class="lk">return</span> words[1] .. <span class="ls">" is banned for a day."</span>
+<span class="lk">end</span>, {})
+print(<span class="ls">"/ban is ready"</span>)</code></pre></div>
+</section>
+<h2 class="sc-group">Chat</h2>
+<section class="sc-item" id="TextChatService">
+<h3>TextChatService <span class="sc-what">Service</span> <span class="sc-new">New</span></h3>
+<p>Answers games that were made for the newer chat. The chat window is still the one of 2017.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="TextChatService.ChatVersion"><td><code>ChatVersion</code></td><td><code>ChatVersion</code></td><td><code>Legacy<wbr>Chat<wbr>Service</code></td><td>Always this, so games that know both chats use the older one.</td></tr>
+<tr id="TextChatService.TextChannels"><td><code>TextChannels</code></td><td><code>Folder</code></td><td></td><td>Holds RBXGeneral and RBXSystem.</td></tr>
+</table>
+<table class="sc-table sc-cols2">
+<tr><th>Event</th><th></th></tr>
+<tr id="TextChatService.MessageReceived"><td><code>Message<wbr>Received(message)</code></td><td>A player said something. message has Text and TextSource.</td></tr>
+</table>
+<p class="sc-note">A channel has DisplaySystemMessage(text) and SendAsync(text), for LocalScripts.</p>
+<p class="sc-note">OnIncomingMessage does nothing. Use Special:SetChatStyle(player, style).</p>
+<div class="sc-example"><h4>A tip in the chat window <span class="sc-what">LocalScript in StarterPlayerScripts</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> TextChatService = game:GetService(<span class="ls">"TextChatService"</span>)
+<span class="lk">local</span> general = TextChatService:WaitForChild(<span class="ls">"TextChannels"</span>):WaitForChild(<span class="ls">"RBXGeneral"</span>)
+
+wait(3)
+general:DisplaySystemMessage(<span class="ls">"Press E near the door."</span>)
+print(<span class="ls">"The tip is in the chat"</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="Chat-commands-and-messages">
+<h3>Chat commands and messages <span class="sc-what">SpecialService</span> <span class="sc-new">New</span></h3>
+<p>Commands stay out of the chat window, so only the player who typed them knows.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Chat-commands-and-messages.AddCommand"><td><code>Special:AddCommand(names, f, allowed)</code></td><td><code>command</code></td><td>Calls f(player, words, text) when a player types /name. names: one or a list. If f returns text, the player reads it. allowed: a list of names and user IDs, or a function; you can always use it. command:Remove() ends it.</td></tr>
+<tr id="Chat-commands-and-messages.FindPlayers"><td><code>Special:FindPlayers(text, player)</code></td><td><code>list</code></td><td>"me", "all", "others" or the first letters of a name.</td></tr>
+<tr id="Chat-commands-and-messages.ShowMessage"><td><code>Special:ShowMessage(player, text, color)</code></td><td></td><td>A line in the chat window that only this player sees. In LocalScripts: ShowMessage(text, color).</td></tr>
+<tr id="Chat-commands-and-messages.Announce"><td><code>Special:Announce(text, color)</code></td><td></td><td>A line for everybody in this server.</td></tr>
+<tr id="Chat-commands-and-messages.SetChatStyle"><td><code>Special:SetChatStyle(player, style)</code></td><td></td><td>How this player's chat looks: NameColor, ChatColor, Font, TextSize.</td></tr>
+</table>
+<div class="sc-example"><h4>/heal and /speed <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+
+Special:AddCommand({<span class="ls">"heal"</span>, <span class="ls">"h"</span>}, <span class="lk">function</span>(player)
+	player.Character.Humanoid.Health = 100
+	print(player.Name .. <span class="ls">" was healed"</span>)
+	<span class="lk">return</span> <span class="ls">"You were healed."</span>
+<span class="lk">end</span>)
+
+<span class="lc">-- Only for you and Anna:</span>
+Special:AddCommand(<span class="ls">"speed"</span>, <span class="lk">function</span>(player, words)
+	<span class="lk">for</span> _, target <span class="lk">in</span> ipairs(Special:FindPlayers(words[1], player)) <span class="lk">do</span>
+		target.Character.Humanoid.WalkSpeed = tonumber(words[2]) <span class="lk">or</span> 16
+	<span class="lk">end</span>
+<span class="lk">end</span>, {<span class="ls">"Anna"</span>})
+
+game.Players.PlayerAdded:Connect(<span class="lk">function</span>(player)
+	Special:SetChatStyle(player, {NameColor = Color3.fromRGB(255, 200, 0)})
+	Special:ShowMessage(player, <span class="ls">"Type /heal when you are hurt."</span>, Color3.fromRGB(0, 162, 255))
+<span class="lk">end</span>)
+print(<span class="ls">"The commands are ready"</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="TextChatCommand">
+<h3>TextChatCommand <span class="sc-what">Instance</span> <span class="sc-new">New</span></h3>
+<p>From Instance.new("TextChatCommand"). Works once it has a Parent. Special:AddCommand can do more.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="TextChatCommand.PrimaryAlias"><td><code>PrimaryAlias</code></td><td><code>string</code></td><td><code>""</code></td><td>What players type, like /dance.</td></tr>
+<tr id="TextChatCommand.SecondaryAlias"><td><code>SecondaryAlias</code></td><td><code>string</code></td><td><code>""</code></td><td>A second name.</td></tr>
+<tr id="TextChatCommand.Enabled"><td><code>Enabled</code></td><td><code>bool</code></td><td><code>true</code></td><td>Off: it is only text.</td></tr>
+</table>
+<table class="sc-table sc-cols2">
+<tr><th>Event</th><th></th></tr>
+<tr id="TextChatCommand.Triggered"><td><code>Triggered(source, text)</code></td><td>A player typed it. source has UserId and Name.</td></tr>
+</table>
+<div class="sc-example"><h4>A command <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> TextChatService = game:GetService(<span class="ls">"TextChatService"</span>)
+
+<span class="lk">local</span> command = Instance.new(<span class="ls">"TextChatCommand"</span>)
+command.PrimaryAlias = <span class="ls">"/dance"</span>
+command.Parent = TextChatService
+
+command.Triggered:Connect(<span class="lk">function</span>(source, text)
+	print(source.Name .. <span class="ls">" typed "</span> .. text)
+<span class="lk">end</span>)
+print(<span class="ls">"Type /dance"</span>)</code></pre></div>
+</section>
+<h2 class="sc-group">Saving</h2>
+<section class="sc-item" id="Saving-data">
+<h3>Saving data <span class="sc-what">SpecialService</span> <span class="sc-new">New</span></h3>
+<p>For scores, coins and everything else that should be there tomorrow. Only in Scripts.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Saving-data.GetProfileStore"><td><code>Special:Get<wbr>Profile<wbr>Store(name, template)</code></td><td><code>ProfileStore</code></td><td>Saves every player's data. template: what a new player has.</td></tr>
+<tr id="Saving-data.Leaderstats"><td><code>Special:Leaderstats(player, values)</code></td><td><code>Folder</code></td><td>Shows numbers in the player list, like {Coins = 10}. Change them in the folder it returns.</td></tr>
+<tr id="Saving-data.GetLeaderboard"><td><code>Special:GetLeaderboard(name)</code></td><td><code>Leaderboard</code></td><td>The best of all servers.</td></tr>
+<tr id="Saving-data.Retry"><td><code>Special:Retry(times, f, ...)</code></td><td><code>bool, ...</code></td><td>Calls f(...) until it works, with longer and longer waits. true and what f returned, or false and the error.</td></tr>
+</table>
+<div class="sc-example"><h4>Try three times <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+
+<span class="lk">local</span> worked, name = Special:Retry(3, <span class="lk">function</span>()
+	<span class="lk">return</span> game.Players:GetNameFromUserIdAsync(1)
+<span class="lk">end</span>)
+<span class="lk">if</span> worked <span class="lk">then</span> print(<span class="ls">"User 1 is "</span> .. name) <span class="lk">else</span> warn(name) <span class="lk">end</span></code></pre></div>
+</section>
+<section class="sc-item" id="ProfileStore">
+<h3>ProfileStore <span class="sc-what">Object</span> <span class="sc-new">New</span></h3>
+<p>From Special:GetProfileStore(name, template). Saves every player's data in a DataStore, and never lets two servers write the same data.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="ProfileStore.Load"><td><code>Load(player)</code></td><td><code>Profile</code></td><td>Waits until no other server has it. nil when the player left meanwhile.</td></tr>
+<tr id="ProfileStore.Get"><td><code>Get(player)</code></td><td><code>Profile</code></td><td>The one that is loaded here, or nil.</td></tr>
+<tr id="ProfileStore.View"><td><code>View(userId)</code></td><td><code>table</code></td><td>A copy of somebody's data, also when they are not here. nil when there is none.</td></tr>
+</table>
+<p class="sc-note">A profile is saved once a minute, when the player leaves and when the server closes.</p>
+<p class="sc-note">Instead of a player any text can be the key, for a guild or the like.</p>
+<div class="sc-example"><h4>Coins that are saved <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+<span class="lk">local</span> store = Special:GetProfileStore(<span class="ls">"Players"</span>, {Coins = 100, Items = {}})
+
+<span class="lk">local</span> <span class="lk">function</span> join(player)
+	<span class="lk">local</span> profile = store:Load(player)
+	<span class="lk">if</span> <span class="lk">not</span> profile <span class="lk">then</span> <span class="lk">return</span> <span class="lk">end</span>
+	<span class="lk">local</span> stats = Special:Leaderstats(player, {Coins = profile.Data.Coins})
+	print(player.Name .. <span class="ls">" has "</span> .. profile.Data.Coins .. <span class="ls">" coins"</span>)
+	<span class="lk">while</span> profile.Active <span class="lk">do</span>
+		wait(5)
+		profile.Data.Coins = profile.Data.Coins + 1
+		stats.Coins.Value = profile.Data.Coins
+	<span class="lk">end</span>
+<span class="lk">end</span>
+
+game.Players.PlayerAdded:Connect(join)
+<span class="lk">for</span> _, player <span class="lk">in</span> ipairs(game.Players:GetPlayers()) <span class="lk">do</span> spawn(<span class="lk">function</span>() join(player) <span class="lk">end</span>) <span class="lk">end</span></code></pre></div>
+</section>
+<section class="sc-item" id="Profile">
+<h3>Profile <span class="sc-what">Object</span> <span class="sc-new">New</span></h3>
+<p>What ProfileStore:Load gives.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="Profile.Data"><td><code>Data</code></td><td><code>table</code></td><td></td><td>What is saved. Change what is in it, whenever you like: text, numbers, true and false, and tables of them.</td></tr>
+<tr id="Profile.Active"><td><code>Active</code></td><td><code>bool</code></td><td><code>true</code></td><td>false once it was saved for the last time. Don't change Data then.</td></tr>
+<tr id="Profile.IsNew"><td><code>IsNew</code></td><td><code>bool</code></td><td></td><td>true when nothing was saved before.</td></tr>
+<tr id="Profile.Player"><td><code>Player</code></td><td><code>Player</code></td><td></td><td>Whose it is.</td></tr>
+</table>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Profile.Save"><td><code>Save()</code></td><td><code>bool, text</code></td><td>Saves now. false and why when it didn't work.</td></tr>
+<tr id="Profile.Release"><td><code>Release()</code></td><td></td><td>Saves for the last time, so that other servers can load it. Happens by itself when the player leaves.</td></tr>
+</table>
+<table class="sc-table sc-cols2">
+<tr><th>Event</th><th></th></tr>
+<tr id="Profile.Released"><td><code>Released()</code></td><td>It was saved for the last time.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="Leaderboard">
+<h3>Leaderboard <span class="sc-what">Object</span> <span class="sc-new">New</span></h3>
+<p>From Special:GetLeaderboard(name). The best players of all servers.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Leaderboard.Set"><td><code>Set(player, value)</code></td><td></td><td>A whole number, 0 or more. Also with a user ID.</td></tr>
+<tr id="Leaderboard.GetTop"><td><code>GetTop(count, lowest)</code></td><td><code>list</code></td><td>Up to 100 of {Rank, UserId, Name, Value}. lowest: the smallest first.</td></tr>
+</table>
+<div class="sc-example"><h4>A board on a wall <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+<span class="lk">local</span> board = Special:GetLeaderboard(<span class="ls">"Wins"</span>)
+
+game.Players.PlayerAdded:Connect(<span class="lk">function</span>(player)
+	board:Set(player, math.random(100))
+<span class="lk">end</span>)
+
+<span class="lk">local</span> wall = Instance.new(<span class="ls">"Part"</span>)
+wall.Anchored = <span class="lk">true</span>
+wall.Size = Vector3.new(12, 10, 1)
+wall.Position = Vector3.new(0, 6, -20)
+wall.Parent = workspace
+<span class="lk">local</span> gui = Instance.new(<span class="ls">"SurfaceGui"</span>, wall)
+gui.Face = Enum.NormalId.Back
+<span class="lk">local</span> label = Instance.new(<span class="ls">"TextLabel"</span>, gui)
+label.Size = UDim2.new(1, 0, 1, 0)
+label.TextSize = 50
+
+<span class="lk">while</span> <span class="lk">true</span> <span class="lk">do</span>
+	wait(5)
+	<span class="lk">local</span> lines = {}
+	<span class="lk">for</span> i, entry <span class="lk">in</span> ipairs(board:GetTop(5)) <span class="lk">do</span>
+		lines[i] = entry.Rank .. <span class="ls">". "</span> .. entry.Name .. <span class="ls">" "</span> .. entry.Value
+	<span class="lk">end</span>
+	label.Text = table.concat(lines, <span class="ls">"\n"</span>)
+	print(<span class="ls">"Top: "</span> .. table.concat(lines, <span class="ls">", "</span>))
+	wait(55)
+<span class="lk">end</span></code></pre></div>
+</section>
+<h2 class="sc-group">Between servers</h2>
+<section class="sc-item" id="MessagingService">
+<h3>MessagingService <span class="sc-what">Service</span> <span class="sc-new">New</span></h3>
+<p>Sends messages to all servers of your game, subplaces too. Only in Scripts.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="MessagingService.PublishAsync"><td><code>PublishAsync(topic, message)</code></td><td></td><td>Sends it. message: text, a number or a table, up to 1024 letters.</td></tr>
+<tr id="MessagingService.SubscribeAsync"><td><code>SubscribeAsync(topic, f)</code></td><td><code>connection</code></td><td>Calls f({Data = message, Sent = time}) for every message, also for your own server's.</td></tr>
+</table>
+<p class="sc-note">A message takes up to two seconds. A game can send 600 in a minute.</p>
+<p class="sc-note">In Studio only the test itself gets them.</p>
+<div class="sc-example"><h4>Say something in every server <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+<span class="lk">local</span> Messages = game:GetService(<span class="ls">"MessagingService"</span>)
+
+Messages:SubscribeAsync(<span class="ls">"News"</span>, <span class="lk">function</span>(message)
+	print(<span class="ls">"News: "</span> .. message.Data)
+	Special:Announce(message.Data)
+<span class="lk">end</span>)
+
+Special:AddCommand(<span class="ls">"news"</span>, <span class="lk">function</span>(player, words, text)
+	Messages:PublishAsync(<span class="ls">"News"</span>, text)
+<span class="lk">end</span>, {})
+
+wait(3)
+Messages:PublishAsync(<span class="ls">"News"</span>, <span class="ls">"A new server has started."</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="MemoryStoreService">
+<h3>MemoryStoreService <span class="sc-what">Service</span> <span class="sc-new">New</span></h3>
+<p>Fast memory that all servers of your game share, for things that may be gone tomorrow: queues, auctions, who is online. Only in Scripts.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="MemoryStoreService.GetSortedMap"><td><code>GetSortedMap(name)</code></td><td><code>Memory<wbr>Store<wbr>Sorted<wbr>Map</code></td><td>Keys and values in an order.</td></tr>
+<tr id="MemoryStoreService.GetHashMap"><td><code>GetHashMap(name)</code></td><td><code>Memory<wbr>Store<wbr>Hash<wbr>Map</code></td><td>Keys and values.</td></tr>
+<tr id="MemoryStoreService.GetQueue"><td><code>GetQueue(name, seconds)</code></td><td><code>Memory<wbr>Store<wbr>Queue</code></td><td>A line. What a server reads is hidden from the others for so many seconds (30).</td></tr>
+</table>
+<p class="sc-note">A game has room for 8 MB. One value can have 32 KB.</p>
+<p class="sc-note">Everything is lost when Radon restarts. Save what matters in a DataStore.</p>
+<div class="sc-example"><h4>How many are in all servers <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Memory = game:GetService(<span class="ls">"MemoryStoreService"</span>)
+<span class="lk">local</span> online = Memory:GetSortedMap(<span class="ls">"Online"</span>)
+<span class="lk">local</span> server = game.JobId ~= <span class="ls">""</span> <span class="lk">and</span> game.JobId <span class="lk">or</span> <span class="ls">"Studio"</span>
+
+<span class="lk">while</span> <span class="lk">true</span> <span class="lk">do</span>
+	online:SetAsync(server, #game.Players:GetPlayers(), 60)
+	<span class="lk">local</span> all = 0
+	<span class="lk">for</span> _, item <span class="lk">in</span> ipairs(online:GetRangeAsync(Enum.SortDirection.Ascending, 100)) <span class="lk">do</span>
+		all = all + item.value
+	<span class="lk">end</span>
+	print(all .. <span class="ls">" players are online"</span>)
+	wait(30)
+<span class="lk">end</span></code></pre></div>
+</section>
+<section class="sc-item" id="Teleports">
+<h3>Teleports <span class="sc-new">New</span></h3>
+<p>TeleportAsync brings players to another place of your game, together and with data they can't change.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Teleports.TeleportAsync"><td><code>Teleport<wbr>Service:TeleportAsync(placeId, players, options)</code></td><td><code>result</code></td><td>players: a list. options: TeleportOptions, or nothing. Only in Scripts.</td></tr>
+<tr id="Teleports.GetJoinData"><td><code>player:GetJoinData()</code></td><td><code>table</code></td><td>In the other place: TeleportData and SourcePlaceId.</td></tr>
+</table>
+<p class="sc-note">It doesn't work in Studio. Publish the game and try it there.</p>
+<div class="sc-example"><h4>Take a team to a server of their own <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> TeleportService = game:GetService(<span class="ls">"TeleportService"</span>)
+<span class="lk">local</span> ARENA = 0 <span class="lc">-- the ID of your other place</span>
+
+<span class="lk">local</span> <span class="lk">function</span> start(team)
+	<span class="lk">local</span> options = Instance.new(<span class="ls">"TeleportOptions"</span>)
+	options.ShouldReserveServer = <span class="lk">true</span>
+	options:SetTeleportData({Map = <span class="ls">"Castle"</span>})
+	TeleportService:TeleportAsync(ARENA, team, options)
+<span class="lk">end</span>
+
+game.Players.PlayerAdded:Connect(<span class="lk">function</span>(player)
+	<span class="lk">local</span> data = player:GetJoinData().TeleportData
+	print(player.Name .. <span class="ls">" came with map "</span> .. (data <span class="lk">and</span> data.Map <span class="lk">or</span> <span class="ls">"none"</span>))
+<span class="lk">end</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="MemoryStoreSortedMap">
+<h3>MemoryStoreSortedMap <span class="sc-what">Object</span> <span class="sc-new">New</span></h3>
+<p>From MemoryStoreService:GetSortedMap(name).</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="MemoryStoreSortedMap.SetAsync"><td><code>SetAsync(key, value, seconds, sortKey)</code></td><td><code>bool</code></td><td>Keeps a value for so many seconds. sortKey: a number or text to sort by.</td></tr>
+<tr id="MemoryStoreSortedMap.GetAsync"><td><code>GetAsync(key)</code></td><td><code>value, sortKey</code></td><td>nil when there is none.</td></tr>
+<tr id="MemoryStoreSortedMap.UpdateAsync"><td><code>UpdateAsync(key, f, seconds)</code></td><td><code>value, sortKey</code></td><td>Calls f(value, sortKey) and keeps what it returns. Safe when several servers do it at once.</td></tr>
+<tr id="MemoryStoreSortedMap.RemoveAsync"><td><code>RemoveAsync(key)</code></td><td></td><td>Forgets it.</td></tr>
+<tr id="MemoryStoreSortedMap.GetRangeAsync"><td><code>GetRangeAsync(direction, count, above, below)</code></td><td><code>list</code></td><td>Up to 200 of {key, value, sortKey}, in order.</td></tr>
+<tr id="MemoryStoreSortedMap.GetSizeAsync"><td><code>GetSizeAsync()</code></td><td><code>number</code></td><td>How many there are.</td></tr>
+</table>
+<div class="sc-example"><h4>The highest bid <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Memory = game:GetService(<span class="ls">"MemoryStoreService"</span>)
+<span class="lk">local</span> bids = Memory:GetSortedMap(<span class="ls">"Bids"</span>)
+
+<span class="lk">local</span> <span class="lk">function</span> bid(name, amount)
+	<span class="lk">return</span> bids:UpdateAsync(<span class="ls">"Golden sword"</span>, <span class="lk">function</span>(old)
+		<span class="lk">if</span> old <span class="lk">and</span> old.Amount &gt;= amount <span class="lk">then</span> <span class="lk">return</span> <span class="lk">nil</span> <span class="lk">end</span>
+		<span class="lk">return</span> {Name = name, Amount = amount}
+	<span class="lk">end</span>, 600)
+<span class="lk">end</span>
+
+bid(<span class="ls">"Anna"</span>, 50)
+bid(<span class="ls">"Ben"</span>, 40)
+<span class="lk">local</span> best = bids:GetAsync(<span class="ls">"Golden sword"</span>)
+print(best.Name .. <span class="ls">" leads with "</span> .. best.Amount)</code></pre></div>
+</section>
+<section class="sc-item" id="MemoryStoreHashMap">
+<h3>MemoryStoreHashMap <span class="sc-what">Object</span> <span class="sc-new">New</span></h3>
+<p>From MemoryStoreService:GetHashMap(name).</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="MemoryStoreHashMap.SetAsync"><td><code>SetAsync(key, value, seconds)</code></td><td><code>bool</code></td><td>Keeps a value for so many seconds.</td></tr>
+<tr id="MemoryStoreHashMap.GetAsync"><td><code>GetAsync(key)</code></td><td><code>value</code></td><td>nil when there is none.</td></tr>
+<tr id="MemoryStoreHashMap.UpdateAsync"><td><code>UpdateAsync(key, f, seconds)</code></td><td><code>value</code></td><td>Calls f(value) and keeps what it returns.</td></tr>
+<tr id="MemoryStoreHashMap.RemoveAsync"><td><code>RemoveAsync(key)</code></td><td></td><td>Forgets it.</td></tr>
+<tr id="MemoryStoreHashMap.ListItemsAsync"><td><code>ListItemsAsync(count)</code></td><td><code>pages</code></td><td>GetCurrentPage gives a list of {key, value}, AdvanceToNextPageAsync goes on until IsFinished.</td></tr>
+<tr id="MemoryStoreHashMap.GetSizeAsync"><td><code>GetSizeAsync()</code></td><td><code>number</code></td><td>How many there are.</td></tr>
+</table>
+<div class="sc-example"><h4>Remember something for a minute <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Memory = game:GetService(<span class="ls">"MemoryStoreService"</span>)
+<span class="lk">local</span> map = Memory:GetHashMap(<span class="ls">"Rounds"</span>)
+
+map:SetAsync(<span class="ls">"Winner"</span>, <span class="ls">"Anna"</span>, 60)
+print(<span class="ls">"The last winner was "</span> .. map:GetAsync(<span class="ls">"Winner"</span>))</code></pre></div>
+</section>
+<section class="sc-item" id="MemoryStoreQueue">
+<h3>MemoryStoreQueue <span class="sc-what">Object</span> <span class="sc-new">New</span></h3>
+<p>From MemoryStoreService:GetQueue(name, seconds).</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="MemoryStoreQueue.AddAsync"><td><code>AddAsync(value, seconds, priority)</code></td><td></td><td>Puts a value at the end. Higher priorities come first.</td></tr>
+<tr id="MemoryStoreQueue.ReadAsync"><td><code>ReadAsync(count, all, seconds)</code></td><td><code>list, id</code></td><td>Takes the first ones, and waits so many seconds for them (-1: for as long as it takes). all: only when there are that many.</td></tr>
+<tr id="MemoryStoreQueue.RemoveAsync"><td><code>RemoveAsync(id)</code></td><td></td><td>Say that you are done with what ReadAsync gave. Otherwise others get it again.</td></tr>
+<tr id="MemoryStoreQueue.GetSizeAsync"><td><code>GetSizeAsync()</code></td><td><code>number</code></td><td>How many wait.</td></tr>
+</table>
+<div class="sc-example"><h4>Find two players for a match <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Memory = game:GetService(<span class="ls">"MemoryStoreService"</span>)
+<span class="lk">local</span> queue = Memory:GetQueue(<span class="ls">"Duel"</span>)
+
+queue:AddAsync(<span class="ls">"Anna"</span>, 120)
+queue:AddAsync(<span class="ls">"Ben"</span>, 120)
+
+<span class="lk">local</span> names, id = queue:ReadAsync(2, <span class="lk">true</span>, 10)
+<span class="lk">if</span> #names == 2 <span class="lk">then</span>
+	queue:RemoveAsync(id)
+	print(names[1] .. <span class="ls">" against "</span> .. names[2])
+<span class="lk">end</span></code></pre></div>
+</section>
+<section class="sc-item" id="TeleportOptions">
+<h3>TeleportOptions <span class="sc-what">Instance</span> <span class="sc-new">New</span></h3>
+<p>From Instance.new("TeleportOptions"), for TeleportService:TeleportAsync.</p>
+<table class="sc-table sc-cols4">
+<tr><th>Property</th><th>Type</th><th>Default</th><th></th></tr>
+<tr id="TeleportOptions.ShouldReserveServer"><td><code>Should<wbr>Reserve<wbr>Server</code></td><td><code>bool</code></td><td><code>false</code></td><td>Starts a new server only for these players.</td></tr>
+<tr id="TeleportOptions.ReservedServerAccessCode"><td><code>Reserved<wbr>Server<wbr>Access<wbr>Code</code></td><td><code>string</code></td><td><code>""</code></td><td>Goes to a server you reserved before.</td></tr>
+<tr id="TeleportOptions.ServerInstanceId"><td><code>Server<wbr>Instance<wbr>Id</code></td><td><code>string</code></td><td><code>""</code></td><td>Goes to this server: the game.JobId of it.</td></tr>
+</table>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="TeleportOptions.SetTeleportData"><td><code>Set<wbr>Teleport<wbr>Data(data)</code></td><td></td><td>Something for the other place: text, numbers and tables.</td></tr>
+<tr id="TeleportOptions.GetTeleportData"><td><code>Get<wbr>Teleport<wbr>Data()</code></td><td><code>value</code></td><td>What you set.</td></tr>
+</table>
+</section>
+<h2 class="sc-group">Everyday helpers</h2>
+<section class="sc-item" id="Numbers-lists-and-time">
+<h3>Numbers, lists and time <span class="sc-what">SpecialService</span></h3>
+<p>Small things every game needs.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Numbers-lists-and-time.FormatNumber"><td><code>Special:FormatNumber(number)</code></td><td><code>string</code></td><td>1234567 becomes 1,234,567.</td></tr>
+<tr id="Numbers-lists-and-time.ShortNumber"><td><code>Special:ShortNumber(number)</code></td><td><code>string</code></td><td>1234567 becomes 1.2M.</td></tr>
+<tr id="Numbers-lists-and-time.FormatTime"><td><code>Special:FormatTime(seconds)</code></td><td><code>string</code></td><td>83 becomes 1:23.</td></tr>
+<tr id="Numbers-lists-and-time.Shuffle"><td><code>Special:Shuffle(list)</code></td><td><code>list</code></td><td>Mixes a list.</td></tr>
+<tr id="Numbers-lists-and-time.Choose"><td><code>Special:Choose(list)</code></td><td><code>value</code></td><td>One of it, by chance.</td></tr>
+<tr id="Numbers-lists-and-time.DeepCopy"><td><code>Special:DeepCopy(table)</code></td><td><code>table</code></td><td>A copy with copies of all tables in it.</td></tr>
+<tr id="Numbers-lists-and-time.Debounce"><td><code>Special:Debounce(f, seconds)</code></td><td><code>function</code></td><td>A function that ignores calls that come too soon after the last one (0.5 seconds).</td></tr>
+</table>
+<div class="sc-example"><h4>Prices and a countdown <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+
+print(Special:FormatNumber(1250000) .. <span class="ls">" coins, short "</span> .. Special:ShortNumber(1250000))
+print(<span class="ls">"Today's map: "</span> .. Special:Choose({<span class="ls">"Castle"</span>, <span class="ls">"Desert"</span>, <span class="ls">"City"</span>}))
+
+<span class="lk">for</span> left = 5, 0, -1 <span class="lk">do</span>
+	print(<span class="ls">"The round begins in "</span> .. Special:FormatTime(left))
+	wait(1)
+<span class="lk">end</span></code></pre></div>
+</section>
+<section class="sc-item" id="Cleaner">
+<h3>Cleaner <span class="sc-what">Object</span> <span class="sc-new">New</span></h3>
+<p>From Special.Cleaner.new(). Remembers things that have to go away together, like everything of a round.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Cleaner.Add"><td><code>Add(thing)</code></td><td><code>thing</code></td><td>An object, a connection, a function to call, or a table with Destroy.</td></tr>
+<tr id="Cleaner.Connect"><td><code>Connect(event, f)</code></td><td><code>connection</code></td><td>Connects and remembers it.</td></tr>
+<tr id="Cleaner.Clean"><td><code>Clean()</code></td><td></td><td>Everything goes away. You can use it again after that.</td></tr>
+<tr id="Cleaner.Destroy"><td><code>Destroy()</code></td><td></td><td>The same as Clean.</td></tr>
+<tr id="Cleaner.LinkTo"><td><code>LinkTo(object)</code></td><td><code>Cleaner</code></td><td>Cleans when this object leaves the game.</td></tr>
+</table>
+<div class="sc-example"><h4>Clean up after a round <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+<span class="lk">local</span> round = Special.Cleaner.new()
+
+<span class="lk">for</span> i = 1, 5 <span class="lk">do</span>
+	<span class="lk">local</span> ball = round:Add(Instance.new(<span class="ls">"Part"</span>))
+	ball.Shape = Enum.PartType.Ball
+	ball.Position = Vector3.new(i * 5, 20, 0)
+	ball.Parent = workspace
+<span class="lk">end</span>
+round:Connect(game.Players.PlayerRemoving, <span class="lk">function</span>(player)
+	print(player.Name .. <span class="ls">" left the round"</span>)
+<span class="lk">end</span>)
+round:Add(<span class="lk">function</span>() print(<span class="ls">"The round is over"</span>) <span class="lk">end</span>)
+
+wait(5)
+round:Clean()</code></pre></div>
+</section>
+<section class="sc-item" id="Signal">
+<h3>Signal <span class="sc-what">Object</span></h3>
+<p>From Special.Signal.new(). An event of your own.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Signal.Connect"><td><code>Connect(f)</code></td><td><code>connection</code></td><td>Calls f every time it fires. The connection has Disconnect.</td></tr>
+<tr id="Signal.Once"><td><code>Once(f)</code></td><td><code>connection</code></td><td>Calls f the next time only.</td></tr>
+<tr id="Signal.Wait"><td><code>Wait()</code></td><td><code>...</code></td><td>Waits until it fires.</td></tr>
+<tr id="Signal.Fire"><td><code>Fire(...)</code></td><td></td><td>Calls everybody. Tables stay the same tables, unlike with a BindableEvent.</td></tr>
+</table>
+<div class="sc-example"><h4>Tell other code that a round began <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+<span class="lk">local</span> roundBegan = Special.Signal.new()
+
+roundBegan:Connect(<span class="lk">function</span>(map)
+	print(<span class="ls">"The round begins on "</span> .. map)
+<span class="lk">end</span>)
+
+roundBegan:Fire(<span class="ls">"Castle"</span>)</code></pre></div>
+</section>
+<h2 class="sc-group">Newer functions</h2>
+<section class="sc-item" id="Finding-objects">
+<h3>Finding objects <span class="sc-what">SpecialService</span></h3>
+<p>Besides FindFirstChild and WaitForChild.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Finding-objects.GetAncestors"><td><code>Special:GetAncestors(object)</code></td><td><code>list</code></td><td>Its parent, the parent of that and so on.</td></tr>
+<tr id="Finding-objects.FindFirstDescendant"><td><code>Special:Find<wbr>First<wbr>Descendant(object, name)</code></td><td><code>object</code></td><td>Looks in everything inside.</td></tr>
+<tr id="Finding-objects.GetTagged"><td><code>Special:GetTagged(tag)</code></td><td><code>list</code></td><td>Every object with this tag.</td></tr>
+<tr id="Finding-objects.GetInstanceAddedSignal"><td><code>Special:Get<wbr>Instance<wbr>Added<wbr>Signal(tag)</code></td><td><code>event</code></td><td>An object got the tag, or came into the game with it.</td></tr>
+<tr id="Finding-objects.GetInstanceRemovedSignal"><td><code>Special:Get<wbr>Instance<wbr>Removed<wbr>Signal(tag)</code></td><td><code>event</code></td><td>It lost the tag or left the game.</td></tr>
+</table>
+<div class="sc-example"><h4>Every lava part hurts <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> Special = game:GetService(<span class="ls">"SpecialService"</span>)
+
+<span class="lk">local</span> <span class="lk">function</span> lava(part)
+	part.BrickColor = BrickColor.new(<span class="ls">"Bright red"</span>)
+	part.Touched:Connect(<span class="lk">function</span>(hit)
+		<span class="lk">local</span> player = Special:GetPlayerFromPart(hit)
+		<span class="lk">if</span> player <span class="lk">then</span> player.Character.Humanoid:TakeDamage(5) <span class="lk">end</span>
+	<span class="lk">end</span>)
+<span class="lk">end</span>
+Special:GetInstanceAddedSignal(<span class="ls">"Lava"</span>):Connect(lava)
+<span class="lk">for</span> _, part <span class="lk">in</span> ipairs(Special:GetTagged(<span class="ls">"Lava"</span>)) <span class="lk">do</span> lava(part) <span class="lk">end</span>
+
+<span class="lk">local</span> part = Instance.new(<span class="ls">"Part"</span>)
+part.Anchored = <span class="lk">true</span>
+part.Position = Vector3.new(-20, 1, 0)
+part.Size = Vector3.new(8, 1, 8)
+part:AddTag(<span class="ls">"Lava"</span>)
+part.Parent = workspace
+print(#Special:GetTagged(<span class="ls">"Lava"</span>) .. <span class="ls">" lava parts"</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="Attributes">
+<h3>Attributes</h3>
+<p>Values with names on any object. Other players see what a Script sets.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Attributes.SetAttribute"><td><code>object:SetAttribute(name, value)</code></td><td></td><td>Text, a number, true, false, a vector, a color. nil removes it.</td></tr>
+<tr id="Attributes.GetAttribute"><td><code>object:GetAttribute(name)</code></td><td><code>value</code></td><td>nil when there is none.</td></tr>
+<tr id="Attributes.GetAttributes"><td><code>object:GetAttributes()</code></td><td><code>table</code></td><td>All of them.</td></tr>
+<tr id="Attributes.GetAttributeChangedSignal"><td><code>object:Get<wbr>Attribute<wbr>Changed<wbr>Signal(name)</code></td><td><code>event</code></td><td>Fires when it changes.</td></tr>
+</table>
+<p class="sc-note">SpecialService has these too: <code>Special:SetAttribute(object, ...)</code>.</p>
+<div class="sc-example"><h4>A door that remembers who opened it <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> door = script.Parent
+door.Anchored = <span class="lk">true</span>
+door:SetAttribute(<span class="ls">"Opened"</span>, 0)
+door:GetAttributeChangedSignal(<span class="ls">"Opened"</span>):Connect(<span class="lk">function</span>()
+	print(<span class="ls">"Opened "</span> .. door:GetAttribute(<span class="ls">"Opened"</span>) .. <span class="ls">" times"</span>)
+<span class="lk">end</span>)
+
+<span class="lk">local</span> prompt = Instance.new(<span class="ls">"ProximityPrompt"</span>, door)
+prompt.Triggered:Connect(<span class="lk">function</span>()
+	door:SetAttribute(<span class="ls">"Opened"</span>, door:GetAttribute(<span class="ls">"Opened"</span>) + 1)
+<span class="lk">end</span>)
+door:SetAttribute(<span class="ls">"Opened"</span>, 1)</code></pre></div>
+</section>
+<section class="sc-item" id="Tags">
+<h3>Tags</h3>
+<p>Mark objects that belong together. See also Finding objects.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Tags.AddTag"><td><code>object:AddTag(tag)</code></td><td></td><td>Gives it the tag.</td></tr>
+<tr id="Tags.RemoveTag"><td><code>object:RemoveTag(tag)</code></td><td></td><td>Takes it away.</td></tr>
+<tr id="Tags.HasTag"><td><code>object:HasTag(tag)</code></td><td><code>bool</code></td><td>Does it have it?</td></tr>
+<tr id="Tags.GetTags"><td><code>object:GetTags()</code></td><td><code>list</code></td><td>All its tags.</td></tr>
+</table>
+<p class="sc-note">SpecialService has these too: <code>Special:AddTag(object, ...)</code>.</p>
+<div class="sc-example"><h4>Tag a part <span class="sc-what">Script in a part</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> part = script.Parent
+part:AddTag(<span class="ls">"Lava"</span>)
+print(part:HasTag(<span class="ls">"Lava"</span>), #part:GetTags())</code></pre></div>
+</section>
+<section class="sc-item" id="Models">
+<h3>Models</h3>
+<p>Move and scale whole models. PivotTo and GetPivot work on parts too.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Models.PivotTo"><td><code>model:PivotTo(cframe)</code></td><td></td><td>Moves it there.</td></tr>
+<tr id="Models.GetPivot"><td><code>model:GetPivot()</code></td><td><code>CFrame</code></td><td>Where it is.</td></tr>
+<tr id="Models.ScaleTo"><td><code>model:ScaleTo(scale)</code></td><td></td><td>2 is twice as big as it was made.</td></tr>
+<tr id="Models.GetScale"><td><code>model:GetScale()</code></td><td><code>number</code></td><td>The scale it has now.</td></tr>
+<tr id="Models.GetBoundingBox"><td><code>model:GetBoundingBox()</code></td><td><code>CFrame, Vector3</code></td><td>The middle and the size of a box around it.</td></tr>
+<tr id="Models.GetDescendants"><td><code>model:GetDescendants()</code></td><td><code>list</code></td><td>Everything inside, also what is inside of that.</td></tr>
+</table>
+<p class="sc-note">SpecialService has these too: <code>Special:PivotTo(model, ...)</code>.</p>
+<div class="sc-example"><h4>Grow a tree <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> tree = Instance.new(<span class="ls">"Model"</span>)
+<span class="lk">local</span> trunk = Instance.new(<span class="ls">"Part"</span>)
+trunk.Size = Vector3.new(1, 6, 1)
+trunk.BrickColor = BrickColor.new(<span class="ls">"Brown"</span>)
+trunk.Anchored = <span class="lk">true</span>
+trunk.Position = Vector3.new(0, 3, -30)
+trunk.Parent = tree
+<span class="lk">local</span> leaves = trunk:Clone()
+leaves.Size = Vector3.new(5, 4, 5)
+leaves.BrickColor = BrickColor.new(<span class="ls">"Bright green"</span>)
+leaves.Position = Vector3.new(0, 8, -30)
+leaves.Parent = tree
+tree.PrimaryPart = trunk
+tree.Parent = workspace
+
+<span class="lk">for</span> scale = 1, 3, 0.1 <span class="lk">do</span>
+	tree:ScaleTo(scale)
+	task.wait(0.05)
+<span class="lk">end</span>
+tree:PivotTo(CFrame.new(20, trunk.Size.Y / 2, -30))
+print(<span class="ls">"The tree is "</span> .. math.floor(trunk.Size.Y + 0.5) .. <span class="ls">" studs high"</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="Rays-and-boxes">
+<h3>Rays and boxes</h3>
+<p>Find out what is in a direction or in a place.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Rays-and-boxes.Raycast"><td><code>workspace:Raycast(from, direction, params)</code></td><td><code>RaycastResult</code></td><td>What is hit first: Instance, Position, Normal, Material and Distance. nil when nothing is. direction is also how far.</td></tr>
+<tr id="Rays-and-boxes.GetPartBoundsInBox"><td><code>workspace:Get<wbr>Part<wbr>Bounds<wbr>In<wbr>Box(cframe, size, params)</code></td><td><code>list</code></td><td>Parts in a box.</td></tr>
+<tr id="Rays-and-boxes.GetPartBoundsInRadius"><td><code>workspace:Get<wbr>Part<wbr>Bounds<wbr>In<wbr>Radius(position, radius, params)</code></td><td><code>list</code></td><td>Parts in a ball.</td></tr>
+<tr id="Rays-and-boxes.GetPartsInPart"><td><code>workspace:GetPartsInPart(part, params)</code></td><td><code>list</code></td><td>Parts that are in this part.</td></tr>
+</table>
+<p class="sc-note">params: RaycastParams.new() or OverlapParams.new(), with FilterDescendantsInstances and FilterType = Enum.RaycastFilterType.Exclude or Include.</p>
+<p class="sc-note">SpecialService has these too: <code>Special:Raycast(workspace, ...)</code>.</p>
+<div class="sc-example"><h4>What is below? <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code><span class="lk">local</span> params = RaycastParams.new()
+params.FilterType = Enum.RaycastFilterType.Exclude
+params.FilterDescendantsInstances = {}
+
+<span class="lk">local</span> result = workspace:Raycast(Vector3.new(40, 50, 40), Vector3.new(0, -100, 0), params)
+<span class="lk">if</span> result <span class="lk">then</span>
+	print(<span class="ls">"Below is "</span> .. result.Instance.Name .. <span class="ls">", "</span> .. math.floor(result.Distance + 0.5) .. <span class="ls">" studs down"</span>)
+<span class="lk">end</span>
+print(#workspace:GetPartBoundsInRadius(Vector3.new(0, 0, 0), 20) .. <span class="ls">" parts are near the middle"</span>)</code></pre></div>
+</section>
+<section class="sc-item" id="Events">
+<h3>Events</h3>
+<p>Every event of 2017 can do this.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Events.Once"><td><code>event:Once(f)</code></td><td><code>connection</code></td><td>Calls f the next time only.</td></tr>
+</table>
+<p class="sc-note">SpecialService has these too: <code>Special:Once(event, ...)</code>.</p>
+<div class="sc-example"><h4>Only the first player <span class="sc-what">Script in ServerScriptService</span></h4>
+<pre class="sc-code"><code>game.Players.PlayerAdded:Once(<span class="lk">function</span>(player)
+	print(player.Name .. <span class="ls">" was the first"</span>)
+<span class="lk">end</span>)</code></pre></div>
+</section>
+<h2 class="sc-group">Libraries</h2>
+<section class="sc-item" id="task">
+<h3>task <span class="sc-what">Library</span></h3>
+<p>Better wait, spawn and delay.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="task.wait"><td><code>task.wait(seconds)</code></td><td><code>number</code></td><td>Waits, and returns how long it was.</td></tr>
+<tr id="task.spawn"><td><code>task.spawn(f, ...)</code></td><td><code>thread</code></td><td>Runs f now, without waiting for it.</td></tr>
+<tr id="task.defer"><td><code>task.defer(f, ...)</code></td><td><code>thread</code></td><td>Runs f a moment later.</td></tr>
+<tr id="task.delay"><td><code>task.delay(seconds, f, ...)</code></td><td><code>thread</code></td><td>Runs f after so many seconds.</td></tr>
+<tr id="task.cancel"><td><code>task.cancel(thread)</code></td><td></td><td>Stops one of these.</td></tr>
+<tr id="task.synchronize"><td><code>task.synchronize()</code></td><td></td><td>Does nothing here.</td></tr>
+<tr id="task.desynchronize"><td><code>task.desynchronize()</code></td><td></td><td>Does nothing here.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="table">
+<h3>table <span class="sc-what">Library</span></h3>
+<p>Newer functions of table.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="table.find"><td><code>table.find(list, value, from)</code></td><td><code>number</code></td><td>Where the value is, or nil.</td></tr>
+<tr id="table.clone"><td><code>table.clone(table)</code></td><td><code>table</code></td><td>A copy, one level deep.</td></tr>
+<tr id="table.clear"><td><code>table.clear(table)</code></td><td></td><td>Empties it.</td></tr>
+<tr id="table.create"><td><code>table.create(count, value)</code></td><td><code>list</code></td><td>A list with so many of the value.</td></tr>
+<tr id="table.move"><td><code>table.move(from, first, last, at, to)</code></td><td><code>table</code></td><td>Copies a part of a list.</td></tr>
+<tr id="table.freeze"><td><code>table.freeze(table)</code></td><td><code>table</code></td><td>Returns the table. It can still be changed here.</td></tr>
+<tr id="table.isfrozen"><td><code>table.isfrozen(table)</code></td><td><code>bool</code></td><td>Always false.</td></tr>
+<tr id="table.pack"><td><code>table.pack(...)</code></td><td><code>table</code></td><td>A list with n, the count.</td></tr>
+<tr id="table.unpack"><td><code>table.unpack(list, first, last)</code></td><td><code>...</code></td><td>The same as unpack.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="string">
+<h3>string <span class="sc-what">Library</span></h3>
+<p>Newer functions of string.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="string.split"><td><code>string.split(text, separator)</code></td><td><code>list</code></td><td>"a,b" becomes {"a", "b"}.</td></tr>
+<tr id="string.pack"><td><code>string.pack(format, ...)</code></td><td><code>string</code></td><td>Values as bytes.</td></tr>
+<tr id="string.unpack"><td><code>string.unpack(format, text, from)</code></td><td><code>...</code></td><td>And back.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="math">
+<h3>math <span class="sc-what">Library</span></h3>
+<p>Newer functions of math.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="math.clamp"><td><code>math.clamp(number, least, most)</code></td><td><code>number</code></td><td>Never less, never more.</td></tr>
+<tr id="math.round"><td><code>math.round(number)</code></td><td><code>number</code></td><td>The nearest whole number.</td></tr>
+<tr id="math.sign"><td><code>math.sign(number)</code></td><td><code>number</code></td><td>-1, 0 or 1.</td></tr>
+<tr id="math.log"><td><code>math.log(number, base)</code></td><td><code>number</code></td><td>With any base.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="coroutine">
+<h3>coroutine <span class="sc-what">Library</span></h3>
+<p>Newer functions of coroutine.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="coroutine.close"><td><code>coroutine.close(thread)</code></td><td><code>bool</code></td><td>Ends one that is waiting.</td></tr>
+<tr id="coroutine.isyieldable"><td><code>coroutine.isyieldable()</code></td><td><code>bool</code></td><td>Can this code wait?</td></tr>
+</table>
+</section>
+<section class="sc-item" id="os">
+<h3>os <span class="sc-what">Library</span></h3>
+<p>Newer functions of os.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="os.clock"><td><code>os.clock()</code></td><td><code>number</code></td><td>Seconds, to measure how long something takes.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="Vector3">
+<h3>Vector3 <span class="sc-what">Library</span></h3>
+<p>Newer functions of Vector3.</p>
+<table class="sc-table sc-cols2">
+<tr><th>Value</th><th></th></tr>
+<tr id="Vector3.zero"><td><code>Vector3.zero</code></td><td>0, 0, 0.</td></tr>
+<tr id="Vector3.one"><td><code>Vector3.one</code></td><td>1, 1, 1.</td></tr>
+<tr id="Vector3.xAxis"><td><code>Vector3.xAxis</code></td><td>1, 0, 0.</td></tr>
+<tr id="Vector3.yAxis"><td><code>Vector3.yAxis</code></td><td>0, 1, 0.</td></tr>
+<tr id="Vector3.zAxis"><td><code>Vector3.zAxis</code></td><td>0, 0, 1.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="Vector2">
+<h3>Vector2 <span class="sc-what">Library</span></h3>
+<p>Newer functions of Vector2.</p>
+<table class="sc-table sc-cols2">
+<tr><th>Value</th><th></th></tr>
+<tr id="Vector2.zero"><td><code>Vector2.zero</code></td><td>0, 0.</td></tr>
+<tr id="Vector2.one"><td><code>Vector2.one</code></td><td>1, 1.</td></tr>
+<tr id="Vector2.xAxis"><td><code>Vector2.xAxis</code></td><td>1, 0.</td></tr>
+<tr id="Vector2.yAxis"><td><code>Vector2.yAxis</code></td><td>0, 1.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="UDim2">
+<h3>UDim2 <span class="sc-what">Library</span></h3>
+<p>Newer functions of UDim2.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="UDim2.fromScale"><td><code>UDim2.fromScale(x, y)</code></td><td><code>UDim2</code></td><td>Shares of the parent.</td></tr>
+<tr id="UDim2.fromOffset"><td><code>UDim2.fromOffset(x, y)</code></td><td><code>UDim2</code></td><td>Pixels.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="CFrame">
+<h3>CFrame <span class="sc-what">Library</span></h3>
+<p>Newer functions of CFrame.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="CFrame.lookAt"><td><code>CFrame.lookAt(from, to, up)</code></td><td><code>CFrame</code></td><td>At from, looking to.</td></tr>
+<tr id="CFrame.fromMatrix"><td><code>CFrame.fromMatrix(position, x, y, z)</code></td><td><code>CFrame</code></td><td>From its axes.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="Color3">
+<h3>Color3 <span class="sc-what">Library</span></h3>
+<p>Newer functions of Color3.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Color3.fromHex"><td><code>Color3.fromHex(text)</code></td><td><code>Color3</code></td><td>"#00a2ff".</td></tr>
+</table>
+</section>
+<section class="sc-item" id="DateTime">
+<h3>DateTime <span class="sc-what">Library</span></h3>
+<p>A moment in time.</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="DateTime.now"><td><code>DateTime.now()</code></td><td><code>DateTime</code></td><td>This moment.</td></tr>
+<tr id="DateTime.fromUnixTimestamp"><td><code>DateTime.from<wbr>Unix<wbr>Timestamp(seconds)</code></td><td><code>DateTime</code></td><td>From os.time().</td></tr>
+<tr id="DateTime.fromUnixTimestampMillis"><td><code>DateTime.from<wbr>Unix<wbr>Timestamp<wbr>Millis(milliseconds)</code></td><td><code>DateTime</code></td><td>The same in milliseconds.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="Random">
+<h3>Random <span class="sc-what">Library</span></h3>
+<p>Its own row of random numbers: Random.new(seed).</p>
+<table class="sc-table sc-cols3">
+<tr><th>Function</th><th>Gives</th><th></th></tr>
+<tr id="Random.new"><td><code>Random.new(seed)</code></td><td><code>Random</code></td><td>The same seed gives the same numbers.</td></tr>
+<tr id="Random.NextInteger"><td><code>random:NextInteger(least, most)</code></td><td><code>number</code></td><td>A whole number.</td></tr>
+<tr id="Random.NextNumber"><td><code>random:NextNumber(least, most)</code></td><td><code>number</code></td><td>Any number, 0 to 1 without arguments.</td></tr>
+<tr id="Random.Shuffle"><td><code>random:Shuffle(list)</code></td><td></td><td>Mixes a list.</td></tr>
+<tr id="Random.Clone"><td><code>random:Clone()</code></td><td><code>Random</code></td><td>A copy that goes on the same way.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="bit32">
+<h3>bit32 <span class="sc-what">Library</span></h3>
+<p>Single bits of a number.</p>
+<table class="sc-table sc-cols2">
+<tr><th>Functions</th><th></th></tr>
+<tr id="bit32.list"><td><code>bit32.band(...)  bit32.bor(...)  bit32.bxor(...)  bit32.bnot(n)  bit32.btest(...)  bit32.lshift(n, by)  bit32.rshift(n, by)  bit32.arshift(n, by)  bit32.lrotate(n, by)  bit32.rrotate(n, by)  bit32.extract(n, field, width)  bit32.replace(n, value, field, width)  bit32.countlz(n)  bit32.countrz(n)  bit32.byteswap(n)</code></td><td>Single bits of a number.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="buffer">
+<h3>buffer <span class="sc-what">Library</span></h3>
+<p>A block of bytes.</p>
+<table class="sc-table sc-cols2">
+<tr><th>Functions</th><th></th></tr>
+<tr id="buffer.list"><td><code>buffer.create(size)  buffer.len(b)  buffer.fromstring(text)  buffer.tostring(b)  buffer.copy(to, at, from, start, count)  buffer.fill(b, at, value, count)  buffer.readstring(b, at, count)  buffer.writestring(b, at, text, count)  buffer.readi8(b, at)  buffer.readu8(b, at)  buffer.readi16(b, at)  buffer.readu16(b, at)  buffer.readi32(b, at)  buffer.readu32(b, at)  buffer.readf32(b, at)  buffer.readf64(b, at)  buffer.writei8(b, at, n)  buffer.writeu8(b, at, n)  buffer.writei16(b, at, n)  buffer.writeu16(b, at, n)  buffer.writei32(b, at, n)  buffer.writeu32(b, at, n)  buffer.writef32(b, at, n)  buffer.writef64(b, at, n)</code></td><td>A block of bytes.</td></tr>
+</table>
+</section>
+<h2 class="sc-group">Stand-ins</h2>
+<section class="sc-item" id="Stand-ins">
+<h3>Classes that become others</h3>
+<p>Instance.new and uploaded places take these. They do what the older class does.</p>
+<table class="sc-table sc-cols2">
+<tr><th>Class</th><th></th></tr>
+<tr id="WorldModel"><td><code>WorldModel</code></td><td>Becomes a Model.</td></tr>
+<tr id="Actor"><td><code>Actor</code></td><td>Becomes a Model. Its scripts run as always.</td></tr>
+<tr id="CanvasGroup"><td><code>CanvasGroup</code></td><td>Becomes a Frame.</td></tr>
+<tr id="UnreliableRemoteEvent"><td><code>Unreliable<wbr>Remote<wbr>Event</code></td><td>Becomes a RemoteEvent.</td></tr>
+</table>
+</section>
+<section class="sc-item" id="Enums">
+<h3>Newer enums</h3>
+<p>Written as always: <code>Enum.HighlightDepthMode.Occluded</code>. In 2017 they are texts, so print shows "Occluded".</p>
+<table class="sc-table sc-cols2">
+<tr><th>Enum</th><th>Items</th></tr>
+<tr id="Enum.ProximityPromptExclusivity"><td><code>Proximity<wbr>Prompt<wbr>Exclusivity</code></td><td>OnePerButton, OneGlobally, AlwaysShow</td></tr>
+<tr id="Enum.ProximityPromptStyle"><td><code>Proximity<wbr>Prompt<wbr>Style</code></td><td>Default, Custom</td></tr>
+<tr id="Enum.HighlightDepthMode"><td><code>Highlight<wbr>Depth<wbr>Mode</code></td><td>AlwaysOnTop, Occluded</td></tr>
+<tr id="Enum.ApplyStrokeMode"><td><code>Apply<wbr>Stroke<wbr>Mode</code></td><td>Contextual, Border</td></tr>
+<tr id="Enum.VelocityConstraintMode"><td><code>Velocity<wbr>Constraint<wbr>Mode</code></td><td>Line, Plane, Vector</td></tr>
+<tr id="Enum.ChatVersion"><td><code>ChatVersion</code></td><td>LegacyChatService, TextChatService</td></tr>
+<tr id="Enum.SortDirection"><td><code>SortDirection</code></td><td>Ascending, Descending</td></tr>
+</table>
+</section>
+</div>
+</div>
 </main>
 
 <footer class="site-footer">
   <nav class="footer-links" aria-label="Footer">
-    <a href="/games">Games</a>
-    <a href="/catalog">Catalog</a>
     <a href="/forum">Forum</a>
+    <a href="/badges">Badges</a>
     <a href="/download">Download</a>
     <a href="/help">Help</a>
-    <a href="/my/account#theme">Theme</a>
+    <a href="/help#privacy">Privacy</a>
     <a href="https://github.com/FilteredAsync/rbx2017-launcher">GitHub</a>
   </nav>
   <p class="footer-note">Radon is a fan project. It is not affiliated with or endorsed by Roblox Corporation.</p>

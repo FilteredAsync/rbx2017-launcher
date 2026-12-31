@@ -478,6 +478,7 @@ function forget(userId) {
 }
 
 module.exports = {
+  JOIN_LIMITS,
   COST, WEBSITE, OWNER_RANK, MANAGER_RANK, MAX_NAME, MAX_DESCRIPTION, MAX_SHOUT, MAX_POST, FIRST_ID,
   get, any, byName, search, groupsOf, membership, rankOf, canOwn, canManage, memberOf, roleOf, lowestRole,
   create, update, join, leave, answerRequest, setRank, kick, transfer, setRoles, setShout, post, deletePost,

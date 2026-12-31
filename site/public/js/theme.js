@@ -32,6 +32,12 @@
   var PACK_KEY = 'rbx2017.themePack';
   var ME_KEY = 'rbx2017.signedIn';
 
+  // Radon's own pages and tabs, which 2017 did not have: out of sight (.radon-only,
+  // site.css) until switched on in Settings > General.
+  try { if (localStorage.getItem('rbx2017.extras')) document.documentElement.dataset.extras = ''; } catch (error) { /* no storage */ }
+  // The Robux sign's picture was there the last time (js/site.js).
+  try { if (localStorage.getItem('rbx2017.art')) document.documentElement.classList.add('has-art'); } catch (error) { /* no storage */ }
+
   function read(key) {
     try { return localStorage.getItem(key); } catch (error) { return null; }
   }

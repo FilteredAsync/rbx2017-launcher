@@ -11,15 +11,24 @@
 // player's effects go into a small text file the DLL looks at while the game
 // runs, so they can be changed from the settings meanwhile.
 //
+// The game's own menu (Esc > Settings) has a row for the level and one for the
+// frame rate limit. The DLL says what was picked there; without it the client
+// keeps it with its settings (Webserver/node/lib/gamemenu.js). So that the row
+// can turn the shaders on in the middle of a game, the DLL is also there with
+// the level off, and then does nothing ("idle"). That is an extra: when it does
+// not work, the player hears nothing and the game runs without it.
+//
+// DLSS is a switch of its own, with a level or without one: dlss.js.
+//
 //   const shaders = require('./shaders')({ dir, log });
 //   shaders.info()                    for the settings page
-//   await shaders.set({ level, strength }, url)
+//   await shaders.set({ level, strength, rate, dlss }, url)
 //   await shaders.importEffect(file), shaders.setEffect(id, { on, values }), shaders.removeEffect(id)
 //   const graphics = await shaders.prepare({ url, exe })   before a game starts
-//       -> { sha256 (null: without), env, note }
+//       -> { sha256 (null: without), env, note, menu (for joining.js) }
 //   shaders.without(exe)              the same for a game that has to run without
 //   shaders.lost(exe)                 the same when the DLL went away before the start
-//   shaders.active(), shaders.next()  a game with it runs; the next level (F8)
+//   shaders.active(), shaders.next()  a game with it runs and it was on; the next level (F8)
 //   shaders.ended(outcome)            the game closed (joining.js) -> what to tell the player, or null
 
 const { spawn } = require('child_process');
@@ -29,16 +38,21 @@ const path = require('path');
 
 const LEVELS = ['off', 'low', 'medium', 'high', 'rays'];
 const NAMES = ['Off', 'Low', 'Medium', 'High', 'Ray tracing'];
+const RATES = [60, 120, 144, 240, 0]; // frames a second at most; 0: no limit
+const MODELS = ['off', '4', '4.5']; // of DLSS
 const DLL = 'd3d11.dll';
 // In every version of our DLL, and in nobody else's: how a leftover is known
 // when settings.json with the list of the placed ones got lost.
 const MARK = Buffer.from('RADON_SHADERS_FILE', 'utf16le');
+// In those that know the game's menu.
+const MENU = Buffer.from('RADON MENU 1');
 const REMOVED = 'Your antivirus may have removed them.';
 const EXAMPLE = 'comic';
 const LIMITS = { file: 64 * 1024, dll: 8 * 1024 * 1024, own: 20, on: 8, sliders: 8, name: 40, slider: 24 };
 // A game that closes sooner than this may have closed because of the DLL.
 const EARLY_SECONDS = 60;
 const CHECK_MS = 20000;
+const LOOK_MS = 1000;
 
 const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const line = (text, most) => String(text || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, most);
@@ -76,15 +90,18 @@ const effectId = (effect) => sha256(`${effect.name.toLowerCase()}\n${effect.auth
 
 // What the DLL wrote next to the settings.
 //   card=...  level=...  problem=card|broken|memory  effect=<file> ok|wait|<problem>
+//   asked=<level>  rate=<rate>  picks=<how often something was picked in the game's menu>
+//   dlss=ok|wait|<problem>
 function readStatus(text) {
-  const out = { card: '', level: '', problem: '', effects: {} };
+  const out = { card: '', level: '', problem: '', effects: {}, asked: '', rate: null, picks: 0, dlss: '' };
   for (const row of String(text).split(/\r?\n/)) {
     const at = row.indexOf('=');
     if (at < 0) continue;
     const [key, value] = [row.slice(0, at), row.slice(at + 1)];
     const effect = key === 'effect' ? /^([a-z0-9]{1,32})\.hlsl (.+)$/.exec(value) : null;
     if (effect) out.effects[effect[1]] = effect[2] === 'ok' || effect[2] === 'wait' ? '' : plain(effect[2]);
-    else if (key === 'card' || key === 'level' || key === 'problem') out[key] = line(value, 120);
+    else if (key === 'card' || key === 'level' || key === 'problem' || key === 'asked' || key === 'dlss') out[key] = line(value, 120);
+    else if (key === 'rate' || key === 'picks') out[key] = Number(value) || 0;
   }
   return out;
 }
@@ -136,7 +153,7 @@ function checkEffect(dll, file) {
   });
 }
 
-module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = checkEffect, fetchFile = (...args) => fetch(...args) }) {
+module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gameExe = () => null, hasRows = () => false, onPick = () => {}, check = checkEffect, fetchFile = (...args) => fetch(...args), dlss: dlssParts = {} }) {
   const settingsFile = path.join(dir, 'settings.json');
   const gameFile = path.join(dir, 'game.txt');
   const keptDll = path.join(dir, 'radonfx.dll');
@@ -144,7 +161,11 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
   // How the game names a file: under Wine, this PC's folders are drive Z.
   const forGame = (file) => (process.platform === 'linux' ? `Z:${file.replace(/\//g, '\\')}` : file);
 
-  let running = null; // { target, sha256 }: a game with the DLL
+  const dlss = require('./dlss')(Object.assign({ dir, log, fetchFile, ownHelper: ownDll && path.join(path.dirname(ownDll), 'radondlss.exe') }, dlssParts));
+
+  let running = null; // { target, sha256, used (it was on), level (and not only DLSS), picks, timer }: a game with the DLL
+  let server = null;  // what it said about its DLL
+  let sent = null;    // { rate, level } the game's menu started with
   let problem = '';   // why it cannot be used at the moment
 
   // --- what is kept ----------------------------------------------------------------------
@@ -157,11 +178,14 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
     kept = {
       level: LEVELS.includes(read.level) ? read.level : 'off',
       strength: Number.isFinite(read.strength) ? Math.min(1, Math.max(0, read.strength)) : 1,
+      rate: RATES.includes(read.rate) ? read.rate : 60,
+      dlss: MODELS.includes(read.dlss) ? read.dlss : 'off',
       own: (Array.isArray(read.own) ? read.own : []).filter((id) => /^[a-f0-9]{16}$/.test(id)).slice(0, LIMITS.own),
       effects: read.effects && typeof read.effects === 'object' ? read.effects : {}, // id -> { on, values, problem }
       placed: (Array.isArray(read.placed) ? read.placed : []).filter((hash) => /^[0-9a-f]{64}$/.test(hash)).slice(-20), // DLLs of ours next to the game
       crashes: Number(read.crashes) || 0,
       skip: read.skip === true,
+      noIdle: /^[0-9a-f]{64}$/.test(read.noIdle) ? read.noIdle : '', // a game with this one, doing nothing, closed right away
       note: line(read.note, 200),
     };
     return kept;
@@ -177,6 +201,8 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
     }
   }
   const save = () => write(settingsFile, `${JSON.stringify(settings(), null, 2)}\n`);
+  const dlssHelper = () => (settings().dlss === 'off' ? null : dlss.helper());
+  const wanted = () => settings().level !== 'off' || dlssHelper() !== null;
 
   // --- effects ---------------------------------------------------------------------------
 
@@ -211,11 +237,12 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
 
   // What the DLL reads (tools/shaders/src/settings.cpp).
   function writeGameFile() {
-    const { level, strength } = settings();
-    const rows = [`level=${level}`, `strength=${strength.toFixed(2)}`];
+    const { level, strength, rate } = settings();
+    const rows = [`level=${level}`, `rate=${rate}`, `strength=${strength.toFixed(2)}`];
     for (const effect of level === 'off' ? [] : effects().filter((entry) => entry.on)) {
       rows.push(`effect=${forGame(effectFile(effect.id))}`, ...effect.sliders.map((slider) => `slider=${slider.value}`));
     }
+    if (dlssHelper()) rows.push(`dlss=${forGame(dlssHelper())}`, `model=${settings().dlss}`);
     write(gameFile, `${rows.join('\n')}\n`);
   }
 
@@ -271,8 +298,9 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
   const currentDll = () => [keptDll, ownDll].find((file) => file && fs.existsSync(file)) || null;
 
   // The one this server has, downloaded when it is not here yet. url null
-  // (offline play): the one there is. -> its sha256
-  async function getDll(url) {
+  // (offline play): the one there is. idle: for a game with the level off, null
+  // when this server wants none there. -> its sha256
+  async function getDll(url, { idle = false } = {}) {
     if (url === null) {
       const have = currentDll();
       if (!have) throw new Error('Go online once to download the game graphics.');
@@ -281,12 +309,14 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
     }
     let response;
     try {
-      response = await fetchFile(`${url}/api/launcher/shaders`, { signal: AbortSignal.timeout(8000) });
+      response = await fetchFile(`${url}/api/launcher/shaders`, { signal: AbortSignal.timeout(idle ? 3000 : 8000) });
     } catch (error) {
       throw new Error('Could not reach the server for the game graphics.');
     }
     const about = response.ok ? await response.json().catch(() => null) : null;
     if (!about || !/^[0-9a-f]{64}$/.test(about.sha256) || !(about.size > 0 && about.size <= LIMITS.dll)) throw new Error('Your server does not have the game graphics yet.');
+    server = about;
+    if (idle && (about.idle !== true || settings().noIdle === about.sha256)) return null;
     if (hashOf(keptDll) === about.sha256) return about.sha256;
     let bytes = ownDll && hashOf(ownDll) === about.sha256 ? fs.readFileSync(ownDll) : null;
     if (!bytes) {
@@ -332,14 +362,30 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
 
   // --- a game ----------------------------------------------------------------------------
 
+  function stopLooking() {
+    if (running) clearInterval(running.timer);
+    running = null;
+  }
+
+  // What the rows in the game's menu show at first.
+  function menu() {
+    const { level, rate } = settings();
+    sent = { level, rate };
+    return Object.assign({}, sent);
+  }
+
   // A game without it. -> as prepare()
   function without(exe, note = null) {
-    running = null;
+    stopLooking();
     if (note) log(note);
-    return { sha256: takeAway(path.join(path.dirname(exe), DLL)), env: {}, note };
+    return { sha256: takeAway(path.join(path.dirname(exe), DLL)), env: {}, note, menu: menu() };
   }
 
   function failed(exe, why) {
+    if (!wanted()) { // nobody asked for it
+      log(`Without the game graphics. ${why}`);
+      return without(exe);
+    }
     problem = why;
     return without(exe, `This game runs without the game graphics. ${why}`);
   }
@@ -347,24 +393,29 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
   async function prepare({ url = null, exe }) {
     const target = path.join(path.dirname(exe), DLL);
     const state = settings();
-    running = null;
-    if (state.level === 'off') return without(exe);
-    if (state.skip) {
+    if (state.dlss !== 'off') await dlss.look();
+    const idle = !wanted();
+    stopLooking();
+    if (idle && (process.platform !== 'win32' || !hasRows(exe))) return without(exe);
+    if (state.skip && !idle) {
       state.skip = false;
       state.note = '';
       save();
       return without(exe, 'The last game closed right away, so this one runs without the game graphics.');
     }
     try {
-      const hash = await getDll(url);
+      const hash = await getDll(url, { idle });
+      if (!hash || (idle && !fs.readFileSync(keptDll).includes(MENU))) return without(exe);
+      if (dlssHelper()) await dlss.getHelper(url === null ? null : server.dlss || {}, url).catch((error) => dlss.wrong(error.message));
       place(target, hash);
       writeGameFile();
       fs.rmSync(`${gameFile}.status`, { force: true });
-      running = { target, sha256: hash };
+      running = { target, sha256: hash, used: !idle, level: state.level !== 'off', picks: 0, timer: setInterval(learn, LOOK_MS) };
+      if (running.timer.unref) running.timer.unref();
       problem = '';
-      state.note = '';
-      log(`Game graphics: ${state.level}.`);
-      return { sha256: hash, env: { RADON_SHADERS_FILE: forGame(gameFile) }, note: null };
+      if (!idle) state.note = '';
+      log(`Game graphics: ${state.level}${dlssHelper() ? `, DLSS ${state.dlss}` : ''}.`);
+      return { sha256: hash, env: { RADON_SHADERS_FILE: forGame(gameFile) }, note: null, menu: menu() };
     } catch (error) {
       return failed(exe, error.message);
     }
@@ -372,21 +423,32 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
 
   // outcome: joining.js's { code, seconds, stopped }; null when it never ran.
   function ended(outcome) {
-    if (!running) return null;
-    const { target } = running;
     const status = learn();
-    running = null;
-    takeAway(target);
     const state = settings();
+    // What the client kept, unless it was changed here meanwhile.
+    const picked = {};
+    for (const key of ['level', 'rate']) if (outcome && outcome.menu && sent && outcome.menu[key] !== sent[key] && state[key] === sent[key]) picked[key] = outcome.menu[key];
+    sent = null;
+    take(picked);
+    if (!running) return null;
+    const { target, sha256: hash, used } = running;
+    stopLooking();
+    takeAway(target);
     // Closed by the launcher or in the usual way: nothing wrong.
     if (!outcome || outcome.stopped || outcome.code === 0 || outcome.seconds >= EARLY_SECONDS) {
       if (outcome && outcome.seconds >= EARLY_SECONDS && state.crashes) { state.crashes = 0; save(); }
       return null;
     }
+    if (!used) { // it did nothing, so only this one: no more of it until it is wanted, or there is another one
+      log('The game closed early with the game graphics off.');
+      state.noIdle = hash;
+      save();
+      return null;
+    }
     state.crashes += 1;
-    log(`The game closed early with the game graphics on (${state.level}, ${(status && status.card) || 'no graphics card seen'}).`);
+    log(`The game closed early with the game graphics on (${state.level}, DLSS ${state.dlss}, ${(status && status.card) || 'no graphics card seen'}).`);
     if (state.crashes >= 2) {
-      Object.assign(state, { level: 'off', crashes: 0, skip: false });
+      Object.assign(state, { level: 'off', dlss: 'off', crashes: 0, skip: false });
       state.note = 'Turned off, because two games closed right away with it.';
       save();
       return 'The game graphics are off now, because two games closed right away with them.';
@@ -395,6 +457,24 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
     state.note = 'The last game closed right away, so the next one runs without.';
     save();
     return 'The next game runs without the game graphics.';
+  }
+
+  // Picked in the game's menu.
+  function take({ level, rate }) {
+    const state = settings();
+    const before = [state.level, state.rate];
+    if (LEVELS.includes(level) && level !== state.level) changeLevel(level);
+    if (RATES.includes(rate)) state.rate = rate;
+    if (before[0] === state.level && before[1] === state.rate) return;
+    save();
+    writeGameFile(); // the player's effects come with a level
+    log(`From the game's menu: shaders ${state.level}, frame rate limit ${state.rate || 'none'}.`);
+    onPick();
+  }
+
+  function changeLevel(level) {
+    Object.assign(settings(), { level, crashes: 0, skip: false, noIdle: '', note: '' });
+    if (running && level !== 'off') running.used = running.level = true;
   }
 
   // Reads what the DLL says, and keeps what is wrong with an effect.
@@ -410,6 +490,10 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
       changed = true;
     }
     if (changed) save();
+    if (status.picks !== running.picks) {
+      running.picks = status.picks;
+      take({ level: status.asked, rate: status.rate });
+    }
     return status;
   }
 
@@ -417,24 +501,50 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
 
   function info() {
     const status = learn();
-    const { level, strength, note } = settings();
+    const { level, strength, rate, note, dlss: model } = settings();
+    const exe = gameExe();
     return {
       level, strength, note, problem,
-      playing: status ? { card: status.card, level: status.level, problem: status.problem } : null,
-      waits: Boolean(!running && playing() && level !== 'off'), // a game without the DLL runs
+      rate: !exe || !fs.existsSync(exe) || hasRows(exe) ? rate : null, // null: these game files have no limit to change
+      rateWaits: Boolean(!running && playing() && sent && sent.rate !== rate),
+      playing: status ? { card: status.card, level: status.level, problem: status.problem, dlss: status.dlss } : null,
+      waits: Boolean(!running && playing() && wanted()), // a game without the DLL runs
+      dlss: dlss.about() ? Object.assign({ model }, dlss.about()) : null, // null: no card for it
       key: process.platform === 'win32' ? 'F8' : null, // main.js nextGameGraphics
       effects: effects(),
     };
   }
   let playing = () => false;
 
-  async function set({ level, strength } = {}, url = null) {
+  // DLSS works once both files are here; the player says when NVIDIA's may be downloaded.
+  async function setDlss(model, url) {
+    if (!MODELS.includes(model)) throw new Error('Unknown kind of DLSS.');
+    Object.assign(settings(), { dlss: model, crashes: 0, skip: false });
+    save();
+    dlss.wrong('');
+    if (model !== 'off' && await dlss.look()) await getDll(url).then(() => dlss.getHelper(url === null ? null : server.dlss || {}, url)).catch((error) => dlss.wrong(error.message));
+    if (running && dlssHelper()) running.used = true;
+  }
+  async function getDlssFile() {
+    await dlss.getFile();
+    if (running && dlssHelper()) running.used = true;
+    writeGameFile();
+    return info();
+  }
+
+  async function set({ level, strength, rate, dlss: model } = {}, url = null) {
+    learn(); // something may have been picked in the game just now
     const state = settings();
     if (level !== undefined) {
       if (!LEVELS.includes(level)) throw new Error('Unknown level.');
-      if (level !== state.level) Object.assign(state, { level, crashes: 0, skip: false, note: '' });
+      if (level !== state.level) changeLevel(level);
+    }
+    if (rate !== undefined) {
+      if (!RATES.includes(rate)) throw new Error('Unknown frame rate.');
+      state.rate = rate;
     }
     if (Number.isFinite(strength)) state.strength = Math.min(1, Math.max(0, strength));
+    if (model !== undefined) await setDlss(model, url);
     save();
     writeGameFile();
     if (level !== undefined) {
@@ -446,6 +556,7 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
 
   // The key in the game: one level up, and round again. -> its name
   async function next() {
+    learn();
     const at = (LEVELS.indexOf(settings().level) + 1) % LEVELS.length;
     await set({ level: LEVELS[at] });
     return NAMES[at];
@@ -455,8 +566,9 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
   function register({ ipcMain, dialog, window, serverUrl, documents, isPlaying }) {
     playing = isPlaying;
     const address = () => { try { return serverUrl() || ''; } catch (error) { return ''; } };
-    ipcMain.handle('shaders:get', () => info());
+    ipcMain.handle('shaders:get', () => dlss.look().then(info));
     ipcMain.handle('shaders:set', (event, options) => set(options || {}, address()));
+    ipcMain.handle('shaders:dlss', () => getDlssFile());
     ipcMain.handle('shaders:effect', (event, id, change) => { setEffect(String(id), change || {}); return info(); });
     ipcMain.handle('shaders:remove', (event, id) => { removeEffect(String(id)); return info(); });
     ipcMain.handle('shaders:import', async () => {
@@ -474,6 +586,6 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, check = 
     });
   }
 
-  return { info, set, importEffect, setEffect, removeEffect, prepare, without, lost: (exe) => failed(exe, REMOVED), ended, active: () => running !== null, next, register, settings };
+  return { info, set, importEffect, setEffect, removeEffect, prepare, without, lost: (exe) => failed(exe, REMOVED), ended, getDlssFile, active: () => running !== null && running.level, next, register, settings };
 };
-Object.assign(module.exports, { LEVELS, LIMITS, EXAMPLE, readEffect, effectId, readStatus, checkEffect });
+Object.assign(module.exports, { LEVELS, RATES, MODELS, LIMITS, EXAMPLE, readEffect, effectId, readStatus, checkEffect });

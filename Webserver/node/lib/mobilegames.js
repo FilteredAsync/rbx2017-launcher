@@ -15,7 +15,7 @@ const robux = require('./robux');
 const votes = require('./votes');
 const look = require('./mobilelook');
 
-const { escapeHtml, number } = look;
+const { escapeHtml, escapeOwn, number } = look;
 const ROW = 18; // games in a row; See All has the rest
 const PER_PAGE = 60;
 
@@ -62,7 +62,7 @@ module.exports = function mobileGames({ page, send, launcher, q, redirect, wants
     if (!list.length) return '';
     const day = (at) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     return look.head('News') + `<div class="list">${list.map((item) => `<div class="line whole">${item.title ? `<b>${escapeHtml(item.title)}</b>` : ''}`
-      + `<div class="text">${escapeHtml(item.text)}</div><div class="sub">${escapeHtml(day(item.postedAt))}</div></div>`).join('')}</div>`;
+      + `<div class="text">${escapeHtml(item.text)}</div><div class="sub">${escapeOwn(day(item.postedAt))}</div></div>`).join('')}</div>`;
   }
 
   function homePage(ctx) {
@@ -81,7 +81,7 @@ module.exports = function mobileGames({ page, send, launcher, q, redirect, wants
       const words = keyword.toLowerCase().split(/\s+/);
       const text = (game) => `${game.name} ${game.creator}`.toLowerCase();
       const found = games.filter((game) => words.every((word) => text(game).includes(word))).sort(SORTS.popular[1]);
-      return page(ctx, 'Games', `<h1>Results for "${escapeHtml(keyword)}"</h1>${found.length ? `<div class="grid">${cards(found.slice(0, PER_PAGE))}</div>` : look.empty('No games found.<br><br><a href="/games">All games</a>')}`);
+      return page(ctx, 'Games', `<h1>Results for “${escapeHtml(keyword)}”</h1>${found.length ? `<div class="grid">${cards(found.slice(0, PER_PAGE))}</div>` : look.empty('No games found.<br><br><a href="/games">All games</a>')}`);
     }
     const sort = Object.prototype.hasOwnProperty.call(SORTS, q(ctx, 'sort')) ? q(ctx, 'sort') : '';
     if (sort) {
@@ -108,7 +108,7 @@ module.exports = function mobileGames({ page, send, launcher, q, redirect, wants
   const icon = (item) => (item.icon ? `<img src="${String(item.icon) === String(item.id) ? '/api/launcher/creator/product-icon/' : '/asset/?id='}${encodeURIComponent(item.icon)}" alt="" loading="lazy">` : '');
 
   function about(game, details, games) {
-    let body = look.head('Description') + `<div class="card"><div class="text">${escapeHtml(game.description || 'No description.')}</div>`
+    let body = look.head('Description') + `<div class="card"><div class="text">${game.description ? escapeHtml(game.description) : 'No description.'}</div>`
       + look.stats([['Playing', number(game.playing)], ['Visits', look.short(details.visits)], ['Max Players', game.maxPlayers ? number(game.maxPlayers) : '-']]) + '</div>';
     if (details.badges && details.badges.length) {
       body += look.head('Game Badges') + `<div class="list">${details.badges.map((badge) => `<div class="line">${icon(badge) || '<span class="ph"></span>'}<div class="t"><b>${escapeHtml(badge.name)}</b>`
@@ -120,7 +120,7 @@ module.exports = function mobileGames({ page, send, launcher, q, redirect, wants
   function store(details) {
     if (!details.passes || !details.passes.length) return look.empty(details.passes ? 'This game has no passes.' : 'Passes are still loading. Check back in a minute.');
     return look.head('Passes for this game') + `<div class="grid">${details.passes.map((pass) => `<div class="thing"><span class="pic fit">${icon(pass)}</span><span class="n">${escapeHtml(pass.name)}</span>`
-      + `${pass.owned ? '<span class="owned">Owned</span>' : `<span class="price">R$ ${number(pass.price)}</span>`}</div>`).join('')}</div><p class="sub after">Passes are bought inside the game.</p>`;
+      + `${pass.owned ? '<span class="owned">Owned</span>' : `<span class="price">${look.robux(pass.price)}</span>`}</div>`).join('')}</div><p class="sub after">Passes are bought inside the game.</p>`;
   }
 
   function servers(game) {
@@ -146,7 +146,7 @@ module.exports = function mobileGames({ page, send, launcher, q, redirect, wants
     const buy = game.price > 0 && !game.owned;
     const base = `/games/${game.placeId}`;
     const tab = ['store', 'servers'].includes(q(ctx, 'tab')) ? q(ctx, 'tab') : 'about';
-    const by = game.creator ? `<p class="by">By ${game.creatorId ? `<a href="/users/${encodeURIComponent(game.creatorId)}/profile">${escapeHtml(game.creator)}</a>` : escapeHtml(game.creator)}</p>` : '';
+    const by = game.creator ? `<p class="by">By ${look.gap(game.creatorId ? `<a href="/users/${encodeURIComponent(game.creatorId)}/profile">${escapeHtml(game.creator)}</a>` : escapeHtml(game.creator))}</p>` : '';
     return page(ctx, game.name, `${look.note(ctx)}<div class="card"><span class="pic wide">${look.gamePicture(game)}</span><h1 class="after" style="margin-bottom:0">${escapeHtml(game.name)}</h1>${by}`
       + `<a class="b green wide" href="${buy ? `/games/buy?placeid=${game.placeId}` : startUrl(game.placeId)}">${buy ? `R$ ${number(game.price)}` : `${look.ICONS.play} Play`}</a>`
       + `${place ? voteBox(game, details.votes, Boolean(who && !problem)) : ''}</div>`
@@ -185,7 +185,7 @@ module.exports = function mobileGames({ page, send, launcher, q, redirect, wants
     if (!game.price || game.owned) return redirect(ctx, `/games/${game.placeId}`);
     let body = '<p>Sign in to the app to buy games.</p>';
     if (who) {
-      body = `<p>Buy <b>${escapeHtml(game.name)}</b> for <span class="price">R$ ${number(game.price)}</span>? You pay once.</p>`
+      body = `<p>Buy ${look.gap(`<b>${escapeHtml(game.name)}</b>`)} for ${look.gap(`<span class="price">${look.robux(game.price)}</span>`)}? You pay once.</p>`
         + `<form method="post" action="/games/buy"><input type="hidden" name="placeid" value="${escapeHtml(game.placeId)}"><input type="hidden" name="price" value="${game.price}">`
         + `<div class="btns even"><a class="b grey" href="/games/${game.placeId}">Cancel</a><button class="b green">Buy Now</button></div></form><p class="sub after">You have R$ ${number(robux.balance(who.userId))}.</p>`;
     }

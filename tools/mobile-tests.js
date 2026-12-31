@@ -74,16 +74,30 @@ async function run() {
   check('signed up in the app', [signup.status, /^\.ROBLOSECURITY=/.test(cookie)], [200, true]);
   const auth = { Authorization: `Bearer ${cookie.split('=')[1]}` };
 
+  // The pages speak the phone's language, or the one picked in Settings; what players wrote stays.
+  const pageIn = async (route, language) => (await call('GET', M, route, undefined, { Accept: 'text/html', 'Accept-Language': language })).text;
+  const german = await pageIn('/home', 'de-DE,de;q=0.9,en;q=0.8');
+  check('a page in German', [/<html lang="de">/.test(german), /Hallo, PhonePat!/.test(german), /[\uE000-\uE004]/.test(german)], [true, true, false]);
+  check('English for a language it does not have', /Hello, PhonePat!/.test(await pageIn('/home', 'ja')), true);
+  await call('POST', M, '/api/launcher/account/settings', { language: 'fr' }, { Authorization: `Bearer ${cookie.split('=')[1]}` });
+  check('the account\'s own choice comes first', /<html lang="fr">/.test(await pageIn('/home', 'de')), true);
+  await call('POST', M, '/api/launcher/account/settings', { language: '' }, { Authorization: `Bearer ${cookie.split('=')[1]}` });
+  const languages = require('../Webserver/node/lib/languages');
+  const by = languages.html(`<p>By ${languages.gap(`<a href="/users/5/profile">${languages.mark('Friends')}</a>`)}</p><b>${languages.mark('Games')}</b><i>1 member · 1,250 members</i>`, 'de');
+  check('names stay as they are', by, '<p>Von <a href="/users/5/profile">Friends</a></p><b>Games</b><i>1 Mitglied · 1.250 Mitglieder</i>');
+
+  check('one of something without plural forms', languages.html('<i>1 post</i>', 'tr'), `<i>${require('vm').runInNewContext(`let w = {}; const Lang = { words: (m) => Object.assign(w, m) }; ${fs.readFileSync(path.join(__dirname, '../Launcher/renderer/lang/tr.js'), 'utf8')}; w['{0} posts']`).replace('{0}', '1')}</i>`);
+
   // The daily R$ comes with opening the app, once.
   const balance = async () => (await call('GET', 'api.example.com', '/my/balance')).json.robux;
   check('the daily R$, once', [await balance(), await balance()], [225, 225]); // 200 to start with
 
   // The R$ page.
   const page = await call('GET', M, '/upgrades/robux');
-  check('the R$ page', [page.status, /Earn R\$/.test(page.text), page.text.includes('https://www.example.com/signup?by=PhonePat'), /on the phone yet/.test(page.text)], [200, true, true, false]);
+  check('the R$ page', [page.status, /Earn ROBUX/.test(page.text), page.text.includes('https://www.example.com/signup?by=PhonePat'), /on the phone yet/.test(page.text)], [200, true, true, false]);
   const saved = cookie;
   cookie = '';
-  check('the R$ page for a guest', /Sign up to earn R\$/.test((await call('GET', M, '/upgrades/robux')).text), true);
+  check('the R$ page for a guest', /Sign up to earn ROBUX/.test((await call('GET', M, '/upgrades/robux')).text), true);
   cookie = saved;
 
   // The editor waits for everything before it saves.

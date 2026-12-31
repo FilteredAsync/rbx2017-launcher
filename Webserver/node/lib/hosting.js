@@ -23,7 +23,9 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { chatWatchCall } = require('./chatwatch');
+const { linkCall } = require('./gamelink');
 const { friendJoinCall } = require('./friendjoins');
+const sitebadges = require('./sitebadges');
 const core = require('./core');
 const platform = require('./platform');
 const proxy = require('./proxy');
@@ -618,7 +620,7 @@ async function startGameJob(jobId, placeId, port, domain, scriptTimeout, log, so
   // before and after the place loads, in case the place file has its own) is not.
   const limit = !cloudEdit && Number(maxPlayers) >= 1
     ? `pcall(function() game:GetService("Players").MaxPlayersInternal = ${Math.round(Number(maxPlayers))} end)\r\n` : '';
-  const script = `${source}\r\n${NETWORK_SETTINGS}${CONTENT_SETTINGS}${creatorCall(placeId)}${reservedCall(reservedId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain) + RECEIPT_CALL + randomCall() + playerDataCall(placeId, domain)}${limit}${startCall(placeId, port, domain, scriptTimeout > 0 ? Math.max(scriptTimeout, START_TIMEOUT) : scriptTimeout, Boolean(cloudEdit))}\r\n${scriptTimeoutCall(scriptTimeout)}${limit}${cloudEdit ? '' : `${badgeCall(domain)}${APPEARANCE_HOOK}\r\n${PLAYERGUI_HOOK}\r\n${GUI_SIZE_HOOK}\r\n${friendJoinCall(domain)}\r\n${joinCheckCall(domain, joinKey)}\r\n${watched ? chatWatchCall(domain, joinKey) : ''}\r\n${adminConsoleCall(placeId)}\r\n${watched ? antiCheatCall(placeId, domain, joinKey) : ''}`}\r\n`;
+  const script = `${source}\r\n${NETWORK_SETTINGS}${CONTENT_SETTINGS}${creatorCall(placeId)}${reservedCall(reservedId)}${cloudEdit ? '' : FRIEND_SERVICE + gamePassCall(domain) + RECEIPT_CALL + randomCall() + playerDataCall(placeId, domain)}${limit}${startCall(placeId, port, domain, scriptTimeout > 0 ? Math.max(scriptTimeout, START_TIMEOUT) : scriptTimeout, Boolean(cloudEdit))}\r\n${scriptTimeoutCall(scriptTimeout)}${limit}${cloudEdit ? '' : `${badgeCall(domain)}${APPEARANCE_HOOK}\r\n${PLAYERGUI_HOOK}\r\n${GUI_SIZE_HOOK}\r\n${friendJoinCall(domain)}\r\n${joinCheckCall(domain, joinKey)}\r\n${linkCall(domain, joinKey)}\r\n${watched ? `${chatWatchCall(domain, joinKey)}\r\n${sitebadges.watchCall(domain, joinKey)}` : ''}\r\n${adminConsoleCall(placeId)}\r\n${watched ? antiCheatCall(placeId, domain, joinKey) : ''}`}\r\n`;
   soap('Execute', executeEnvelope(jobId, 'GameServer', script), 0, soapPort).then((result) => {
     if (result.status < 200 || result.status >= 300) log(`RCC answered the game job with HTTP ${result.status}`);
   }, (error) => log(`game job connection ended: ${error.code || error.message}`));

@@ -26,6 +26,8 @@ const accounts = require('./accounts');
 const publicnet = require('./publicnet');
 const robux = require('./robux');
 const look = require('./mobilelook');
+const languages = require('./languages');
+const accountSettings = require('./accountsettings');
 
 // The app's settings (com.roblox.client.b): Roblox's analytics, reporting
 // and ads off. Realtime (SignalR) is on: the Chat tab loads nothing until it
@@ -239,9 +241,11 @@ module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessio
 
   function page(ctx, title, body) {
     keepAppCookie(ctx);
-    sendUtf8(ctx, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${look.escapeHtml(title)}</title><style>${look.STYLE}</style></head><body><main>${body}</main></body></html>`);
+    const who = accounts.fromRequest(ctx.req);
+    const language = languages.pick(who ? accountSettings.of(who.userId).language : '', ctx.req.headers['accept-language']);
+    sendUtf8(ctx, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, languages.html(`<!doctype html>
+<html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${look.escapeOwn(title)}</title><style>${look.STYLE}</style></head><body><main>${body}</main></body></html>`, language));
   }
 
   // What the page modules share.

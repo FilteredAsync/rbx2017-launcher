@@ -18,12 +18,12 @@ const editor = (() => {
   const GEAR = 19;
   const MAX_ACCESSORIES = 10;
   const wearable = (typeId) => SINGLE.has(typeId) || ACCESSORIES.has(typeId) || typeId === GEAR;
-  const PARTS = [['HeadColor', 'Head'], ['TorsoColor', 'Torso'], ['RightArmColor', 'Right Arm'], ['LeftArmColor', 'Left Arm'], ['RightLegColor', 'Right Leg'], ['LeftLegColor', 'Left Leg']];
+  const PARTS = [['HeadColor', T('Head')], ['TorsoColor', T('Torso')], ['RightArmColor', T('Right Arm')], ['LeftArmColor', T('Left Arm')], ['RightLegColor', T('Right Leg')], ['LeftLegColor', T('Left Leg')]];
   const TABS = [
-    ['wearing', 'Wearing', []],
-    ['clothing', 'Clothing', [['hats', 'Hats'], ['hair', 'Hair'], ['face', 'Face'], ['neck', 'Neck'], ['shoulder', 'Shoulder'], ['front', 'Front'], ['back', 'Back'], ['waist', 'Waist'], ['shirts', 'Shirts'], ['pants', 'Pants'], ['tshirts', 'T-Shirts'], ['gear', 'Gear'], ['limiteds', 'Limiteds']]],
-    ['body', 'Body', [['colors', 'Skin Tone'], ['faces', 'Faces'], ['heads', 'Heads'], ['packages', 'Packages'], ['torsos', 'Torsos'], ['leftarms', 'Left Arms'], ['rightarms', 'Right Arms'], ['leftlegs', 'Left Legs'], ['rightlegs', 'Right Legs']]],
-    ['outfits', 'Outfits', []],
+    ['wearing', T('Wearing'), []],
+    ['clothing', T('Clothing'), [['hats', T('Hats')], ['hair', T('Hair')], ['face', T('Face')], ['neck', T('Neck')], ['shoulder', T('Shoulder')], ['front', T('Front')], ['back', T('Back')], ['waist', T('Waist')], ['shirts', T('Shirts')], ['pants', T('Pants')], ['tshirts', T('T-Shirts')], ['gear', T('Gear')], ['limiteds', T('Limiteds')]]],
+    ['body', T('Body'), [['colors', T('Skin Tone')], ['faces', T('Faces')], ['heads', T('Heads')], ['packages', T('Packages')], ['torsos', T('Torsos')], ['leftarms', T('Left Arms')], ['rightarms', T('Right Arms')], ['leftlegs', T('Left Legs')], ['rightlegs', T('Right Legs')]]],
+    ['outfits', T('Outfits'), []],
   ];
 
   let account = null; // whose avatar this is, null for guests
@@ -46,9 +46,9 @@ const editor = (() => {
 
   const canvas = el('canvas', 'avatar-canvas');
   const status = el('p', 'avatar-note');
-  const copy = button('Copy My Roblox Avatar', 'btn-secondary btn-sm', copyRoblox);
+  const copy = button(T('Copy My Roblox Avatar'), 'btn-secondary btn-sm', copyRoblox);
   const stage = add(el('div', 'section-content avatar-picture'), canvas,
-    iconButton('turnLeft', 'Turn left', 'icon-button avatar-turn left', () => view.rotateBy(-0.6)), iconButton('turnRight', 'Turn right', 'icon-button avatar-turn right', () => view.rotateBy(0.6)), status);
+    iconButton('turnLeft', T('Turn left'), 'icon-button avatar-turn left', () => view.rotateBy(-0.6)), iconButton('turnRight', T('Turn right'), 'icon-button avatar-turn right', () => view.rotateBy(0.6)), status);
   // R6 or R15: for games that let players choose (/manage, "Avatars").
   const types = add(el('div', 'button-group avatar-types hidden'), ...['R6', 'R15'].map((type) => button(type, 'btn-secondary btn-sm', () => {
     if (!avatar || avatar.avatarType === type) return;
@@ -56,7 +56,7 @@ const editor = (() => {
     markType();
     changed();
   })));
-  types.title = 'Some games choose for you';
+  types.title = T('Some games choose for you');
   function markType() {
     for (const one of types.children) one.setAttribute('aria-pressed', String(Boolean(avatar) && avatar.avatarType === one.textContent));
   }
@@ -66,7 +66,7 @@ const editor = (() => {
   const panel = el('div', 'avatar-panel');
   const right = add(el('div', 'avatar-right'), bar, subs, panel);
   const node = add(el('div', 'avatar-layout'), left, right);
-  $('page-avatar').append(el('h1', 'page-title', 'Avatar'), node);
+  $('page-avatar').append(el('h1', 'page-title', T('Avatar')), node);
   const view = window.Avatar3D.create(canvas);
   let drag = null;
   canvas.addEventListener('pointerdown', (event) => { drag = event.clientX; canvas.setPointerCapture(event.pointerId); });
@@ -81,7 +81,7 @@ const editor = (() => {
     status.textContent = text || '';
     status.className = `avatar-note${kind ? ` ${kind}` : ''}`;
   }
-  const preview = () => (avatar ? view.show(avatar).catch((error) => say(`Could not draw the avatar: ${message(error)}`, 'error')) : Promise.resolve());
+  const preview = () => (avatar ? view.show(avatar).catch((error) => say(T('Could not draw the avatar: {0}', message(error)), 'error')) : Promise.resolve());
 
   // --- changing and saving --------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ const editor = (() => {
     preview();
     markWorn();
     if (!account) return;
-    say('Saving…');
+    say(T('Saving…'));
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { saveTimer = null; save(); }, 700);
   }
@@ -113,7 +113,7 @@ const editor = (() => {
     };
     try {
       if (await take(await api.saveAvatar({ avatarType: avatar.avatarType, bodyColors: avatar.bodyColors, assets: avatar.assets.map((asset) => ({ id: asset.id })) }))) {
-        say('Saved', 'good');
+        say(T('Saved'), 'good');
         refreshPictures(true, false);
       }
     } catch (error) {
@@ -162,7 +162,7 @@ const editor = (() => {
       bundles.set(id, (got.data.items || []).filter((part) => BODY_PARTS.has(part.typeId)));
     }
     const parts = bundles.get(id);
-    if (!parts.length) { feedback(`“${bundle.name}” has no body parts this client can wear.`); return; }
+    if (!parts.length) { feedback(T('“{0}” has no body parts this client can wear.', bundle.name)); return; }
     if (packageWorn(id)) avatar.assets = avatar.assets.filter((asset) => !parts.some((part) => String(part.id) === asset.id));
     else {
       avatar.assets = avatar.assets.filter((asset) => !parts.some((part) => part.typeId === asset.typeId))
@@ -180,10 +180,10 @@ const editor = (() => {
     card.type = 'button';
     card.title = item.name || '';
     const thumb = itemPicture(item);
-    if (item.limited) thumb.append(el('span', 'item-tag', 'Limited'));
-    add(card, thumb, el('span', 'item-card-name', item.name || `Item ${item.id}`));
+    if (item.limited) thumb.append(el('span', 'item-tag', T('Limited')));
+    add(card, thumb, el('span', 'item-card-name', item.name || T('Item {0}', item.id)));
     const stock = item.limitedInfo;
-    if (stock && stock.from === 'stock') card.append(el('span', 'item-card-label', `Remaining: ${number(stock.remaining)}`));
+    if (stock && stock.from === 'stock') card.append(el('span', 'item-card-label', T('Remaining: {0}', number(stock.remaining))));
     let price = null;
     card.mark = () => {
       card.setAttribute('aria-pressed', String(wornNow(item)));
@@ -205,12 +205,12 @@ const editor = (() => {
 
   async function buyThenWear(item) {
     const buying = purchaseOf(item);
-    if (buying.price === null || buying.price === undefined) { feedback(`“${buying.name}” is off sale.`); return; }
+    if (buying.price === null || buying.price === undefined) { feedback(T('“{0}” is off sale.', buying.name)); return; }
     const stock = item.limitedInfo;
-    buying.note = item.packageId ? 'This part comes with the whole package.' : !stock ? '' : stock.from === 'stock' ? `Limited, ${number(stock.remaining)} of ${number(stock.stock)} left` : 'Limited, from the cheapest seller';
+    buying.note = item.packageId ? T('This part comes with the whole package.') : !stock ? '' : stock.from === 'stock' ? T('Limited, {0} of {1} left', number(stock.remaining), number(stock.stock)) : T('Limited, from the cheapest seller');
     if (!await buyItem(buying, true)) return;
     item.owned = true;
-    feedback(`You own “${buying.name}” now.`, true);
+    feedback(T('You own “{0}” now.', buying.name), true);
     if (item.kind === 'bundle') await wearPackage(item); else wear(item);
   }
 
@@ -241,23 +241,23 @@ const editor = (() => {
   }
 
   function wearing() {
-    const id = UI.input({ max: 19, placeholder: 'Item ID', label: 'Wear an item by its ID', autocomplete: 'off' });
-    const form = add(el('form', 'input-group'), id, el('button', 'btn btn-secondary btn-sm', 'Wear'));
+    const id = UI.input({ max: 19, placeholder: T('Item ID'), label: T('Wear an item by its ID'), autocomplete: 'off' });
+    const form = add(el('form', 'input-group'), id, el('button', 'btn btn-secondary btn-sm', T('Wear')));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (!/^\d{1,19}$/.test(id.value.trim())) { feedback('Item IDs are numbers, like 1365767.'); return; }
+      if (!/^\d{1,19}$/.test(id.value.trim())) { feedback(T('Item IDs are numbers, like 1365767.')); return; }
       await wearById(id.value.trim());
     });
     panel.append(add(el('div', 'avatar-tools'), form));
     const worn = avatar.assets.map((asset) => ({ id: asset.id, kind: 'asset', name: asset.name, typeId: asset.typeId }));
-    panel.append(worn.length ? add(el('div', 'item-cards'), ...worn.map((item) => wearCard(item, true))) : UI.emptyState('You are wearing nothing.'));
+    panel.append(worn.length ? add(el('div', 'item-cards'), ...worn.map((item) => wearCard(item, true))) : UI.emptyState(T('You are wearing nothing.')));
   }
 
   async function wearById(id) {
     const got = await ask(api.item(id));
     if (!got.ok) { feedback(got.error); return; }
     const { data } = got;
-    if (!wearable(data.typeId)) { feedback(`“${data.name}” is not something this client can wear.`); return; }
+    if (!wearable(data.typeId)) { feedback(T('“{0}” is not something this client can wear.', data.name)); return; }
     const off = isWorn(id);
     const info = off || !account ? null : await ask(api.itemInfo(id));
     if (info && info.ok && info.data.owned === false) {
@@ -265,16 +265,16 @@ const editor = (() => {
       show();
       return;
     }
-    if (off || data.item) feedback(`${off ? 'Took off' : 'Wearing'} “${data.name}”.`, true);
-    else feedback(`“${data.name}” could not be read; it may be too new for this client.`);
+    if (off || data.item) feedback(off ? T('Took off “{0}”.', data.name) : T('Wearing “{0}”.', data.name), true);
+    else feedback(T('“{0}” could not be read; it may be too new for this client.', data.name));
     wear({ id, typeId: data.typeId, name: data.name });
     show();
   }
 
   function items(category) {
     const limited = category === 'limiteds'; // only the catalog knows these
-    const search = UI.input({ type: 'search', max: 50, value: keyword, placeholder: 'Search', label: 'Search', autocomplete: 'off' });
-    const form = add(el('form', 'input-group'), search, el('button', 'btn btn-secondary btn-sm', 'Search'));
+    const search = UI.input({ type: 'search', max: 50, value: keyword, placeholder: T('Search'), label: T('Search'), autocomplete: 'off' });
+    const form = add(el('form', 'input-group'), search, el('button', 'btn btn-secondary btn-sm', T('Search')));
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       keyword = search.value.trim();
@@ -286,9 +286,9 @@ const editor = (() => {
       pick.setAttribute('aria-pressed', String(shop === on));
       return pick;
     };
-    panel.append(add(el('div', 'avatar-tools'), limited ? null : add(el('div', 'button-group'), source('Owned', false), source('Catalog', true)), form));
+    panel.append(add(el('div', 'avatar-tools'), limited ? null : add(el('div', 'button-group'), source(T('Owned'), false), source(T('Catalog'), true)), form));
     const grid = add(el('div', 'item-cards'), UI.loadingState());
-    const more = button('Load More', 'btn-secondary hidden', () => load(cursor));
+    const more = button(T('Load More'), 'btn-secondary hidden', () => load(cursor));
     let cursor = null;
     add(panel, grid, add(el('div', 'more-row'), more));
     const mine = asked;
@@ -303,8 +303,8 @@ const editor = (() => {
       const list = (got.data.items || []).filter((item) => item.kind === 'bundle' || wearable(item.typeId));
       grid.append(...list.map((item) => wearCard(fromShop ? item : Object.assign({}, item, { owned: true }))));
       if (!grid.firstChild) {
-        grid.append(fromShop ? UI.emptyState(keyword ? 'Nothing found.' : 'Nothing here right now.')
-          : UI.emptyState('You own none of these.', button('See the Catalog', 'btn-secondary btn-sm', () => { shop = true; show(); })));
+        grid.append(fromShop ? UI.emptyState(keyword ? T('Nothing found.') : T('Nothing here right now.'))
+          : UI.emptyState(T('You own none of these.'), button(T('See the Catalog'), 'btn-secondary btn-sm', () => { shop = true; show(); })));
       }
       cursor = fromShop ? got.data.nextCursor || null : null;
       more.classList.toggle('hidden', !cursor);
@@ -317,7 +317,7 @@ const editor = (() => {
     const swatches = el('div', 'swatches');
     const keys = () => (colorPart === 'all' ? PARTS.map(([key]) => key) : [colorPart]);
     const draw = () => {
-      picks.replaceChildren(...[['all', 'All'], ...PARTS].map(([key, label], i) => {
+      picks.replaceChildren(...[['all', T('All')], ...PARTS].map(([key, label], i) => {
         const pick = button(label, 'btn-secondary btn-sm', () => { colorPart = key; draw(); picks.children[i].focus(); });
         pick.setAttribute('aria-pressed', String(colorPart === key));
         return pick;
@@ -354,10 +354,10 @@ const editor = (() => {
   }
 
   function drawOutfits(list, max) {
-    const create = button('Create New Outfit', 'btn-secondary btn-sm', () => saveOutfit(list.length));
+    const create = button(T('Create New Outfit'), 'btn-secondary btn-sm', () => saveOutfit(list.length));
     create.disabled = list.length >= max;
-    panel.replaceChildren(add(el('div', 'container-header'), el('p', 'text-secondary', `${list.length} of ${max}`), create));
-    if (!list.length) { panel.append(UI.emptyState('No outfits yet. Create one from what you wear now.')); return; }
+    panel.replaceChildren(add(el('div', 'container-header'), el('p', 'text-secondary', T('{0} of {1}', list.length, max)), create));
+    if (!list.length) { panel.append(UI.emptyState(T('No outfits yet. Create one from what you wear now.'))); return; }
     const change = async (outfit, verb, body) => {
       const result = await ask(api.outfitAction(outfit.id, verb, body || {}));
       if (!result.ok) { feedback(result.error); return; }
@@ -366,7 +366,7 @@ const editor = (() => {
     panel.append(add(el('div', 'item-cards'), ...list.map((outfit) => {
       const use = el('button', 'outfit-use');
       use.type = 'button';
-      use.title = `Wear “${outfit.name}”`;
+      use.title = T('Wear “{0}”', outfit.name);
       const thumb = el('span', 'item-card-thumb');
       if (outfit.hasImage && account) {
         const img = el('img');
@@ -378,14 +378,14 @@ const editor = (() => {
       }
       use.addEventListener('click', () => wearOutfit(outfit));
       return add(el('div', 'item-card outfit-card'), add(use, thumb, el('span', 'item-card-name', outfit.name)), UI.moreMenu([
-        ['Rename', async () => {
-          const name = await UI.promptBox({ title: 'Rename Outfit', label: 'Name', value: outfit.name, max: 40, yes: 'Save' });
+        [T('Rename'), async () => {
+          const name = await UI.promptBox({ title: T('Rename Outfit'), label: T('Name'), value: outfit.name, max: 40, yes: T('Save') });
           if (name !== null && name.trim()) change(outfit, 'rename', { name: name.trim() });
         }],
-        ['Delete', async () => {
-          if (await UI.confirmBox({ title: 'Delete Outfit', text: `Delete “${outfit.name}”?`, yes: 'Delete', className: 'btn-primary' })) change(outfit, 'delete');
+        [T('Delete'), async () => {
+          if (await UI.confirmBox({ title: T('Delete Outfit'), text: T('Delete “{0}”?', outfit.name), yes: T('Delete'), className: 'btn-primary' })) change(outfit, 'delete');
         }],
-      ], 'Outfit options'));
+      ], T('Outfit options')));
     })));
   }
 
@@ -399,12 +399,12 @@ const editor = (() => {
   }
 
   async function saveOutfit(have) {
-    const name = await UI.promptBox({ title: 'Create New Outfit', label: 'Name', value: `Outfit ${have + 1}`, max: 40, yes: 'Create' });
+    const name = await UI.promptBox({ title: T('Create New Outfit'), label: T('Name'), value: T('Outfit {0}', have + 1), max: 40, yes: T('Create') });
     if (name === null) return;
     await settle(); // the last change first
     const shots = await pictures().catch(() => null);
-    const result = await ask(api.saveOutfit({ name: name.trim() || `Outfit ${have + 1}`, image: shots ? await asBase64(shots.full) : '' }));
-    feedback(result.ok ? 'Outfit saved.' : result.error, result.ok);
+    const result = await ask(api.saveOutfit({ name: name.trim() || T('Outfit {0}', have + 1), image: shots ? await asBase64(shots.full) : '' }));
+    feedback(result.ok ? T('Outfit saved.') : result.error, result.ok);
     if (result.ok && tab === 'outfits') show();
   }
 
@@ -415,13 +415,13 @@ const editor = (() => {
     avatar = lookOf(result.data);
     markType();
     await preview();
-    say(`Wearing “${outfit.name}”.`, 'good');
+    say(T('Wearing “{0}”.', outfit.name), 'good');
     refreshPictures(true, false);
   }
 
   async function copyRoblox() {
-    if (!account || !await UI.confirmBox({ title: 'Copy Roblox Avatar', text: `Replace your avatar with the one of ${account.name} on Roblox?`, yes: 'Copy', className: 'btn-primary' })) return;
-    say('Copying from Roblox…');
+    if (!account || !await UI.confirmBox({ title: T('Copy Roblox Avatar'), text: T('Replace your avatar with the one of {0} on Roblox?', account.name), yes: T('Copy'), className: 'btn-primary' })) return;
+    say(T('Copying from Roblox…'));
     await settle();
     const result = await ask(api.copyAvatar());
     if (!result.ok) { say(result.error, 'error'); return; }
@@ -429,7 +429,7 @@ const editor = (() => {
     markType();
     await preview();
     show();
-    say('Copied from Roblox.', 'good');
+    say(T('Copied from Roblox.'), 'good');
     refreshPictures(true, false);
   }
 
@@ -440,7 +440,7 @@ const editor = (() => {
     account = who;
     avatar = null;
     tab = 'wearing';
-    say('Loading your avatar…');
+    say(T('Loading your avatar…'));
     right.classList.toggle('hidden', !who);
     copy.classList.toggle('hidden', !who);
     types.classList.add('hidden');
@@ -453,7 +453,7 @@ const editor = (() => {
       types.classList.toggle('hidden', !who || !got.data.avatarType); // servers before 2.3.0 have R6 only
       markType();
       await preview();
-      say(got.data.source === 'roblox-copy' ? 'Copied from the Roblox account with your name.' : '');
+      say(got.data.source === 'roblox-copy' ? T('Copied from the Roblox account with your name.') : '');
       show();
       return got.data;
     })());
@@ -485,7 +485,7 @@ definePage('avatar', {
     root.querySelectorAll('.need-account').forEach((old) => old.remove());
     if (!me) {
       const box = el('div');
-      accountNeeded(box, 'Guests wear the guest look. Sign up to dress your own avatar.');
+      accountNeeded(box, T('Guests wear the guest look. Sign up to dress your own avatar.'));
       editor.node.append(box.firstChild);
     } else editor.show();
     editor.activate();

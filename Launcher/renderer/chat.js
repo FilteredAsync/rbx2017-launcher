@@ -27,16 +27,16 @@ const chatDock = (() => {
 
   const tabCount = el('span', 'menu-count hidden');
   tabCount.id = 'nav-chat'; // core.js showCounts
-  const tab = add(el('button', 'dock-title'), icon('chat'), el('span', null, 'Chat'), tabCount);
+  const tab = add(el('button', 'dock-title'), icon('chat'), el('span', null, T('Chat')), tabCount);
   tab.type = 'button';
   tab.addEventListener('click', () => showList(!listOpen));
-  const find = UI.input({ max: 30, placeholder: 'Search friends', autocomplete: 'off', label: 'Search friends' });
+  const find = UI.input({ max: 30, placeholder: T('Search friends'), autocomplete: 'off', label: T('Search friends') });
   find.addEventListener('input', () => drawList());
   const listBox = el('div', 'chat-list');
   const list = add(el('section', 'dock-panel dock-list closed'),
-    add(el('header', 'dock-head'), tab, iconButton('pencil', 'New Chat', 'dock-button', () => pick())),
+    add(el('header', 'dock-head'), tab, iconButton('pencil', T('New Chat'), 'dock-button', () => pick())),
     add(el('div', 'dock-find'), icon('search'), find), listBox);
-  list.setAttribute('aria-label', 'Chat');
+  list.setAttribute('aria-label', T('Chat'));
   root.append(list);
 
   function showList(open, focus = true) {
@@ -82,14 +82,14 @@ const chatDock = (() => {
     const shown = convos.filter((c) => !q || has(c.title) || c.members.some((m) => !m.self && has(m.name)));
     drawPart(listBox, [q, loaded, listError, shown.map((c) => [c.id, c.title, c.unread, c.last, c.members.map((m) => [m.presence, UI.presenceWord(m)])]), windows.map((w) => w.id)], (box) => {
       for (const convo of shown) {
-        const last = convo.last ? `${convo.last.mine ? 'You: ' : convo.type === 'group' ? `${convo.last.name}: ` : ''}${convo.last.text}` : convo.type === 'group' ? 'No messages yet' : UI.presenceWord(partner(convo));
+        const last = convo.last ? (convo.last.mine ? `${T('You:')} ` : convo.type === 'group' ? `${convo.last.name}: ` : '') + convo.last.text : convo.type === 'group' ? T('No messages yet') : UI.presenceWord(partner(convo));
         const row = chatRow(partner(convo), convo.title, last, () => open(convo.id));
         row.classList.toggle('unread', Boolean(convo.unread));
         if (windows.some((win) => win.id === convo.id)) row.setAttribute('aria-current', 'true');
         row.append(add(el('span', 'chat-item-side'), convo.last ? el('time', null, dayShort(convo.last.at)) : null, convo.unread ? el('span', 'menu-count', convo.unread) : null));
         box.append(row);
       }
-      if (!box.firstChild) box.append(el('p', 'chat-none', listError || (!loaded ? 'Loading…' : q ? 'Nobody by that name.' : 'Add friends to chat with them.')));
+      if (!box.firstChild) box.append(el('p', 'chat-none', listError || (!loaded ? T('Loading…') : q ? T('Nobody by that name.') : T('Add friends to chat with them.'))));
     });
   }
   function chatRow(person, title, line, onClick) {
@@ -100,8 +100,8 @@ const chatDock = (() => {
   }
   const partner = (convo) => convo.members.find((m) => !m.self) || convo.members[0];
   const sameDay = (one, two) => new Date(one).toDateString() === new Date(two).toDateString();
-  const clock = (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  const dayShort = (iso) => (sameDay(iso, Date.now()) ? clock(iso) : new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }));
+  const clock = (iso) => new Date(iso).toLocaleTimeString(Lang.locale, { hour: 'numeric', minute: '2-digit' });
+  const dayShort = (iso) => (sameDay(iso, Date.now()) ? clock(iso) : new Date(iso).toLocaleDateString(Lang.locale, { month: 'short', day: 'numeric' }));
 
   // --- a chat's window ----------------------------------------------------------------
 
@@ -179,21 +179,21 @@ const chatDock = (() => {
     win.headFacts = facts;
     const group = convo.type === 'group';
     const other = partner(convo);
-    const state = group ? `${convo.members.length} people` : UI.presenceOf(other) === 'offline' ? '' : UI.presenceWord(other);
+    const state = group ? plural(convo.members.length, 'person', 'people') : UI.presenceOf(other) === 'offline' ? '' : UI.presenceWord(other);
     const title = add(el('button', 'dock-title'), UI.personPicture(other), add(el('span', 'dock-words'), el('b', null, convo.title), state ? el('span', null, state) : null),
       win.closed && convo.unread ? el('span', 'menu-count', convo.unread) : null);
     title.type = 'button';
-    title.title = win.closed ? 'Open' : 'Minimize';
+    title.title = win.closed ? T('Open') : T('Minimize');
     title.setAttribute('aria-expanded', String(!win.closed));
     title.addEventListener('click', () => fold(win, !win.closed));
-    const gear = iconButton('cog', 'Options', 'dock-button');
+    const gear = iconButton('cog', T('Options'), 'dock-button');
     const others = convo.members.filter((m) => !m.self);
-    const profile = (m) => [group ? m.name : 'View Profile', ['profile', { id: String(m.userId) }]];
-    const menu = () => (!group ? [profile(other)] : [...others.map(profile), ['Add Friends', () => pick(win), 'menu-line'], ['Rename', () => rename(win)],
-      ...(convo.isOwner ? others.map((m) => [`Remove ${m.name}`, () => removeMember(win, m)]) : []), ['Leave', () => leaveGroup(win)]]);
+    const profile = (m) => [group ? m.name : T('View Profile'), ['profile', { id: String(m.userId) }]];
+    const menu = () => (!group ? [profile(other)] : [...others.map(profile), [T('Add Friends'), () => pick(win), 'menu-line'], [T('Rename'), () => rename(win)],
+      ...(convo.isOwner ? others.map((m) => [T('Remove {0}', m.name), () => removeMember(win, m)]) : []), [T('Leave'), () => leaveGroup(win)]]);
     win.head.classList.toggle('new', Boolean(win.closed && convo.unread));
     win.head.replaceChildren(title, ...(win.closed ? [] : [add(el('div', 'more-menu'), gear, UI.popover(gear, (box) => UI.menuRows(box, menu()), 'menu-list'))]),
-      iconButton('close', 'Close', 'dock-button', () => shut(win)));
+      iconButton('close', T('Close'), 'dock-button', () => shut(win)));
   }
 
   // The box to type in, or why there is none; what is being typed stays.
@@ -205,7 +205,7 @@ const chatDock = (() => {
       return;
     }
     if (win.input) return;
-    const input = UI.input({ max: maxText, placeholder: 'Send a message', autocomplete: 'off', label: `Message ${convo.title}` });
+    const input = UI.input({ max: maxText, placeholder: T('Send a message'), autocomplete: 'off', label: T('Message {0}', convo.title) });
     const form = add(el('form', 'chat-form'), input);
     let typed = 0;
     let sending = false;
@@ -240,12 +240,12 @@ const chatDock = (() => {
     const { box, shown } = win;
     const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     const nodes = [];
-    if (win.hasOlder) nodes.push(button('Older messages', 'btn-secondary btn-xs chat-older', () => older(win)));
-    if (!shown.length) nodes.push(el('p', 'chat-none', 'Say hi!'));
+    if (win.hasOlder) nodes.push(button(T('Older messages'), 'btn-secondary btn-xs chat-older', () => older(win)));
+    if (!shown.length) nodes.push(el('p', 'chat-none', T('Say hi!')));
     shown.forEach((m, i) => {
       const before = shown[i - 1];
       const newDay = !before || !sameDay(before.at, m.at);
-      if (newDay) nodes.push(el('p', 'chat-day', `${sameDay(m.at, Date.now()) ? 'Today' : new Date(m.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} | ${clock(m.at)}`));
+      if (newDay) nodes.push(el('p', 'chat-day', `${sameDay(m.at, Date.now()) ? T('Today') : new Date(m.at).toLocaleDateString(Lang.locale, { month: 'short', day: 'numeric' })} | ${clock(m.at)}`));
       const run = !newDay && before.from === m.from && new Date(m.at) - new Date(before.at) < CHAT_RUN_MS;
       const row = el('div', `chat-msg ${m.mine ? 'mine' : 'theirs'}${run ? ' run' : ''}`);
       if (!m.mine) row.append(run ? el('span', 'chat-msg-gap') : UI.avatarPicture(m.from, m.name));
@@ -258,7 +258,7 @@ const chatDock = (() => {
   }
   function showTyping(win, names) {
     const who = Array.isArray(names) ? names : [];
-    win.typing.textContent = who.length ? `${who.join(', ')} ${who.length === 1 ? 'is' : 'are'} typing…` : '';
+    win.typing.textContent = !who.length ? '' : who.length === 1 ? T('{0} is typing…', who[0]) : T('{0} are typing…', who.join(', '));
   }
 
   async function markRead(win) {
@@ -309,15 +309,15 @@ const chatDock = (() => {
     return true;
   }
   async function rename(win) {
-    const title = await UI.promptBox({ title: 'Rename Group', label: 'Name', value: win.convo.customTitle || '', max: 50, yes: 'Save' });
+    const title = await UI.promptBox({ title: T('Rename Group'), label: T('Name'), value: win.convo.customTitle || '', max: 50, yes: T('Save') });
     if (title !== null && await change(win, 'rename', { title })) refresh(win);
   }
   async function removeMember(win, member) {
-    if (!await UI.confirmBox({ title: 'Remove from Group', text: `Remove ${member.name} from this group?`, yes: 'Remove', className: 'btn-primary' })) return;
+    if (!await UI.confirmBox({ title: T('Remove from Group'), text: T('Remove {0} from this group?', member.name), yes: T('Remove'), className: 'btn-primary' })) return;
     if (await change(win, 'remove', { userId: member.userId })) refresh(win);
   }
   async function leaveGroup(win) {
-    if (!await UI.confirmBox({ title: 'Leave Group', text: `Leave “${win.convo.title}”?`, yes: 'Leave', className: 'btn-primary' })) return;
+    if (!await UI.confirmBox({ title: T('Leave Group'), text: T('Leave “{0}”?', win.convo.title), yes: T('Leave'), className: 'btn-primary' })) return;
     if (await change(win, 'leave', {})) shut(win);
   }
 
@@ -326,24 +326,24 @@ const chatDock = (() => {
     const chosen = new Set();
     const grid = add(el('div', 'picker-grid'), UI.loadingState());
     const name = UI.input({ max: 50 });
-    const nameField = add(el('div', 'hidden'), UI.field('Group name', name));
-    const start = button(win ? 'Add' : 'Chat', 'btn-primary', async () => {
+    const nameField = add(el('div', 'hidden'), UI.field(T('Group name'), name));
+    const start = button(win ? T('Add') : T('Chat'), 'btn-primary', async () => {
       const userIds = [...chosen];
-      if (!userIds.length) { feedback('Pick a friend first.'); return; }
+      if (!userIds.length) { feedback(T('Pick a friend first.')); return; }
       if (!win && userIds.length === 1) { UI.closeDialog(); startWith(userIds[0]); return; }
       const result = await ask(win ? api.talk('POST', `chat/${win.id}/add`, { userIds }) : api.talk('POST', 'chat/group', { userIds, title: name.value }));
       if (!result.ok) { feedback(result.error); return; }
       UI.closeDialog();
-      if (result.data.rejected && result.data.rejected.length) feedback(`Couldn’t add ${result.data.rejected.join(', ')}.`);
+      if (result.data.rejected && result.data.rejected.length) feedback(T('Couldn’t add {0}.', result.data.rejected.join(', ')));
       await loadList();
       if (win) refresh(win); else open(result.data.conversation.id);
     });
-    const box = UI.openDialog({ title: win ? 'Add Friends' : 'New Chat', body: add(el('div', 'chat-picker form'), nameField, grid), buttons: [start, button('Cancel', 'btn-secondary', UI.closeDialog)] });
+    const box = UI.openDialog({ title: win ? T('Add Friends') : T('New Chat'), body: add(el('div', 'chat-picker form'), nameField, grid), buttons: [start, button(T('Cancel'), 'btn-secondary', UI.closeDialog)] });
     const got = await ask(api.friends());
     if (!box.open()) return;
     const inIt = new Set(win ? win.convo.members.map((m) => m.userId) : []);
     const friends = (got.data.friends || []).filter((friend) => !inIt.has(friend.userId));
-    if (!friends.length) { grid.replaceChildren(el('p', 'chat-none', !got.ok ? got.error : win ? 'All your friends are in it already.' : 'No friends yet.')); return; }
+    if (!friends.length) { grid.replaceChildren(el('p', 'chat-none', !got.ok ? got.error : win ? T('All your friends are in it already.') : T('No friends yet.'))); return; }
     grid.replaceChildren(...friends.map((friend) => {
       const chip = el('button', 'picker-friend');
       chip.type = 'button';

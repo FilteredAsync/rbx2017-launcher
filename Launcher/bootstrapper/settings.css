@@ -1,0 +1,15 @@
+/* The settings of a standalone install, in the bootstrapper's own look. */
+html, body { height: 100%; margin: 0; }
+body { box-sizing: border-box; display: flex; flex-direction: column; padding: 8px 20px 14px; background: #fff; color: #191919; font: 15px "Segoe UI", "DejaVu Sans", sans-serif; cursor: default; user-select: none; }
+label { display: flex; align-items: center; justify-content: space-between; height: 46px; border-top: 1px solid #e3e3e3; }
+label:first-child { border-top: 0; }
+select { width: 200px; height: 32px; padding: 0 8px; border: 1px solid #b8b8b8; border-radius: 3px; background: #fff; color: inherit; font: inherit; }
+input { width: 18px; height: 18px; margin: 0; accent-color: #00a2ff; }
+[hidden] { display: none !important; }
+p { margin: 0; color: #757575; font-size: 13px; line-height: 18px; }
+form p { margin: -6px 0 10px; padding-right: 60px; }
+#said { min-height: 18px; color: #d86868; }
+footer { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 12px; border-top: 1px solid #e3e3e3; color: #757575; font-size: 13px; }
+button { height: 32px; padding: 0 14px; border: 1px solid #b8b8b8; border-radius: 3px; background: #fff; color: #191919; font: inherit; cursor: pointer; }
+button:hover { box-shadow: 0 1px 3px rgba(150, 150, 150, .74); }
+select:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid #00a2ff; outline-offset: 1px; }

@@ -143,7 +143,7 @@ async function start(identity, body) {
     if (changed) {
       log(`${identity.name} (${identity.userId}): ${changed} is not the one from this server`);
       if (required() && changed.toLowerCase() === 'd3d11.dll') return { error: 'The game graphics have changed. Press Play again.' };
-      if (required()) return { error: 'The game files on this PC were changed. Download them again (Settings > Network).', repair: true };
+      if (required()) return { error: 'The game files on this PC were changed. Download them again (Settings > Storage).', repair: true };
     }
   }
   const started = Date.now();

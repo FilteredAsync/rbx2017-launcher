@@ -54,7 +54,7 @@ test('newer Enum items still become the nearest item', ['2017'], () => {
 });
 
 test('local Random = Random.new() gets the Random stand-in', ['2017'], () => {
-  assert.ok(convert('local Random = Random.new()\nreturn Random').includes('local Random = {new = '));
+  assert.ok(convert('local Random = Random.new()\nreturn Random').includes('local Random = {} do '));
 });
 
 test('local math = math still gets math.clamp', ['2017'], () => {
@@ -547,6 +547,33 @@ test('nothing asks about a player who has left', [], () => {
   assert.strictEqual(applied.size, 1);
   assert.ok(fixed.includes('if #module.Cache == 0 then module:SetupBase() end') && fixed.includes('if not player.Parent then connection:Disconnect() return end') && !fixed.includes(':Wait()'), fixed);
   assert.strictEqual(gamepatches.apply(fixed, new Set(), own), fixed); // converted again
+});
+
+// Newer instances of a file become SpecialService's (lib/specialservice/fromplace.js).
+test('a ProximityPrompt and a Highlight of a newer place', ['2017'], () => {
+  const place = Buffer.from('<roblox version="4"><Item class="Workspace" referent="W"><Properties><string name="Name">Workspace</string></Properties>'
+    + '<Item class="Part" referent="P"><Properties><string name="Name">Door</string></Properties>'
+    + '<Item class="ProximityPrompt" referent="X"><Properties><string name="ActionText">Open; now \u00e9</string><bool name="Enabled">true</bool><token name="Exclusivity">2</token><float name="HoldDuration">1.5</float><token name="KeyboardKeyCode">102</token>'
+    + '<string name="Name">Use</string><string name="ObjectText">A &amp; B</string><token name="Style">0</token><Vector2 name="UIOffset"><X>0</X><Y>-5</Y></Vector2></Properties></Item>'
+    + '<Item class="Highlight" referent="H"><Properties><Ref name="Adornee">P</Ref><Color3 name="FillColor"><R>0</R><G>1</G><B>0</B></Color3><float name="FillTransparency">0.5</float><string name="Name">Highlight</string><BinaryString name="Tags">TWluZQ==</BinaryString></Properties></Item>'
+    + '<Item class="UIGradient" referent="G"><Properties><ColorSequence name="Color">0 1 0 0 0 1 0 0 1 0 </ColorSequence><string name="Name">G</string><NumberSequence name="Transparency">0 0 0 1 1 0 </NumberSequence></Properties></Item>'
+    + '<Item class="Script" referent="S"><Properties><string name="Name">S</string><ProtectedString name="Source"><![CDATA[script.Parent.Use.Triggered:Connect(function() script.Parent.Highlight.Enabled = false end) Instance.new("UICorner")]]></ProtectedString></Properties></Item></Item></Item></roblox>');
+  const done = placefile.convertPlace(place, {});
+  const out = String(done.output);
+  assert.ok(out.includes('<string name="Value">Radon:ProximityPrompt; ActionText=Open\\s now \u00e9; ObjectText=A &amp; B; KeyboardKeyCode=F; HoldDuration=1.5; Exclusivity=AlwaysShow; UIOffset=0, -5</string>'), out);
+  assert.ok(out.includes('<string name="Name">Use</string>') && !out.includes('class="ProximityPrompt"'), out);
+  assert.ok(/<string name="Value">Radon:Highlight; FillColor=0, 1, 0<\/string><\/Properties><Item class="ObjectValue"[^>]*><Properties><string name="Name">__Adornee<\/string><Ref name="Value">P<\/Ref>/.test(out), out);
+  assert.ok(out.includes(Buffer.from('Mine\0RadonInstance').toString('base64')), out);
+  assert.ok(out.includes('Radon:UIGradient; Color=0, 1, 0, 0 | 1, 0, 0, 1; Transparency=0, 0, 0 | 1, 1, 0'), out);
+  assert.ok(out.includes('__rbx2017.Event(__rbx2017.K[script.Parent.Use], "Triggered"):Connect(') && out.includes('__rbx2017.K[script.Parent.Highlight].Enabled = false') && out.includes('__rbx2017.F.New("UICorner")'), out);
+  assert.deepStrictEqual([done.counts.unknownClasses.size, done.counts.newerInstances.get('Highlight')], [0, 1]);
+  // Again, and with the step off.
+  assert.ok(String(placefile.convertPlace(done.output, {}).output).includes('Radon:ProximityPrompt; ActionText=Open'));
+  const off = placefile.convertPlace(place, { steps: { newer: false } });
+  assert.ok(!String(off.output).includes('Radon:') && off.counts.unknownClasses.get('ProximityPrompt') === 1);
+  // A model's scripts must not wait for a service the game may not have.
+  const model = String(placefile.convertPlace(Buffer.from('<roblox version="4"><Item class="Script" referent="S"><Properties><string name="Name">S</string><ProtectedString name="Source">Instance.new("UICorner", f)</ProtectedString></Properties></Item></roblox>'), { model: true }).output);
+  assert.ok(!model.includes('SpecialService'), model);
 });
 
 // --- converting in a process of its own (lib/convertchild.js) ---------------------

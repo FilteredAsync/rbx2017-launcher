@@ -6,7 +6,7 @@
 //   POST report { about, id, reason, text }
 //     about: player (user ID or name) | game (place ID) | item (asset ID)
 //            group | shout (group ID) | post (group ID + postId) | message
-//            chat (with one friend)
+//            chat (with one friend) | ad (its ID)
 //
 // The words of a message, a post or a shout are read here, never taken from
 // the page, and only from what the player can see themselves. They are kept
@@ -66,6 +66,13 @@ const KINDS = {
     const message = require('./messages').get(body.id, who.userId);
     if (!message || message.to !== Number(who.userId) || !(message.from > 0)) return fail(404, 'No such message.');
     return { reportedId: message.from, title: `Message "${message.subject}"`, words: message.body, text: body.text };
+  },
+
+  ad(who, body) {
+    const ads = require('./ads');
+    const ad = ads.get(body.id);
+    if (!ad || ad.status !== 'approved') return fail(404, 'That ad is gone.');
+    return { reportedId: ad.userId, title: `Ad "${ad.title}"`, target: { kind: 'ad', id: ad.id }, text: String(body.text || '') };
   },
 
   chat(who, body) {

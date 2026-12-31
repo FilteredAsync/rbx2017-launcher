@@ -79,39 +79,38 @@ music.addEventListener('ended', () => {
   updateMusic();
 });
 
-// --- Settings > Sound -------------------------------------------------------------------------
+// --- Settings > Theme: Music ------------------------------------------------------------------
 
-const soundPanel = settingsPanel('sound', 'Sound');
-const soundBox = settingsPart(soundPanel, 'Music');
+const soundBox = settingsPart(themePanel, T('Music'));
 const volumeBar = el('input', 'volume');
 volumeBar.type = 'range';
 [volumeBar.min, volumeBar.max, volumeBar.step] = ['0', '100', '5'];
-volumeBar.setAttribute('aria-label', 'Music volume');
+volumeBar.setAttribute('aria-label', T('Music volume'));
 volumeBar.addEventListener('input', () => setMusicVolume(volumeBar.value));
 const volumeWord = el('span', 'volume-value');
-settingLine(soundBox, 'Volume', volumeBar, volumeWord);
-const musicSource = UI.select([['server', 'The server’s'], ['own', 'My own files']], 'server', 'Menu music', chooseMusic);
-settingLine(soundBox, 'Plays', musicSource, null);
+settingLine(soundBox, T('Volume'), volumeBar, volumeWord);
+const musicSource = UI.select([['server', T('The server’s')], ['own', T('My own files')]], 'server', T('Menu music'), chooseMusic);
+settingLine(soundBox, T('Plays'), musicSource, null);
 const musicNow = el('span', 'text-secondary');
-settingLine(soundBox, 'Now', musicNow, null);
-const musicFiles = settingsPart(soundPanel, 'My Music');
+settingLine(soundBox, T('Now'), musicNow, null);
+const musicFiles = settingsPart(themePanel, T('My Music'));
 const musicList = musicFiles.appendChild(el('div'));
 {
   const status = el('span', 'status');
   status.id = 'music-status';
-  add(musicFiles, add(el('div', 'button-row'), button('Add Music', 'btn-secondary btn-sm', addMusic), el('span', 'text-secondary', 'MP3, OGG, WAV or M4A, up to 50 MB each'), status));
+  add(musicFiles, add(el('div', 'button-row'), button(T('Add Music'), 'btn-secondary btn-sm', addMusic), el('span', 'text-secondary', T('MP3, OGG, WAV or M4A, up to 50 MB each')), status));
 }
 
 function drawSound(mine, own, available) {
   const volume = musicVolume();
   if (document.activeElement !== volumeBar || Number(volumeBar.value) !== volume) volumeBar.value = String(volume);
-  volumeWord.textContent = volume ? `${volume}%` : 'Off';
+  volumeWord.textContent = volume ? `${volume}%` : T('Off');
   if (document.activeElement !== musicSource) musicSource.value = own ? 'own' : 'server';
-  musicNow.textContent = !available ? 'No music yet' : !volume ? 'Off' : own && ownTrack ? ownTrack.name : 'The server’s music';
+  musicNow.textContent = !available ? T('No music yet') : !volume ? T('Off') : own && ownTrack ? ownTrack.name : T('The server’s music');
   // Drawn again only when it changed: this runs every few seconds.
   drawPart(musicList, [mine.files.map((file) => file.id), ownTrack && ownTrack.id], (box) => {
     for (const file of mine.files) {
-      const row = settingLine(box, file.name, UI.megabytes(file.size), button('Remove', 'btn-secondary btn-xs', () => removeMusic(file)));
+      const row = settingLine(box, file.name, UI.megabytes(file.size), button(T('Remove'), 'btn-secondary btn-xs', () => removeMusic(file)));
       row.className = `setting-row music-file${ownTrack && ownTrack.id === file.id ? ' on' : ''}`;
       row.title = file.name;
     }
@@ -123,7 +122,7 @@ function applyMusic(info) {
   updateMusic();
 }
 
-const SKIP_WORDS = { type: 'not MP3, OGG, WAV or M4A', empty: 'empty', big: 'over 50 MB', full: 'you have 50 files' };
+const SKIP_WORDS = { type: T('not MP3, OGG, WAV or M4A'), empty: T('empty'), big: T('over 50 MB'), full: T('you have 50 files') };
 async function addMusic() {
   setStatus('music-status', '');
   const added = await ask(api.addMusic());
@@ -131,7 +130,7 @@ async function addMusic() {
   if (!added.data || added.data.canceled) return;
   applyMusic(added.data.music);
   const skipped = added.data.skipped || [];
-  if (skipped.length) setStatus('music-status', `Skipped ${skipped.map((entry) => `${entry.name} (${SKIP_WORDS[entry.reason] || entry.reason})`).join(', ')}.`, 'error');
+  if (skipped.length) setStatus('music-status', T('Skipped {0}.', skipped.map((entry) => `${entry.name} (${SKIP_WORDS[entry.reason] || entry.reason})`).join(', ')), 'error');
 }
 
 async function removeMusic(file) {

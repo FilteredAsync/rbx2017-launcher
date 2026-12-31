@@ -1,17 +1,22 @@
 # Game graphics
 
 Better light for the 2017 client: `radonfx.dll`, which lies next to the game as
-`d3d11.dll` while a player has Settings > Theme > Game Graphics on. Off by
-default. The client itself is not changed.
+`d3d11.dll` while a game runs. Off by default: then it only passes the client's
+calls on and draws nothing, so that the Shaders row in the game's own menu can
+switch it on while playing (it cannot be loaded into a game that already draws).
+Without that row (`../patch-client-menu.py`), on Linux, and when the server says
+so (`IDLE` in lib/shaders.js), it is there only while Settings > Theme > Game
+Graphics is on.
 
-    python build.py            Webserver/node/shaders/radonfx.dll
-    python build.py --check    is the one in the repo made from this source?
+    python build.py            Webserver/node/shaders/radonfx.dll and radondlss.exe
+    python build.py --check    are the ones in the repo made from this source?
     python build.py --tests --out DIR/d3d11.dll
 
 Needs Visual Studio 2022 with C++ and a Windows SDK. With the same versions of
 both the same source gives the same bytes, in whatever folder it lies. Commit
-the DLL together with the source: servers hand it out, and only accept a game
-that has exactly this one (lib/shaders.js, lib/playguard.js).
+both together with the source: servers hand it out, and only accept a game
+that has exactly this DLL (lib/shaders.js, lib/playguard.js). The DLL carries the
+checksum of `radondlss.exe` and starts no other.
 
 ## How it works
 
@@ -54,12 +59,52 @@ Cards without Direct3D 11 (feature level 11_0) and Windows' software drawing are
 left alone. When the card has no room for a level it goes down to the next one;
 when nothing works, the game goes on without us.
 
+## DLSS
+
+A switch of its own, off by default, for GeForce RTX cards: NVIDIA's DLSS at full
+size, so for smooth edges and not for more frames. It takes the place of the
+level's own smooth edges and also works with the level off. DLSS 4 is NVIDIA's
+model K, DLSS 4.5 its model M.
+
+NVIDIA's `nvngx_dlss.dll` is for 64-bit programs only, the game is a 32-bit one.
+So `src/dlss.cpp` starts a small 64-bit program (`dlss/helper.cpp`). Both use the
+same pictures on the graphics card and tell each other through a fence when it
+is their turn. The DLL waits 40 ms at most: after that the frame goes on without
+DLSS, a program that hangs or ends is started again, and after the third time
+DLSS stays off for that game.
+
+DLSS puts several frames together, so it has to know where everything was:
+
+- the world is drawn shifted by a part of a pixel, another one in every frame:
+  the client's own camera block is changed while solid things, sky and water are
+  drawn, and put back before signs, names and the interface (`src/calls.cpp`);
+- what stands still gets its movement from its depth and the last frame's camera
+  (`hlsl/motion.hlsl`);
+- what moves by itself (players, loose parts) is drawn twice more with the
+  client's own vertex shaders, once with this frame's places and once with the
+  last one's; the difference is its movement (`src/moves.cpp`, `hlsl/moved.hlsl`);
+- after a jump of the camera it starts anew.
+
+`dlss/ngx.h` has the few declarations it needs, written for this. NVIDIA's file is
+not in here and must not be: the player's launcher downloads it from NVIDIA's page
+once the player says so (`Launcher/dlss.js`, which also has its version, size and
+checksum), and the driver takes only files that NVIDIA signed. `DLSS` in
+lib/shaders.js on the server takes the switch away from everybody.
+
 ## Talking to the launcher
 
 `RADON_SHADERS_FILE` names a small text file the DLL looks at twice a second;
 without it nothing happens at all. Next to it the DLL writes the same name with
 `.status`. Both are described in `src/settings.cpp`, the launcher's side is
 `Launcher/shaders.js`.
+
+## Talking to the game's menu
+
+`src/menu.cpp`: three numbers in the client's data, found by a mark that
+`../patch-client-menu.py` leaves there. The rows write the frame rate and the
+level somebody picked, the DLL writes what is on. The launcher hears of a pick
+through `.status` (`picks` counts them), so its settings and the menu's stay the
+same. The worst wrong numbers can do there is another level or frame rate.
 
 ## Players' effects
 

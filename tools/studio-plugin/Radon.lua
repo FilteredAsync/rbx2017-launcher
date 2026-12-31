@@ -1,11 +1,13 @@
 -- Radon's plugin for Roblox Studio 2017.
 --
 -- 2017 only runs Lua 5.1 as it was then. The server translates scripts that
--- ask for more (Webserver/node/lib/scriptmodes.js) before a game's servers run
+-- use more (Webserver/node/lib/scriptmodes.js) before a game's servers run
 -- them; this plugin does the same for Play Solo and Run in Studio, and puts
 -- the two marks on scripts:
 --   --!luau        the script is written in Luau
 --   --!backports   Lua, with the functions Roblox added after 2017
+-- Its window SpecialService (Window.lua) makes newer instances, sets their
+-- properties, and has the reference of everything Radon adds.
 --
 -- While a place is open, changed scripts go to the server and their
 -- translations are kept in the plugin's settings. Pressing Play makes a copy
@@ -40,15 +42,33 @@ local function firstMark(source)
 	return nil
 end
 
--- What a script asks for: "luau", "backports", "service" (it only uses
--- SpecialService) or nil.
-local function asks(source, whole)
-	if source:sub(1, 10) == "--[[2017]]" then return nil end -- the converter made it
-	local mark = firstMark(source)
-	if mark and LUAU[mark] then return "luau" end
-	if mark == "backports" then return "backports" end
-	if whole then return "luau" end
-	return source:find("SpecialService", 1, true) and "service" or nil
+local kept = PLUGIN:GetSetting(KEY)
+if type(kept) ~= "table" or type(kept.texts) ~= "table" then kept = {texts = {}} end
+if type(kept.signs) ~= "table" then kept.signs = {sure = {}, quoted = {}, words = {"--!", "-- !", "SpecialService"}} end
+
+-- The newer classes a script uses, into a set.
+local function classesIn(source, into)
+	if source:sub(1, 10) == "--[[2017]]" and not source:find("SpecialService", 1, true) then return end -- the converter made it
+	for _, name in ipairs(kept.signs.sure) do
+		if not into[name] and source:find(name, 1, true) then into[name] = true end
+	end
+	for _, name in ipairs(kept.signs.quoted) do
+		if not into[name] and (source:find('"' .. name .. '"', 1, true) or source:find("'" .. name .. "'", 1, true)) then into[name] = true end
+	end
+end
+
+-- Whether a script may need the server's translation.
+local function asks(source)
+	if source:sub(1, 10) == "--[[2017]]" then return false end
+	for _, word in ipairs(kept.signs.words) do
+		if source:find(word, 1, true) then return true end
+	end
+	return false
+end
+
+-- A newer instance is a StringValue with its class in its text.
+local function classOf(object)
+	return object.ClassName == "StringValue" and object.Value:match("^Radon:(%w+)") or nil
 end
 
 local function hash(text)
@@ -66,10 +86,16 @@ local function hash(text)
 end
 
 local function scripts()
-	local list = {}
+	local list, classes, round = {}, {}, {} -- the scripts, the classes of the newer instances in the place, and what has a UICorner
 	local function look(object)
 		for _, child in ipairs(object:GetChildren()) do
-			if child:IsA("LuaSourceContainer") then list[#list + 1] = child end
+			if child:IsA("LuaSourceContainer") then
+				list[#list + 1] = child
+			else
+				local class = classOf(child)
+				if class then classes[class] = true end
+				if class == "UICorner" or class == "UIGradient" then round[#round + 1] = object end
+			end
 			look(child)
 		end
 	end
@@ -77,16 +103,33 @@ local function scripts()
 		local ok, service = pcall(function() return game:GetService(name) end)
 		if ok and service then look(service) end
 	end
-	return list
+	return list, classes, round
+end
+
+-- Whether a script uses SpecialService by itself (the converter's do).
+local function usesService(source)
+	return source:find('WaitForChild("SpecialService")', 1, true) ~= nil
+end
+
+-- A set of classes as a list, and as a text that goes into a script's key: the
+-- same script is translated anew when the game starts to use another class.
+local function listOf(classes)
+	local list = {}
+	for name in pairs(classes) do list[#list + 1] = name end
+	table.sort(list)
+	return list, table.concat(list, " ")
+end
+local function keyOf(source, classText)
+	return hash(source) .. (classText ~= "" and " " .. classText or "")
 end
 
 -- The translations of some texts, from the server: {{text (nil: runs as it
 -- is), service, problems}, ...}, or nil.
-local function ask(texts)
+local function ask(texts, classes)
 	local was = Http.HttpEnabled
 	Http.HttpEnabled = true
 	local ok, answer = pcall(function()
-		return Http:JSONDecode(Http:PostAsync(POST .. "studio/api/translate", Http:JSONEncode({placeId = game.PlaceId, scripts = texts})))
+		return Http:JSONDecode(Http:PostAsync(POST .. "studio/api/translate", Http:JSONEncode({placeId = game.PlaceId, scripts = texts, classes = #classes > 0 and classes or nil})))
 	end)
 	if Http.HttpEnabled ~= was then Http.HttpEnabled = was end
 	if ok and type(answer) == "table" and answer.scripts then return answer end
@@ -95,9 +138,9 @@ end
 
 -- SpecialService and the game's Luau switch, as objects from the server.
 -- (Studio only fetches objects from an asset's address.)
-local function fetch(everything)
+local function fetch(everything, docs)
 	local ok, objects = pcall(function()
-		return game:GetObjects(BASE .. "asset/?radon=special&placeId=" .. game.PlaceId .. (everything and "&all=1" or "") .. "&t=" .. math.floor(tick()))
+		return game:GetObjects(BASE .. "asset/?radon=special&placeId=" .. game.PlaceId .. (everything and "&all=1" or "") .. (docs and "&docs=1" or "") .. "&t=" .. math.floor(tick()))
 	end)
 	return ok and objects and objects[1] or nil
 end
@@ -111,9 +154,6 @@ local function put(name, source, class, parent)
 	return object
 end
 
-local kept = PLUGIN:GetSetting(KEY)
-if type(kept) ~= "table" or type(kept.texts) ~= "table" then kept = {texts = {}} end
-
 -- == The copy that Play and Run make ==
 
 -- Studio leaves its editing mode while it loads the plugins into that copy.
@@ -125,16 +165,34 @@ local function addService()
 	if not kept.service then return false end
 	put("SpecialService", kept.service, "ModuleScript", game:GetService("ReplicatedStorage"))
 	local player = game:GetService("StarterPlayer")
+	put("SpecialServiceServer", kept.client, "Script", game:GetService("ServerScriptService"))
 	put("SpecialServiceClient", kept.client, "LocalScript", player:FindFirstChild("StarterPlayerScripts") or player)
 	return true
 end
 
 local function test()
 	local late, needsService, changed = {}, false, {}
-	for _, object in ipairs(scripts()) do
+	local all, classes, round = scripts()
+	if next(classes) then needsService = true end
+	-- What it looks like is drawn in a folder in front of its other children
+	-- (Webserver/node/lib/scriptmodes.js, addLooks).
+	for _, object in ipairs(round) do
+		if object:IsA("GuiObject") and not object:FindFirstChild("SpecialServiceLook") then
+			local children = object:GetChildren()
+			Instance.new("Folder", object).Name = "SpecialServiceLook"
+			for _, child in ipairs(children) do
+				child.Parent = nil
+				child.Parent = object
+			end
+		end
+	end
+	for _, object in ipairs(all) do classesIn(object.Source, classes) end
+	local list, classText = listOf(classes)
+	for _, object in ipairs(all) do
 		local source = object.Source
-		if asks(source, kept.luau) then
-			local known = kept.texts[hash(source)]
+		if usesService(source) then needsService = true end
+		if #list > 0 or kept.luau or asks(source) then
+			local known = kept.texts[keyOf(source, classText)]
 			if known then
 				if known.service then needsService = true end
 				if known.text then
@@ -165,7 +223,7 @@ local function test()
 	spawn(function()
 		local texts = {}
 		for i, entry in ipairs(late) do texts[i] = entry.source end
-		local answer, problem = ask(texts)
+		local answer, problem = ask(texts, list)
 		if not answer then warn("Radon: " .. #late .. " script(s) could not be translated: " .. problem) end
 		local modules = 0
 		for i, entry in ipairs(late) do
@@ -256,8 +314,34 @@ local function getService()
 	local model = fetch(true)
 	if not model then return end
 	kept.service, kept.client = model.SpecialService.Source, model.SpecialServiceClient.Source
+	save()
 	return true
 end
+
+-- The window: SpecialService itself reads and writes the newer instances
+-- there, under a name that keeps it from doing anything else.
+local windowButton = toolbar:CreateButton("SpecialService", "Insert a ProximityPrompt or another newer instance, change it, and look things up", "rbxasset://textures/Radon/Special.png")
+local window, toggleWindow
+function toggleWindow()
+	window = window or require(script.Window)({
+		plugin = PLUGIN,
+		toggle = function() toggleWindow() end,
+		special = function()
+			if not kept.service and not getService() then return nil end
+			local module = Instance.new("ModuleScript")
+			module.Name, module.Source = "SpecialServiceEditor", kept.service
+			local ok, special = pcall(require, module)
+			if not ok then warn("Radon: " .. tostring(special)) end
+			return ok and special or nil
+		end,
+		docs = function()
+			local model = fetch(false, true)
+			return model and model:FindFirstChild("Docs") and Http:JSONDecode(model.Docs.Value) or nil
+		end,
+	})
+	windowButton:SetActive(window.toggle())
+end
+windowButton.Click:connect(function() toggleWindow() end)
 
 -- The switch on the game's page, and a newer SpecialService or translator
 -- after a server update.
@@ -266,10 +350,12 @@ local function lookUp()
 	if not model then return end
 	local changed = kept.luau ~= model.Luau.Value
 	kept.luau = model.Luau.Value
-	if kept.version ~= model.Version.Value then
+	if kept.version ~= model.Version.Value or #kept.signs.sure == 0 then
+		kept.signs = Http:JSONDecode(model.Signs.Value)
 		kept.texts, kept.service, kept.client, kept.version = {}, nil, nil, model.Version.Value
 		seen = {}
 		changed = true
+		if window then window.renew() end
 	end
 	if changed then save() end
 end
@@ -281,24 +367,37 @@ local pause, rest = 0, 0 -- not before this time; how long the last wait was
 local function round()
 	if tick() < pause then return end
 	local wanted, used, missing, order = {}, {}, {}, {}
-	local count, needsService = 0, false
-	for _, object in ipairs(scripts()) do
+	local count = 0
+	local all, classes = scripts()
+	local needsService = next(classes) ~= nil
+	-- What each script needs is looked up when it changes, and the classes of
+	-- all of them decide what the others are translated for.
+	for _, object in ipairs(all) do
+		local source = object.Source
+		local before = seen[object]
+		if not before or (before.source ~= source and source:sub(1, #NOTE) ~= NOTE) then
+			before = {source = source, classes = {}, asks = asks(source), service = usesService(source)}
+			classesIn(source, before.classes)
+			seen[object] = before
+			count = count + 1
+			if count % 50 == 0 then wait() end
+		end
+		for name in pairs(before.classes) do classes[name] = true end
+		needsService = needsService or before.service
+	end
+	local list, classText = listOf(classes)
+	for _, object in ipairs(all) do
 		local source = object.Source
 		local before = seen[object]
 		if source:sub(1, #NOTE) == NOTE then
 			-- Typed into during a test, and Studio kept that.
-			if before then
+			if before and before.source ~= source then
 				object.Source = before.source
 				warn("Radon: " .. object:GetFullName() .. " is translated while the game runs, so changes made then aren't kept.")
 			end
-		else
-			if not before or before.source ~= source then
-				before = {source = source, key = asks(source, kept.luau) and hash(source) or false, luau = kept.luau}
-				seen[object] = before
-			elseif before.luau ~= kept.luau then
-				before.key, before.luau = asks(source, kept.luau) and hash(source) or false, kept.luau
-			end
-			if before.key then
+		elseif before and before.source == source then
+			if #list > 0 or kept.luau or before.asks then
+				if not before.key or before.classText ~= classText then before.key, before.classText = keyOf(source, classText), classText end
 				used[before.key] = true
 				local known, lately = kept.texts[before.key], failed[before.key]
 				if known and known.service then needsService = true end
@@ -313,7 +412,7 @@ local function round()
 	end
 	-- (Also when an earlier try to get it failed.)
 	if needsService and not kept.service then
-		if getService() then save() else pause = tick() + 5 end
+		if not getService() then pause = tick() + 5 end
 	end
 	if #missing == 0 then return end
 
@@ -324,7 +423,7 @@ local function round()
 		repeat
 			texts[#texts + 1], size, at = missing[at], size + #missing[at], at + 1
 		until at > #missing or size + #missing[at] > 1000000 or #texts >= 500 or alone[order[from]] or alone[order[at]]
-		local answer, problem = ask(texts)
+		local answer, problem = ask(texts, list)
 		if not answer then
 			-- One of them may be too much for the server: next time each by itself.
 			if #texts > 1 then
@@ -362,7 +461,10 @@ spawn(function()
 				asked, place = tick(), game.PlaceId
 				lookUp()
 			end
+			local started = tick()
 			local ok, problem = pcall(round)
+			-- (Looking through a very big place takes a moment.)
+			wait(math.min(20, (tick() - started) * 10))
 			if not ok and complained.round ~= problem then
 				complained.round = problem
 				warn("Radon: " .. tostring(problem))

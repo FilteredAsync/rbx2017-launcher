@@ -11,7 +11,9 @@
 //   POST /api/signup  {name, password, turnstile?, invitedBy?} -> {account}
 //   POST /api/logout
 //   GET  /api/me        -> {account|null, robux|null, moderation|null, turnstile: site key|null}
-//   GET|POST /api/account/...   settings: 2-step verification, linked accounts, a new username
+//   GET|POST /api/account/...   settings: 2-step verification, linked accounts, a new username,
+//        and account/settings: privacy, notifications, language
+//   GET  /api/badges            the website's badges and what they are for (cached)
 //   POST /api/moderation/<acknowledge|appeal>   a warning's or ban's page
 //   GET  /api/my/robux          your R$: how you earn it and the last changes
 //   GET|POST /api/my/avatar, /api/my/outfits...   what you wear, and saved outfits
@@ -411,13 +413,13 @@ async function wholeInventory(load) {
 async function inventoryPage(context, userId) {
   const category = new URL(context.request.url).searchParams.get('category') || 'hats';
   if (category !== 'all' && !CATEGORY_KEYS.has(category)) return json({ error: 'Unknown category.' }, 400);
-  const token = new URL(context.request.url).searchParams.get('mine') === '1' ? sessionOf(context.request) : null;
+  let token = new URL(context.request.url).searchParams.get('mine') === '1' ? sessionOf(context.request) : null;
   const produce = async () => {
     const load = (key) => ask(context, 'GET', `inventory?userId=${userId}&category=${encodeURIComponent(key)}`, { token });
     let result = await load(category);
     // A server that has no "all" yet: put its categories together.
     if (category === 'all' && result.status === 400) result = await wholeInventory(load);
-    if (result.status !== 200) return { status: result.status === 404 ? 404 : 502, type: 'application/json; charset=utf-8', body: JSON.stringify({ error: result.data.error || 'Could not load this inventory.' }), maxAge: 60 };
+    if (result.status !== 200) return { status: [403, 404].includes(result.status) ? result.status : 502, type: 'application/json; charset=utf-8', body: JSON.stringify({ error: result.data.error || 'Could not load this inventory.' }), maxAge: 60 };
     const data = result.data;
     const body = {
       userId: Number(data.userId), name: String(data.name || ''), category,
@@ -428,7 +430,12 @@ async function inventoryPage(context, userId) {
     };
     return { status: 200, type: 'application/json; charset=utf-8', body: JSON.stringify(body), maxAge: 60 };
   };
-  if (!token) return cached(context, `/inventory/${userId}?category=${category}`, produce);
+  if (!token) {
+    const open = await cached(context, `/inventory/${userId}?category=${category}`, produce);
+    // Kept to friends: ask again as whoever is looking.
+    if (open.status !== 403 || !sessionOf(context.request)) return open;
+    token = sessionOf(context.request);
+  }
   const own = await produce();
   return reply(JSON.parse(own.body), own.status);
 }
@@ -709,6 +716,13 @@ function announcements(context) {
 function socialRoute(context, route) {
   const method = context.request.method === 'POST' ? 'POST' : 'GET';
   if (route === 'friends/all') return passOn(context, 'GET', 'friends');
+  if (route === 'account/settings') return passOn(context, method, route);
+  if (route === 'badges') {
+    return cached(context, '/badges', async () => {
+      const result = await ask(context, 'GET', 'badges');
+      return { status: result.status, type: 'application/json; charset=utf-8', body: JSON.stringify(result.data), maxAge: 3600 };
+    });
+  }
   if (/^(?:follow|unfollow|block|unblock|report|profile|profile\/games)$/.test(route)) return passOn(context, 'POST', route);
   if (route === 'following') return passOn(context, 'GET', 'following');
   if (route === 'my/games') return passOn(context, 'GET', 'my-games');

@@ -50,10 +50,10 @@
       form.appendChild(box);
       return box;
     }
-    var name = text(signup ? "Username (don't use your real name)" : 'Username', 'text', 'username', 20);
-    var password = text(signup ? 'Password (at least ' + MIN_PASSWORD + ' characters)' : 'Password', 'password', signup ? 'new-password' : 'current-password', 200);
-    var again = signup ? text('Password again', 'password', 'new-password', 200) : null;
-    var by = signup ? text('Invited by (optional)', 'text', 'off', 21) : null;
+    var name = text(signup ? T('Username (don\'t use your real name)') : T('Username'), 'text', 'username', 20);
+    var password = text(signup ? T('Password (at least {0} characters)', MIN_PASSWORD) : T('Password'), 'password', signup ? 'new-password' : 'current-password', 200);
+    var again = signup ? text(T('Password again'), 'password', 'new-password', 200) : null;
+    var by = signup ? text(T('Invited by (optional)'), 'text', 'off', 21) : null;
     if (by) by.value = (new URLSearchParams(location.search).get('by') || '').slice(0, 21); // an invite link
 
     var check = null;
@@ -70,12 +70,12 @@
           'error-callback': function () { checkToken = ''; },
         });
       }, function () {
-        check.textContent = "The human check didn't load. Turn off blockers for this site and reload.";
+        check.textContent = T('The human check didn\'t load. Turn off blockers for this site and reload.');
       });
     }
 
     var error = form.appendChild(errorLine());
-    var submit = el('button', 'btn btn-block ' + (signup ? 'btn-green' : 'btn-secondary'), signup ? 'Sign Up' : 'Log In');
+    var submit = el('button', 'btn btn-block ' + (signup ? 'btn-green' : 'btn-secondary'), signup ? T('Sign Up') : T('Log In'));
     submit.type = 'submit';
     form.appendChild(submit);
 
@@ -83,20 +83,20 @@
       event.preventDefault();
       error.say('');
       var who = name.value.trim();
-      if (!NAME_RULE.test(who)) return error.say('Usernames are 3 to 20 letters, digits or underscores.', name);
-      if (!password.value) return error.say('Type your password.', password);
-      if (signup && password.value.length < MIN_PASSWORD) return error.say('Pick a password of at least ' + MIN_PASSWORD + ' characters.', password);
-      if (signup && again.value !== password.value) return error.say("The passwords don't match.", again);
-      if (check && !checkToken) return error.say('Finish the human check first.');
+      if (!NAME_RULE.test(who)) return error.say(T('Usernames are 3 to 20 letters, digits or underscores.'), name);
+      if (!password.value) return error.say(T('Type your password.'), password);
+      if (signup && password.value.length < MIN_PASSWORD) return error.say(T('Pick a password of at least {0} characters.', MIN_PASSWORD), password);
+      if (signup && again.value !== password.value) return error.say(T('The passwords don\'t match.'), again);
+      if (check && !checkToken) return error.say(T('Finish the human check first.'));
       submit.disabled = true;
-      submit.textContent = signup ? 'Signing up…' : 'Logging in…';
+      submit.textContent = signup ? T('Signing up…') : T('Logging in…');
       post(signup ? 'signup' : 'login', { name: who, password: password.value, turnstile: checkToken || undefined, invitedBy: by && by.value.trim() ? by.value.trim() : undefined }).then(function (result) {
         if (result.ok) { done(); return; }
         if (result.data.twoStep) { twoStep(container, result.data, me); return; }
         submit.disabled = false;
-        submit.textContent = signup ? 'Sign Up' : 'Log In';
+        submit.textContent = signup ? T('Sign Up') : T('Log In');
         if (check && window.turnstile && checkId !== null) { window.turnstile.reset(checkId); checkToken = ''; }
-        error.say(result.data.error || 'That did not work. Try again.');
+        error.say(result.data.error || T('That did not work. Try again.'));
       });
     });
 
@@ -107,20 +107,20 @@
   }
 
   // ---- the second step ----
-  var PROVIDER = { discord: 'Discord', roblox: 'Roblox' };
+  var PROVIDER = { discord: T('Discord'), roblox: T('Roblox') };
 
   // state: {challenge, methods}. A code from the app, a backup code, or a yes
   // from the linked Discord or Roblox account.
   function twoStep(container, state, me) {
     var heading = document.querySelector('.auth-card h1');
     var other = $('auth-other');
-    if (heading) heading.textContent = '2-Step Verification';
+    if (heading) heading.textContent = T('2-Step Verification');
     if (other) other.classList.add('hidden');
     var polling = null;
 
     function back(text) {
       clearTimeout(polling);
-      if (heading) heading.textContent = 'Log In';
+      if (heading) heading.textContent = T('Log In');
       if (other) other.classList.remove('hidden');
       authForm(container, 'signin', me, text);
     }
@@ -132,12 +132,12 @@
       var others = state.methods.filter(function (name) { return name !== method; });
       var list = el('ul', 'step-others');
       others.forEach(function (name) {
-        var label = name === 'totp' ? 'Use my authenticator app' : name === 'backup' ? 'Use a backup code' : 'Use my ' + PROVIDER[name] + ' account';
+        var label = name === 'totp' ? T('Use my authenticator app') : name === 'backup' ? T('Use a backup code') : T('Use my {0} account', PROVIDER[name]);
         var choose = button(label, 'link-button', function () { show(name); });
         choose.classList.remove('btn');
         list.appendChild(add(el('li'), choose));
       });
-      var cancel = button('Log in as someone else', 'link-button', function () { back(''); });
+      var cancel = button(T('Log in as someone else'), 'link-button', function () { back(''); });
       cancel.classList.remove('btn');
       list.appendChild(add(el('li'), cancel));
       container.appendChild(list);
@@ -147,27 +147,27 @@
       var app = method !== 'backup';
       var form = el('form', 'form auth-form');
       form.noValidate = true;
-      form.appendChild(el('p', 'step-text', app ? 'Type the 6-digit code from your authenticator app.' : 'Type one of your backup codes. Each works once.'));
-      var box = R.input({ max: app ? 7 : 20, label: app ? 'Code' : 'Backup code', autocomplete: 'one-time-code' });
+      form.appendChild(el('p', 'step-text', app ? T('Type the 6-digit code from your authenticator app.') : T('Type one of your backup codes. Each works once.')));
+      var box = R.input({ max: app ? 7 : 20, label: app ? T('Code') : T('Backup code'), autocomplete: 'one-time-code' });
       box.className = 'code-input' + (app ? '' : ' wide');
       box.spellcheck = false;
       box.autocapitalize = 'off';
       if (app) { box.inputMode = 'numeric'; box.placeholder = '000000'; }
       var error = errorLine();
-      var submit = el('button', 'btn btn-green btn-block', 'Verify');
+      var submit = el('button', 'btn btn-green btn-block', T('Verify'));
       submit.type = 'submit';
       add(form, box, error, submit);
       form.addEventListener('submit', function (event) {
         event.preventDefault();
         var typed = box.value.trim();
-        if (!typed) { error.say('Type the code.', box); return; }
+        if (!typed) { error.say(T('Type the code.'), box); return; }
         submit.disabled = true;
         post('login/verify', { challenge: state.challenge, method: app ? 'totp' : 'backup', code: typed }).then(function (result) {
           if (result.ok) { done(); return; }
           if (result.status === 410) { back(result.data.error); return; }
           submit.disabled = false;
           box.select();
-          error.say(result.data.error || 'That code did not work.', box);
+          error.say(result.data.error || T('That code did not work.'), box);
         });
       });
       container.appendChild(form);
@@ -179,9 +179,9 @@
     function external(provider) {
       var label = PROVIDER[provider];
       var box = el('div', 'form auth-form');
-      var text = el('p', 'step-text', 'Say yes with the ' + label + ' account you linked.');
+      var text = el('p', 'step-text', T('Say yes with the {0} account you linked.', label));
       var error = errorLine();
-      var open = button('Continue with ' + label, 'btn-primary btn-block', function () {
+      var open = button(T('Continue with {0}', label), 'btn-primary btn-block', function () {
         // Opened by the click itself, so pop-up blockers let it through.
         var page = window.open('about:blank', '_blank');
         if (page) page.opener = null;
@@ -192,20 +192,20 @@
           if (!result.ok) {
             if (page) page.close();
             if (result.status === 410) { back(result.data.error); return; }
-            error.say(result.data.error || 'That did not work. Try again.');
+            error.say(result.data.error || T('That did not work. Try again.'));
             return;
           }
           if (page) page.location.replace(result.data.url);
           else {
             // Blocked: a plain link instead, since this page has to stay open.
-            var link = a(result.data.url, 'btn btn-primary btn-block', 'Open ' + label);
+            var link = a(result.data.url, 'btn btn-primary btn-block', T('Open {0}', label));
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
             open.replaceWith(link);
           }
-          text.textContent = 'Waiting for your answer on ' + label + '.';
+          text.textContent = T('Waiting for your answer on {0}.', label);
           if (!box.querySelector('.loading-dots')) box.insertBefore(R.loadingState(), text);
-          open.textContent = 'Open ' + label + ' again';
+          open.textContent = T('Open {0} again', label);
           clearTimeout(polling);
           poll(0);
         });
@@ -214,7 +214,7 @@
         polling = setTimeout(function () {
           post('login/poll', { challenge: state.challenge }).then(function (result) {
             if (result.ok && result.data.account) { done(); return; }
-            if (result.status === 410 || tries > 300) { back(result.data.error || 'That took too long. Log in again.'); return; }
+            if (result.status === 410 || tries > 300) { back(result.data.error || T('That took too long. Log in again.')); return; }
             poll(tries + 1);
           });
         }, 2000);
@@ -258,11 +258,11 @@
       if (!result.games) return;
       if (!result.stale) {
         var playing = result.games.reduce(function (sum, game) { return sum + game.playing; }, 0);
-        if (playing) $('online-count').textContent = R.plural(playing, 'player', 'players') + ' online now';
+        if (playing) $('online-count').textContent = T('{0} online now', R.plural(playing, 'player', 'players'));
       }
-      if (!result.games.length) { rows.appendChild(R.emptyState('No games yet.')); return; }
-      rows.appendChild(R.gameRow('Popular', R.sorted(result.games, 'popular').slice(0, 18), '/games?sort=popular'));
-      rows.appendChild(R.gameRow('Recently Added', R.sorted(result.games, 'recent').slice(0, 18), '/games?sort=recent'));
+      if (!result.games.length) { rows.appendChild(R.emptyState(T('No games yet.'))); return; }
+      rows.appendChild(R.gameRow(T('Popular'), R.sorted(result.games, 'popular').slice(0, 18), '/games?sort=popular'));
+      rows.appendChild(R.gameRow(T('Recently Added'), R.sorted(result.games, 'recent').slice(0, 18), '/games?sort=recent'));
       mosaic(result.games);
     });
   }
@@ -287,9 +287,9 @@
       var list = $('release-info');
       if (!info || !list) return;
       function row(label, value) { add(list, add(el('div'), el('dt', null, label), el('dd', null, value))); }
-      row('Version', info.version);
-      if (info.size) row('Size', Math.round(info.size / 1048576) + ' MB');
-      if (info.date) row('Updated', R.dayText(info.date));
+      row(T('Version'), info.version);
+      if (info.size) row(T('Size'), Math.round(info.size / 1048576) + ' MB');
+      if (info.date) row(T('Updated'), R.dayText(info.date));
     });
   }
 

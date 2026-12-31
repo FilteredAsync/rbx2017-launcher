@@ -10,6 +10,7 @@ const { electronDist, win, nsis, ...base } = require('../package.json').build;
 module.exports = {
   ...base,
   files: [...base.files, 'linux.js', 'linuxstudio.js'],
+  extraFiles: base.extraFiles.filter((entry) => entry.to !== 'studio.ico'),
   extraResources: [{ from: 'build/icon.png', to: 'icon.png' }],
   linux: {
     target: [{ target: 'AppImage', arch: ['x64'] }],

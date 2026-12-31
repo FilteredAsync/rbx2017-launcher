@@ -25,6 +25,7 @@
 // Rules live in lib/chat.js and lib/messages.js.
 
 const accounts = require('./accounts');
+const accountsettings = require('./accountsettings');
 const chat = require('./chat');
 const messages = require('./messages');
 const friends = require('./friends');
@@ -53,9 +54,9 @@ module.exports = function talkApi({ sendJson, jsonBody, presenceOf, presenceCont
     let reason = null;
     if (c.type === 'one') {
       const other = others[0];
-      if (!other || !(friendIds ? friendIds.includes(other) : chat.canTalk(viewer, other))) {
+      if (!other || !chat.canTalk(viewer, other, friendIds)) {
         canSend = false;
-        reason = "You're no longer friends.";
+        reason = !other || !friends.areFriends(viewer, other) ? "You're no longer friends." : 'Chat is off for one of you.';
       }
     } else if (!others.length) {
       canSend = false;
@@ -99,6 +100,8 @@ module.exports = function talkApi({ sendJson, jsonBody, presenceOf, presenceCont
       chat: chat.unreadCount(who.userId),
       messages: messages.unreadCount(who.userId),
       friendRequests: friends.incoming(who.userId).filter((r) => accounts.byUserId(r.from)).length,
+      trades: require('./trades').openCount(who.userId),
+      notices: accountsettings.of(who.userId).notices, // what they want to be told about
     };
   }
 

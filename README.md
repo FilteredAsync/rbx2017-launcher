@@ -44,6 +44,7 @@ These come from the original RobloxClient bundle and stay local:
 | `Webserver/www/`, `Webserver/bin/` | the bundle's web root (templates the web server serves) and its HTTPS certificate |
 | `Launcher/renderer/roblox-logo.png` | the old logo (the launcher shows text without it) |
 | `config/menu-music.mp3` | optional menu music |
+| `Webserver/node/art/` | Roblox's own badge icons and Robux sign (`lib/art.js`); without them the pages draw their own |
 
 Never commit keys or personal files: `config/host-key.txt`,
 `config/roblox-api-key.txt`, `cache/.roblosecurity`, `config/client.json`,
@@ -66,10 +67,13 @@ an entry in Apps & features.
 | Game client | downloaded on first run from your server | inside |
 | Share on | GitHub Releases | privately only (it contains Roblox's client) |
 
-With the small one, the launcher opens on **Settings > Network** the first
-time: the player enters your server's address and presses **Download game
-files** (about 85 MB, checked against its SHA-256). When the server has newer
-game files, Settings > Setup offers them as an update.
+The first time, the small one asks for your server's address and downloads the
+game files from it (about 85 MB, checked against their SHA-256). When the server
+has newer game files, the launcher gets them before the next game.
+
+Setup also asks how to install: with the launcher, or **standalone**, which puts
+only the player and Studio in the Start menu. Games then start from the website's
+Play button. Settings > Storage changes it later.
 
 The server hands out the game files once you build them (and again whenever
 `Client/` changes):
@@ -154,6 +158,23 @@ a server is down:
 { "announcements": [{ "id": "2026-11-move", "title": "Server moving", "text": "...",
   "level": "important", "postedAt": "2026-11-13T18:00:00Z", "expiresAt": "2026-11-20T00:00:00Z" }] }
 ```
+
+## The launcher's pages
+
+The launcher shows the newest pages its server has, so most changes to
+`Launcher/renderer/` reach players with a server update and without a new
+launcher. `tools/build-server-update.js` packs and signs them
+(`tools/build-launcher-ui.js`). Pages that need something new from the
+launcher's own code raise `bridge` in `Launcher/preload.js` and
+`Launcher/interface.js`; older launchers then keep the pages they have.
+
+## Languages
+
+The website and the launcher come in English, Spanish, Portuguese, French,
+German, Polish, Russian, Turkish and Indonesian. Texts stand in the pages in
+English, in `T('...')`; the other languages are in `js/lang/<code>.js`, the same
+files in `site/public/js/` and `Launcher/renderer/`. `node
+tools/language-tests.js` lists every text that has no translation yet.
 
 ## Development
 

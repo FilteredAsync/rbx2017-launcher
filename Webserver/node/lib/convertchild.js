@@ -9,8 +9,8 @@
 //   await convertModel(bytes)          a model: the answer of modelconvert.convert
 //   await tryRule(bytes, rule, options)   placeconvert.tryRule (/manage, "Try it")
 //   await restoreValues(bytes, original)   restorevalues.restoreValues
-//   await runningCopy(bytes, { whole })    scriptmodes.translatePlace
-//   await scripts(list, { whole })         scriptmodes.translate for each text
+//   await runningCopy(bytes, { whole, look })     scriptmodes.translatePlace
+//   await scripts(list, { whole, classes })       scriptmodes.translate for each text
 //
 // bytes: the file's, or its path, which saves the web server a copy or two of
 // a big one. One place and one model at a time, whoever asks; what comes

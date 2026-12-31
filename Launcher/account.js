@@ -21,7 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const SERVER_PATHS = /^(?:asset\/?|asset-thumbnail\/image|bundle-thumbnail\/image|group-thumbnail\/image|avatar-thumbnail\/image|headshot-thumbnail\/image|api\/launcher\/item\/\d{1,19}|api\/launcher\/ads\/[0-9a-f]{1,32}\/image|api\/launcher\/creator\/product-icon\/\d{1,15}|api\/launcher\/picture\/\d{1,15}|api\/launcher\/outfit-image\/\d{1,15}\/[0-9a-f]{12}|api\/thumbnails\/\d{1,15})$/i;
+const SERVER_PATHS = /^(?:asset\/?|asset-thumbnail\/image|bundle-thumbnail\/image|group-thumbnail\/image|avatar-thumbnail\/image|headshot-thumbnail\/image|api\/launcher\/item\/\d{1,19}|api\/launcher\/ads\/[0-9a-f]{1,32}\/image|api\/launcher\/creator\/product-icon\/\d{1,15}|api\/launcher\/picture\/\d{1,15}|api\/launcher\/art\/(?:[a-z0-9-]{1,40}\/)?[a-z0-9-]{1,40}\.(?:svg|png)|api\/launcher\/outfit-image\/\d{1,15}\/[0-9a-f]{12}|api\/thumbnails\/\d{1,15})$/i;
 const CLIENT_TYPES = { '.mesh': 'application/octet-stream', '.png': 'image/png', '.jpg': 'image/jpeg', '.ttf': 'font/ttf', '.otf': 'font/otf', '.mp3': 'audio/mpeg' };
 const CACHE_LIMIT = 160 * 1024 * 1024;
 // Pictures of avatars change when players save; everything else is fixed by ID.
@@ -36,7 +36,7 @@ module.exports = function accountModule({ ROOT, lib }) {
   function serverUrl(centralUrl) {
     const saved = (lib('joining').loadConfig() || {}).centralUrl || '';
     const url = lib('proxy').normalizeCentralUrl(centralUrl || saved);
-    if (url === null) throw new Error('Set your server address first (Settings, Account).');
+    if (url === null) throw new Error('Set your server address first (Settings, Account Info).');
     return url;
   }
 
@@ -64,12 +64,12 @@ module.exports = function accountModule({ ROOT, lib }) {
   const MAX_ANSWERS = 40;
 
   // route: under /api/launcher/, or a whole path after /api ("/catalog/search?...").
-  async function request(url, method, route, { body = null, token = null, bytes = null, timeoutMs = 20000 } = {}) {
+  async function request(url, method, route, { body = null, token = null, bytes = null, type = 'image/png', timeoutMs = 20000 } = {}) {
     const headers = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     let payload;
     if (bytes) {
-      headers['Content-Type'] = 'image/png';
+      headers['Content-Type'] = type;
       payload = bytes;
     } else if (body) {
       headers['Content-Type'] = 'application/json';
@@ -225,6 +225,9 @@ module.exports = function accountModule({ ROOT, lib }) {
     const entry = session(url);
     return request(url, method, route, Object.assign({ token: entry ? entry.token : null }, options));
   }
+
+  // The logs after a game or a failure (logsender.js), also from guests.
+  const sendLogs = (centralUrl, bytes) => maybeAuthed(centralUrl, 'POST', 'logs', { bytes, type: 'application/gzip', timeoutMs: 60000 });
 
   async function open(centralUrl, method, route, options = {}) {
     return request(serverUrl(centralUrl), method, route, options);
@@ -408,6 +411,7 @@ module.exports = function accountModule({ ROOT, lib }) {
     },
     joinTicket,
     guard,
+    sendLogs,
     privateServers: (centralUrl, placeId) => authed(centralUrl, 'GET', `private-servers${placeId ? `?placeId=${encodeURIComponent(String(placeId))}` : ''}`),
     createPrivateServer: (centralUrl, { placeId, name }) => authed(centralUrl, 'POST', 'private-servers', { body: { placeId: String(placeId || ''), name: String(name || '').slice(0, 40) } }),
     redeemPrivateCode: (centralUrl, code) => authed(centralUrl, 'POST', 'private-servers/redeem', { body: { code: String(code || '').slice(0, 20) } }),
@@ -470,6 +474,8 @@ module.exports = function accountModule({ ROOT, lib }) {
     // A game's page: votes, badges and game passes (badges/passes null while the server first looks them up).
     gamePage: (centralUrl, placeId) => maybeAuthed(centralUrl, 'GET', `game/${encodeURIComponent(String(placeId))}`, { timeoutMs: 12000 }),
     vote: (centralUrl, placeId, vote) => authed(centralUrl, 'POST', `game/${encodeURIComponent(String(placeId))}/vote`, { body: { vote: Number(vote) } }),
+    favorite: (centralUrl, placeId, on) => authed(centralUrl, 'POST', `game/${encodeURIComponent(String(placeId))}/favorite`, { body: { on: on === true } }),
+    homeGames: (centralUrl) => authed(centralUrl, 'GET', 'my-games'), // played and favorites
     // Your Robux: {balance, earn, history} (servers from 2026-11-17 on).
     robux: (centralUrl) => authed(centralUrl, 'GET', 'robux', { timeoutMs: 8000 }),
     block: (centralUrl, userId, on) => authed(centralUrl, 'POST', on ? 'block' : 'unblock', { body: { userId: String(userId) } }),
@@ -506,6 +512,8 @@ module.exports = function accountModule({ ROOT, lib }) {
       if (!query && !plain) throw new Error('unknown chat request');
       return authed(centralUrl, verb, path, verb === 'POST' ? { body: body || {}, timeoutMs: 12000 } : { timeoutMs: 10000 });
     },
+    // Privacy, notifications and language (accountsettings.js; servers from 3.0.0 on).
+    settings: (centralUrl, change) => authed(centralUrl, change ? 'POST' : 'GET', 'account/settings', { body: change || null, timeoutMs: 10000 }),
     report: (centralUrl, { userId, reason, text }) => authed(centralUrl, 'POST', 'report', { body: { userId: String(userId), reason: String(reason || '').slice(0, 100), text: String(text || '').slice(0, 1000) } }),
   };
 };

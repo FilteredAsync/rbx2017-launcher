@@ -32,6 +32,7 @@
   --card-shadow: 0 1px 4px 0 rgba(25, 25, 25, .3);
   --card-hover: 0 1px 6px 0 rgba(25, 25, 25, .75);
   --r: 0px;
+  --r-card: 3px;
   --soft: #f2f2f2;    /* rows, hovers */
   --pale: #e5f5ff;    /* chosen */
   /* Header */
@@ -42,19 +43,19 @@
   --hdr-shadow: none;
   --hdr-line: 0;
   --hdr-hover: rgba(25, 25, 25, .1);
-  --hdr-on: rgba(25, 25, 25, .18);
+  --hdr-on: transparent;
   --hdr-on-line: transparent;
   --mark-w: 104px;
   /* Left column (data-nav="side") */
   --side-w: 175px;
   --side: #fff;
   --side-text: #191919;
-  --side-icon: #757575;
-  --side-hover: #f2f2f2;
-  --side-on: #f2f2f2;
-  --side-on-line: #00a2ff;
+  --side-icon: #191919;
+  --side-hover: transparent;
+  --side-on: transparent;
+  --side-on-line: transparent;
   --side-on-text: var(--side-text);
-  --side-on-icon: var(--side-on-line);
+  --side-on-icon: var(--accent);
   --side-shadow: 0 0 3px rgba(25, 25, 25, .3);
   --nav-w: 0px;
   /* Controls */
@@ -96,6 +97,8 @@
   --tile: #d8dde1;
   --empty: #c9c9c9;
   --empty-text: #4d4d4d;
+  --radon: #7a5bb5;   /* what is ours, not 2017's */
+  --radon-bg: #f1ecfa;
   --tag-gold: #f6b900;
   --tag-gold-text: #2a1a00;
   /* Names from before the 2026 revamp, for packs made then */
@@ -125,10 +128,7 @@
   --hdr: #005a94;
   --side: #212427;
   --side-text: #f0f1f2;
-  --side-icon: #9aa1a8;
-  --side-hover: #2c2f33;
-  --side-on: #303337;
-  --side-on-line: #32b5ff;
+  --side-icon: #f0f1f2;
   --side-shadow: 0 0 4px rgba(0, 0, 0, .6);
   --btn: #26292c;
   --btn-line: #5b6066;
@@ -146,6 +146,8 @@
   --warn: #ffab40;
   --warn-bg: #3a2c12;
   --rbx-text: #3fd17f;
+  --radon: #a88bd8;
+  --radon-bg: #2d2638;
   --silhouette: rgba(255, 255, 255, .14);
   --overlay: rgba(0, 0, 0, .7);
   --tile: #303337;

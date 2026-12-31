@@ -29,6 +29,7 @@
   <script src="/manage/posters.js" defer></script>
   <script src="/manage/system.js" defer></script>
   <script src="/manage/signin.js" defer></script>
+  <script src="/manage/clientlogs.js" defer></script>
   <script src="/manage/perf.js" defer></script>
   <script src="/manage/find.js" defer></script>
 </head>
@@ -403,6 +404,11 @@
         <pre class="log tall" id="srv-log" tabindex="0"></pre>
       </section>
 
+      <!-- Player logs -->
+      <section data-view="playerlogs" hidden>
+        <div id="playerlogs-body"></div>
+      </section>
+
       <!-- Sign-in -->
       <section data-view="signin" hidden>
         <p class="sub page-sub">Players link their Discord or Roblox account, and can use it as a second step.</p>
@@ -442,6 +448,7 @@
           <textarea id="upload-description" maxlength="1000" rows="2"></textarea>
         </label>
         <label class="inline check" id="upload-enabled-row"><input type="checkbox" id="upload-enabled" checked> Online right away</label>
+        <label class="inline check"><input type="checkbox" id="upload-importer" checked> Under Importer</label>
       </div>
       <div class="modal-body" id="upload-done" hidden>
         <p class="done-line" id="upload-done-line"></p>

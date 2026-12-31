@@ -7,10 +7,10 @@
   var el = R.el, add = R.add, a = R.a, button = R.button, number = R.number;
 
   var CATEGORIES = [
-    ['hats', 'Hats'], ['hair', 'Hair'], ['faces', 'Faces'], ['heads', 'Heads'], ['shirts', 'Shirts'], ['pants', 'Pants'],
-    ['tshirts', 'T-Shirts'], ['packages', 'Packages'], ['face', 'Face Accessories'], ['neck', 'Neck'], ['shoulder', 'Shoulder'],
-    ['front', 'Front'], ['back', 'Back'], ['waist', 'Waist'], ['torsos', 'Torsos'], ['rightarms', 'Right Arms'],
-    ['leftarms', 'Left Arms'], ['rightlegs', 'Right Legs'], ['leftlegs', 'Left Legs'], ['gear', 'Gear'],
+    ['hats', T('Hats')], ['hair', T('Hair')], ['faces', T('Faces')], ['heads', T('Heads')], ['shirts', T('Shirts')], ['pants', T('Pants')],
+    ['tshirts', T('T-Shirts')], ['packages', T('Packages')], ['face', T('Face Accessories')], ['neck', T('Neck')], ['shoulder', T('Shoulder')],
+    ['front', T('Front')], ['back', T('Back')], ['waist', T('Waist')], ['torsos', T('Torsos')], ['rightarms', T('Right Arms')],
+    ['leftarms', T('Left Arms')], ['rightlegs', T('Right Legs')], ['leftlegs', T('Left Legs')], ['gear', T('Gear')],
   ];
 
   function pictureUrl(item) {
@@ -37,13 +37,13 @@
   // What a card's Buy button buys: the item, or the package a body part comes in.
   function purchaseOf(item) {
     if (item.kind === 'bundle') return { kind: 'bundle', id: item.id, price: item.price, name: item.name, from: item.creator };
-    if (item.packageId) return { kind: 'bundle', id: item.packageId, price: item.packagePrice, name: item.packageName || 'its package', from: item.creator };
+    if (item.packageId) return { kind: 'bundle', id: item.packageId, price: item.packagePrice, name: item.packageName || T('its package'), from: item.creator };
     return { kind: 'asset', id: item.id, price: item.price, name: item.name, from: item.creator };
   }
 
   // To the avatar page with something you own: js/avatar.js puts it on.
   function wearLink(item, className) {
-    var link = a('/my/avatar', className, 'Wear It');
+    var link = a('/my/avatar', className, T('Wear It'));
     link.addEventListener('click', function () { try { sessionStorage.setItem('rbx2017.wear', item.id); } catch (error) { /* it opens all the same */ } });
     return link;
   }
@@ -58,30 +58,30 @@
     var node = el(tag || 'div', 'item-card');
     var main = link ? a(link) : el('div');
     var thumb = picture(item);
-    if (item.limited) thumb.appendChild(el('span', 'item-tag', 'Limited'));
-    var name = el('div', 'item-card-name', item.name || 'Item ' + item.id);
+    if (item.limited) thumb.appendChild(el('span', 'item-tag', T('Limited')));
+    var name = el('div', 'item-card-name', item.name || T('Item {0}', item.id));
     name.title = item.name || '';
     add(main, thumb, name);
     node.appendChild(main);
     var stock = item.limitedInfo;
     if (stock && stock.from === 'stock' && stock.remaining > 0) {
-      node.appendChild(el('div', 'item-card-label', 'Remaining: ' + number(stock.remaining)));
+      node.appendChild(el('div', 'item-card-label', T('Remaining: {0}', number(stock.remaining))));
     } else if (item.creator) {
-      node.appendChild(add(el('div', 'item-card-label'), 'By ', a(item.creatorId ? R.profileUrl(item.creatorId) : creatorUrl(item.creator), null, item.creator)));
+      node.appendChild(add(el('div', 'item-card-label'), Lang.fill(T('By {0}'), a(item.creatorId ? R.profileUrl(item.creatorId) : creatorUrl(item.creator), null, item.creator))));
     } else if (item.typeName) {
       node.appendChild(el('div', 'item-card-label', item.typeName));
     }
     var buying = purchaseOf(item);
     var priceEl = null;
-    if (item.owned === true && !item.limited) node.appendChild(el('div', 'item-owned', 'Owned'));
+    if (item.owned === true && !item.limited) node.appendChild(el('div', 'item-owned', T('Owned')));
     else if (item.price !== undefined || item.packageId) priceEl = node.appendChild(R.priceNode(buying.price));
-    if (item.packageId) node.title = (item.name || '') + ' (from ' + buying.name + ')';
+    if (item.packageId) node.title = T('{0} (from {1})', item.name || '', buying.name);
     if (signedIn && (item.owned === false || item.limited) && buying.price !== null && buying.price !== undefined && !link) {
-      var buyButton = button(buying.price === 0 ? 'Get' : 'Buy', 'btn-buy btn-xs', function () {
+      var buyButton = button(buying.price === 0 ? T('Get') : T('Buy'), 'btn-buy btn-xs', function () {
         buy(buying).then(function (bought) {
           if (!bought) return;
           item.owned = true;
-          if (priceEl) priceEl.replaceWith(el('div', 'item-owned', 'Owned'));
+          if (priceEl) priceEl.replaceWith(el('div', 'item-owned', T('Owned')));
           buyButton.remove();
         });
       });
@@ -99,31 +99,31 @@
       var balance = me.robux ? me.robux.balance : null;
       if (!free && balance !== null && balance < buying.price) {
         R.openDialog({
-          title: 'Not Enough R$',
-          body: add(el('p'), 'You need ', R.priceNode(buying.price - balance, 'inline'), ' more to buy this.'),
-          buttons: [a('/robux', 'btn btn-green', 'Get R$'), button('Cancel', 'btn-secondary', R.closeDialog)],
+          title: T('Not Enough ROBUX'),
+          body: add(el('p'), Lang.fill(T('You need {0} more to buy this.'), R.priceNode(buying.price - balance, 'inline'))),
+          buttons: [a('/robux', 'btn btn-green', T('Get ROBUX')), button(T('Cancel'), 'btn-secondary', R.closeDialog)],
         });
         return false;
       }
-      var words = add(el('p', 'buy-words'), free ? 'Get ' : 'Would you like to buy ', el('b', null, buying.name), buying.from ? ' from ' + buying.from : '', free ? ' for free?' : ' for ');
-      if (!free) add(words, R.priceNode(buying.price, 'inline'), '?');
+      var words = add(el('p', 'buy-words'), Lang.fill(buying.from ? (free ? T('Get {0} from {1} for free?') : T('Would you like to buy {0} from {1} for {2}?')) : free ? T('Get {0} for free?') : T('Would you like to buy {0} for {2}?'),
+        el('b', null, buying.name), buying.from, free ? null : R.priceNode(buying.price, 'inline')));
       return R.confirmBox({
-        title: free ? 'Get Item' : 'Buy Item',
+        title: free ? T('Get Item') : T('Buy Item'),
         body: add(el('div', 'buy-box'), words, picture(buying, 'buy-picture')),
-        yes: free ? 'Get Now' : 'Buy Now',
-        foot: free || balance === null ? null : el('p', 'modal-foot', 'Your balance after this will be R$ ' + number(balance - buying.price) + '.'),
+        yes: free ? T('Get Now') : T('Buy Now'),
+        foot: free || balance === null ? null : el('p', 'modal-foot', T('Your balance after this will be R$ {0}.', number(balance - buying.price))),
       }).then(function (yes) {
         if (!yes) return false;
         return R.post('buy', { kind: buying.kind, id: buying.id, price: buying.price }).then(function (result) {
           // Another price by now: ask again with that one.
           if (result.status === 409 && Number.isInteger(result.data.price) && result.data.price !== buying.price) return buy(Object.assign({}, buying, { price: result.data.price }));
-          if (!result.ok) { R.feedback(result.data.error || 'That did not work.'); return false; }
+          if (!result.ok) { R.feedback(result.data.error || T('That did not work.')); return false; }
           R.refreshMe();
           return new Promise(function (resolve) {
             R.openDialog({
-              title: free ? 'You Got It' : 'Purchase Completed',
-              body: add(el('div', 'buy-box'), add(el('p', 'buy-words'), 'You own ', el('b', null, buying.name), ' now.'), picture(buying, 'buy-picture')),
-              buttons: [buying.kind === 'bundle' ? a('/my/avatar', 'btn btn-primary', 'Edit Avatar') : wearLink(buying, 'btn btn-primary'), button('Continue', 'btn-secondary', R.closeDialog)],
+              title: free ? T('You Got It') : T('Purchase Completed'),
+              body: add(el('div', 'buy-box'), add(el('p', 'buy-words'), Lang.fill(T('You own {0} now.'), el('b', null, buying.name))), picture(buying, 'buy-picture')),
+              buttons: [buying.kind === 'bundle' ? a('/my/avatar', 'btn btn-primary', T('Edit Avatar')) : wearLink(buying, 'btn btn-primary'), button(T('Continue'), 'btn-secondary', R.closeDialog)],
               onClose: function () { resolve(true); },
             });
           });

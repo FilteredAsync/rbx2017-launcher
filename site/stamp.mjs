@@ -23,6 +23,12 @@ const versions = Object.fromEntries(ASSETS.map((asset) => [
   asset, crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, asset))).digest('hex').slice(0, 10),
 ]));
 
+// The languages (js/lang) are asked for by js/i18n.js, with one mark for all of them.
+const LANG = path.join(PUBLIC, 'js', 'lang');
+const words = crypto.createHash('sha256');
+if (fs.existsSync(LANG)) for (const file of fs.readdirSync(LANG).sort()) words.update(fs.readFileSync(path.join(LANG, file)));
+const lang = words.digest('hex').slice(0, 10);
+
 let changed = 0;
 // Every page, subfolders too (public/my/account.html).
 const pages = fs.readdirSync(PUBLIC, { recursive: true }).filter((file) => String(file).endsWith('.html'));
@@ -34,6 +40,7 @@ for (const name of pages) {
     const escaped = asset.replace(/[.]/g, '\\.');
     after = after.replace(new RegExp(`"/${escaped}(?:\\?v=[0-9a-f]+)?"`, 'g'), `"/${asset}?v=${version}"`);
   }
+  after = after.replace(/ data-lang="[^"]*"/, ` data-lang="${lang}"`);
   if (after !== before) {
     fs.writeFileSync(file, after);
     changed++;

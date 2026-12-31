@@ -91,7 +91,7 @@ the same network host games with RCCService; players anywhere join them.
     checks with the server once a day that a kept asset is still current.
     "assetCacheMB" in config\client.json sets its size (default 2048, the
     least used go first; 0 turns it off). The launcher shows and clears it
-    under Settings > Network.
+    under Settings > Storage.
     playGame.bat also runs a small UDP relay on 127.0.0.1 ("Relaying the
     game connection to ...") that forwards the game traffic to the host's
     real address (playit, Tailscale or LAN). The 2017 client before 0.300

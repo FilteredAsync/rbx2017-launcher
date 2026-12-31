@@ -16,10 +16,10 @@
   function has(list, value) { return list.indexOf(value) !== -1; }
 
   var TABS = [
-    ['recent', 'Recent', [['all', 'All Items'], ['wearing', 'Wearing']]],
-    ['clothing', 'Clothing', [['hats', 'Hats'], ['hair', 'Hair'], ['face', 'Face'], ['neck', 'Neck'], ['shoulder', 'Shoulder'], ['front', 'Front'], ['back', 'Back'], ['waist', 'Waist'], ['shirts', 'Shirts'], ['pants', 'Pants'], ['tshirts', 'T-Shirts'], ['gear', 'Gear']]],
-    ['body', 'Body', [['colors', 'Skin Tone'], ['faces', 'Faces'], ['heads', 'Heads'], ['packages', 'Packages'], ['torsos', 'Torsos'], ['leftarms', 'Left Arms'], ['rightarms', 'Right Arms'], ['leftlegs', 'Left Legs'], ['rightlegs', 'Right Legs']]],
-    ['outfits', 'Costumes', []],
+    ['recent', T('Recent'), [['all', T('All Items')], ['wearing', T('Wearing')]]],
+    ['clothing', T('Clothing'), [['hats', T('Hats')], ['hair', T('Hair')], ['face', T('Face')], ['neck', T('Neck')], ['shoulder', T('Shoulder')], ['front', T('Front')], ['back', T('Back')], ['waist', T('Waist')], ['shirts', T('Shirts')], ['pants', T('Pants')], ['tshirts', T('T-Shirts')], ['gear', T('Gear')]]],
+    ['body', T('Body'), [['colors', T('Skin Tone')], ['faces', T('Faces')], ['heads', T('Heads')], ['packages', T('Packages')], ['torsos', T('Torsos')], ['leftarms', T('Left Arms')], ['rightarms', T('Right Arms')], ['leftlegs', T('Left Legs')], ['rightlegs', T('Right Legs')]]],
+    ['outfits', T('Costumes'), []],
   ];
   // The 2017 client's palette: BrickColor number, color, name.
   var COLORS = [
@@ -37,13 +37,13 @@
     [1029, '#FFFFCC', 'Pastel yellow'], [1003, '#111111', 'Really black'], [26, '#1B2A35', 'Black'], [199, '#635F62', 'Dark stone grey'], [194, '#A3A2A5', 'Medium stone grey'], [1002, '#CDCDCD', 'Mid gray'],
     [208, '#E5E4DF', 'Light stone grey'], [1, '#F2F3F3', 'White'], [1001, '#F8F8F8', 'Institutional white'],
   ];
-  var PARTS = [['HeadColor', 'Head', 'p-head'], ['TorsoColor', 'Torso', 'p-torso'], ['RightArmColor', 'Right Arm', 'p-rarm'], ['LeftArmColor', 'Left Arm', 'p-larm'], ['RightLegColor', 'Right Leg', 'p-rleg'], ['LeftLegColor', 'Left Leg', 'p-lleg']];
+  var PARTS = [['HeadColor', T('Head'), 'p-head'], ['TorsoColor', T('Torso'), 'p-torso'], ['RightArmColor', T('Right Arm'), 'p-rarm'], ['LeftArmColor', T('Left Arm'), 'p-larm'], ['RightLegColor', T('Right Leg'), 'p-rleg'], ['LeftLegColor', T('Left Leg'), 'p-lleg']];
   function hexOf(id) {
     var found = COLORS.filter(function (c) { return c[0] === Number(id); })[0];
     return found ? found[1] : '#A3A2A5';
   }
 
-  var LATER = 'Your picture updates when you open the launcher.';
+  var LATER = T('Your picture updates when you open the launcher.');
   window.AVATAR3D_FROM = {
     item: function (id) { return '/api/look/item/' + id; },
     asset: function (id) { return '/api/look/asset/' + id; },
@@ -57,7 +57,7 @@
       if (!me) return;
       Promise.all([R.call('GET', 'my/avatar'), R.call('GET', 'my/outfits')]).then(function (both) {
         root.textContent = '';
-        if (!both[0].ok) { root.appendChild(R.emptyState(both[0].data.error || 'Could not load your avatar.')); return; }
+        if (!both[0].ok) { root.appendChild(R.emptyState(both[0].data.error || T('Could not load your avatar.'))); return; }
         draw(both[0].data, both[1].ok ? both[1].data : { outfits: [], max: 0 }, me);
       });
     });
@@ -82,7 +82,7 @@
       if (window.Avatar3D) {
         var canvas = el('canvas', 'avatar-canvas');
         canvas.setAttribute('role', 'img');
-        canvas.setAttribute('aria-label', 'Your avatar');
+        canvas.setAttribute('aria-label', T('Your avatar'));
         picture.appendChild(canvas);
         view = window.Avatar3D.create(canvas);
         if (!view.works) { canvas.remove(); view = null; }
@@ -90,14 +90,14 @@
       if (view) turnable();
       else {
         var img = el('img');
-        img.alt = 'Your avatar';
+        img.alt = T('Your avatar');
         img.src = R.avatarUrl(userId);
         img.addEventListener('error', function () { img.classList.add('hidden'); say(LATER); });
         picture.appendChild(img);
       }
       picture.appendChild(note);
       var types = el('div', 'button-group avatar-types');
-      types.title = 'Some games choose for you';
+      types.title = T('Some games choose for you');
       ['R6', 'R15'].forEach(function (type) {
         types.appendChild(button(type, 'btn-secondary btn-sm', function () {
           if (avatar.avatarType === type) return;
@@ -106,9 +106,9 @@
         }));
       });
       if (avatar.avatarType) picture.appendChild(types);
-      if (view) left.appendChild(add(el('p', 'avatar-redraw text-secondary'), el('span', null, "Avatar isn't loading correctly?"), button('Redraw', 'btn-secondary btn-xs', function () { redraw('Redrawn.'); })));
+      if (view) left.appendChild(add(el('p', 'avatar-redraw text-secondary'), el('span', null, T('Avatar isn\'t loading correctly?')), button(T('Redraw'), 'btn-secondary btn-xs', function () { redraw(T('Redrawn.')); })));
       var bar = el('nav', 'rbx-tabs');
-      bar.setAttribute('aria-label', 'Avatar');
+      bar.setAttribute('aria-label', T('Avatar'));
       var subs = el('nav', 'avatar-subs');
       var panel = el('div', 'avatar-panel');
       root.appendChild(add(el('div', 'avatar-layout'), left, add(el('div', 'avatar-right'), bar, subs, panel)));
@@ -135,7 +135,7 @@
       function redraw(done) {
         if (!view) { say(LATER); return Promise.resolve(); }
         var mine = ++drawn;
-        say('Drawing…');
+        say(T('Drawing…'));
         var send = function (blob, head) {
           return fetch('/api/my/avatar/image' + (head ? '?head=1' : ''), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'image/png' }, body: blob })
             .then(function (response) { return response.ok ? response.json() : Promise.reject(new Error('not saved')); });
@@ -148,12 +148,12 @@
           }).then(function (sent) {
             if (mine !== drawn) return;
             R.newAvatar(userId);
-            say(done || 'Saved', 'good');
+            say(done || T('Saved'), 'good');
             setTimeout(function () { if (mine === drawn) say(''); }, 2500);
             // The server is drawing a better one.
             if (sent.soon) [11000, 26000].forEach(function (after) { setTimeout(function () { if (mine === drawn) R.newAvatar(userId); }, after); });
           });
-        }).catch(function () { if (mine === drawn) say("Your picture didn't save. Try Redraw.", 'error'); });
+        }).catch(function () { if (mine === drawn) say(T('Your picture didn\'t save. Try Redraw.'), 'error'); });
       }
 
       function parts() { return { avatarType: avatar.avatarType, bodyColors: avatar.bodyColors, assets: avatar.assets }; }
@@ -163,14 +163,14 @@
       function save() {
         paint();
         drawn++;
-        say('Saving…');
+        say(T('Saving…'));
         clearTimeout(saveTimer);
         saveTimer = setTimeout(function () {
           saveTimer = null;
           var mine = drawn;
           R.post('my/avatar', parts()).then(function (result) {
             if (mine !== drawn) return; // changed again since
-            if (!result.ok) { say(result.data.error || 'Could not save your avatar.', 'error'); return; }
+            if (!result.ok) { say(result.data.error || T('Could not save your avatar.'), 'error'); return; }
             redraw();
           });
         }, 500);
@@ -208,7 +208,7 @@
       function wearPackage(item) {
         return R.call('GET', 'bundle/' + item.id).then(function (result) {
           var parts = (result.ok ? result.data.items : []).filter(function (p) { return has(BODY, p.typeId); });
-          if (!parts.length) { R.feedback(result.data.error || 'This package has nothing to wear.'); return; }
+          if (!parts.length) { R.feedback(result.data.error || T('This package has nothing to wear.')); return; }
           var on = parts.every(function (p) { return worn(p.id); });
           avatar.assets = avatar.assets.filter(function (asset) {
             return on ? !parts.some(function (p) { return p.id === asset.id; }) : !parts.some(function (p) { return p.typeId === asset.typeId; });
@@ -222,7 +222,7 @@
         node.type = 'button';
         node.title = item.name || '';
         function mark() { node.setAttribute('aria-pressed', item.kind !== 'bundle' && worn(item.id) ? 'true' : 'false'); }
-        add(node, R.items.picture(item), el('span', 'item-card-name', item.name || 'Item ' + item.id));
+        add(node, R.items.picture(item), el('span', 'item-card-name', item.name || T('Item {0}', item.id)));
         mark();
         node.addEventListener('click', function () {
           if (item.kind === 'bundle') { wearPackage(item); return; }
@@ -239,22 +239,22 @@
         panel.appendChild(grid);
         function fill(list, empty) {
           grid.textContent = '';
-          if (!list.length) { grid.appendChild(add(el('div', 'empty-state wide'), empty, category === 'wearing' ? null : add(el('p'), a('/catalog', 'btn btn-secondary btn-sm', 'Shop')))); return; }
+          if (!list.length) { grid.appendChild(add(el('div', 'empty-state wide'), empty, category === 'wearing' ? null : add(el('p'), a('/catalog', 'btn btn-secondary btn-sm', T('Shop'))))); return; }
           list.forEach(function (item) { grid.appendChild(tile(item)); });
         }
-        if (category === 'wearing') { fill(avatar.assets.map(function (asset) { return { id: asset.id, kind: 'asset', name: asset.name, typeId: asset.typeId }; }), 'You are wearing nothing.'); return; }
+        if (category === 'wearing') { fill(avatar.assets.map(function (asset) { return { id: asset.id, kind: 'asset', name: asset.name, typeId: asset.typeId }; }), T('You are wearing nothing.')); return; }
         grid.appendChild(R.loadingState());
         R.getJson('inventory/' + userId + '?category=' + category + '&mine=1').then(function (result) {
           if (!grid.isConnected) return;
-          if (!result.ok || !result.data) { fill([], 'Could not load your items.'); return; }
-          fill(result.data.items.filter(function (item) { return item.kind === 'bundle' || has(SINGLE, item.typeId) || has(ACCESSORIES, item.typeId) || item.typeId === GEAR; }).slice(0, 200), 'You own none of these.');
+          if (!result.ok || !result.data) { fill([], T('Could not load your items.')); return; }
+          fill(result.data.items.filter(function (item) { return item.kind === 'bundle' || has(SINGLE, item.typeId) || has(ACCESSORIES, item.typeId) || item.typeId === GEAR; }).slice(0, 200), T('You own none of these.'));
         });
       }
 
       function colors() {
         var picks = el('div', 'part-picks');
         var swatches = el('div', 'swatches');
-        [['all', 'All']].concat(PARTS).forEach(function (p) {
+        [['all', T('All')]].concat(PARTS).forEach(function (p) {
           var pick = button(p[1], 'btn-secondary btn-sm', function () { chosenPart = p[0]; show(); });
           pick.setAttribute('aria-pressed', chosenPart === p[0] ? 'true' : 'false');
           picks.appendChild(pick);
@@ -278,14 +278,14 @@
       }
 
       function outfits() {
-        var head = add(el('div', 'container-header'), el('p', 'text-secondary', saved.outfits.length + ' of ' + saved.max), button('Create New Outfit', 'btn-secondary btn-sm', function () {
-          R.promptBox({ title: 'Create New Outfit', label: 'Name', max: 40, yes: 'Create' }).then(function (name) {
+        var head = add(el('div', 'container-header'), el('p', 'text-secondary', T('{0} of {1}', saved.outfits.length, saved.max)), button(T('Create New Outfit'), 'btn-secondary btn-sm', function () {
+          R.promptBox({ title: T('Create New Outfit'), label: T('Name'), max: 40, yes: T('Create') }).then(function (name) {
             if (name === null || !name.trim()) return;
-            shot().then(function (image) { done(R.post('my/outfits', { name: name.trim(), image: image }), 'Outfit saved.'); });
+            shot().then(function (image) { done(R.post('my/outfits', { name: name.trim(), image: image }), T('Outfit saved.')); });
           });
         }));
         panel.appendChild(head);
-        if (!saved.outfits.length) { panel.appendChild(R.emptyState('No outfits yet. Create one from what you wear now.')); return; }
+        if (!saved.outfits.length) { panel.appendChild(R.emptyState(T('No outfits yet. Create one from what you wear now.'))); return; }
         var grid = panel.appendChild(el('div', 'item-cards'));
         saved.outfits.forEach(function (outfit) {
           var card = el('div', 'item-card outfit-card');
@@ -299,30 +299,30 @@
           frame.appendChild(face);
           add(use, frame, el('span', 'item-card-name', outfit.name));
           use.addEventListener('click', function () {
-            R.confirmBox({ title: 'Wear Outfit', text: 'Change into “' + outfit.name + '”?', yes: 'Wear' }).then(function (yes) {
+            R.confirmBox({ title: T('Wear Outfit'), text: T('Change into “{0}”?', outfit.name), yes: T('Wear') }).then(function (yes) {
               if (!yes) return;
               R.post('my/outfits/' + outfit.id + '/wear').then(function (result) {
-                if (!result.ok) { R.feedback(result.data.error || 'That did not work.'); return; }
+                if (!result.ok) { R.feedback(result.data.error || T('That did not work.')); return; }
                 R.call('GET', 'my/avatar').then(function (fresh) { if (fresh.ok) { avatar = fresh.data; paint(); show(); redraw(); } });
-                R.feedback('You are wearing “' + outfit.name + '”.', true);
+                R.feedback(T('You are wearing “{0}”.', outfit.name), true);
               });
             });
           });
           add(card, use, R.moreMenu([
-            ['Rename', function () {
-              R.promptBox({ title: 'Rename Outfit', label: 'Name', value: outfit.name, max: 40, yes: 'Save' }).then(function (name) {
+            [T('Rename'), function () {
+              R.promptBox({ title: T('Rename Outfit'), label: T('Name'), value: outfit.name, max: 40, yes: T('Save') }).then(function (name) {
                 if (name !== null && name.trim()) done(R.post('my/outfits/' + outfit.id + '/rename', { name: name.trim() }));
               });
             }],
-            ['Delete', function () {
-              R.confirmBox({ title: 'Delete Outfit', text: 'Delete “' + outfit.name + '”?', yes: 'Delete', className: 'btn-primary' }).then(function (yes) { if (yes) done(R.post('my/outfits/' + outfit.id + '/delete')); });
+            [T('Delete'), function () {
+              R.confirmBox({ title: T('Delete Outfit'), text: T('Delete “{0}”?', outfit.name), yes: T('Delete'), className: 'btn-primary' }).then(function (yes) { if (yes) done(R.post('my/outfits/' + outfit.id + '/delete')); });
             }],
-          ], 'Outfit options'));
+          ], T('Outfit options')));
           grid.appendChild(card);
         });
         function done(request, text) {
           request.then(function (result) {
-            if (!result.ok) { R.feedback(result.data.error || 'That did not work.'); return; }
+            if (!result.ok) { R.feedback(result.data.error || T('That did not work.')); return; }
             if (text) R.feedback(text, true);
             R.call('GET', 'my/outfits').then(function (fresh) { if (fresh.ok) saved = fresh.data; show(); });
           });

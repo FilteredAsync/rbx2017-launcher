@@ -261,7 +261,7 @@ function run(by, id, body) {
   const robux = require('./robux');
   const cost = amount * days;
   const paid = robux.charge(by, cost, `Ran the ad "${ad.title}"`);
-  if (!paid.ok) return { error: `You need R$ ${cost} to run this (${days === 1 ? '' : `${days} days x `}R$ ${amount}). You have R$ ${paid.balance}.`, balance: paid.balance };
+  if (!paid.ok) return { error: `You need R$ ${cost} to run this. You have R$ ${paid.balance}.`, balance: paid.balance };
   const start = new Date();
   for (let day = 0; day < days; day++) {
     const date = new Date(start.getTime() + day * 86400000).toISOString().slice(0, 10);
@@ -288,7 +288,7 @@ function removeMine(by, id) {
 function review(id, approve, reason, by, was) {
   const ad = find(id);
   if (!ad) return { error: 'That ad is gone.', status: 404 };
-  if (was && was !== ad.status) return { error: `Someone ${ad.status === 'approved' ? 'approved' : 'turned down'} this ad already.`, status: 409 };
+  if (was && was !== ad.status) return { error: ad.status === 'approved' ? 'Someone approved this ad already.' : 'Someone turned down this ad already.', status: 409 };
   ad.status = approve ? 'approved' : 'rejected';
   ad.reason = approve ? '' : String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   ad.reviewedBy = Number(by) || null;
@@ -311,5 +311,5 @@ module.exports = {
   SIZES, KINDS, MIN_BID, MAX_BID, MAX_DAYS,
   pick, seen, click, image, linkOf,
   create, run, mine, removeMine,
-  list, review, remove,
+  list, review, remove, get: find,
 };

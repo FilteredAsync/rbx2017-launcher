@@ -14,6 +14,8 @@ This script does the changes only this build needs:
     join script's address with localhost:53640, so every join went to whatever
     game server had port 53640. je -> jmp keeps the join script's address.
 
+The two rows of ours in its Esc > Settings are tools/patch-client-menu.py.
+
 --domain (run it last, after the other patches: it copies the finished exe)
 adds a second client next to this one, set up for that server's public names
 instead of the launcher's localhost. proxy. RobloxPlayerBeta.exe and

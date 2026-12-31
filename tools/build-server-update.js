@@ -5,7 +5,8 @@
 //
 //   node tools/build-server-update.js public [--worktree] [--notes "..."] [--exe]
 //       This repository's server code as committed (HEAD), or as it is on disk
-//       with --worktree. Makes share/RobloxServer-update-<build>.rbxupd, which
+//       with --worktree, and the launcher's pages (tools/build-launcher-ui.js).
+//       Makes share/RobloxServer-update-<build>.rbxupd, which
 //       may be published (tools/publish-server-update.js): servers look for it
 //       on GitHub and install it by themselves.
 //   node tools/build-server-update.js private <file or folder>... [--notes "..."] [--exe]
@@ -31,6 +32,7 @@ const path = require('path');
 
 const ROOT = path.dirname(__dirname);
 const updates = require(path.join(ROOT, 'Webserver', 'node', 'lib', 'updates.js'));
+const launcherUi = require(path.join(ROOT, 'tools', 'build-launcher-ui.js'));
 const KEY_FILE = path.join(ROOT, 'config', 'update-signing-key.pem');
 const SHARE = path.join(ROOT, 'share');
 // The scripts in the server folder's root (the same list as build-server-package.py).
@@ -276,6 +278,12 @@ function main() {
   if (kind === 'public' && !fromDisk) {
     const changed = list.filter((item, index) => !fs.readFileSync(path.join(ROOT, item.source)).equals(files[index].data));
     if (changed.length > 0) console.log(`note: built from the last commit (${commit}); ${changed.length} of these files have uncommitted changes that are not included (${changed.slice(0, 5).map((item) => item.source).join(', ')}${changed.length > 5 ? ', ...' : ''})`);
+  }
+
+  if (kind === 'public') {
+    const pages = launcherUi.uiBundle({ committed: !fromDisk, key });
+    files.push({ path: launcherUi.TARGET, data: pages.data });
+    console.log(`with the launcher's pages ${pages.build} (${pages.files} files, ${Math.round(pages.data.length / 1024)} KB)`);
   }
 
   // A public update replaces the whole server code: every local require() in

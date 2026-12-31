@@ -137,7 +137,7 @@ module.exports = function offlinePlay({ root, nodeScript, log = () => {} }) {
   function prepare() {
     if (!installed()) throw new Error('The offline server files are not downloaded yet.');
     const client = path.join(root, 'Client', 'RobloxPlayerBeta.exe');
-    if (!fs.existsSync(client)) throw new Error('The game files are missing. Download them first (Settings > Network).');
+    if (!fs.existsSync(client)) throw new Error('The game files are missing. Download them first (Settings > Storage).');
     const key = ensureKey();
     fs.copyFileSync(key.file, path.join(files, 'Server', 'rbxsig_private.pem'));
     const rcc = path.join(files, 'Server', 'RCCService.exe');
@@ -190,7 +190,7 @@ module.exports = function offlinePlay({ root, nodeScript, log = () => {} }) {
     child.on('exit', (code) => { log(`The offline game server stopped (exit code ${code}).`); if (server === child) server = null; });
     if (!(await waitForServer(child, 60))) {
       stop();
-      throw new Error('The offline game server did not start. The log in the Play tab says why.');
+      throw new Error('The offline game server did not start. The game log in Settings > About says why.');
     }
   }
 

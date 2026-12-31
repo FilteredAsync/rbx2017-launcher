@@ -22,6 +22,7 @@ const FIND_PAGES = [
   ['Robux', 'robux', 'economy money earn builders club daily'],
   ['Performance', 'performance', 'cpu gpu ram temperature network'],
   ['Logs', 'logs', 'errors requests studio'],
+  ['Player logs', 'playerlogs', 'launcher client crash game log'],
   ['Sign-in', 'signin', 'discord roblox oauth client'],
 ];
 

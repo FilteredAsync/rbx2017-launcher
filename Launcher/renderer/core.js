@@ -28,8 +28,12 @@ let counts = {}; // unread chats and messages, trades waiting
 
 // What the server takes for a new name or password.
 const NAME_RULE = /^[A-Za-z0-9_]{3,20}$/;
-const NAME_HELP = 'Usernames are 3 to 20 letters, digits or underscores.';
+const NAME_HELP = T('Usernames are 3 to 20 letters, digits or underscores.');
 const MIN_PASSWORD = 6;
+
+// Pages and tabs that 2017 did not have show (Settings > General, Radon tabs).
+// What is hidden by itself has the class radon-only (style.css).
+const extras = () => document.documentElement.hasAttribute('data-extras');
 
 function storage(key, value) {
   try {
@@ -142,7 +146,7 @@ const mark = (link, on) => { if (on) link.setAttribute('aria-current', 'page'); 
 
 function accountNeeded(root, text) {
   root.replaceChildren(add(el('div', 'section-content need-account'), el('p', null, text),
-    add(el('div', 'button-row'), button('Sign Up', 'btn-green', () => openSignIn('signup')), button('Log In', 'btn-secondary', () => openSignIn('signin')))));
+    add(el('div', 'button-row'), button(T('Sign Up'), 'btn-green', () => openSignIn('signup')), button(T('Log In'), 'btn-secondary', () => openSignIn('signin')))));
 }
 
 // --- screens --------------------------------------------------------------------------
@@ -164,6 +168,7 @@ function updateIdentity() {
   showRobux(robux);
   refreshRobux();
   renderAccountSettings(); // settings.js
+  loadAccountPrefs(); // general.js
   chatDock.identity(); // chat.js
 }
 
@@ -187,22 +192,22 @@ function showCounts(next) {
 }
 
 const LEFT_PAGES = [
-  ['home', 'home', 'Home'],
-  ['profile', 'person', 'Profile'],
-  ['messages', 'mail', 'Messages', 'nav-messages'],
-  ['friends', 'people', 'Friends', 'nav-friends'],
-  ['avatar', 'avatar', 'Avatar'],
-  ['inventory', 'bag', 'Inventory'],
-  ['trade', 'trade', 'Trade', 'nav-trade'],
-  ['groups', 'groups', 'Groups'],
+  ['home', 'home', T('Home')],
+  ['profile', 'person', T('Profile')],
+  ['messages', 'mail', T('Messages'), 'nav-messages'],
+  ['friends', 'people', T('Friends'), 'nav-friends'],
+  ['avatar', 'avatar', T('Avatar')],
+  ['inventory', 'bag', T('Inventory')],
+  ['trade', 'trade', T('Trade'), 'nav-trade'],
+  ['groups', 'groups', T('Groups')],
 ];
 // Pages of the website the launcher has no page for; they open in the browser.
 const SITE = 'https://www.rbx2017.com';
-const SITE_PAGES = [['forum', 'Forum', '/forum'], ['tools', 'Develop', '/develop']];
+const SITE_PAGES = [['forum', T('Forum'), '/forum']];
 
 function renderLeftCol() {
   const col = $('left-col');
-  const name = me ? me.account.name : 'Guest';
+  const name = me ? me.account.name : T('Guest');
   const user = add(a(me ? ['profile', { id: String(me.account.userId) }] : () => openSignIn('signin'), 'left-col-user'),
     el('span', 'left-col-name', name));
   const list = el('ul');
@@ -212,19 +217,19 @@ function renderLeftCol() {
       badge.id = count;
       link.append(badge);
     }
-    list.append(add(el('li'), link));
+    return list.appendChild(add(el('li'), link));
   };
   for (const [page, picture, label, count] of LEFT_PAGES) {
     const link = add(a(() => go(page, page === 'profile' && me ? { id: String(me.account.userId) } : {})), icon(picture), el('span', null, label));
     link.dataset.page = page;
-    entry(link, count);
+    entry(link, count).className = `nav-${picture}`;
   }
   for (const [picture, label, path] of SITE_PAGES) entry(add(a(() => openSite(path)), icon(picture), el('span', null, label)));
-  const settings = add(a(['settings']), icon('cog'), el('span', null, 'Settings'));
-  settings.dataset.page = 'settings';
-  entry(settings);
   col.replaceChildren(user, list);
-  if (me && !me.offline) col.append(a(['robux', { tab: 'club' }], 'btn btn-primary left-col-bc', 'Builders Club'));
+  if (me && !me.offline) {
+    const club = col.appendChild(a(['robux', { tab: 'club' }], 'btn btn-primary left-col-bc', T('Upgrade Now')));
+    ask(api.economy('GET', 'membership')).then((got) => { if (got.ok && got.data.tier) club.textContent = T('Builders Club'); });
+  }
   if (current) markPlace();
   showCounts({});
 }
@@ -238,41 +243,41 @@ function renderHeaderAccount() {
   const box = $('header-account');
   box.replaceChildren();
   if (!me) {
-    add(box, button('Log In', 'header-link', () => openSignIn('signin')), button('Sign Up', 'header-link green', () => openSignIn('signup')));
+    add(box, button(T('Log In'), 'header-link', () => openSignIn('signin')), button(T('Sign Up'), 'header-link green', () => openSignIn('signup')));
     box.querySelectorAll('.btn').forEach((node) => node.classList.remove('btn'));
   } else {
     const name = a(['profile', { id: String(me.account.userId) }], 'header-name', me.account.name);
-    if (me.offline) name.title = 'The server can’t be reached';
-    const bell = iconButton('bell', 'Notifications', 'header-icon');
+    if (me.offline) name.title = T('The server can’t be reached');
+    const bell = iconButton('bell', T('Notifications'), 'header-icon');
     bell.id = 'header-bell';
     const bellCount = el('span', 'header-count hidden');
     bellCount.id = 'bell-count';
     bell.append(bellCount);
-    const money = add(el('button', 'header-robux hidden'), UI.rbxBadge('outline'), el('span'));
+    const money = add(el('button', 'header-robux hidden'), UI.rbxBadge('white'), el('span'));
     money.type = 'button';
     money.id = 'header-robux';
     add(box, name, add(el('div', 'header-item'), bell, UI.popover(bell, fillNotifications, 'notifications')),
       add(el('div', 'header-item'), money, UI.popover(money, (list) => UI.menuRows(list, [
-        ['Earn R$', ['robux', { tab: 'robux' }]],
-        ['Transactions', ['robux', { tab: 'transactions' }]],
-        ['Builders Club', ['robux', { tab: 'club' }]],
+        [T('Earn ROBUX'), ['robux', { tab: 'robux' }]],
+        [T('Transactions'), ['robux', { tab: 'transactions' }]],
+        [T('Builders Club'), ['robux', { tab: 'club' }]],
       ]), 'menu-list')));
   }
-  const gear = iconButton('cog', 'Menu', 'header-icon');
+  const gear = iconButton('cog', T('Menu'), 'header-icon');
   gear.id = 'header-gear';
   add(box, add(el('div', 'header-item'), gear, UI.popover(gear, (list) => UI.menuRows(list, [
-    ['Settings', ['settings']],
-    ['Open Studio', () => openStudio()],
-    ['Play a File', () => playFile()],
-    [musicVolume() > 0 ? 'Mute Music' : 'Play Music', () => toggleMusic()],
-    me ? ['Log Out', () => signOut()] : null,
+    [T('Settings'), ['settings']],
+    [T('Open Studio'), () => openStudio()],
+    [T('Play a File'), () => playFile(), 'radon-only'],
+    [musicVolume() > 0 ? T('Mute Music') : T('Play Music'), () => toggleMusic()],
+    me ? [T('Log Out'), () => signOut()] : null,
   ]), 'menu-list')));
 }
 
 // Requests answered right here, unread messages and unread chats.
 async function fillNotifications(list) {
   const body = add(el('div', 'notifications-body'), UI.loadingState());
-  add(list, el('div', 'notifications-head', 'Notifications'), body);
+  add(list, el('div', 'notifications-head', T('Notifications')), body);
   const [friends, mail, chats] = await Promise.all([ask(api.friends()), ask(api.talk('GET', 'messages?folder=inbox&page=1')), ask(api.talk('GET', 'chat'))]);
   body.replaceChildren();
   const row = (person, text, to, when) => {
@@ -286,20 +291,20 @@ async function fillNotifications(list) {
     const buttons = el('div', 'notification-buttons');
     const answer = (verb) => async () => {
       const result = await ask(api.friendAction(verb, { name: person.name }));
-      buttons.replaceChildren(el('span', 'text-secondary', result.ok ? (verb === 'accept' ? 'You are friends now.' : 'Ignored.') : result.error));
+      buttons.replaceChildren(el('span', 'text-secondary', result.ok ? (verb === 'accept' ? T('You are friends now.') : T('Ignored.')) : result.error));
       refreshPeople(true);
       chatDock.friendsChanged();
     };
-    row(person, 'wants to be your friend.', ['profile', { id: String(person.userId) }]).append(
-      add(buttons, button('Accept', 'btn-primary btn-xs', answer('accept')), button('Ignore', 'btn-secondary btn-xs', answer('decline'))));
+    row(person, T('wants to be your friend.'), ['profile', { id: String(person.userId) }]).append(
+      add(buttons, button(T('Accept'), 'btn-primary btn-xs', answer('accept')), button(T('Ignore'), 'btn-secondary btn-xs', answer('decline'))));
   }
   for (const m of (mail.data.messages || []).filter((entry) => !entry.read && !entry.mine).slice(0, 5)) {
-    row(m.from, `sent you a message: ${m.subject}`, ['messages', { read: m.id }], m.at);
+    row(m.from, T('sent you a message: {0}', m.subject), ['messages', { read: m.id }], m.at);
   }
   for (const c of (chats.data.conversations || []).filter((entry) => entry.unread && entry.last).slice(0, 5)) {
-    row({ userId: c.last.from, name: c.last.name }, `in chat: ${c.last.text}`, () => chatDock.open(c.id), c.last.at);
+    row({ userId: c.last.from, name: c.last.name }, T('in chat: {0}', c.last.text), () => chatDock.open(c.id), c.last.at);
   }
-  if (!body.firstChild) body.append(el('p', 'notifications-none', friends.ok ? 'Nothing new.' : friends.error));
+  if (!body.firstChild) body.append(el('p', 'notifications-none', friends.ok ? T('Nothing new.') : friends.error));
 }
 
 // --- R$ ---------------------------------------------------------------------------------
@@ -346,10 +351,10 @@ $('brand').addEventListener('click', () => go('home'));
 $('header-back').addEventListener('click', back);
 
 const SEARCH_IN = [
-  ['Games', (q) => go('games', { q })],
-  ['Catalog', (q) => go('catalog', { keyword: q })],
-  ['People', (q) => go('friends', { q: q.replace(/[^A-Za-z0-9_]/g, '').slice(0, 20) })],
-  ['Groups', (q) => go('groups', { q })],
+  [T('Games'), (q) => go('games', { q })],
+  [T('Catalog'), (q) => go('catalog', { keyword: q })],
+  [T('People'), (q) => go('friends', { q: q.replace(/[^A-Za-z0-9_]/g, '').slice(0, 20) })],
+  [T('Groups'), (q) => go('groups', { q })],
 ];
 const SEARCH_FIRST = { catalog: 1, item: 1, inventory: 1, friends: 2, profile: 2, groups: 3, group: 3 };
 let searchChosen = 0;
@@ -367,7 +372,7 @@ function drawSearch() {
   menu.classList.toggle('hidden', !show);
   box.setAttribute('aria-expanded', String(show));
   menu.replaceChildren(...(show ? searchOrder() : []).map((index, i) => {
-    const option = add(el('li', i === searchChosen ? 'selected' : null), 'Search “', el('b', null, q), `” in ${SEARCH_IN[index][0]}`);
+    const option = add(el('li', i === searchChosen ? 'selected' : null), Lang.fill(T('Search “{0}” in {1}'), el('b', null, q), SEARCH_IN[index][0]));
     option.id = `search-in-${i}`;
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', String(i === searchChosen));
@@ -422,7 +427,7 @@ function task(id, text, options = {}) {
   }
   clearTimeout(row.timer);
   if (options.done) row.timer = setTimeout(() => row.remove(), options.bad ? 12000 : 6000);
-  if (options.bad) row.append(iconButton('close', 'Close', 'task-close', () => row.remove()));
+  if (options.bad) row.append(iconButton('close', T('Close'), 'task-close', () => row.remove()));
 }
 
 // --- keys and controllers -------------------------------------------------------------------

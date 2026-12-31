@@ -156,8 +156,14 @@ function messagesOf(conversation, { after = 0, before = 0, limit = 50 } = {}) {
   return older.slice(-size);
 }
 
-function canTalk(a, b) {
-  return friendsOf().areFriends(a, b) && !blocksOf().between(a, b);
+// Both have to want it (the privacy settings: friends, unless they say otherwise).
+// friendIds: a's, read once for a whole list (a block ends a friendship).
+function canTalk(a, b, friendIds = null) {
+  const friends = friendIds ? friendIds.includes(Number(b)) : false;
+  if (!friends && blocksOf().between(a, b)) return false;
+  const settings = require('./accountsettings');
+  if (settings.of(a).privacy.chat === 'nobody') return false;
+  return friends ? settings.of(b).privacy.chat !== 'nobody' : settings.allows(b, 'chat', a);
 }
 
 function roomFor(userId) {
@@ -183,7 +189,7 @@ function startOne(from, to) {
   if (Number(from) === Number(to)) return { error: 'That is you.' };
   const existing = onesOf(from).get(Number(to));
   if (existing) return { conversation: existing };
-  if (!canTalk(from, to)) return { error: 'You can only chat with your friends.' };
+  if (!canTalk(from, to)) return { error: "You can't chat with this player." };
   const conversation = makeOne(from, to, core.isoDate());
   save();
   emit({ type: 'start', conversation, by: Number(from) });

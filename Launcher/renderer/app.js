@@ -14,8 +14,9 @@ async function refreshState() {
   state = got.data;
   if (!before) {
     $('play-server').value = (state.clientConfig && state.clientConfig.centralUrl) || 'http://127.0.0.1';
-    $('start-foot').textContent = `Launcher ${state.version}`;
+    $('start-foot').textContent = T('Launcher {0}', state.version);
   }
+  optionsChanged();
   showUpdate(state.update);
   paintGameRunning();
   paintHosting();
@@ -31,7 +32,7 @@ function paintGameRunning() {
   const open = gameOpen();
   // It closed (or failed) before its window took over.
   if (loading && loading.started && !loading.failed && !open) hideLoading();
-  task('game', open && !loading ? `${lastPlayGame ? lastPlayGame.name : 'The game'} is open.` : '', { action: ['Close', () => ask(api.stopClient()).then(refreshState)] });
+  task('game', !open || loading ? '' : lastPlayGame ? T('{0} is open.', lastPlayGame.name) : T('The game is open.'), { action: [T('Close'), () => ask(api.stopClient()).then(refreshState)] });
   if (gameShown) { paintPlay(); drawServers(); }
 }
 
@@ -65,7 +66,7 @@ function dismissNews(item) {
 
 function newsArticle(item) {
   return add(el('article', 'news-item'), item.title ? el('h3', null, item.title) : null, el('p', 'about-text', item.text),
-    el('time', 'text-secondary', `${item.source === 'project' ? 'From Radon, ' : ''}${UI.dayText(item.postedAt, 'long')}`));
+    el('time', 'text-secondary', item.source === 'project' ? T('From Radon, {0}', UI.dayText(item.postedAt, 'long')) : UI.dayText(item.postedAt, 'long')));
 }
 
 async function loadNews() {
@@ -110,25 +111,25 @@ async function offerTailscaleRemoval() {
   if (!got.ok || !got.data.offer || tailscaleOffered || UI.dialogOpen()) return;
   tailscaleOffered = true;
   const status = el('p', 'status');
-  const remove = button('Uninstall', 'btn-primary', async () => {
+  const remove = button(T('Uninstall'), 'btn-primary', async () => {
     remove.disabled = true;
-    status.textContent = 'Follow the Windows prompts to finish.';
+    status.textContent = T('Follow the Windows prompts to finish.');
     const done = await ask(api.tailscaleUninstall());
     remove.disabled = false;
-    if (done.ok && done.data.removed) { dialog.close(); feedback('Tailscale is removed.', true); return; }
-    status.textContent = done.ok ? 'Tailscale is still installed. Remove it in Windows Settings, Apps.' : done.error;
+    if (done.ok && done.data.removed) { dialog.close(); feedback(T('Tailscale is removed.'), true); return; }
+    status.textContent = done.ok ? T('Tailscale is still installed. Remove it in Windows Settings, Apps.') : done.error;
   });
   const dialog = UI.openDialog({
     title: 'Tailscale',
-    body: add(el('div'), el('p', null, 'The server works without Tailscale now. Remove it from this PC?'), status),
-    buttons: [remove, button('Keep It', 'btn-secondary', () => { ask(api.tailscaleKeep()); dialog.close(); })],
+    body: add(el('div'), el('p', null, T('The server works without Tailscale now. Remove it from this PC?')), status),
+    buttons: [remove, button(T('Keep It'), 'btn-secondary', () => { ask(api.tailscaleKeep()); dialog.close(); })],
   });
 }
 
 // The host moved the server to another PC; the main process switched over.
 api.onServerMoved(async (info) => {
   $('play-server').value = info.to;
-  feedback(`Your server moved to ${info.to}. You are still logged in.`, true, 12000);
+  feedback(T('Your server moved to {0}. You are still logged in.', info.to), true, 12000);
   await refreshState();
   findGames();
   setTimeout(offerTailscaleRemoval, 4000);
@@ -150,9 +151,10 @@ api.onOpenView((name) => {
 async function enter() {
   const first = Boolean(state && state.needsFiles);
   if (first && !getFirstFiles()) { enterShell(['settings', { panel: 'storage' }]); return; }
-  $('start-status').textContent = 'Signing in…';
+  $('start-status').textContent = T('Signing in…');
   const now = await api.currentAccount().catch(() => null);
   if (now && now.account) await signedIn(now);
+  else if (placeBefore.place && placeBefore.place.guest) await playAsGuest();
   else openSignIn(first ? 'signup' : 'signin');
 }
 
@@ -169,5 +171,6 @@ setTimeout(loadNews, 2500);
 setInterval(loadNews, 2 * 60 * 1000);
 requestAnimationFrame(pollGamepad);
 
+Lang.page(document.body); // what index.html brings along
 updateIdentity();
-refreshState().then(enter);
+refreshState().then(() => { pagesReady(); return enter(); });

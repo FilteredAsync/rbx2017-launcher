@@ -18,12 +18,15 @@
 //   POST account/link/check               Roblox: the phrase is in the profile -> account/security
 //   POST account/unlink  {provider, password, code}
 //   POST account/username {name, password} -> {account, balance}
+//   GET  account/settings                 {privacy, notices, language} (lib/accountsettings.js)
+//   POST account/settings {what changes}  -> the same
 //   POST moderation/acknowledge           a warning or a ban that ran out, read
 //   POST moderation/appeal {id, text}
 //
 // And, in a browser: /api/link/<provider>/callback (lib/links.js).
 
 const accounts = require('./accounts');
+const accountsettings = require('./accountsettings');
 const links = require('./links');
 const moderation = require('./moderation');
 const qr = require('./qr');
@@ -70,6 +73,9 @@ module.exports = function accountApi({ send, sendJson, jsonBody }) {
     if (action === 'account/security' && method === 'GET') {
       return who ? sendJson(ctx, 200, security(who.userId)) : sendJson(ctx, 401, { error: 'Sign in first.' });
     }
+    if (action === 'account/settings' && method === 'GET') {
+      return who ? sendJson(ctx, 200, accountsettings.of(who.userId)) : sendJson(ctx, 401, { error: 'Sign in first.' });
+    }
     if (method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
     // A form from another site can't send JSON, even with a session cookie.
     if (!/application\/json/i.test(String(ctx.req.headers['content-type'] || ''))) return sendJson(ctx, 415, { error: 'Send JSON.' });
@@ -81,6 +87,7 @@ module.exports = function accountApi({ send, sendJson, jsonBody }) {
     const badPassword = () => accounts.passwordProblem(me, body.password, ctx.remote);
     const badProof = () => badPassword() || accounts.codeProblem(me, body.code);
 
+    if (action === 'account/settings') return sendJson(ctx, 200, accountsettings.change(me, body));
     if (action === 'moderation/acknowledge') return sendJson(ctx, 200, { moderation: moderation.acknowledge(me) });
     if (action === 'moderation/appeal') {
       const result = moderation.appeal(me, body.id, body.text);

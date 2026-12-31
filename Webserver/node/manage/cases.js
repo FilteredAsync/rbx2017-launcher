@@ -109,7 +109,7 @@ function reportEvidence(report) {
     h('div', { class: 'ev-head' }, h('b', { text: report.reason || 'Report' }), h('span', { class: 'ev-meta' }, h('span', {}, 'Report by ', report.reporterName && accountById(report.reporterId) ? link(report.reporterName, playerHash(report.reporterName), 'plain') : report.reporterName || 'someone'),
       whereText(report) ? h('span', {}, whereText(report)) : report.source === 'launcher' ? h('span', { text: 'From the launcher' }) : null, h('span', { text: ago(report.at), title: when(report.at) }))),
     // What was reported, as this server has it, and what the reporter says about it (lib/abuse.js). Older reports have both in one text.
-    report.title ? h('p', { class: 'ev-text' }, page ? h('a', { href: `${SITE}${page}`, target: '_blank', rel: 'noopener', text: report.title }) : report.title) : null,
+    report.title ? h('p', { class: 'ev-text' }, report.target && report.target.kind === 'ad' ? link(report.title, 'ads') : page ? h('a', { href: `${SITE}${page}`, target: '_blank', rel: 'noopener', text: report.title }) : report.title) : null,
     report.words ? h('blockquote', { class: 'says' }, h('p', { text: report.words }), report.reportedName ? h('footer', { text: report.reportedName }) : null) : null,
     report.text ? h('p', { class: 'ev-text' }, report.title === undefined ? null : h('span', { class: 'muted', text: `${report.reporterName || 'Someone'} says: ` }), report.text) : null,
     lines.length ? chatBox(lines, report.reportedName) : null,

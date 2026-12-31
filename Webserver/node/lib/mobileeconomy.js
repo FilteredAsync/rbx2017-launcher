@@ -20,7 +20,7 @@ const trades = require('./trades');
 const robux = require('./robux');
 const look = require('./mobilelook');
 
-const { escapeHtml, number } = look;
+const { escapeHtml, escapeOwn, number } = look;
 
 module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, form, backTo, siteUrl, NEXT }) {
   const rs = (n) => `R$ ${number(n)}`;
@@ -39,12 +39,12 @@ module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, for
   function robuxPage(ctx) {
     if (ctx.method !== 'GET') return NEXT;
     const who = accounts.fromRequest(ctx.req);
-    if (!who) return page(ctx, 'R$', look.empty('Sign up to earn R$.'));
+    if (!who) return page(ctx, 'ROBUX', look.empty('Sign up to earn ROBUX.'));
     robux.checkIn(who.userId);
     const { earn, invites, history } = robux.summary(who.userId);
 
     // Today's ways to earn, each with how far you are.
-    const row = (what, amount, state, done) => `<div class="line"><div class="t"><div>${what}</div><div class="sub">${done ? look.ICONS.check : ''}${state}</div></div><div class="side price">${rs(amount)}</div></div>`;
+    const row = (what, amount, state, done) => `<div class="line"><div class="t"><div>${what}</div><div class="sub">${done ? look.ICONS.check : ''}${state}</div></div><div class="side price">${look.robux(amount)}</div></div>`;
     const ofDay = `${number(earn.playToday)} of ${number(earn.playMax)} today`;
     const full = earn.playToday >= earn.playMax;
     const together = earn.friendToday >= earn.friendMinutes;
@@ -61,7 +61,7 @@ module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, for
     let invite = '';
     if (earn.invite) {
       const time = earn.inviteMinutes % 60 === 0 ? plural(earn.inviteMinutes / 60, 'hour') : plural(earn.inviteMinutes, 'minute');
-      invite = `${look.head('Invite a friend')}<div class="card"><p>You both get ${rs(earn.invite)} once they have played ${time} on ${plural(earn.inviteDays, 'day')}.</p>`
+      invite = `${look.head('Invite a friend')}<div class="card"><p>You both get R$ ${number(earn.invite)} once they have played ${look.gap(time)} on ${look.gap(plural(earn.inviteDays, 'day'))}.</p>`
         + `<p class="after sub">Hold the link to copy it</p><p class="copy">${escapeHtml(`${siteUrl(ctx)}signup?by=${encodeURIComponent(who.name)}`)}</p></div>`;
       if (invites.length) {
         invite += `<div class="list">${invites.map((one) => `<a class="line" href="/users/${one.userId}/profile">${look.face(one.userId)}<span class="t"><b>${escapeHtml(one.name)}</b><span class="sub">`
@@ -71,13 +71,13 @@ module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, for
 
     const day = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     const recent = history.length
-      ? `<div class="list">${history.slice(0, 12).map((entry) => `<div class="line"><div class="t"><div>${escapeHtml(entry.reason)}</div><div class="sub">${day(entry.at)}</div></div>`
+      ? `<div class="list">${history.slice(0, 12).map((entry) => `<div class="line"><div class="t"><div>${escapeOwn(entry.reason)}</div><div class="sub">${day(entry.at)}</div></div>`
         + `<div class="side price${entry.amount < 0 ? ' off' : ''}">${entry.amount < 0 ? '-' : '+'}${number(Math.abs(entry.amount))}</div></div>`).join('')}</div>`
       : look.empty('Nothing yet.');
 
     // The app shows the balance itself, above this page.
-    return page(ctx, 'R$', (ways ? `${look.head('Earn R$')}<div class="list">${ways}</div>` : '') + invite
-      + `${look.head('Get more every day')}<div class="card"><p>Builders Club members get R$ every day, trade limiteds and join more groups.</p><p class="after"><a class="b" style="display:block" href="/mobile-app-upgrades/">See Builders Club</a></p></div>`
+    return page(ctx, 'ROBUX', (ways ? `${look.head('Earn ROBUX')}<div class="list">${ways}</div>` : '') + invite
+      + `${look.head('Get more every day')}<div class="card"><p>Builders Club members get ROBUX every day, trade limiteds and join more groups.</p><p class="after"><a class="b" style="display:block" href="/mobile-app-upgrades/">See Builders Club</a></p></div>`
       + look.head('Recent') + recent);
   }
 
@@ -89,8 +89,8 @@ module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, for
     if (!who) return signIn(ctx, 'Builders Club');
     const status = membership.status(who.userId);
     const until = status.until ? new Date(status.until).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : '';
-    page(ctx, 'Builders Club', `<h1>Builders Club</h1>${look.note(ctx)}<p class="by">${status.tier ? `${escapeHtml(status.name)} until ${escapeHtml(until)}.` : 'Members get daily R$, can trade limiteds and join more groups.'} You have ${rs(robux.balance(who.userId))}.</p>`
-      + `<div class="list">${status.tiers.map((tier) => `<div class="line"><div class="t"><h3>${escapeHtml(tier.name)}</h3><div class="sub">${rs(tier.daily)} a day for ${tier.days} days</div>${status.tier === tier.key ? '<div class="owned">Your membership</div>' : ''}</div>`
+    page(ctx, 'Builders Club', `<h1>Builders Club</h1>${look.note(ctx)}<p class="by">${status.tier ? `${escapeHtml(status.name)} · Until ${until}` : 'Members get daily ROBUX, can trade limiteds and join more groups.'}</p><p class="by">You have ${look.gap(rs(robux.balance(who.userId)))}.</p>`
+      + `<div class="list">${status.tiers.map((tier) => `<div class="line"><div class="t"><h3>${escapeHtml(tier.name)}</h3><div class="sub">${look.gap(rs(tier.daily))} a day for ${tier.days} days</div>${status.tier === tier.key ? '<div class="owned">Your membership</div>' : ''}</div>`
         + `<div class="side"><form method="post" action="/mobile-app-upgrades/join"><input type="hidden" name="tier" value="${tier.key}"><button class="b ${status.tier === tier.key ? 'grey' : 'green'}">${rs(tier.price)}</button></form></div></div>`).join('')}</div>`);
   }
 
@@ -135,7 +135,7 @@ module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, for
     else {
       body += `<div class="list">${list.map((trade) => {
         const other = trade.from === who.userId ? trade.to : trade.from;
-        return `<a class="line" href="/my/trades/${trade.id}">${look.face(other)}<span class="t"><b>${escapeHtml(nameOf(other))}</b><span class="sub">${trade.offer.uaids.length} for ${trade.request.uaids.length} · ${escapeHtml(trade.status)}</span></span></a>`;
+        return `<a class="line" href="/my/trades/${trade.id}">${look.face(other)}<span class="t"><b>${escapeHtml(nameOf(other))}</b><span class="sub">${trade.offer.uaids.length} for ${trade.request.uaids.length} · ${escapeOwn(trade.status)}</span></span></a>`;
       }).join('')}</div>`;
     }
     return page(ctx, 'Trades', `${body}<p class="sub">Start a trade from a player's profile.</p>`);
@@ -153,9 +153,9 @@ module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, for
       buttons += `<form method="post" action="/my/trades/${trade.id}/decline"><button class="b grey">${mine ? 'Cancel Trade' : 'Decline'}</button></form>`;
       if (!mine) buttons += `<form method="post" action="/my/trades/${trade.id}/accept"><button class="b green">Accept</button></form>`;
     }
-    return page(ctx, 'Trade', `${look.note(ctx)}<h1 style="margin:0">Trade with ${escapeHtml(nameOf(other))}</h1><p class="by">${escapeHtml(trade.status)}</p>`
+    return page(ctx, 'Trade', `${look.note(ctx)}<h1 style="margin:0">Trade with ${escapeHtml(nameOf(other))}</h1><p class="by">${escapeOwn(trade.status)}</p>`
       + `${look.head('You give')}${sideItems(mine ? trade.offer : trade.request)}${look.head('You get')}${sideItems(mine ? trade.request : trade.offer)}`
-      + `<p class="sub after">R$ in a trade arrive minus 30%.</p><div class="btns even">${buttons}</div>`);
+      + `<p class="sub after">ROBUX in a trade arrive minus 30%.</p><div class="btns even">${buttons}</div>`);
   }
 
   async function answer(ctx, match) {
@@ -176,10 +176,10 @@ module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, for
     const box = (words, items, field) => (items.length
       ? `<div class="grid">${items.map((item) => itemBox(item, `<input type="checkbox" name="${field}" value="${item.uaid}"> `)).join('')}</div>`
       : look.empty(`${words} no limited items.`));
-    return page(ctx, 'Trade', `<h1 style="margin-bottom:6px">Trade with ${escapeHtml(other.name)}</h1>${look.note(ctx)}<p class="sub">Up to 4 items a side. R$ can be up to half the value of the items with them.</p>`
+    return page(ctx, 'Trade', `<h1 style="margin-bottom:6px">Trade with ${escapeHtml(other.name)}</h1>${look.note(ctx)}<p class="sub">Up to 4 items a side. ROBUX can be up to half the value of the items with them.</p>`
       + `<form method="post" action="/my/trades/send"><input type="hidden" name="with" value="${other.userId}">`
-      + `${look.head('You give')}${box('You have', limiteds.inventory(who.userId), 'give')}<input class="after" type="number" name="giveRobux" min="0" placeholder="Add R$">`
-      + `${look.head('You get')}${box(`${escapeHtml(other.name)} has`, limiteds.inventory(other.userId), 'get')}<input class="after" type="number" name="getRobux" min="0" placeholder="Ask for R$">`
+      + `${look.head('You give')}${box('You have', limiteds.inventory(who.userId), 'give')}<input class="after" type="number" name="giveRobux" min="0" placeholder="Add ROBUX">`
+      + `${look.head('You get')}${box(`${escapeHtml(other.name)} has`, limiteds.inventory(other.userId), 'get')}<input class="after" type="number" name="getRobux" min="0" placeholder="Ask for ROBUX">`
       + '<p class="after"><button class="b green wide">Send Trade</button></p></form>');
   }
 

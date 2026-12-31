@@ -4,8 +4,15 @@
 // sizes and colors, written from scratch, and the pieces the pages share.
 // Plain HTML without script. The app runs on Android 4.1 and later, where the
 // web view can be years old: no flex gap, aspect-ratio or inset here.
+// The texts are English here; the finished page gets the player's language
+// (lib/languages.js), which leaves what went through escapeHtml() alone.
 
-const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const art = require('./art');
+const { mark, gap } = require('./languages');
+
+// For our own texts; escapeHtml for what players wrote.
+const escapeOwn = (text) => String(text).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const escapeHtml = (text) => mark(escapeOwn(text));
 const number = (value) => Number(value || 0).toLocaleString('en-US');
 const short = (value) => {
   const n = Number(value || 0);
@@ -31,7 +38,7 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .b{display:inline-block;padding:8px 14px;border:1px solid #00a2ff;border-radius:3px;background:#00a2ff;color:#fff;font-family:inherit;font-size:16px;font-weight:400;line-height:20px;text-align:center;-webkit-appearance:none}
 .b.green{background:#02b757;border-color:#02b757}.b.grey{background:#fff;border-color:#b8b8b8;color:#191919}
 .b.xs{padding:3px 9px;font-size:14px}.b.wide{display:block;width:100%;padding:12px;font-size:21px;line-height:26px}.b.wide svg{width:22px;height:22px;fill:currentColor;margin-top:-4px}
-.btns{display:flex;flex-wrap:wrap;margin:6px -3px -3px}.btns>*{margin:3px}.btns.even>*{flex:1}.btns.even .b{width:100%}
+.btns{display:flex;flex-wrap:wrap;margin:6px -3px -3px}.btns>*{margin:3px}.btns.even>*{flex:1 1 auto}.btns.even .b{padding-left:8px;padding-right:8px;white-space:nowrap}.btns.even form .b{width:100%}
 .tabs{display:flex;background:#fff;box-shadow:0 1px 4px 0 rgba(25,25,25,.3);margin-bottom:12px;overflow-x:auto;-webkit-overflow-scrolling:touch}
 .tabs::-webkit-scrollbar{display:none}.tabs a{flex:1 0 auto;padding:10px 12px;color:#191919;font-weight:400;text-align:center;white-space:nowrap}.tabs a.on{box-shadow:inset 0 -4px 0 #00a2ff}
 .search{margin-bottom:12px}input[type=text],input[type=search],input[type=password],input[type=number],textarea{display:block;width:100%;padding:8px 12px;border:1px solid #b8b8b8;border-radius:3px;background:#fff;color:#191919;font-family:inherit;font-size:16px;font-weight:300;line-height:20px;-webkit-appearance:none}
@@ -58,7 +65,7 @@ input:focus,textarea:focus{border-color:#00a2ff;outline:0}::-webkit-input-placeh
 .game .n,.thing .n{display:block;padding:6px 6px 0;font-weight:400;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .game .p,.thing .p{display:block;padding:0 6px;font-size:12px;color:#757575;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thing .price,.thing .owned{display:block;padding:0 6px;font-size:14px}.thing form,.thing label{display:block;padding:6px 6px 0}
-.price{color:#02b757;font-weight:400}.price.off{color:#757575;font-weight:300}.owned{color:#00a2ff;font-weight:400}
+.rs{width:1.1em;height:1.1em;margin-right:.25em;vertical-align:-.18em}.price{color:#02b757;font-weight:400}.price.off{color:#757575;font-weight:300}.owned{color:#00a2ff;font-weight:400}
 .votes{display:flex;align-items:center;padding:3px 6px 0;color:#b8b8b8}.votes svg{width:14px;height:14px;flex:none}
 .bar{flex:1;display:block;height:4px;margin:0 5px;background:#e27676;overflow:hidden}.bar i{display:block;height:4px;background:#52a846}.bar.none{background:#b8b8b8}
 .vote{display:flex;align-items:center;margin-top:12px}.vote .bar,.vote .bar i{height:6px}.vote .bar{margin:0 12px}
@@ -85,18 +92,20 @@ const face = (userId, presence = 'offline') => `<span class="face"><img src="${f
 // title is HTML.
 const head = (title, href = '', label = 'See All') => `<div class="head"><h2>${title}</h2>${href ? `<a class="b grey xs" href="${href}">${label}</a>` : ''}</div>`;
 // entries: { key, label, href }
-const tabs = (entries, current) => `<nav class="tabs">${entries.map((entry) => `<a${entry.key === current ? ' class="on"' : ''} href="${escapeHtml(entry.href)}">${escapeHtml(entry.label)}</a>`).join('')}</nav>`;
+const tabs = (entries, current) => `<nav class="tabs">${entries.map((entry) => `<a${entry.key === current ? ' class="on"' : ''} href="${escapeHtml(entry.href)}">${escapeOwn(entry.label)}</a>`).join('')}</nav>`;
 const empty = (html) => `<div class="card empty">${html}</div>`;
 const search = (action, placeholder, value = '', { name = 'keyword', max = 50, hidden = '' } = {}) => `<form class="search" method="get" action="${action}">${hidden}`
-  + `<input type="search" name="${name}" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" maxlength="${max}"></form>`;
+  + `<input type="search" name="${name}" value="${escapeHtml(value)}" placeholder="${escapeOwn(placeholder)}" maxlength="${max}"></form>`;
 const stats = (pairs) => `<dl class="stats">${pairs.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
 
 // What a form's answer said (?msg=, and ok=1 when it worked).
 function note(ctx) {
   const text = String(ctx.queryLower.msg ?? '').slice(0, 200);
-  return text ? `<div class="msg${ctx.queryLower.ok === '1' ? '' : ' bad'}">${escapeHtml(text)}</div>` : '';
+  return text ? `<div class="msg${ctx.queryLower.ok === '1' ? '' : ' bad'}">${escapeOwn(text)}</div>` : '';
 }
 
+// A price with the Robux sign of 2017, where this server has it (lib/art.js).
+const robux = (n) => (art.has('robux.svg') ? `<img class="rs" src="/api/launcher/art/robux.svg" alt="R$">${number(n)}` : `R$ ${number(n)}`);
 // A game's picture, or its first letter when it has none.
 const gamePicture = (game) => (game.thumbnail ? `<img src="/api/thumbnails/${encodeURIComponent(game.placeId)}?v=${encodeURIComponent(game.thumbnail)}" alt="" loading="lazy">`
   : `<i class="letter">${escapeHtml((/[A-Za-z0-9]/.exec(game.name) || ['?'])[0].toUpperCase())}</i>`);
@@ -106,10 +115,10 @@ function voteBar({ up, down }) {
 }
 // game: an entry of launcher.gameList; votes: { up, down }.
 function gameCard(game, votes) {
-  const price = game.price > 0 && !game.owned ? ` · <span class="price">R$ ${number(game.price)}</span>` : '';
+  const price = game.price > 0 && !game.owned ? ` · <span class="price">${robux(game.price)}</span>` : '';
   return `<a class="game" href="/games/${encodeURIComponent(game.placeId)}"><span class="pic">${gamePicture(game)}</span>`
     + `<span class="n">${escapeHtml(game.name)}</span><span class="p">${game.private ? 'Private' : `${number(game.playing)} Playing`}${price}</span>`
     + `<span class="votes">${ICONS.up}${voteBar(votes)}${ICONS.down}</span></a>`;
 }
 
-module.exports = { STYLE, ICONS, escapeHtml, number, short, face, facePicture, head, tabs, empty, search, stats, note, gamePicture, voteBar, gameCard };
+module.exports = { STYLE, ICONS, escapeHtml, escapeOwn, gap, number, short, robux, face, facePicture, head, tabs, empty, search, stats, note, gamePicture, voteBar, gameCard };

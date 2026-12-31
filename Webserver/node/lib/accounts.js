@@ -82,7 +82,9 @@ function hashPassword(password, salt) {
   return crypto.scryptSync(String(password), Buffer.from(salt, 'hex'), 64).toString('hex');
 }
 
+// "Importer" is who made the imported games (lib/places.js).
 const badName = (name) => {
+  if (/^importer$/i.test(String(name || '').trim())) return true;
   try { return require('./moderation').badName(name); } catch (error) { return false; }
 };
 
@@ -449,6 +451,8 @@ function remove(name) {
   try { require('./moderation').forget(data.accounts[key].userId); } catch (error) { /* no moderation file */ }
   try { require('./userassets').forget(data.accounts[key].userId); } catch (error) { /* made nothing */ }
   try { require('./library').forget(data.accounts[key].userId); } catch (error) { /* took nothing */ }
+  try { require('./accountsettings').forget(data.accounts[key].userId); } catch (error) { /* no settings file */ }
+  try { require('./sitebadges').forget(data.accounts[key].userId); } catch (error) { /* no badges file */ }
   const gone = data.accounts[key];
   if (previousOf(gone).length) data.retired = [...retiredOf(data), { userId: Number(gone.userId), name: gone.name, previousNames: previousOf(gone) }];
   delete data.accounts[key];
@@ -546,7 +550,7 @@ function codeProblem(userId, code) {
   if (tooManyFailures(guesses)) return { status: 429, error: 'Too many wrong codes. Wait a few minutes and try again.' };
   if (!twostep.useCode(account, code, null, secret())) {
     if (code) noteFailure(guesses);
-    return { status: 403, needCode: true, error: code ? 'That code is wrong or was used already.' : `Type a ${account.twoStep.totp ? 'code from your authenticator app or a ' : ''}backup code too.` };
+    return { status: 403, needCode: true, error: code ? 'That code is wrong or was used already.' : account.twoStep.totp ? 'Type a code from your authenticator app or a backup code too.' : 'Type a backup code too.' };
   }
   save(data);
   return null;

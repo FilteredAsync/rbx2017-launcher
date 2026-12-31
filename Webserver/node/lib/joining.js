@@ -75,17 +75,18 @@ function earlyExitProblem({ code, seconds, stopped }) {
   if (stopped || !(seconds < EARLY_EXIT_SECONDS)) return null;
   const hint = code === null || code === undefined ? '' : EXIT_HINTS[code >>> 0] || '';
   const after = Math.round(seconds);
-  const when = after < 1 ? 'right after starting' : `${after} second${after === 1 ? '' : 's'} after starting`;
-  if (LINUX) return `Roblox closed ${when} (exit code ${exitCodeText(code)}). Check that Wine runs 32-bit programs (wine32 installed), then try again.`;
-  return `Roblox closed ${when} (exit code ${exitCodeText(code)}).${hint ? ` ${hint}` : ''}`
-    + ' If your antivirus put RobloxPlayerBeta.exe in quarantine, restore and allow it. If the real Roblox is open, close it and try again.';
+  // Whole sentences: the launcher translates one after the other.
+  const closed = after < 2 ? `Roblox closed right after starting (exit code ${exitCodeText(code)}).` : `Roblox closed ${after} seconds after starting (exit code ${exitCodeText(code)}).`;
+  const help = LINUX ? ['Check that Wine runs 32-bit programs (wine32 installed), then try again.']
+    : [hint, 'If your antivirus put RobloxPlayerBeta.exe in quarantine, restore and allow it.', 'If the real Roblox is open, close it and try again.'];
+  return [closed, ...help].filter(Boolean).join(' ');
 }
 
 // A spawn failure, for the player.
 function startProblem(error) {
   const code = error && error.code;
   if (LINUX && code === 'ENOENT') return require('./clientwine').INSTALL_HINT;
-  if (code === 'ENOENT') return 'RobloxPlayerBeta.exe is missing from the game files. If your antivirus removed it, restore it, or download the game files again (Settings > Network).';
+  if (code === 'ENOENT') return 'RobloxPlayerBeta.exe is missing from the game files. If your antivirus removed it, restore it, or download the game files again (Settings > Storage).';
   if (['EACCES', 'EPERM', 'UNKNOWN', 'EBUSY'].includes(code)) return `Windows or your antivirus did not let RobloxPlayerBeta.exe start (${code}). Check your antivirus's quarantine and allow it.`;
   return `could not start the client: ${error && error.message ? error.message : error}`;
 }
@@ -230,12 +231,17 @@ function moveStudioPluginsSetting(home = require('os').homedir()) {
   return true;
 }
 
-// The last lines of the 2017 client's own log written since startedAt
-// (<profile>\AppData\Local\Roblox\logs\log_<hex>_<n>.txt; before 1.9.0 in
-// %LOCALAPPDATA%\Roblox\logs), or [].
-function clientLogTail(startedAt, lines = 15) {
+// Where the 2017 client writes its log, log_<hex>_<n>.txt; before 1.9.0 that
+// was %LOCALAPPDATA%\Roblox\logs.
+function clientLogDirs() {
   const dirs = [path.join(LINUX ? require('./clientwine').localAppData() : PROFILE_LOCAL_APPDATA, 'Roblox', 'logs')];
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Roblox', 'logs'));
+  return dirs;
+}
+
+// The last lines of the client's own log written since startedAt, or [].
+function clientLogTail(startedAt, lines = 15) {
+  const dirs = clientLogDirs();
   let newest = null;
   try {
     for (const dir of dirs) {
@@ -324,12 +330,14 @@ async function joinTicket(centralUrl, request, token, { onWait = null, cancelled
 // player becomes a guest). exe: another client that talks to
 // http://localhost./ (the launcher's offline play, Launcher/offline.js).
 // extraEnv: more for the client's environment (Launcher/shaders.js).
+// menu: what the two rows in the game's menu show (lib/gamemenu.js); what they
+// say after a normal end is the outcome's menu.
 // closeWindow: see askToClose. stop() returns at once; "exited" resolves when
 // the client is gone, up to CLOSE_GRACE_MS later.
-async function joinGame({ centralUrl, username, ticket = null, name = null, game, log = console.log, dryRun = false, exe: localExe = null, closeWindow = null, extraEnv = {} }) {
+async function joinGame({ centralUrl, username, ticket = null, name = null, game, log = console.log, dryRun = false, exe: localExe = null, closeWindow = null, extraEnv = {}, menu = null }) {
   if (process.platform !== 'win32' && !LINUX) throw new Error('the 2017 client runs on Windows, and on Linux with Wine');
   const exe = localExe || CLIENT_EXE;
-  if (!core.isFile(exe)) throw new Error(`The game client is missing (${exe}). If your antivirus removed it, restore it, or download the game files again (Settings > Network).`);
+  if (!core.isFile(exe)) throw new Error(`The game client is missing (${exe}). If your antivirus removed it, restore it, or download the game files again (Settings > Storage).`);
   if (!ticket && !validUsername(username)) throw new Error('the username needs 3-20 letters, digits or _');
   const userId = ticket ? null : core.localUserId(username);
 
@@ -338,7 +346,7 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
   const direct = localExe ? null : directClient(exe);
   if (LINUX && !dryRun) {
     const clientwine = require('./clientwine');
-    if (!direct && !localExe) throw new Error('These game files have no client for the server\'s public address, which Linux needs. Download the game files again (Settings > Network).');
+    if (!direct && !localExe) throw new Error('These game files have no client for the server\'s public address, which Linux needs. Download the game files again (Settings > Storage).');
     if (!clientwine.wineVersion()) throw new Error(clientwine.INSTALL_HINT);
     await clientwine.ensurePrefix(log);
   }
@@ -382,6 +390,7 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
 
   log(`Joining "${game.name}" as ${ticket ? name || 'your account' : `${username} (user ID ${userId})`}.`);
   if (putBackGameSettings()) log('Studio had changed the game\'s settings (volume, mouse, graphics): the player\'s are back.');
+  if (menu) require('./gamemenu').put(Object.values(settingsFiles()), menu);
   const startedAt = Date.now();
   let stopped = false;
   let child;
@@ -409,9 +418,9 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
   const exited = new Promise((resolve, reject) => {
     child.on('exit', (code, signal) => {
       closeAll();
-      if (code === 0) keepGameSettings(startedAt);
+      const saved = code === 0 && keepGameSettings(startedAt);
       const seconds = (Date.now() - startedAt) / 1000;
-      const outcome = { code, signal, seconds, stopped, problem: null };
+      const outcome = { code, signal, seconds, stopped, problem: null, menu: menu && saved ? require('./gamemenu').read(settingsFiles().file) : null };
       log(`The client closed after ${seconds < 120 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`} (exit code ${exitCodeText(code)}${stopped ? ', closed from the launcher' : ''}).`);
       outcome.problem = earlyExitProblem(outcome);
       if (outcome.problem) {
@@ -442,7 +451,7 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
 
 module.exports = {
   joinGame, joinTicket, fetchGames, validUsername, loadConfig, saveConfig, CONFIG, CLIENT_EXE,
-  earlyExitProblem, startProblem, exitCodeText, clientLogTail, EARLY_EXIT_SECONDS, isolatedEnv, PROFILE, PROFILE_LOCAL_APPDATA,
+  earlyExitProblem, startProblem, exitCodeText, clientLogTail, clientLogDirs, EARLY_EXIT_SECONDS, isolatedEnv, PROFILE, PROFILE_LOCAL_APPDATA,
   moveStudioPluginsSetting, closeClient, CLOSE_GRACE_MS, clientExe,
   keepGameSettings, putBackGameSettings,
 };

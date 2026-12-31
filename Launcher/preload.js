@@ -4,10 +4,25 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('launcher', {
+  // The pages can be newer than this launcher (interface.js). bridge says what
+  // is here; raise interface.js BRIDGE with what is added below.
+  bridge: 1,
+  languages: (process.argv.find((one) => one.startsWith('--pc-languages=')) || '').slice(15).split(',').filter(Boolean),
+  uiReady: () => ipcRenderer.invoke('ui:ready'),
+  uiWaiting: () => ipcRenderer.invoke('ui:waiting'),
+  onNewUi: (callback) => ipcRenderer.on('ui-new', () => callback()),
+  showNewUi: () => ipcRenderer.invoke('ui:switch'),
+  reportProblem: (text) => ipcRenderer.send('ui:problem', String(text).slice(0, 500)),
+
   state: () => ipcRenderer.invoke('state'),
   games: (centralUrl) => ipcRenderer.invoke('play:games', centralUrl),
   join: (options) => ipcRenderer.invoke('play:join', options),
   onPlayProgress: (callback) => ipcRenderer.on('play-progress', (event, info) => callback(info)),
+  onPlayView: (callback) => ipcRenderer.on('play-view', (event, view) => callback(view)),
+  pickPlay: (id) => ipcRenderer.send('play:pick', id),
+  setInstallMode: (mode) => ipcRenderer.invoke('install:mode', mode),
+  setOptions: (change) => ipcRenderer.invoke('options:set', change),
+  accountSettings: (change) => ipcRenderer.invoke('account:settings', change || null),
   onPlayFailed: (callback) => ipcRenderer.on('play-failed', (event, info) => callback(info)),
   onPlayEmbed: (callback) => ipcRenderer.on('play-embed', (event, info) => callback(info)),
   onOpenView: (callback) => ipcRenderer.on('open-view', (event, name) => callback(name)),
@@ -35,6 +50,8 @@ contextBridge.exposeInMainWorld('launcher', {
   gamePage: (placeId) => ipcRenderer.invoke('game:page', placeId),
   buyGame: (placeId, price) => ipcRenderer.invoke('game:buy', placeId, price),
   vote: (placeId, vote) => ipcRenderer.invoke('game:vote', placeId, vote),
+  favorite: (placeId, on) => ipcRenderer.invoke('game:favorite', placeId, on),
+  homeGames: () => ipcRenderer.invoke('games:home'),
   robux: () => ipcRenderer.invoke('robux:get'),
   setServer: (centralUrl) => ipcRenderer.invoke('server:set', centralUrl),
   currentAccount: () => ipcRenderer.invoke('auth:current'),
@@ -78,6 +95,7 @@ contextBridge.exposeInMainWorld('launcher', {
   exportTheme: (pack) => ipcRenderer.invoke('themes:export', pack),
   gameGraphics: () => ipcRenderer.invoke('shaders:get'),
   setGameGraphics: (options) => ipcRenderer.invoke('shaders:set', options),
+  getDlss: () => ipcRenderer.invoke('shaders:dlss'),
   importEffect: () => ipcRenderer.invoke('shaders:import'),
   setEffect: (id, change) => ipcRenderer.invoke('shaders:effect', id, change),
   removeEffect: (id) => ipcRenderer.invoke('shaders:remove', id),

@@ -298,9 +298,10 @@ function settingsForm(place) {
   const universe = input({ value: place.universeId || '', inputmode: 'numeric', placeholder: 'None' });
   const creator = input({
     maxLength: 60, disabled: ownedHere,
-    value: place.creator && !ownedHere ? place.creator.name : '',
+    value: ownedHere ? '' : place.credit || '',
     placeholder: ownedHere ? `${place.creator.name} (Studio owner)` : 'From the universe, or type a name',
   });
+  const importer = input({ type: 'checkbox', class: 'switch', checked: place.importer });
   // The game it is part of: its own, or another game's start place.
   const hasPlaces = subplacesOf(place).length > 0;
   const parentPick = h('select', { disabled: hasPlaces }, h('option', { value: '', text: 'Its own game' }),
@@ -349,6 +350,7 @@ function settingsForm(place) {
     h('div', { class: 'pair' }, field('Owner', owner), field('Editors', editors)),
     h('h3', { text: 'Credit' }),
     h('div', { class: 'pair' }, field('Roblox universe ID', universe, 'For its icon and creator.'), field('Creator', creator)),
+    ownedHere ? [] : h('div', { class: 'switches' }, toggle('Under Importer', 'Players see Importer as its creator. So do games without one.', importer)),
     h('div', { class: 'save-bar' }, save, discard, note));
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -361,7 +363,7 @@ function settingsForm(place) {
       };
       if (!place.parentId) Object.assign(fields, { luau: luau.checked, access: access.value, price: Number(price.value) || 0 });
       if (antiCheat) fields.anticheat = antiCheat.value();
-      if (!ownedHere) fields.creator = creator.value.trim();
+      if (!ownedHere) Object.assign(fields, { creator: creator.value.trim(), importer: importer.checked });
       if (parentPick.value !== (place.parentId || '')) fields.parentId = parentPick.value;
       await change('POST', `/api/places/${id}`, JSON.stringify(fields));
       // Access only when it changed, so an owner whose account is gone doesn't block other saves.

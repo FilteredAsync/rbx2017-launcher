@@ -2,12 +2,17 @@
 // small text file, looked at twice a second, so it can change while the game
 // runs:
 //   level=off|low|medium|high|rays
+//   rate=60|120|144|240|0       frames a second, 0: as many as it can
 //   strength=0..1
 //   effect=C:\...\comic.hlsl      a player's effect, in their order,
 //   slider=1.5                    and after it its sliders
+//   dlss=C:\...\radondlss.exe     NVIDIA's DLSS for the edges, by this helper
+//   model=4.5                     of DLSS, 4 without it
 // Next to it goes the same name with .status: the graphics card, the level
-// really in use, what is wrong with it, and per effect the name of its file
-// with "ok", "wait" or its problem.
+// really in use, what is wrong with it, per effect the name of its file with
+// "ok", "wait" or its problem, and the same for dlss (card, driver, file, ...).
+// What was picked in the game's own menu (menu.cpp) is there as asked= and
+// rate=, with picks= counting how often.
 #include "radonfx.h"
 #include <math.h>
 #include <stdlib.h>
@@ -19,7 +24,8 @@ int gLevel = Off;
 float gStrength = 1;
 
 static std::wstring gFile;
-static int gAsked = Off;
+static int gAsked = Off, gPicks;
+static int gRate = -1, gRateNews = -1; // an index of kRates; -1: nobody said, the menu's rows know it
 static std::string gCard, gProblem;
 static bool gUntold; // the launcher was just reading the status
 static bool gStarted; // the first look is not a change
@@ -29,6 +35,29 @@ std::wstring wide(const std::string& text) {
   std::wstring out(length, 0);
   if (length) MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), &out[0], length);
   return out;
+}
+
+static void use(int level) {
+  gAsked = gLevel = level;
+  gBroken = false;
+  if (level == Off) { freePictures(); sunFree(); }
+  menuShow(level, gRateNews);
+  note("level %s", kLevels[level]);
+}
+
+// What was picked in the game's menu holds until the launcher says something new.
+static void picked() {
+  int level, rate;
+  if (!menuPicked(level, rate)) return;
+  const bool known = gRate >= 0;
+  if (level >= 0 && level != gAsked) { use(level); gPicks++; }
+  if (rate >= 0 && rate != gRate) {
+    gRate = rate;
+    gRateNews = -1;
+    menuShow(gAsked, gRateNews);
+    if (known) gPicks++; // not the first time: that is only what was kept from the last game
+  }
+  settingsChanged();
 }
 
 static void read() {
@@ -45,9 +74,11 @@ static void read() {
   text.resize(got);
   last = data.ftLastWriteTime;
 
-  int asked = Off, slider = 0;
+  int asked = Off, slider = 0, rate = -1;
   float strength = 1;
   std::vector<EffectWish> effects;
+  std::string dlss;
+  bool newer = false;
   for (size_t at = 0; at < text.size();) {
     size_t end = std::min(text.find('\n', at), text.size());
     std::string line = text.substr(at, end - at);
@@ -59,19 +90,25 @@ static void read() {
     float number = (float)atof(value.c_str());
     if (!isfinite(number)) number = 0;
     if (name == "level") { for (int i = 0; i < 5; i++) if (value == kLevels[i]) asked = i; }
+    else if (name == "rate") { for (int i = 0; i < 5; i++) if (value == std::to_string(kRates[i])) rate = i; }
     else if (name == "strength") strength = std::min(1.f, std::max(0.f, number));
     else if (name == "effect") { effects.push_back({ value, {} }); slider = 0; }
+    else if (name == "dlss") dlss = value;
+    else if (name == "model") newer = value == "4.5";
     else if (name == "slider" && !effects.empty() && slider < 8) effects.back().sliders[slider++] = number;
   }
   gStrength = strength;
   if (asked != gAsked) {
     if (gStarted) toast(asked == Off ? "Turned off" : gAsked == Off ? std::string("Turned on, ") + kNames[asked] : std::string(asked > gAsked ? "Increased to " : "Decreased to ") + kNames[asked]);
-    gAsked = gLevel = asked;
-    gBroken = false;
-    if (asked == Off) { freePictures(); sunFree(); }
-    note("level %s", kLevels[asked]);
+    use(asked);
+  }
+  if (rate >= 0 && rate != gRate) {
+    gRate = gRateNews = rate;
+    menuPace(rate);
+    menuShow(gAsked, gRateNews);
   }
   gStarted = true;
+  dlssSet(dlss, newer);
   effectsSet(effects);
   settingsChanged();
 }
@@ -97,13 +134,17 @@ void settingsCard(ID3D11Device* device, const char* problem) {
   WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof name, nullptr, nullptr);
   gCard = name;
   gProblem = problem;
+  menuStart();
+  menuShow(gProblem.empty() ? gAsked : 8, gRateNews);
   if (!gFile.empty()) { if (gProblem.empty()) read(); settingsChanged(); }
 }
 
 void settingsLook() {
   static DWORD last;
   DWORD now = GetTickCount();
-  if (gFile.empty() || now - last < 500) return;
+  if (gFile.empty()) return;
+  picked();
+  if (now - last < 500) return;
   last = now;
   read();
   if (gUntold) settingsChanged();
@@ -116,6 +157,10 @@ void settingsChanged() {
   else if (gBroken) text += "problem=broken\n";
   else if (gLevel != gAsked) text += "problem=memory\n";
   effectsStatus(text);
+  dlssStatus(text);
+  text += std::string("asked=") + kLevels[gAsked] + "\n";
+  if (gRate >= 0) text += "rate=" + std::to_string(kRates[gRate]) + "\n";
+  text += "picks=" + std::to_string(gPicks) + "\n";
   static std::string last;
   if (text == last) return;
   gUntold = true;
