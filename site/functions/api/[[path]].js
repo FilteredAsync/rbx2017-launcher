@@ -6,7 +6,7 @@
 //   /api/thumb/<placeId>?v= the game's thumbnail (v = its version; &s=256: small)
 //   /api/icon/<placeId>/<iconId>  a badge or pass icon of that game
 //   /api/release            the newest launcher release
-//   /api/art/<name>         the badge icons and the Robux sign, which only the game server has
+//   /api/art/<name>         the badge icons, the Robux sign and the Builders Club icons, which only the game server has
 // Game, thumbnail and icon IDs are checked against the cached game list and
 // game page first, so made-up IDs never reach the game server.
 // Signing in and the signed-in pages' data: lib/account.js.
@@ -52,7 +52,7 @@ export async function onRequest(context) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Use GET.' }, 405);
   const server = gameServer(env);
   let match;
-  if ((match = /^art\/((?:badges\/)?[a-z0-9-]{1,40}\.svg)$/.exec(route))) return cached(context, `/${route}`, () => art(`${server}/api/launcher/art/${match[1]}`));
+  if ((match = /^art\/((?:(?:badges|club)\/)?[a-z0-9-]{1,40}\.svg)$/.exec(route))) return cached(context, `/${route}`, () => art(`${server}/api/launcher/art/${match[1]}`));
   if (route === 'games') return cached(context, '/games', () => gameList(server));
   if (route === 'votes') return cached(context, '/votes', () => allVotes(server));
   if (route === 'release') return cached(context, '/release', () => release(), 'GitHub did not answer.');

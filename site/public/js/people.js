@@ -10,7 +10,7 @@
     var card = el('div', 'person-card');
     var link = a(R.profileUrl(person.userId), 'person-link');
     var words = el('span', 'person-words');
-    add(words, el('span', 'person-name', person.name), line ? el('span', 'text-secondary', line) : null);
+    add(words, el('span', 'person-name', person.name), line ? add(el('span', 'person-friends'), person.self ? null : R.icon('people'), line) : null);
     if (person.presence === 'game' && person.online && person.online.placeId) {
       add(words, el('span', 'person-where in-game', T('Playing {0}', R.presenceWord(person))));
     } else add(words, el('span', 'person-where', R.presenceWord(person)));
@@ -47,7 +47,7 @@
 
   function joinButton(person) {
     if (person.presence !== 'game' || !person.online || !person.online.placeId || !person.online.gameId) return null;
-    return button(T('Join Game'), 'btn-green btn-sm', function () {
+    return button(T('Join Game'), 'btn-secondary btn-sm', function () {
       R.play({ placeId: person.online.placeId, name: person.online.gameName || T('the game') }, person.online.gameId);
     });
   }
@@ -56,10 +56,10 @@
 
   function askButton(person, after) {
     if (person.friendStatus === 'FriendRequestReceived') {
-      return button(T('Accept'), 'btn-green btn-sm', function () { friendAction('accept', person).then(function (r) { if (r.ok) after(); }); });
+      return button(T('Accept'), 'btn-primary btn-sm', function () { friendAction('accept', person).then(function (r) { if (r.ok) after(); }); });
     }
     if (person.friendStatus !== 'NotFriend') return null;
-    var ask = button(T('Add Friend'), 'btn-green btn-sm', function () {
+    var ask = button(T('Add Friend'), 'btn-secondary btn-sm', function () {
       friendAction('request', person).then(function (r) {
         if (!r.ok) return;
         ask.disabled = true;
@@ -260,37 +260,40 @@
         var count = person.self ? a('/users/friends' + (stat[2] === 'friends' ? '' : '#' + stat[2]), 'stat-count', R.short(stat[1])) : el('span', 'stat-count', R.short(stat[1]));
         stats.appendChild(add(el('li'), el('span', 'stat-label', stat[0]), count));
       });
-      words.appendChild(stats);
       add(card, R.personPicture(person, 'huge'), words);
 
       var again = function (r) { if (r.ok) load(); };
+      // Join Game, Chat, Message and the friend button last, as in 2017.
+      // On a phone each is its picture with a small word under it.
       var actions = el('div', 'profile-actions');
+      function shown(node, picture) { node.insertBefore(R.icon(picture), node.firstChild); actions.appendChild(node); return node; }
       if (person.self) {
-        add(actions, a('/my/avatar', 'btn btn-secondary', T('Edit Avatar')));
+        shown(a('/my/avatar', 'btn btn-secondary', T('Edit Avatar')), 'avatar');
       } else if (!me) {
-        add(actions, a(R.loginUrl(), 'btn btn-secondary', T('Add Friend')));
+        shown(a(R.loginUrl(), 'btn btn-secondary', T('Add Friend')), 'person');
       } else if (person.blocked) {
-        add(actions, button(T('Unblock'), 'btn-secondary', act('unblock', T('{0} is unblocked.', person.name))));
+        shown(button(T('Unblock'), 'btn-secondary', act('unblock', T('{0} is unblocked.', person.name))), 'person');
       } else {
         var status = person.friendStatus;
-        add(actions, a('/my/messages?to=' + encodeURIComponent(person.name), 'btn btn-secondary', T('Message')));
-        if (status === 'Friend') add(actions, a('/chat?with=' + person.userId, 'btn btn-secondary', T('Chat')));
-        else if (status === 'FriendRequestSent') add(actions, button(T('Request Sent'), 'btn-secondary', function () { friendAction('cancel', person).then(again); }));
-        else if (status === 'FriendRequestReceived') {
-          add(actions, button(T('Accept'), 'btn-primary', function () { friendAction('accept', person).then(again); }), button(T('Ignore'), 'btn-secondary', function () { friendAction('decline', person).then(again); }));
-        } else add(actions, button(T('Add Friend'), 'btn-secondary', function () { friendAction('request', person).then(again); }));
         var join = joinButton(person);
-        if (join) { join.className = 'btn btn-green'; add(actions, join); }
+        if (join) { join.className = 'btn btn-green'; shown(join, 'bigplay'); }
+        if (status === 'Friend') shown(a('/chat?with=' + person.userId, 'btn btn-secondary', T('Chat')), 'chat');
+        shown(a('/my/messages?to=' + encodeURIComponent(person.name), 'btn btn-secondary', T('Message')), 'mail');
+        if (status === 'Friend') shown(button(T('Unfriend'), 'btn-secondary', function () { friendAction('remove', person).then(again); }), 'person');
+        else if (status === 'FriendRequestSent') shown(button(T('Pending'), 'btn-secondary', function () { friendAction('cancel', person).then(again); }), 'clock').title = T('Take the request back');
+        else if (status === 'FriendRequestReceived') {
+          shown(button(T('Ignore'), 'btn-secondary', function () { friendAction('decline', person).then(again); }), 'close');
+          shown(button(T('Accept'), 'btn-secondary', function () { friendAction('accept', person).then(again); }), 'check');
+        } else shown(button(T('Add Friend'), 'btn-secondary', function () { friendAction('request', person).then(again); }), 'person');
         var more = [[person.following ? T('Unfollow') : T('Follow'), act(person.following ? 'unfollow' : 'follow', person.following ? T('You no longer follow {0}.', person.name) : T('You follow {0} now.', person.name))],
           [T('Trade Items'), '/my/trades?with=' + person.userId]];
-        if (status === 'Friend') more.push([T('Unfriend'), function () { friendAction('remove', person).then(again); }]);
         more.push([T('Block'), function () {
           R.confirmBox({ title: T('Block {0}', person.name), text: T('They can’t message, chat or trade with you.'), yes: T('Block'), className: 'btn-primary' }).then(function (yes) { if (yes) act('block', T('{0} is blocked.', person.name))(); });
         }]);
         more.push([T('Report Abuse'), function () { R.report({ about: 'player', id: String(person.userId) }, person.name); }]);
         card.appendChild(R.moreMenu(more, T('More for {0}', person.name)));
       }
-      card.appendChild(actions);
+      words.appendChild(add(el('div', 'profile-foot'), stats, actions));
       return card;
     }
 
@@ -301,7 +304,15 @@
       if (person.self) head.appendChild(button(T('Edit'), 'btn-secondary btn-xs btn-more', function () { editBio(person); }));
       section.appendChild(head);
       var box = el('div', 'section-content profile-about');
-      box.appendChild(el('p', person.bio ? 'about-text' : 'about-text text-secondary', person.bio || (person.self ? T('Say something about yourself.') : T('{0} has no description.', person.name))));
+      var bio = box.appendChild(el('p', person.bio ? 'about-text' : 'about-text text-secondary', person.bio || (person.self ? T('Say something about yourself.') : T('{0} has no description.', person.name))));
+      // Three lines of it; Read More when there is more.
+      requestAnimationFrame(function () {
+        bio.classList.add('short');
+        if (bio.scrollHeight <= bio.clientHeight + 2) { bio.classList.remove('short'); return; }
+        var read = button(T('Read More'), 'link-button', function () { read.textContent = bio.classList.toggle('short') ? T('Read More') : T('Show Less'); });
+        read.className = 'link-button';
+        bio.insertAdjacentElement('afterend', read);
+      });
       var foot = el('div', 'profile-about-foot');
       if (person.previousNames && person.previousNames.length) {
         foot.appendChild(add(el('span', 'text-secondary'), T('Past usernames:') + ' ', person.previousNames.join(', ')));
@@ -312,7 +323,7 @@
       panel.appendChild(section);
 
       panel.appendChild(wearing(person));
-      if (person.self) panel.appendChild(friendsRow());
+      if (person.self || (person.friends && person.friends.length)) panel.appendChild(friendsRow(person));
       groupsRow(panel.appendChild(el('div')), person);
       if ((person.badges || []).length) panel.appendChild(badgeRow(person));
       favoritesRow(panel.appendChild(el('div')), person);
@@ -349,6 +360,7 @@
       img.src = R.avatarUrl(person.userId);
       img.addEventListener('error', function () { img.remove(); picture.appendChild(el('span', 'text-secondary', T('No picture yet'))); });
       picture.appendChild(img);
+      if (person.look) picture.appendChild(turnButton(picture, img, person));
       var items = el('div', 'profile-items');
       add(box, picture, items);
       section.appendChild(box);
@@ -379,17 +391,53 @@
       return section;
     }
 
-    function friendsRow() {
+    // 3D and back to the picture, in its corner.
+    function turnButton(picture, img, person) {
+      var canvas = null;
+      var turn = button(T('3D'), 'btn-secondary btn-xs view-3d', function () {
+        if (canvas) {
+          var flat = img.classList.toggle('hidden') === false;
+          canvas.classList.toggle('hidden', flat);
+          turn.textContent = flat ? T('3D') : T('2D');
+          return;
+        }
+        turn.disabled = true;
+        R.load3d().then(function () {
+          canvas = el('canvas');
+          canvas.setAttribute('role', 'img');
+          canvas.setAttribute('aria-label', img.alt);
+          var view = window.Avatar3D.create(canvas);
+          if (!view.works) throw new Error('no 3D here');
+          return view.show(person.look).then(function () {
+            img.classList.add('hidden');
+            picture.insertBefore(canvas, img);
+            view.resize();
+            R.turnable(canvas, view);
+            turn.textContent = T('2D');
+            turn.disabled = false;
+          });
+        }).catch(function () { turn.remove(); R.feedback(T('That did not work.')); });
+      });
+      return turn;
+    }
+
+    // Yours with a way to all of them; somebody else's first nine come with their profile.
+    function friendsRow(person) {
       var section = el('section', 'section');
-      R.call('GET', 'friends/all').then(function (result) {
-        var friends = result.ok ? result.data.friends || [] : [];
+      function show(friends, count, href) {
         if (!friends.length) { section.remove(); return; }
-        section.appendChild(R.sectionHead(T('Friends ({0})', friends.length), '/users/friends'));
+        section.appendChild(R.sectionHead(T('Friends ({0})', number(count)), href));
         var row = section.appendChild(el('div', 'section-content friends-row'));
         friends.slice(0, 9).forEach(function (friend) {
           row.appendChild(add(el('div', 'friend'), add(a(R.profileUrl(friend.userId), 'friend-link'), R.personPicture(friend, null, true), el('span', 'friend-name', friend.name))));
         });
-      });
+      }
+      if (person.self) {
+        R.call('GET', 'friends/all').then(function (result) {
+          var friends = result.ok ? result.data.friends || [] : [];
+          show(friends, friends.length, '/users/friends');
+        });
+      } else show(person.friends, person.friendCount || person.friends.length);
       return section;
     }
 
@@ -424,25 +472,39 @@
         var groups = result.ok ? result.data.groups || [] : [];
         if (!groups.length) { section.remove(); return; }
         section.className = 'section';
-        section.appendChild(el('h2', null, T('Groups')));
-        section.appendChild(R.scroller(groups.slice(0, 40).map(function (group) { return R.groups.card(group, T.server(group.role)); })));
+        showcase(section, T('Groups'), groups.slice(0, 40), function (group) {
+          return slide({
+            link: R.groups.url(group), name: group.name, text: group.description, className: 'group', picture: R.groups.emblem(group, 'creation-picture'),
+            stats: [[T('Members'), number(group.memberCount)], [T('Rank'), T.server(group.role)]],
+          });
+        }, function () {
+          var cards = el('div', 'group-grid');
+          groups.slice(0, 40).forEach(function (group) { cards.appendChild(R.groups.card(group, T.server(group.role))); });
+          return cards;
+        });
       });
     }
 
-    // Their games, as big slides or a grid; on your own profile you choose which.
-    function creations(panel, person) {
-      var games = person.games || [];
+    // One game or group, half a page wide: its picture on a colour, name, words and two numbers.
+    function slide(one) {
+      var words = el('div', 'creation-words');
+      var name = a(one.link, 'creation-name', one.name);
+      name.title = one.name;
+      var stats = el('dl', 'stat-row');
+      one.stats.forEach(function (stat) { stats.appendChild(add(el('div'), el('dt', null, stat[0]), el('dd', null, stat[1]))); });
+      add(words, name, el('p', 'about-text', one.text || ''), add(el('div', 'creation-foot'), stats, one.button));
+      return add(el('div', 'section-content creation-slide'), add(a(one.link, 'creation-side' + (one.className ? ' ' + one.className : '')), one.picture), words);
+    }
+
+    // A heading with the two views at its right, and below it one slide at a time or all in a grid.
+    function showcase(section, title, list, slideOf, gridOf, tool) {
       var grid = false;
-      var slide = 0;
-      var section = el('section', 'section');
-      panel.appendChild(section);
+      var at = 0;
       function render() {
         section.textContent = '';
-        var head = el('div', 'container-header');
-        head.appendChild(el('h2', null, T('Games')));
         var tools = el('div', 'button-row');
-        if (person.self) tools.appendChild(button(T('Choose Games'), 'btn-secondary btn-xs', function () { chooseGames(); }));
-        if (games.length > 1) {
+        if (tool) tools.appendChild(tool());
+        if (list.length > 1) {
           [['slides', T('Slides'), false], ['grid', T('Grid'), true]].forEach(function (kind) {
             var view = button('', 'btn-secondary btn-xs view-button', function () { grid = kind[2]; render(); });
             view.setAttribute('aria-label', kind[1]);
@@ -451,35 +513,43 @@
             tools.appendChild(view);
           });
         }
-        head.appendChild(tools);
-        section.appendChild(head);
-        if (!games.length) {
-          section.appendChild(R.emptyState(person.self ? T('No games on your profile. Choose some of yours to show here.') : T('{0} shows no games.', person.name)));
-          return;
-        }
-        if (grid) {
-          section.appendChild(R.gameGrid(games));
-          R.loadVotes().then(function () { section.querySelectorAll('.vote-bar').forEach(R.paintBar); });
-          return;
-        }
-        var game = games[slide % games.length];
-        var box = el('div', 'section-content creation-slide');
-        var words = el('div', 'creation-words');
-        add(words, a(R.gameUrl(game), 'creation-name', game.name), el('p', 'about-text', game.description || ''),
-          add(el('div', 'creation-foot'), add(el('dl', 'stat-row'), add(el('div'), el('dt', null, T('Playing')), el('dd', null, number(game.playing))), add(el('div'), el('dt', null, T('Visits')), el('dd', null, number(game.visits)))),
-            button(T('Play'), 'btn-green btn-lg', function () { R.play(game); })));
-        add(box, add(a(R.gameUrl(game), 'creation-side'), R.gameThumb(game, 'creation-picture')), words);
-        if (games.length > 1) {
-          [['prev', T('Previous game'), games.length - 1], ['next', T('Next game'), 1]].forEach(function (way) {
+        section.appendChild(add(el('div', 'container-header'), el('h2', null, title), tools));
+        if (grid) { section.appendChild(gridOf(section)); return; }
+        var box = slideOf(list[at % list.length]);
+        if (list.length > 1) {
+          [['prev', T('Scroll left'), list.length - 1], ['next', T('Scroll right'), 1]].forEach(function (way) {
             var arrow = el('button', 'slide-arrow ' + way[0]);
             arrow.type = 'button';
             arrow.setAttribute('aria-label', way[1]);
             arrow.appendChild(R.icon(way[0]));
-            arrow.addEventListener('click', function () { slide = (slide + way[2]) % games.length; render(); });
+            arrow.addEventListener('click', function () { at = (at + way[2]) % list.length; render(); section.querySelector('.slide-arrow.' + way[0]).focus(); });
             box.appendChild(arrow);
           });
         }
         section.appendChild(box);
+      }
+      render();
+    }
+
+    // Their games, as big slides or a grid; on your own profile you choose which.
+    function creations(panel, person) {
+      var games = person.games || [];
+      var section = panel.appendChild(el('section', 'section'));
+      var choose = person.self ? function () { return button(T('Choose Games'), 'btn-secondary btn-xs', chooseGames); } : null;
+      if (games.length) {
+        showcase(section, T('Games'), games, function (game) {
+          return slide({
+            link: R.gameUrl(game), name: game.name, text: game.description, picture: R.gameThumb(game, 'creation-picture'),
+            stats: [[T('Playing'), number(game.playing)], [T('Visits'), R.short(game.visits)]],
+            button: button(T('Play'), 'btn-green', function () { R.play(game); }),
+          });
+        }, function () {
+          R.loadVotes().then(function () { section.querySelectorAll('.vote-bar').forEach(R.paintBar); });
+          return R.gameGrid(games);
+        }, choose);
+      } else {
+        add(section, add(el('div', 'container-header'), el('h2', null, T('Games')), choose ? choose() : null),
+          R.emptyState(person.self ? T('No games on your profile. Choose some of yours to show here.') : T('{0} shows no games.', person.name)));
       }
 
       function chooseGames() {
@@ -515,7 +585,6 @@
           });
         });
       }
-      render();
     }
 
     load();

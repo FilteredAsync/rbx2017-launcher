@@ -26,6 +26,9 @@ ExecStartPre=-/bin/sh -c 'if [ -f "@DIR@/updates/apply-update.js" ]; then exec /
 ExecStart=/usr/bin/node @DIR@/Webserver/node/dedicated.js
 # Its own /etc/hosts (setup-linux-server.sh): the public names lead to itself.
 BindReadOnlyPaths=-/etc/rbx2017-hosts:/etc/hosts
+# Nothing in the server's data can be started, samples of cheats least of all
+# (Webserver/node/lib/samples.js).
+NoExecPaths=-@DIR@/Webserver/node/data
 # Port 80 (and 443) without root.
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE

@@ -114,6 +114,7 @@ const points = require('./points');
 const gameaccess = require('./gameaccess');
 const moderation = require('./moderation');
 const playguard = require('./playguard');
+const samples = require('./samples');
 const painter = require('./painter');
 
 const TICKET_MS = 5 * 60 * 1000;
@@ -454,6 +455,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   // The play clock: every minute, each account in a game server (by the
   // servers' own player lists) gets a minute towards its Robux for playing
   // (lib/robux.js), and developer products a game never granted are refunded.
+  samples.start();
   const playClock = setInterval(() => {
     const online = onlinePlayers();
     try { analytics.minute(online); } catch (error) { /* only numbers */ }
@@ -1487,16 +1489,34 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       return sendJson(ctx, 200, Object.assign({ ticket: newTicket(identity, chosen.game.id), game: gameFor(chosen.game) }, identity));
     }
     // The launcher's protection against executors (lib/playguard.js), guests' too.
+    if (action === 'guard/sample') {
+      const q = ctx.queryLower;
+      const from = playguard.sampleFrom(q.pass);
+      if (!from) return sendJson(ctx, 403, { error: 'Nothing was found in this game.' });
+      if (method === 'GET') return sendJson(ctx, 200, { wanted: samples.wanted(String(q.sha256 || '').toLowerCase()) });
+      const result = await samples.keep(from, { kind: q.kind, name: q.name, sha256: q.sha256 }, await ctx.body(samples.MAX_RAW + 1024 * 1024));
+      return sendJson(ctx, result.status || 200, result.error ? { error: result.error } : result);
+    }
     if (action === 'guard' && method === 'POST') {
       const body = await jsonBody(ctx);
+      const locked = (userId) => {
+        const ban = playguard.banOn(userId);
+        if (ban) sendJson(ctx, 423, { locked: true, banned: true, error: moderation.banText(ban) });
+        return Boolean(ban);
+      };
       if (body.state !== 'start') {
+        const pass = playguard.readPass(body.pass);
+        if (pass && body.state !== 'end' && locked(pass.userId)) return;
         const answer = playguard.beat(body);
+        if (pass && body.state === 'tampered' && locked(pass.userId)) return;
         return sendJson(ctx, answer ? 200 : 403, answer || { error: 'Unknown game.' });
       }
       pruneTickets();
       const entry = /^[0-9a-f]{32}$/.test(String(body.ticket || '')) ? tickets.get(body.ticket) : null;
       if (!entry) return sendJson(ctx, 403, { error: 'That took too long. Press Play again.' });
+      if (locked(entry.userId)) return;
       const answer = await playguard.start(entry, body);
+      if (body.platform !== 'darwin') try { analytics.playedOn(entry.userId, body.platform === 'linux' ? 'Linux' : 'Windows'); } catch (error) { /* only numbers */ }
       return sendJson(ctx, answer.error ? 409 : 200, answer);
     }
     if (action === 'games' && method === 'GET') {
@@ -1779,7 +1799,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       allowGear: place.allowGear === true,
       favorites: favorites.count(place.placeId),
       favorite: Boolean(userId && favorites.isFavorite(place.placeId, userId)),
-      leaders: points.top(place.placeId).map((entry) => Object.assign(entry, { name: (accounts.byUserId(entry.userId) || {}).name })).filter((entry) => entry.name),
+      leaders: points.top(place.placeId).map((entry) => Object.assign(entry, { name: (accounts.byUserId(entry.userId) || {}).name, membership: require('./membership').tierOf(entry.userId) })).filter((entry) => entry.name),
+      creatorMembership: place.owner ? require('./membership').tierOf(place.owner.userId) : null,
       votes: votes.of(place.placeId, userId),
       canVote: Boolean(viewer && !problem),
       price, owned: Boolean(price && !problem),
@@ -1818,6 +1839,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   function profileOf(found, viewer, context = presenceContext(viewer)) {
     const data = follows.load();
     const live = (ids) => ids.filter((id) => accounts.byUserId(id)).length;
+    const avatar = avatarStore.get(found.userId);
+    const wearing = worn(found.userId).filter((asset) => !userassets.known(asset.id) || userassets.file(asset.id));
     return Object.assign(personFor(found, viewer, context), {
       bio: found.bio, joinedAt: found.joinedAt,
       friendCount: live(friends.friendIds(found.userId)),
@@ -1831,8 +1854,12 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       games: creatorApi.profileGames(found.userId, found.games),
       forumPosts: forums.postCount(found.userId),
       favorites: favorites.list(found.userId).slice(0, 18),
-      wearing: worn(found.userId).filter((asset) => !userassets.known(asset.id) || userassets.file(asset.id)).slice(0, 16)
-        .map((asset) => ({ id: asset.id, name: (userassets.get(asset.id) || asset).name })),
+      wearing: wearing.slice(0, 16).map((asset) => ({ id: asset.id, name: (userassets.get(asset.id) || asset).name })),
+      // For the 3D picture, and nine friends for the row below it (online ones
+      // first; where they are as far as their own settings allow).
+      look: avatar ? { avatarType: avatar.avatarType, bodyColors: avatar.bodyColors, assets: wearing.map((asset) => ({ id: asset.id, typeId: asset.typeId })) } : null,
+      friends: friends.friendIds(found.userId).map((id) => accounts.byUserId(id)).filter(Boolean)
+        .map((one) => Object.assign({ userId: one.userId, name: one.name }, presenceOf(one.userId, one.name, context))).sort(byPresence).slice(0, 9),
     });
   }
 
@@ -1916,7 +1943,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
 
   return {
     routes: [
-      [/^api\/launcher\/art\/((?:badges\/)?[a-z0-9-]{1,40}\.svg)$/, (ctx, match) => art.serve(ctx, match[1], { sendJson, sendFile })],
+      [/^api\/launcher\/art\/((?:(?:badges|club)\/)?[a-z0-9-]{1,40}\.svg)$/, (ctx, match) => art.serve(ctx, match[1], { sendJson, sendFile })],
       [/^api\/launcher\/([a-z0-9/-]+?)\/?$/i, route],
       ...groupApi.routes,
       ...accountApi.routes,

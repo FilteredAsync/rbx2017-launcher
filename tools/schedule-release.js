@@ -3,7 +3,7 @@
 // Schedules a launcher release (and, with --server, a server update) to go
 // out at a time you pick, and tells every launcher about it until then.
 //
-//   cd Launcher && npm run dist && npm run dist:win7 && cd ..
+//   node tools/build-player.js
 //   node tools/schedule-release.js --at "2026-11-21 18:00" [--server share/RobloxServer-update-<build>.rbxupd] [--dry-run]
 //
 // --at is Eastern time (ET), "YYYY-MM-DD HH:MM" (24-hour, or "6:00 PM"), at
@@ -24,7 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const release = require('./publish-release.js');
 
-const { ROOT, LAUNCHER, DIST } = release;
+const { ROOT, DIST } = release;
 const TIME_ZONE = 'America/New_York';
 const MIN_LEAD_MS = 30 * 60 * 1000;
 const ANNOUNCEMENTS = 'announcements.json';
@@ -126,32 +126,6 @@ function updateAnnouncements(data, entry, now) {
 const marker = (publishAt, tag) => `<!-- publish-at: ${new Date(publishAt).toISOString()} tag: ${tag} -->`;
 
 // --- checks -----------------------------------------------------------------------------
-
-// The built app must carry the server address new players connect to.
-function checkBakedServer(version) {
-  const archive = path.join(DIST, 'win-unpacked', 'resources', 'app.asar');
-  if (!fs.existsSync(archive)) throw new Error(`Missing ${path.relative(ROOT, archive)}: run "npm run dist" in Launcher first.`);
-  let asar;
-  try {
-    asar = require(require.resolve('@electron/asar', { paths: [LAUNCHER] }));
-  } catch {
-    throw new Error('Could not load @electron/asar from Launcher/node_modules: run "npm install" in Launcher.');
-  }
-  let address = '';
-  try {
-    address = asar.extractFile(archive, 'default-server.txt').toString('utf8').trim();
-  } catch {
-    address = '';
-  }
-  if (!address) throw new Error('The built app has no server address (default-server.txt is missing or empty in app.asar): put it in Launcher/default-server.txt and build again.');
-  let built;
-  try {
-    built = JSON.parse(asar.extractFile(archive, 'package.json').toString('utf8')).version;
-  } catch {
-    throw new Error('Could not read package.json in the built app: build again.');
-  }
-  if (built !== version) throw new Error(`The built app (win-unpacked) is version ${built}, not ${version}: build again.`);
-}
 
 const git = (args, input) => {
   const result = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', input });
@@ -280,7 +254,6 @@ function main() {
   const tag = `v${version}`;
   const build = attempt(() => release.checkBuild(version));
   const notes = attempt(() => release.changelogNotes(version));
-  attempt(() => checkBakedServer(version));
   const server = options.server ? attempt(() => checkServerUpdate(options.server)) : null;
   for (const name of [tag, server && server.tag].filter(Boolean)) {
     const state = release.releaseState(name);
@@ -303,8 +276,7 @@ function main() {
   const entry = announcementFor(version, publishAt, now);
   const message = `Announce launcher ${version} for ${stampText(publishAt)}`;
   const hidden = marker(publishAt, tag);
-  const files = build ? build.files : [`Radon-Setup-${version}.exe`, `Radon-Setup-${version}.exe.blockmap`, 'latest.yml',
-    `Radon-Setup-Win7-${version}.exe`, `Radon-Setup-Win7-${version}.exe.blockmap`, 'win7.yml'].map((name) => path.join(DIST, name));
+  const files = build ? build.files : ['<the files of Player/build/release>'].map((name) => path.join(DIST, name));
   const launcherArgs = ['release', 'create', tag, ...files.map(repoPath),
     '--draft', '--title', `Radon Player ${version}`, '--notes', `${notes || ''}\n${hidden}\n`, '--target', target];
   const serverArgs = server && ['release', 'create', server.tag, repoPath(path.resolve(server.file)), '--draft', '--prerelease', '--latest=false',
@@ -369,7 +341,7 @@ function main() {
 
 module.exports = {
   TIME_ZONE, parseAt, easternParts, easternToUtc, whenText, stampText, announcementFor, updateAnnouncements, marker,
-  checkBakedServer, pushAnnouncement, syncLocal,
+  pushAnnouncement, syncLocal,
 };
 
 if (require.main === module) main();

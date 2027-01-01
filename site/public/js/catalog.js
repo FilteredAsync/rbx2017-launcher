@@ -24,7 +24,7 @@
     rightarms: ['bodyparts', 'packages'], leftarms: ['bodyparts', 'packages'], rightlegs: ['bodyparts', 'packages'], leftlegs: ['bodyparts', 'packages'],
     shirts: ['clothing', 'shirts'], pants: ['clothing', 'pants'], tshirts: ['clothing', 'tshirts'], limiteds: ['collectibles', 'all'],
   };
-  // An item's place in the tree, by asset type (the item page's crumbs).
+  // An item's place in the tree, by asset type (the item page's links to it).
   var TYPE_PLACE = {
     8: ['accessories', 'hats'], 41: ['accessories', 'hair'], 42: ['accessories', 'face'], 43: ['accessories', 'neck'], 44: ['accessories', 'shoulder'],
     45: ['accessories', 'front'], 46: ['accessories', 'back'], 47: ['accessories', 'waist'], 17: ['bodyparts', 'heads'], 18: ['bodyparts', 'faces'],
@@ -164,7 +164,7 @@
         var subs = null;
         if (entry[2].length > 1) {
           var open = state.category === entry[0];
-          var plus = el('button', 'cat-toggle', open ? '−' : '+');
+          var plus = el('button', 'cat-toggle' + (open ? ' open' : ''));
           plus.type = 'button';
           plus.setAttribute('aria-label', open ? T('Hide {0}', entry[1]) : T('Show {0}', entry[1]));
           plus.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -185,7 +185,7 @@
           plus.addEventListener('click', function () {
             var opening = subs.classList.contains('hidden');
             subs.classList.toggle('hidden', !opening);
-            plus.textContent = opening ? '−' : '+';
+            plus.classList.toggle('open', opening);
             plus.setAttribute('aria-expanded', opening ? 'true' : 'false');
           });
         }
@@ -307,6 +307,7 @@
       drawCrumbs();
       var featured = state.category === 'featured' && state.sub === 'all' && !state.keyword && state.page === 1;
       $('catalog-featured').classList.toggle('hidden', !featured);
+      grid.classList.toggle('splash', featured); // five big ones first
       var title = state.keyword ? '“' + state.keyword + '”' : state.sub !== 'all' ? catalogSubName(state.category, state.sub) : catalogCategory(state.category)[1];
       document.title = Lang.title(title + ' - Catalog - Radon');
     }
@@ -381,18 +382,12 @@
   function drawItem(root, item, me) {
     document.title = Lang.title(item.name + ' - Radon');
     var place = TYPE_PLACE[item.typeId];
-    if (place) {
-      var crumbs = el('ul', 'crumbs item-crumbs');
-      [[T('Catalog'), '/catalog'], [catalogCategory(place[0])[1], '/catalog?category=' + place[0]],
-        place[1] !== 'all' ? [catalogSubName(place[0], place[1]), '/catalog?category=' + place[0] + '&sub=' + place[1]] : null]
-        .filter(Boolean).forEach(function (pair) { crumbs.appendChild(add(el('li'), a(pair[1], null, pair[0]))); });
-      root.appendChild(crumbs);
-    }
     var page = el('section', 'section-content item-page');
     var picture = R.items.picture({ kind: 'asset', id: item.id }, 'item-picture');
     if (item.limited) picture.appendChild(el('span', 'item-tag', T('Limited')));
     var info = el('div', 'item-info');
-    add(info, el('h1', null, item.name), add(el('p', 'item-by'), Lang.fill(T('By {0}'), a(item.creatorId ? '/users/' + item.creatorId + '/profile' : R.items.creatorUrl(item.creator), null, item.creator))));
+    add(info, el('h1', null, item.name), add(el('p', 'item-by'), add(el('span'), Lang.fill(T('By {0}'), a(item.creatorId ? '/users/' + item.creatorId + '/profile' : R.items.creatorUrl(item.creator), null, item.creator))), R.bcTag(item.creatorMembership),
+      item.owned ? add(el('span', 'item-have'), R.icon('check'), T('Item Owned')) : null));
 
     var facts = el('dl', 'item-facts');
     function fact(name, value, className) {
@@ -406,11 +401,13 @@
     var action = el('div', 'item-action');
     var stock = item.limitedInfo;
     var signedIn = Boolean(me && me.account);
-    add(row, add(el('dl', 'item-facts'), add(el('div'), el('dt', null, item.limited ? T('Best Price') : T('Price')), add(el('dd'), R.priceNode(item.price)))), action);
+    var price = add(el('dd'), R.priceNode(item.price, 'big'));
+    if (item.limited && item.classic) price.appendChild(add(el('p', 'item-more'), Lang.fill(T('See more {0}'), a('#resellers', null, T('Resellers')))));
+    add(row, add(el('dl', 'item-facts'), add(el('div'), el('dt', null, item.limited ? T('Best Price') : T('Price')), price)), action);
     info.appendChild(row);
 
     if (item.owned && !item.limited) {
-      add(action, R.items.wearLink(item, 'btn btn-secondary btn-lg'), signedIn && item.creatorId === Number(me.account.userId) ? a('/develop/configure?id=' + item.id, null, T('Configure')) : el('span', 'item-owned', T('You own this item')));
+      add(action, R.items.wearLink(item, 'btn btn-secondary btn-lg'), signedIn && item.creatorId === Number(me.account.userId) ? a('/develop/configure?id=' + item.id, null, T('Configure')) : null);
     } else if (item.limited && !item.classic) {
       action.appendChild(el('span', 'item-owned', T('Only limiteds made before 2018 are sold here.')));
     } else if (item.price !== null) {
@@ -421,20 +418,23 @@
       action.appendChild(el('span', 'item-owned', signedIn ? T('Nobody is selling one right now.') : T('Not for sale right now.')));
     }
 
+    row.classList.toggle('only-words', !action.querySelector('.btn'));
+
     if (item.limited && item.classic && stock) {
       fact(T('Left here'), stock.remaining > 0 ? T('{0} of {1}', number(stock.remaining), number(stock.stock)) : T('Sold out'));
       fact(T('Average price'), stock.rap ? R.priceNode(stock.rap) : null);
     }
-    fact(T('Type'), item.typeName);
-    fact(T('Created'), item.created && R.dayText(item.created));
-    fact(T('Updated'), item.updated && R.dayText(item.updated));
+    var type = (place && place[0] === 'accessories' ? T('Accessory') + ' | ' : '') + T.server(item.typeName || '');
+    fact(T('Type'), type && place ? a('/catalog?category=' + place[0] + (place[1] === 'all' ? '' : '&sub=' + place[1]), null, type) : type);
     fact(T('Description'), item.description, 'item-description');
     info.appendChild(facts);
-    if (signedIn && item.creator !== 'Roblox' && item.creatorId !== Number(me.account.userId)) info.appendChild(add(el('div', 'report-line'), R.reportLink({ about: 'item', id: String(item.id) }, item.name)));
+    if (signedIn && !/^roblox$/i.test(item.creator) && item.creatorId !== Number(me.account.userId)) {
+      page.appendChild(R.moreMenu([[T('Report Abuse'), function () { R.report({ about: 'item', id: String(item.id) }, item.name); }]], T('More')));
+    }
     add(page, picture, info);
     root.appendChild(page);
     if (item.limited && item.classic) resellers(root, item, me);
-    moreFrom(root, item, signedIn);
+    moreLike(root, item, signedIn, place);
   }
 
   // A limited's sellers and your own copies (lib/limiteds.js on the game server).
@@ -474,26 +474,27 @@
           mine.appendChild(line);
         });
       }
-      section.appendChild(el('h2', null, T('Resellers')));
+      section.appendChild(el('h2', null, T('Resellers'))).id = 'resellers';
       if (!data.listings.length) section.appendChild(R.emptyState(T('Nobody is selling one right now.')));
       else {
         var list = section.appendChild(el('ul', 'stack-list'));
         data.listings.forEach(function (listing) {
           list.appendChild(add(el('li', 'seller-row'), R.avatarPicture(listing.seller.userId, listing.seller.name),
-            add(el('span', 'seller-name'), a(R.profileUrl(listing.seller.userId), null, listing.seller.name), el('span', 'text-secondary', T('Serial #{0}', listing.serial))), R.priceNode(listing.price)));
+            add(el('span', 'seller-name'), add(el('span'), a(R.profileUrl(listing.seller.userId), null, listing.seller.name), R.bcTag(listing.seller.membership)), el('span', 'text-secondary', T('Serial #{0}', listing.serial))), R.priceNode(listing.price)));
         });
       }
       section.classList.remove('hidden');
     });
   }
 
-  function moreFrom(root, item, signedIn) {
-    var query = new URLSearchParams({ category: 'all', creator: item.creator, era: item.creatorId ? 'here' : 'any', sort: 'favorited' });
+  // Recommended: more of its kind, or more by someone here.
+  function moreLike(root, item, signedIn, place) {
+    var query = new URLSearchParams(place && !item.creatorId ? { category: place[0], sub: place[1] } : { category: 'all', creator: item.creator, era: item.creatorId ? 'here' : 'any', sort: 'favorited' });
     R.call('GET', 'catalog/search?' + query).then(function (result) {
       var others = result.ok && Array.isArray(result.data.items) ? result.data.items.filter(function (other) { return other.id !== String(item.id); }).slice(0, 7) : [];
       if (!others.length) return;
       var section = el('section', 'section');
-      section.appendChild(R.sectionHead(T('More from {0}', item.creator), '/catalog?' + query));
+      section.appendChild(R.sectionHead(place && !item.creatorId ? T('Recommended') : T('More from {0}', item.creator), '/catalog?' + query));
       var list = el('ul', 'item-cards one-row');
       others.forEach(function (other) { list.appendChild(R.items.card(other, signedIn, 'li')); });
       section.appendChild(list);

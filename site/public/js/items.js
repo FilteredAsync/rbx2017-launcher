@@ -52,8 +52,8 @@
   // Roblox's makers; those here have a profile.
   function creatorUrl(name) { return '/catalog?category=all&creator=' + encodeURIComponent(name) + '&era=any'; }
 
-  // A 2017 catalog card: the picture (Limited on it), the name, who made it
-  // or how many are left, and the price. tag: "li" in a list.
+  // A 2017 catalog card: the picture (Limited on it), the name, who made it,
+  // how many are left, and the price at the foot. tag: "li" in a list.
   function card(item, signedIn, tag) {
     var link = pageUrl(item);
     var node = el(tag || 'div', 'item-card');
@@ -65,17 +65,17 @@
     add(main, thumb, name);
     node.appendChild(main);
     var stock = item.limitedInfo;
-    if (stock && stock.from === 'stock' && stock.remaining > 0) {
-      node.appendChild(el('div', 'item-card-label', T('Remaining: {0}', number(stock.remaining))));
-    } else if (item.creator) {
-      node.appendChild(add(el('div', 'item-card-label'), Lang.fill(T('By {0}'), a(item.creatorId ? R.profileUrl(item.creatorId) : creatorUrl(item.creator), null, item.creator))));
+    if (item.creator) {
+      node.appendChild(add(el('div', 'item-card-by'), Lang.fill(T('By {0}'), a(item.creatorId ? R.profileUrl(item.creatorId) : creatorUrl(item.creator), null, item.creator))));
     } else if (item.typeName) {
-      node.appendChild(el('div', 'item-card-label', item.typeName));
+      node.appendChild(el('div', 'item-card-by', item.typeName));
     }
+    if (stock && stock.from === 'stock' && stock.remaining > 0) node.appendChild(el('div', 'item-card-label', T('Remaining: {0}', number(stock.remaining))));
     var buying = purchaseOf(item);
     var priceEl = null;
-    if (item.owned === true && !item.limited) node.appendChild(el('div', 'item-owned', T('Owned')));
-    else if (item.price !== undefined || item.packageId) priceEl = node.appendChild(R.priceNode(buying.price));
+    var foot = el('div', 'item-card-foot');
+    if (item.owned === true && !item.limited) foot.appendChild(el('div', 'item-owned', T('Owned')));
+    else if (item.price !== undefined || item.packageId) priceEl = foot.appendChild(R.priceNode(buying.price));
     if (item.packageId) node.title = T('{0} (from {1})', item.name || '', buying.name);
     if (signedIn && (item.owned === false || item.limited) && buying.price !== null && buying.price !== undefined && !link) {
       var buyButton = button(buying.price === 0 ? T('Get') : T('Buy'), 'btn-buy btn-xs', function () {
@@ -86,8 +86,9 @@
           buyButton.remove();
         });
       });
-      node.appendChild(buyButton);
+      foot.appendChild(buyButton);
     }
+    if (foot.firstChild) node.appendChild(foot);
     return node;
   }
 

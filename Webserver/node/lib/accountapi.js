@@ -20,6 +20,8 @@
 //   POST account/username {name, password} -> {account, balance}
 //   GET  account/settings                 {privacy, notices, language} (lib/accountsettings.js)
 //   POST account/settings {what changes}  -> the same
+//   GET  account/game                     {game, revision} (lib/gamesettings.js)
+//   POST account/game {what changes}      -> the same
 //   POST moderation/acknowledge           a warning or a ban that ran out, read
 //   POST moderation/appeal {id, text}
 //
@@ -27,6 +29,7 @@
 
 const accounts = require('./accounts');
 const accountsettings = require('./accountsettings');
+const gamesettings = require('./gamesettings');
 const links = require('./links');
 const moderation = require('./moderation');
 const qr = require('./qr');
@@ -76,6 +79,9 @@ module.exports = function accountApi({ send, sendJson, jsonBody }) {
     if (action === 'account/settings' && method === 'GET') {
       return who ? sendJson(ctx, 200, accountsettings.of(who.userId)) : sendJson(ctx, 401, { error: 'Sign in first.' });
     }
+    if (action === 'account/game' && method === 'GET') {
+      return who ? sendJson(ctx, 200, gamesettings.of(who.userId)) : sendJson(ctx, 401, { error: 'Sign in first.' });
+    }
     if (method !== 'POST') return sendJson(ctx, 405, { error: 'use POST' });
     // A form from another site can't send JSON, even with a session cookie.
     if (!/application\/json/i.test(String(ctx.req.headers['content-type'] || ''))) return sendJson(ctx, 415, { error: 'Send JSON.' });
@@ -88,6 +94,10 @@ module.exports = function accountApi({ send, sendJson, jsonBody }) {
     const badProof = () => badPassword() || accounts.codeProblem(me, body.code);
 
     if (action === 'account/settings') return sendJson(ctx, 200, accountsettings.change(me, body));
+    if (action === 'account/game') {
+      const result = gamesettings.change(me, body);
+      return result.error ? fail(ctx, result) : sendJson(ctx, 200, result);
+    }
     if (action === 'moderation/acknowledge') return sendJson(ctx, 200, { moderation: moderation.acknowledge(me) });
     if (action === 'moderation/appeal') {
       const result = moderation.appeal(me, body.id, body.text);

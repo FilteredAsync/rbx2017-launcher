@@ -30,6 +30,7 @@ const points = require('./points');
 const rbxbinary = require('./rbxbinary');
 const marketplace = require('./marketplace');
 const mobileIds = require('./mobileids');
+const bigids = require('./bigids');
 const ownership = require('./ownership');
 const robux = require('./robux');
 const scriptmodes = require('./scriptmodes');
@@ -343,6 +344,12 @@ async function assetEndpoint(ctx) {
   if (query.toolbox !== undefined) return toolbox.insert(ctx);
   // Radon's Studio plugin (tools/studio-plugin).
   if (query.radon !== undefined) return studio.specialAsset(ctx);
+  // An ID a game's script has just made up, too big for 2017 (lib/bigids.js).
+  if (query.told !== undefined) {
+    if (fromGameServer(ctx.remote) || launcher.playerOf(ctx)) bigids.told(query.told);
+    return send(ctx, 200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }, ' ');
+  }
+  for (const name of ['id', 'assetversionid']) if (query[name] !== undefined) query[name] = await bigids.realSoon(query[name]);
   const decimalParameter = (name) => {
     if (query[name] === undefined) return undefined;
     const value = core.decimal(String(query[name]));
@@ -943,23 +950,27 @@ async function gameAntiCheat(ctx) {
   const here = anticheat.players(body);
   const kicks = moderation.kicks(here);
   const banned = new Set(kicks.map((entry) => entry.userId));
-  kicks.push(...playguard.kicks(here.filter((userId) => !banned.has(userId))));
+  kicks.push(...playguard.kicks(here.filter((userId) => !banned.has(userId)), anticheat.systems(body)));
   return send(ctx, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, anticheat.reply(kicks));
 }
 
 // A banned account may read and appeal, nothing else: stops anything it
 // sends (POST, DELETE...) wherever it goes. True when it answered.
-const BANNED_MAY = /^api\/launcher\/(?:log(?:in|out)(?:\/|$)|moderation\/|presence\/?$)/i;
+const BANNED_MAY = /^api\/launcher\/(?:log(?:in|out)(?:\/|$)|moderation\/|presence\/?$|guard(?:\/|$))/i;
 // Old Roblox addresses that change something with a GET (lib/xbox.js).
 const WRITING_GETS = /^(?:voting\/vote|favorite\/toggle|xbox\/robux-purchase|appearance\/set-clothing|xboxlive\/(?!connect|get-|has-|disconnect)|api\/item\.ashx)/i;
+// A locked account (moderation.lockDown) can't read either, but for who it is,
+// which is how the website and the player program know to say so.
+const LOCKED_TOO = /^api\/launcher\/(?!me\/?$|art\/|guard(?:\/|$))/i;
 function stopBanned(ctx) {
-  if (((ctx.method === 'GET' || ctx.method === 'HEAD') && !WRITING_GETS.test(ctx.path)) || BANNED_MAY.test(ctx.path)) return false;
+  const reading = (ctx.method === 'GET' || ctx.method === 'HEAD') && !WRITING_GETS.test(ctx.path);
+  if ((reading && !LOCKED_TOO.test(ctx.path)) || BANNED_MAY.test(ctx.path)) return false;
   if (!ctx.req.headers.authorization && !ctx.req.headers.cookie) return false;
   const who = accounts.fromRequest(ctx.req);
   const ban = who && moderation.activeBan(who.userId);
-  if (!ban) return false;
+  if (!ban || (reading && !ban.lock)) return false;
   const error = moderation.banText(ban);
-  if (/^api\//i.test(ctx.path)) sendJson(ctx, 403, { error, banned: true, moderation: moderation.state(who.userId) });
+  if (/^api\//i.test(ctx.path)) sendJson(ctx, 403, { error, banned: true, locked: Boolean(ban.lock), moderation: moderation.state(who.userId) });
   else send(ctx, 403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, error);
   return true;
 }
@@ -1260,15 +1271,16 @@ function placeCreator(place) {
   return { Id: creator.id, Name: creator.name, CreatorType: creator.type };
 }
 
+const idOf = (text) => (/^\d{10,15}$/.test(text) ? Number(text) : core.phpInt(text));
 // www/marketplace/productDetails.php: a developer product (lib/marketplace.js).
 async function productDetails(ctx) {
-  const info = await marketplace.productInfo(core.phpInt(ctx.queryLower.productid));
+  const info = await marketplace.productInfo(idOf(await bigids.realSoon(ctx.queryLower.productid)));
   send(ctx, 200, { 'Content-Type': 'application/json; charset=utf-8' }, core.phpJson(info));
 }
 
 // www/marketplace/productinfo.php
 async function productInfo(ctx) {
-  let assetId = core.phpInt(ctx.queryLower.assetid);
+  let assetId = idOf(await bigids.realSoon(ctx.queryLower.assetid));
   // Asset 0: Studio naming the window of a place it just opened (lib/studio.js).
   if (assetId === 0) {
     assetId = studio.openedPlace(ctx);
@@ -1391,12 +1403,13 @@ async function rewardBadge(userId, badgeId, placeId) {
 
 function hasAsset(ctx) {
   // A paid game's ID: whether they bought it.
-  const owned = ownership.owns(ctx.queryLower.userid, ctx.queryLower.assetid) || gameaccess.owns(ctx.queryLower.assetid, ctx.queryLower.userid);
+  const id = bigids.real(ctx.queryLower.assetid);
+  const owned = ownership.owns(ctx.queryLower.userid, id) || gameaccess.owns(id, ctx.queryLower.userid);
   send(ctx, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, owned ? 'true' : 'false');
 }
 
 function hasPass(ctx) {
-  const owned = ownership.owns(ctx.queryLower.userid, ctx.queryLower.passid);
+  const owned = ownership.owns(ctx.queryLower.userid, bigids.real(ctx.queryLower.passid));
   send(ctx, 200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, `<Value Type="boolean">${owned}</Value>`);
 }
 
@@ -1464,6 +1477,7 @@ function thumbnailRoute(kind, { figure = false } = {}) {
       if (!found) return fail(ctx, 404, 'This game has no picture');
       return sendFile(ctx, found.file, { 'Content-Type': found.type, 'Cache-Control': 'no-cache' });
     }
+    if (kind === 'asset') raw = bigids.real(raw);
     let id = core.decimal(raw);
     if (id === null || id === '0' || id.length > 15) return fail(ctx, 400, 'Invalid id');
     if (kind === 'asset') id = mobileIds.real(id);
@@ -2503,7 +2517,7 @@ function fixed(contentType, body, extra) {
 // of the player's badge notification, IsBadgeDisabled "0", IsBadgeLegal "1".
 function badgeRoute(ctx, match) {
   const badges = require('./badges');
-  const q = ctx.queryLower;
+  const q = Object.assign({}, ctx.queryLower, { badgeid: bigids.real(ctx.queryLower.badgeid) });
   const reply = (status, body) => send(ctx, status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, body);
   const call = match[1].toLowerCase();
   if (call === 'hasbadge') return reply(200, badges.has(q.userid, q.badgeid) ? 'Success' : 'Failure');

@@ -23,6 +23,10 @@
 !/config/server.json
 !/config/assets.json
 
+# The native launcher (C++): source only, builds go elsewhere.
+!/Player/
+/Player/build*/
+
 !/Launcher/
 /Launcher/*
 !/Launcher/main.js

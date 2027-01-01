@@ -24,19 +24,19 @@
       if (!state) { location.replace('/home'); return; }
       var warning = state.type === 'warn';
       var length = state.until ? new Date(state.until) - new Date(state.at) : 0;
-      var title = warning ? T('Warning') : state.until ? T('Banned for {0}', span(length)) : T('Banned');
+      var title = warning ? T('Warning') : state.locked ? T('Your account is locked') : state.until ? T('Banned for {0}', span(length)) : T('Banned');
       document.title = Lang.title(title + ' - Radon');
       var card = el('section', 'section-content notice');
       card.appendChild(el('h1', null, title));
       card.appendChild(el('p', null, warning ? T('Something on your account broke the rules, {0}.', account.name)
-        : T('Your account broke the rules, {0}.', account.name)));
+        : state.locked ? T('An admin has to unlock it before you can play again, {0}.', account.name) : T('Your account broke the rules, {0}.', account.name)));
       var facts = el('dl', 'notice-facts');
       function fact(name, value, className) { if (value) add(facts, add(el('div'), el('dt', null, name), el('dd', className || null, value))); }
       fact(T('Reviewed'), R.whenText(state.at, true));
-      fact(T('Reason'), state.reason);
+      fact(T('Reason'), state.locked ? T.server(state.reason) : state.reason);
       fact(T('Moderator note'), state.note);
-      fact(T('Offending item'), state.text, 'notice-item');
-      if (!warning) fact(T('Ends'), state.until ? R.dayText(state.until, 'long') + (state.over ? '' : ' ' + T('({0} left)', span(new Date(state.until) - Date.now()))) : T('Never'));
+      if (!state.locked) fact(T('Offending item'), state.text, 'notice-item');
+      if (!warning && !state.locked) fact(T('Ends'), state.until ? R.dayText(state.until, 'long') + (state.over ? '' : ' ' + T('({0} left)', span(new Date(state.until) - Date.now()))) : T('Never'));
       card.appendChild(facts);
 
       if (warning || state.over) {

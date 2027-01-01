@@ -74,7 +74,7 @@ const FOOTER = `<footer class="site-footer">
     <a href="/badges">Badges</a>
     <a href="/download">Download</a>
     <a href="/help">Help</a>
-    <a href="/help#privacy">Privacy</a>
+    <a class="privacy" href="/help#privacy">Privacy</a>
     <a href="https://github.com/FilteredAsync/rbx2017-launcher">GitHub</a>
   </nav>
   <p class="footer-note">Radon is a fan project. It is not affiliated with or endorsed by Roblox Corporation.</p>

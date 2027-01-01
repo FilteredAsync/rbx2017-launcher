@@ -62,19 +62,21 @@ local function count(c)
 	return "hats=" .. n.hats .. " clothes=" .. n.clothes .. " parts=" .. n.parts
 end
 
--- Head and shoulders, with room around them; a tall hat gets some more.
+-- The face from three studs away, a little to one side of it, as 2017's head
+-- shots were. Hats and hair that reach further out get a wider view.
 local function headCamera(c, head)
-	local low, top = head.Position.y - 1.75, head.Position.y + 1.15
+	local reach = 0
 	for _, x in pairs(c:GetChildren()) do
 		local h = x:IsA("Accoutrement") and x:FindFirstChild("Handle")
-		if h and (h.Position - head.Position).magnitude < 3 and h.Size.magnitude < 7 then
-			top = math.max(top, h.Position.y + h.Size.y / 2 + 0.35)
+		if h then
+			local corner = h.Position + h.Size / 2 - head.Position
+			reach = math.max(reach, math.sqrt(corner.x ^ 2 + corner.y ^ 2))
 		end
 	end
-	local tall = math.min(top - low, 3.9)
-	local at = Vector3.new(head.Position.x, low + tall / 2, head.Position.z)
-	local from = (CFrame.Angles(0, math.rad(20), 0) * Vector3.new(0, 0, -1) + Vector3.new(0, 0.18, 0)).unit
-	camera(c, at + from * 12, at, math.deg(2 * math.atan(tall / 2 / 12)))
+	local wide = math.min(1, reach / 3) ^ 2
+	local at = head.CFrame * CFrame.new(0, wide / 2, 0.1)
+	local eye = head.Position + (head.CFrame - head.Position) * CFrame.Angles(0, -math.pi / 16, 0) * Vector3.new(0, 0, -3)
+	camera(c, eye, at.p, 30 + 70 * wide)
 end
 
 -- job: { look = address of the avatar, gear = asset ID or nil,

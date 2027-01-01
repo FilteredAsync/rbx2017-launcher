@@ -44,6 +44,7 @@ const analytics = require('./analytics');
 const creatorstore = require('./creatorstore');
 const userassets = require('./userassets');
 const gamepatches = require('./gamepatches');
+const bigids = require('./bigids');
 
 const FILE = core.rootPath('Webserver', 'node', 'data', 'product-info.json');
 const RECEIPTS_FILE = core.rootPath('Webserver', 'node', 'data', 'receipts.json');
@@ -323,8 +324,9 @@ async function assetInfo(assetId, universeIds = []) {
   };
   // Roblox now gives passes (old ones too) type 0; 2017 called them type 34.
   if (info.ProductType === 'Game Pass') info.AssetTypeId = GAME_PASS_TYPE;
-  if (!(Number(info.ProductId) > 0)) info.ProductId = id;
-  if (id > 0) productTargets.set(Number(info.ProductId), id);
+  // (The purchase prompt's numbers hold 32 bits: lib/bigids.js.)
+  info.ProductId = bigids.standIn(Number(info.ProductId) > 0 ? Number(info.ProductId) : id);
+  if (id > 0) productTargets.set(info.ProductId, id);
   // Another game's pass is sold there, not as the free model with its number.
   const elsewhere = info.ProductType !== 'Game Pass' && isPassHere(id);
   return forSale(info, offSale.has(id) || info.AssetTypeId === PLACE_TYPE || elsewhere);
@@ -351,6 +353,7 @@ async function productInfo(productId) {
     AssetTypeId: 0, Creator: ROBLOX_CREATOR, IconImageAssetId: (known && known[3]) || 0,
     Created: '2015-01-01T00:00:00Z', Updated: '2017-01-01T00:00:00Z', PriceInRobux: known ? known[2] : null, IsForSale: Boolean(known),
   };
+  info.ProductId = bigids.standIn(id);
   return forSale(info, offSale.has(id));
 }
 
@@ -415,7 +418,7 @@ function shownBelow(fields, name, price) {
 async function submitPurchase(buyer, body) {
   expireReceipts();
   const fields = formFields(body);
-  const productId = Number(fields.productid);
+  const productId = Number(bigids.real(fields.productid));
   const placeId = Number(fields.placeid) || 0;
   if (!buyer || !(buyer.userId > 0)) return { success: false, status: 'NotAuthorized' };
   if (!(productId > 0)) return { success: false, status: 'InvalidArguments' };
@@ -452,11 +455,11 @@ function purchasedItem(productId) {
   if (productTargets.has(productId)) return productTargets.get(productId);
   for (const [key, entry] of Object.entries(loadCache())) {
     const info = entry && entry.info;
-    if (/^(?:asset|pass):/.test(key) && info && Number(info.ProductId) === productId) return Number(key.slice(key.indexOf(':') + 1));
-    const pass = key.startsWith('passes:') && Array.isArray(info) ? info.find((p) => p.productId === productId) : null;
+    if (/^(?:asset|pass):/.test(key) && info && bigids.standIn(info.ProductId) === productId) return Number(key.slice(key.indexOf(':') + 1));
+    const pass = key.startsWith('passes:') && Array.isArray(info) ? info.find((p) => bigids.standIn(p.productId) === productId) : null;
     if (pass) return pass.id;
   }
-  return productId;
+  return Number(bigids.real(productId));
 }
 
 // Robux spent in a game: for its numbers, and its owner's share.
@@ -509,7 +512,7 @@ async function purchaseAsset(buyer, body, universeIds = []) {
 function validatePurchase(receipt) {
   const entry = loadReceipts().get(String(receipt || ''));
   if (!entry) return { playerId: 0, placeId: 0, isValid: false, productId: 0, errorReason: 'Unknown receipt' };
-  return { playerId: entry.userId, placeId: entry.placeId, isValid: true, productId: entry.productId };
+  return { playerId: entry.userId, placeId: entry.placeId, isValid: true, productId: bigids.standIn(entry.productId) };
 }
 
 // GET gametransactions/getpendingtransactions/?PlaceId=&PlayerId= (the game
@@ -526,7 +529,7 @@ function pendingPurchases(placeId, playerId) {
       placeId: entry.placeId || Number(placeId),
       receipt,
       actionArgs: [
-        { Key: 'productId', Value: String(entry.productId) },
+        { Key: 'productId', Value: String(bigids.standIn(entry.productId)) },
         { Key: 'currencyTypeId', Value: '1' },
         { Key: 'unitPrice', Value: String(entry.price) },
       ],

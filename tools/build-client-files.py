@@ -25,6 +25,8 @@ downloads) and run this again whenever Client/ or Studio/ changes: launchers
 offer the new version. Needs Node 22.15 or newer on PATH (tools/zstd.js).
 """
 
+import atexit
+import base64
 import datetime
 import fnmatch
 import hashlib
@@ -36,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -74,9 +77,14 @@ KINDS = {
         'exe': 'Server/RCCService.exe',
         'name': 'offline-files',
         'parts': ['Server', 'Webserver/www', 'Client/apidump.txt', 'patch-rcc-place-auth.ps1',
-                  'patch-rcc-http-urls.ps1', 'patch-rcc-signature.ps1'],
+                  'patch-rcc-http-urls.ps1', 'patch-rcc-signature.ps1',
+                  # Since 3.2 the program has no Node inside: the server's code and a Node come along.
+                  'Webserver/node/dedicated.js', 'Webserver/node/server.js', 'Webserver/node/play.js',
+                  'Webserver/node/lib', 'Webserver/node/manage', 'Webserver/node/studio'],
+        'node': True,
         # As tools/build-linux-installer.py, and no places, keys or backups.
-        'exclude': ['Server/Regshot-1.9.0', 'Server/battest.bat', 'Server/roblox-auto-patcher.exe', 'Server/gameserver - Copy.lua',
+        'exclude': ['Webserver/node/lib/programs.json',  # which launchers may play online
+                    'Server/Regshot-1.9.0', 'Server/battest.bat', 'Server/roblox-auto-patcher.exe', 'Server/gameserver - Copy.lua',
                     'Server/content/place.before-localhost.rbxlx', 'Server/content/place.rbxlx.orig', 'Server/content/*.bak',
                     'Server/content/scripts-unsigned-backup', 'Server/content/places', 'Server/*.pem', 'Server/*.pub',
                     'Server/rbxsig_blob.txt', 'Server/*.bak', 'Server/*.before-*', 'Server/wine-RCCService.exe*',
@@ -105,6 +113,49 @@ def walk(top, exclude):
             if name not in NEVER and not any(fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(rel.lower(), p.lower()) for p in exclude):
                 found.append(rel)
     return found
+
+
+def private_parts():
+    """A piece of the private half of each script key, to look for in what is packed."""
+    found = []
+    for folder in ('Client', 'Server', 'Studio'):
+        path = os.path.join(ROOT, folder, 'rbxsig_private.pem')
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding='ascii') as handle:
+            key = base64.b64decode(''.join(line for line in handle.read().split() if re.fullmatch(r'[A-Za-z0-9+/=]{20,}', line)))
+        at = key.find(b'\x02\x03\x01\x00\x01')  # 65537; the private exponent comes next
+        if at < 0 or len(key) < at + 60:
+            sys.exit(f'{folder}/rbxsig_private.pem: no RSA key as expected')
+        found.append(key[at + 20:at + 52])
+    return found
+
+
+def holds_key(data, parts):
+    """Whether a file holds one of those keys, as it is or written in base64."""
+    if any(part in data for part in parts):
+        return True
+    for run in re.finditer(rb'[A-Za-z0-9+/=\r\n]{400,}', data):
+        text = re.sub(rb'[\r\n=]', b'', run.group())
+        for shift in range(4):  # the run may begin with letters that are not part of the key
+            piece = text[shift:len(text) - (len(text) - shift) % 4]
+            if any(part in base64.b64decode(piece) for part in parts):
+                return True
+    return False
+
+
+def without_key(source, parts, folder):
+    """The original gameserver.lua begins with a comment that holds the private
+    key: a copy without that line (the server itself does not need it)."""
+    with open(source, 'rb') as handle:
+        lines = handle.read().split(b'\n')
+    kept = [line for line in lines if not (line.startswith(b'--') and holds_key(line, parts))]
+    if len(kept) == len(lines):
+        return source
+    copy = os.path.join(folder, os.path.basename(source))
+    with open(copy, 'wb') as handle:
+        handle.write(b'\n'.join(kept))
+    return copy
 
 
 def check_studio_key(exe):
@@ -232,7 +283,7 @@ def main():
     global OUT_DIR
     if '--out' in sys.argv:
         OUT_DIR = os.path.abspath(sys.argv[sys.argv.index('--out') + 1])
-    skip = {sys.argv.index('--out') + 1} if '--out' in sys.argv else set()
+    skip = {sys.argv.index(word) + 1 for word in ('--out', '--node') if word in sys.argv}
     args = [arg for i, arg in enumerate(sys.argv[1:], 1) if not arg.startswith('--') and i not in skip]
     edited = '--edited-corescripts' in sys.argv
     kind_name = args[0].lower() if args else 'client'
@@ -255,6 +306,15 @@ def main():
         for rel in walk(top, exclude):
             origin[f'{kind["folder"]}/{rel}' if parts else rel] = rel
     files = sorted(origin)
+    if kind.get('node'):
+        node = os.path.abspath(sys.argv[sys.argv.index('--node') + 1]) if '--node' in sys.argv else shutil.which('node')
+        licence = node and os.path.join(os.path.dirname(node), 'LICENSE')
+        if not node or not node.lower().endswith('.exe') or not os.path.isfile(node):
+            sys.exit('The offline files need Node for Windows: --node <folder>/node.exe, with its LICENSE beside it.')
+        if not os.path.isfile(licence):
+            licence = os.path.join(ROOT, 'Player', 'offline', 'node-LICENSE.txt')
+        origin['Offline/node/node.exe'], origin['Offline/node/LICENSE'] = node, licence
+        files = sorted(origin)
     if parts:
         leaked = [rel for rel in files if rel.lower().endswith(('.pem', '.key')) or os.path.basename(rel) in NEVER]
         if leaked:
@@ -266,7 +326,7 @@ def main():
     sources = {}
     originals = 0
     for rel in files:
-        source = os.path.join(ROOT, *origin[rel].split('/'))
+        source = origin[rel] if os.path.isabs(origin[rel]) else os.path.join(ROOT, *origin[rel].split('/'))
         original = os.path.join(ROOT, 'Client', 'corescripts-original', ORIGINALS[rel]) if rel in ORIGINALS else None
         if original and not edited and os.path.isfile(original):
             source = original
@@ -274,6 +334,17 @@ def main():
         sources[rel] = source
     if originals:
         print(f'note: packed the {originals} original CoreScripts from Client/corescripts-original (--edited-corescripts packs the edited ones)')
+    secret = private_parts()
+    if kind_name == 'offline' and not secret:
+        sys.exit('Server/rbxsig_private.pem is missing: what is packed cannot be checked for it.')
+    clean = tempfile.mkdtemp(prefix='radon-pack-')
+    atexit.register(shutil.rmtree, clean, True)
+    for rel in files:
+        if rel.endswith('/gameserver.lua'):
+            sources[rel] = without_key(sources[rel], secret, clean)
+        with open(sources[rel], 'rb') as handle:
+            if holds_key(handle.read(), secret):
+                sys.exit(f'refusing to pack {rel}: a private key is in it')
     contents = {rel: sha256_file(source) for rel, source in sources.items()}
     version = content_version(contents)
 

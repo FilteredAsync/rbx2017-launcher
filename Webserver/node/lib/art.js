@@ -1,10 +1,13 @@
 'use strict';
 
-// Pictures that are Roblox's own: the badge icons and the Robux sign of 2017.
+// Pictures that are Roblox's own: 2017's badge icons, Robux sign and Builders
+// Club icons.
 // They are only on the server (Webserver/node/art, which git leaves out);
 // where one is missing, the pages draw a sign of their own.
 //
-//   GET api/launcher/art/<name>   robux.svg, badges/<key>.svg
+//   GET api/launcher/art/<name>   robux.svg, badges/<key>.svg, club/<bc|tbc|obc>.svg (with
+//                                 its letters), club/<...>-sign.svg (only the helmet),
+//                                 both with -light for dark backgrounds
 
 const path = require('path');
 const core = require('./core');

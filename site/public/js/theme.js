@@ -35,8 +35,8 @@
   // Radon's own pages and tabs, which 2017 did not have: out of sight (.radon-only,
   // site.css) until switched on in Settings > General.
   try { if (localStorage.getItem('rbx2017.extras')) document.documentElement.dataset.extras = ''; } catch (error) { /* no storage */ }
-  // The Robux sign's picture was there the last time (js/site.js).
-  try { if (localStorage.getItem('rbx2017.art')) document.documentElement.classList.add('has-art'); } catch (error) { /* no storage */ }
+  // The pictures of the Robux sign and of Builders Club were there the last time (js/site.js).
+  try { ['art', 'club'].forEach(function (name) { if (localStorage.getItem('rbx2017.' + name)) document.documentElement.classList.add('has-' + name); }); } catch (error) { /* no storage */ }
 
   function read(key) {
     try { return localStorage.getItem(key); } catch (error) { return null; }

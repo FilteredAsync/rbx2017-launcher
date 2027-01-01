@@ -1,4 +1,4 @@
-// The forum: its sections, a board and a thread (2017's: grey table heads,
+// The forum: its sections, a board and a thread (2017's: one table with grey heads,
 // the author down the left of a post).
 (function () {
   'use strict';
@@ -29,7 +29,9 @@
     function counted(n, one, many) { return cell('num', number(n), T.count(n, '', one, many).trim()); }
     function lastPost(last) {
       if (!last) return cell('last', '-');
-      return add(el('div', 'forum-cell last'), a('/forum/thread/' + last.threadId + '?page=last', null, last.title), el('span', 'text-secondary', T('{0} by {1}', R.whenText(last.at, true), last.by.name)));
+      var link = add(a('/forum/thread/' + last.threadId + '?page=last'), el('b', null, R.whenText(last.at)));
+      link.title = last.title;
+      return add(el('div', 'forum-cell last'), link, last.by.userId ? a(R.profileUrl(last.by.userId), null, last.by.name) : el('span', null, last.by.name));
     }
     function headRow(names) {
       var row = el('div', 'forum-row forum-head');
@@ -43,13 +45,14 @@
         root.textContent = '';
         root.appendChild(el('h1', 'page-title', T('Forum')));
         if (!result.ok) { root.appendChild(R.emptyState(result.data.error || T('Could not load the forum.'))); return; }
+        root.appendChild(add(el('p', 'forum-bar'), el('span', null, T('Current time: {0}', new Date().toLocaleString(Lang.locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })))));
+        var table = root.appendChild(el('section', 'forum-table'));
         result.data.sections.forEach(function (section) {
-          var table = add(el('section', 'forum-table'), headRow([section.name, T('Threads'), T('Posts'), T('Last Post')]));
+          table.appendChild(headRow([section.name, T('Threads'), T('Posts'), T('Last Post')]));
           section.forums.forEach(function (forum) {
-            table.appendChild(add(el('div', 'forum-row'), add(el('div', 'forum-cell main'), a('/forum/' + forum.id, 'forum-link', forum.name), el('span', 'text-secondary', forum.description)),
+            table.appendChild(add(el('div', 'forum-row'), add(el('div', 'forum-cell main'), a('/forum/' + forum.id, 'forum-link', forum.name), a('/forum/' + forum.id, 'forum-about', forum.description)),
               counted(forum.threads, 'thread', 'threads'), counted(forum.posts, 'post', 'posts'), lastPost(forum.last)));
           });
-          root.appendChild(table);
         });
       });
     }
@@ -81,7 +84,7 @@
           var name = add(el('div', 'forum-cell main'), add(el('span', 'forum-subject'), t.pinned ? marked('pin', T('Pinned')) : null, t.locked ? marked('lock', T('Locked')) : null, a('/forum/thread/' + t.id, 'forum-link', t.title)),
             add(el('span', 'text-secondary'), Lang.fill(T('By {0}'), a(R.profileUrl(t.author.userId), null, t.author.name))));
           table.appendChild(add(el('div', 'forum-row' + (t.pinned ? ' pinned' : '')), name, counted(t.replies, 'reply', 'replies'), counted(t.views, 'view', 'views'),
-            add(el('div', 'forum-cell last'), a('/forum/thread/' + t.id + '?page=last', null, R.whenText(t.lastPostAt, true)), el('span', 'text-secondary', t.lastPoster.name))));
+            add(el('div', 'forum-cell last'), add(a('/forum/thread/' + t.id + '?page=last'), el('b', null, R.whenText(t.lastPostAt))), t.lastPoster.userId ? a(R.profileUrl(t.lastPoster.userId), null, t.lastPoster.name) : el('span', null, t.lastPoster.name))));
         });
         root.appendChild(table);
         if (data.pages > 1) root.appendChild(R.pager(data.page, data.pages, function (n) { location.href = '/forum/' + forumId + '?page=' + n + (search ? '&search=' + encodeURIComponent(search) : ''); }));

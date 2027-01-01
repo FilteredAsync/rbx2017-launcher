@@ -39,7 +39,7 @@ const picturework = require('./picturework');
 const platform = require('./platform');
 
 // Raise it when pictures come out better than before: all are drawn again.
-const VERSION = 3;
+const VERSION = 4;
 
 const FILE = core.rootPath('Webserver', 'node', 'data', 'painter.json');
 const EXE = () => core.rootPath('Server', 'RCCService.exe');
@@ -63,7 +63,7 @@ const MAX_TRIES = 3;
 // sword), once more with a wider view, and then from further away.
 const FULL = { kind: 'full', size: 2100, fov: 36, far: 14 };
 const VIEWS = [FULL, { kind: 'full', size: 3360, fov: 58, far: 24 }, { kind: 'full', size: 3360, fov: 42, far: 40 }];
-const KEEP = 0.76;             // of FULL's edge is shown when everything fits in it
+const KEEP = 0.82;             // of FULL's edge is shown when everything fits in it, as in 2017
 const MOST = 3;                // times as much for wings; what is wider still is cut off
 const across = (view) => view.far * Math.tan((view.fov * Math.PI) / 360);
 const HEAD = { kind: 'head', size: 1680 };
@@ -330,7 +330,7 @@ async function drawFigure(look) {
     made = await draw(worn, [FULL]);
   }
   if (incomplete(look, made.put)) return null;
-  return whole(worn, null, made.pictures[0], { fit: true, margin: 0.03 });
+  return whole(worn, null, made.pictures[0], { fit: true, margin: 0.1 });
 }
 
 // --- what to draw, and when -------------------------------------------------------

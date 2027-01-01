@@ -447,6 +447,7 @@ function remove(name) {
   try { require('./trades').forget(data.accounts[key].userId); } catch (error) { /* no trades file */ }
   try { require('./limiteds').forget(data.accounts[key].userId); } catch (error) { /* no limiteds file */ }
   try { require('./membership').forget(data.accounts[key].userId); } catch (error) { /* no membership file */ }
+  try { require('./gamesettings').forget(data.accounts[key].userId); } catch (error) { /* no game settings file */ }
   try { require('./forums').forget(data.accounts[key].userId); } catch (error) { /* no forums file */ }
   try { require('./moderation').forget(data.accounts[key].userId); } catch (error) { /* no moderation file */ }
   try { require('./userassets').forget(data.accounts[key].userId); } catch (error) { /* made nothing */ }

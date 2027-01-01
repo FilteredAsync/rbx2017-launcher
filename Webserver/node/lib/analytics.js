@@ -4,7 +4,7 @@
 // Develop page's numbers for each game. One file per UTC day,
 // data/analytics/YYYY-MM-DD.json:
 //   { hours: [24 x { ccu, sessions, minutes, robux, users: [ids] }],
-//     users: { "<userId>": { c: "US", p: "Windows", m: minutes, s: sessions } },
+//     users: { "<userId>": { c: "US", p: "Windows,Android", m: minutes, s: sessions } },
 //     games: { "<placeId>": { hours: [24 x { ccu, visits, minutes, robux }], players: { "<userId>": [minutes, visits, last seen in s] }, robux } } }
 // and data/analytics/first.json: { "<placeId>": { "<userId>": "YYYY-MM-DD" } },
 // the day each player first played a game (new players, retention).
@@ -120,8 +120,13 @@ function gameEntry(placeId) {
   return data.games[id];
 }
 
+// Our own programs say what they run on; the website passes its visitor's
+// browser on (site/lib/account.js). Launchers up to 3.1.0 say nothing: theirs
+// is known once they play (playedOn).
 function platformOf(ctx) {
-  const agent = String(ctx.req.headers['user-agent'] || '');
+  const own = /^(windows|linux|web)\//i.exec(String(ctx.req.headers['x-radon-client'] || ''));
+  if (own) return { windows: 'Windows', linux: 'Linux', web: 'Web' }[own[1].toLowerCase()];
+  const agent = String(ctx.req.headers['x-visitor-agent'] || ctx.req.headers['user-agent'] || '');
   if (/xbox/i.test(agent)) return 'Xbox';
   if (/android/i.test(agent)) return 'Android';
   if (/iphone|ipad/i.test(agent)) return 'iOS';
@@ -134,11 +139,26 @@ function platformOf(ctx) {
 // visitor's address (lib/sitekey.js), so ctx.remote is the player's.
 function seen(userId, ctx) {
   if (!(Number(userId) > 0)) return;
+  const platform = platformOf(ctx);
   const known = current().data.users[String(userId)];
-  if (known && known.c && known.p && today.data.hours[hourNow()].users.includes(Number(userId))) return;
+  if (known && known.c && (!platform || usesPlatform(known, platform)) && today.data.hours[hourNow()].users.includes(Number(userId))) return;
   const entry = userEntry(userId);
   if (!entry.c) entry.c = geoip.lookup(ctx.remote);
-  if (!entry.p) entry.p = platformOf(ctx);
+  addPlatform(entry, platform);
+}
+
+// A game started on this platform ("Windows", "Linux").
+function playedOn(userId, platform) {
+  if (Number(userId) > 0) addPlatform(userEntry(userId), platform);
+}
+
+// Somebody can use more than one: "Windows,Android".
+const platformsIn = (entry) => String(entry.p || '').split(',').filter(Boolean);
+const usesPlatform = (entry, platform) => platformsIn(entry).includes(platform);
+function addPlatform(entry, platform) {
+  if (!platform || usesPlatform(entry, platform)) return;
+  entry.p = [...platformsIn(entry), platform].join(',');
+  today.dirty = true;
 }
 
 // online: [{ userId, name, guest, placeId }] in game servers now.
@@ -395,7 +415,7 @@ const countryName = (code) => {
   try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) || code; } catch (error) { return code; }
 };
 
-// The last country and platform known of each of these users in the range.
+// The last country and all platforms known of each of these users in the range.
 function whereFrom(range, users) {
   const country = new Map();
   const platform = new Map();
@@ -405,7 +425,7 @@ function whereFrom(range, users) {
     for (const [id, entry] of Object.entries(data.users)) {
       if (!users.has(Number(id))) continue;
       if (entry.c) country.set(id, entry.c);
-      if (entry.p) platform.set(id, entry.p);
+      for (const name of platformsIn(entry)) platform.set(`${id} ${name}`, name);
     }
   }
   const count = (map) => {
@@ -599,4 +619,4 @@ function recentGames(userId, max = 12) {
   return [...at].sort((a, b) => b[1] - a[1]).slice(0, max).map(([placeId]) => placeId);
 }
 
-module.exports = { seen, minute, played, lastPlayed, spent, overview, game, visits, visitsIn, earningRanks, recentGames, rangeOf, viewRange, flush };
+module.exports = { seen, playedOn, minute, played, lastPlayed, spent, overview, game, visits, visitsIn, earningRanks, recentGames, rangeOf, viewRange, flush };

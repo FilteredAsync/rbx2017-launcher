@@ -56,7 +56,6 @@ keep:
   mov dword ptr [ecx+1E0h], eax
   jmp late
 
-  align 4
 ; ThrottledJobSleepTime is set. On the stack: the number.
 set_:
   movsd xmm0, qword ptr [esp+4]
@@ -70,6 +69,16 @@ set_:
 done:
   ret 8
 rate:
-  movsd qword ptr ds:[55555555h], xmm0
-  ret 8
+  mov ecx, 55555555h                      ; the client's data, near what follows
+  movsd qword ptr [ecx+61970h], xmm0
+  cmp byte ptr [ecx-11h], 0               ; FFlagTaskSchedulerUseMk2: the other scheduler
+  je done                                 ; does not ask wait_, it keeps the time between
+  mulsd xmm0, qword ptr [ecx-7D6390h]     ; two frames itself, in nanoseconds
+  cvttsd2si eax, xmm0
+  neg eax
+  cmp eax, 0FE502Ah                       ; at least 60 a second
+  ja done
+  mov ecx, dword ptr [ecx+7Ch]
+  mov dword ptr [ecx+208h], eax
+  jmp done
 END

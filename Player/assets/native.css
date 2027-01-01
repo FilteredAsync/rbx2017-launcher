@@ -1,0 +1,32 @@
+/* What the old pages got from the browser: open lists, menus, the small texts
+   that explain a button; and rules for the insides of a drawing. */
+.vote-button:is(:hover, .on) svg.icon { fill: currentColor; }
+
+details:not([open]) > :not(summary) { display: none; }
+summary::before { content: ""; display: inline-block; margin-right: 9px; border: 6px solid transparent; border-left: 10px solid currentColor; border-right-width: 0; }
+details[open] > summary::before { margin-right: 7px; border: 6px solid transparent; border-top: 10px solid currentColor; border-bottom-width: 0; }
+
+.native-list {
+  position: fixed; z-index: 9000; overflow: auto; padding: 0;
+  border: 1px solid var(--line-strong, var(--line)); background: var(--card); color: var(--text);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .35); cursor: default;
+}
+.native-item { padding: 4px 12px; white-space: nowrap; }
+.native-item.on { background: var(--accent); color: #fff; }
+.native-item.off { color: var(--faint); }
+.native-item.off.on { background: none; }
+.native-menu { min-width: 140px; padding: 4px 0; font-size: 15px; }
+.native-colors { display: flex; flex-direction: column; gap: 10px; width: 232px; padding: 10px; }
+.native-shades { width: 210px; height: 140px; }
+.native-hues { width: 210px; height: 14px; }
+.native-tip {
+  position: fixed; z-index: 9001; max-width: 400px; padding: 3px 8px;
+  border: 1px solid var(--line-strong, var(--line)); background: var(--card); color: var(--text); font-size: 13px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .3); pointer-events: none;
+}
+
+/* The clubs' signs of 2017, where the server has them. */
+.bc-tag .club-sign { width: 52px; height: 28px; }
+.bc-tag .club-sign.little { width: 28px; }
+.club-name b:has(.art) { border-radius: 0; background: none; }
+.club-name b .club-sign.little { width: 84px; height: 84px; }

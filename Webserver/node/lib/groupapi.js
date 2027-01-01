@@ -134,7 +134,7 @@ module.exports = function groupApi({ send, sendJson, jsonBody, presenceOf, prese
     }
     let match = /^groups\/of\/(\d{1,15})$/.exec(action);
     if (match) {
-      return sendJson(ctx, 200, { groups: groups.groupsOf(match[1]).map((entry) => Object.assign(summary(entry.group), { role: entry.membership.role, rank: entry.membership.rank })) });
+      return sendJson(ctx, 200, { groups: groups.groupsOf(match[1]).map((entry) => Object.assign(summary(entry.group), { description: entry.group.description, role: entry.membership.role, rank: entry.membership.rank })) });
     }
     match = /^groups\/(\d{1,15})(?:\/(.+))?$/.exec(action);
     if (!match) return sendJson(ctx, 404, { error: 'unknown groups request' });

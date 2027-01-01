@@ -4,7 +4,8 @@ Radon, formerly rbx2017: a launcher, web server and hosting tools for playing
 a 2017-era Roblox client (RobloxPlayerBeta 0.299 / RCCService 0.300)
 together over Tailscale. The website is [www.rbx2017.com](https://www.rbx2017.com).
 
-- **Launcher** (`Launcher/`, Electron): styled like the 2017 Roblox website,
+- **Radon Player** (`Player/`, C++): the players' launcher and client in one
+  program, styled like the 2017 Roblox website,
   with sign-in (accounts on your server, or play as a guest), Home with your avatar, friends, recently played and
   online games, a 3D avatar editor (hats, faces, clothes, packages and body
   colors from the Roblox catalog, and saved outfits), People (find players,
@@ -59,14 +60,15 @@ The launcher's 3D avatar uses [three.js](https://threejs.org/) r149 (MIT,
 
 ## Players: Setup.exe
 
-There are two installers. Both install per user (no administrator rights),
-let the player pick a folder, and add a Desktop and Start menu shortcut and
-an entry in Apps & features.
+The program is its own installer. It installs per user (no administrator
+rights), lets the player pick a folder, adds shortcuts for Radon Player and
+Radon Studio, and an entry in Apps & features. One file runs on Windows 7 to
+11; on Linux it is one AppImage.
 
 | | `Radon-Setup-<version>.exe` | `Radon-Setup-Full-<version>.exe` |
 | --- | --- | --- |
-| Build | `npm run dist` | `npm run dist:full` |
-| Size | about 120 MB | about 190 MB |
+| Build | `node tools/build-player.js` | the same with `--game <downloads folder>` |
+| Size | about 6 MB | about 70 MB |
 | Game client | downloaded on first run from your server | inside |
 | Share on | GitHub Releases | privately only (it contains Roblox's client) |
 
@@ -89,28 +91,34 @@ This writes `downloads/game-files.zip` and `.json`, which the web server
 serves at `/download/game-files.zip` and `tools/build-server-package.py`
 includes in the server package.
 
-Build the installers on a PC that has the full RobloxClient folder:
+Building needs Visual Studio 2022 with C++ for Windows, and for Linux a
+"Debian" system in WSL with cmake, ninja, g++ and the X11, freetype and
+fontconfig headers (`tools/linux/build-player.sh` names them):
 
 ```
-cd Launcher
-npm install
-npm run dist        # small Setup.exe (Launcher/dist-installer/)
-npm run dist:win7   # small Setup.exe for Windows 7, 8 and 8.1
-npm run dist:full   # full Setup.exe
+node tools/build-player.js           # both, into Player/build/release/
+node tools/build-player.js windows   # only that one (or: linux)
 ```
 
-The Windows 7 Setup.exe (`Radon-Setup-Win7-<version>.exe`) is the
-same launcher on Electron 22, the last Electron for Windows 7, 8 and 8.1,
-32-bit like the 2017 client. It updates from `win7.yml`, so every release
-carries both small installers (`tools/publish-release.js` checks). That
-Electron no longer gets security fixes; the launcher only shows its own pages
-and your server's pictures.
+The version is in `Player/version.txt`. The build also writes the version's
+SHA-256 into `Webserver/node/lib/programs.json`: the server turns away a
+program of a version it knows that is not that file, so **update the server
+before you release**. Style sheets, icons and languages come from `Launcher/`
+(`Player/tools/assets.js`); how the program is put together is in
+[Player/DESIGN.md](Player/DESIGN.md).
+
+Windows 7 players still get `Radon-Setup-Win7-<version>.exe`, which is the
+same file under the old name, and update from `win7.yml`; every release
+carries both (`tools/publish-release.js` checks).
 
 The installers are not code-signed, so Windows SmartScreen may say "Windows
-protected your PC": choose **More info > Run anyway**. To ship an update,
-raise `version` in `Launcher/package.json` and build again. Installing over
-an older version keeps each player's settings (server address, sign-in),
-cache and downloaded game files.
+protected your PC": choose **More info > Run anyway**. Installing over an
+older version, the Electron launcher included, keeps each player's settings
+(server address, sign-in), cache and downloaded game files.
+
+The Electron launcher (`Launcher/`) is no longer given to players. It stays as
+the host's tool (Host a Game, Web Server, Setup checks, Convert a Place File):
+`cd Launcher && npm install && npm start`.
 
 Players also need [Tailscale](https://tailscale.com/download), signed in to
 your tailnet.
@@ -164,9 +172,9 @@ a server is down:
 
 ## The launcher's pages
 
-The launcher shows the newest pages its server has, so most changes to
-`Launcher/renderer/` reach players with a server update and without a new
-launcher. `tools/build-server-update.js` packs and signs them
+Radon Player has its pages built in (`Player/src/pages/`); changes to them
+reach players with a new version. Electron launchers up to 3.1.0 show the
+newest pages their server has, from `Launcher/renderer/`. `tools/build-server-update.js` packs and signs them
 (`tools/build-launcher-ui.js`). Pages that need something new from the
 launcher's own code raise `bridge` in `Launcher/preload.js` and
 `Launcher/interface.js`; older launchers then keep the pages they have.
@@ -181,7 +189,8 @@ tools/language-tests.js` lists every text that has no translation yet.
 
 ## Development
 
-- Launcher: `cd Launcher && npm install && npm start`
+- Radon Player: `node tools/build-player.js`; its tests are in `Player/test/`
+- Electron launcher (host's tools): `cd Launcher && npm install && npm start`
 - Web server alone: `node Webserver/node/server.js` (or `startWeb.bat`)
 - Settings and how everything fits together: `config/README.txt`
 - Project goals: `Requirements.txt`

@@ -1,7 +1,6 @@
 // Clothes on a figure before they are uploaded: the launcher's 3D avatar
 // (js/avatar3d.js), which puts them on as the 2017 engine does. Its scripts
-// are big and only fetched when a picture was chosen: the page names them in
-// <template id="worn-scripts">, where site/stamp.mjs keeps their addresses.
+// are only fetched when a picture was chosen (Rbx.load3d).
 // window.DevelopWorn, used by js/develop-creations.js.
 (function () {
   'use strict';
@@ -11,31 +10,6 @@
   var add = R.add;
 
   var GREY = { HeadColor: 208, TorsoColor: 208, LeftArmColor: 208, RightArmColor: 208, LeftLegColor: 208, RightLegColor: 208 };
-
-  var loading = null;
-  function load() {
-    if (loading) return loading;
-    var from = R.$('worn-scripts');
-    var wanted = from ? [].map.call(from.content.querySelectorAll('script'), function (one) { return one.getAttribute('src'); }) : [];
-    window.AVATAR3D_FROM = {
-      item: function (id) { return '/api/look/item/' + id; },
-      asset: function (id) { return '/api/look/asset/' + id; },
-      client: function (name) { return '/api/look/client/' + name; },
-    };
-    loading = wanted.reduce(function (before, src) {
-      return before.then(function () {
-        return new Promise(function (resolve, reject) {
-          var script = el('script');
-          script.src = src;
-          script.onload = resolve;
-          script.onerror = function () { script.remove(); reject(new Error('not loaded')); };
-          document.head.appendChild(script);
-        });
-      });
-    }, Promise.resolve());
-    loading.catch(function () { loading = null; });
-    return loading;
-  }
 
   // kind: "shirt", "pants" or "tshirt" -> { node, show(picture), clear() }
   function create(kind) {
@@ -78,14 +52,7 @@
       frame.appendChild(canvas);
       view = window.Avatar3D.create(canvas);
       if (!view.works) { view = null; return false; }
-      var from = null;
-      canvas.addEventListener('pointerdown', function (event) { from = event.clientX; canvas.setPointerCapture(event.pointerId); });
-      canvas.addEventListener('pointermove', function (event) {
-        if (from === null) return;
-        view.rotateBy((event.clientX - from) * 0.012);
-        from = event.clientX;
-      });
-      ['pointerup', 'pointercancel'].forEach(function (name) { canvas.addEventListener(name, function () { from = null; }); });
+      R.turnable(canvas, view);
       return true;
     }
 
@@ -96,7 +63,7 @@
         box.classList.remove('hidden');
         if (view) return paint();
         frame.appendChild(R.loadingState());
-        return load().then(function () {
+        return R.load3d().then(function () {
           if (!picture) return null;
           return start() ? paint() : flat();
         }).catch(function () { if (picture) flat(); });

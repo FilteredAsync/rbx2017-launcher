@@ -27,14 +27,16 @@ const path = require('path');
 const SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
 $in = New-Object System.IO.StreamReader ([Console]::OpenStandardInput()), (New-Object System.Text.UTF8Encoding $false)
-Add-Type -TypeDefinition ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($in.ReadLine())))
+$new = @{}
+if ($PSVersionTable.PSVersion.Major -lt 3) { $new.Language = 'CSharpVersion3' }
+Add-Type @new -TypeDefinition ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($in.ReadLine())))
 [GameWindow]::Listen($in)
 $t = [char]9
 while ($null -ne ($line = [GameWindow]::Next())) {
   $word, $rest = $line -split ' ', 2
   try {
     switch ($word) {
-      'add' { Add-Type -TypeDefinition ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($rest))) }
+      'add' { Add-Type @new -TypeDefinition ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($rest))) }
       'open' { $which, $file = $rest -split ' ', 2; $problem = [GameGuard]::Open([uint32]$which, $file); if ($problem) { [GameWindow]::Say("g$($t)problem$t$problem") } }
       'scan' { foreach ($found in [GameGuard]::Scan()) { [GameWindow]::Say("g$t$found") } }
       'sign' { $s = Get-AuthenticodeSignature -FilePath ($rest -replace '([\[\]])', '${'`'}$1'); [GameWindow]::Say("g$($t)sign$t$($s.Status)$t$(if ($s.SignerCertificate) { $s.SignerCertificate.Subject })") }
@@ -60,8 +62,13 @@ public static class GameWindow {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetLong(IntPtr h, int i);
-  [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetLong(IntPtr h, int i, IntPtr v);
+  // 32-bit Windows has no ...LongPtrW: there these are the older ones.
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetLong64(IntPtr h, int i);
+  [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetLong64(IntPtr h, int i, IntPtr v);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetLong32(IntPtr h, int i);
+  [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern int SetLong32(IntPtr h, int i, int v);
+  static IntPtr GetLong(IntPtr h, int i) { return IntPtr.Size == 8 ? GetLong64(h, i) : new IntPtr(GetLong32(h, i)); }
+  static IntPtr SetLong(IntPtr h, int i, IntPtr v) { return IntPtr.Size == 8 ? SetLong64(h, i, v) : new IntPtr(SetLong32(h, i, unchecked((int)v.ToInt64()))); }
   [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetParent(IntPtr c, IntPtr p);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -369,7 +376,8 @@ module.exports = function windowsHelper() {
     // (the window calls are the 64-bit ones).
     const sysnative = path.join(process.env.SystemRoot || 'C:\\Windows', 'Sysnative', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const shell = process.arch === 'ia32' && process.env.PROCESSOR_ARCHITEW6432 && fs.existsSync(sysnative) ? sysnative : 'powershell.exe';
-    const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    // InputFormat None: PowerShell 2.0 (Windows 7) otherwise reads the lines meant for the script.
+    const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     const state = { process: child, windows: [], guards: [], lines: [], buffer: '', errors: '', gone: false };
     state.alive = () => !state.gone && child.exitCode === null;
     let isUp;

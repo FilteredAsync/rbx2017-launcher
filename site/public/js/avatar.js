@@ -15,12 +15,28 @@
   var GEAR = 19;
   function has(list, value) { return list.indexOf(value) !== -1; }
 
+  // Each tab drops a menu, in groups: [key, name, [[group's name, [[key, name]]]]].
   var TABS = [
-    ['recent', T('Recent'), [['all', T('All Items')], ['wearing', T('Wearing')]]],
-    ['clothing', T('Clothing'), [['hats', T('Hats')], ['hair', T('Hair')], ['face', T('Face')], ['neck', T('Neck')], ['shoulder', T('Shoulder')], ['front', T('Front')], ['back', T('Back')], ['waist', T('Waist')], ['shirts', T('Shirts')], ['pants', T('Pants')], ['tshirts', T('T-Shirts')], ['gear', T('Gear')]]],
-    ['body', T('Body'), [['colors', T('Skin Tone')], ['faces', T('Faces')], ['heads', T('Heads')], ['packages', T('Packages')], ['torsos', T('Torsos')], ['leftarms', T('Left Arms')], ['rightarms', T('Right Arms')], ['leftlegs', T('Left Legs')], ['rightlegs', T('Right Legs')]]],
+    ['recent', T('Recent'), [['', [['all', T('All Items')], ['wearing', T('Wearing')]]]]],
+    ['clothing', T('Clothing'), [
+      [T('Accessories'), [['hats', T('Hat')], ['hair', T('Hair')], ['face', T('Face')], ['neck', T('Neck')], ['shoulder', T('Shoulders')], ['front', T('Front')], ['back', T('Back')], ['waist', T('Waist')]]],
+      [T('Clothes'), [['shirts', T('Shirts')], ['pants', T('Pants')], ['tshirts', T('T-Shirts')]]],
+      [T('Gear'), [['gear', T('Gear')]]]]],
+    ['body', T('Body'), [
+      [T('Body'), [['colors', T('Skin Tone')], ['faces', T('Faces')], ['heads', T('Heads')]]],
+      [T('Body Parts'), [['torsos', T('Torsos')], ['leftarms', T('Left Arms')], ['rightarms', T('Right Arms')], ['leftlegs', T('Left Legs')], ['rightlegs', T('Right Legs')]]],
+      [T('Packages'), [['packages', T('Packages')]]]]],
     ['outfits', T('Costumes'), []],
   ];
+  // Where the catalog has more of it.
+  function catalogPlace(key) {
+    if (has(['shirts', 'pants', 'tshirts'], key)) return 'category=clothing&sub=' + key;
+    if (key === 'gear') return 'category=gear';
+    if (has(['faces', 'heads'], key)) return 'category=bodyparts&sub=' + key;
+    if (has(['packages', 'torsos', 'leftarms', 'rightarms', 'leftlegs', 'rightlegs'], key)) return 'category=bodyparts&sub=packages';
+    return has(['all', 'wearing'], key) ? '' : 'category=accessories&sub=' + key;
+  }
+  var FIRST = 30; // tiles before See More
   // The 2017 client's palette: BrickColor number, color, name.
   var COLORS = [
     [361, '#564236', 'Dirt brown'], [192, '#694028', 'Reddish brown'], [217, '#7C5C46', 'Brown'], [153, '#957977', 'Sand red'], [359, '#AF9483', 'Linen'], [352, '#C7AC78', 'Burlap'],
@@ -37,6 +53,8 @@
     [1029, '#FFFFCC', 'Pastel yellow'], [1003, '#111111', 'Really black'], [26, '#1B2A35', 'Black'], [199, '#635F62', 'Dark stone grey'], [194, '#A3A2A5', 'Medium stone grey'], [1002, '#CDCDCD', 'Mid gray'],
     [208, '#E5E4DF', 'Light stone grey'], [1, '#F2F3F3', 'White'], [1001, '#F8F8F8', 'Institutional white'],
   ];
+  // The thirty of the plain page, five to a row; Advanced has all of them, part by part.
+  var BASIC = [364, 217, 359, 18, 125, 361, 192, 351, 352, 5, 153, 1007, 101, 1025, 330, 135, 305, 11, 1026, 321, 107, 310, 317, 29, 105, 24, 334, 199, 1002, 1001];
   var PARTS = [['HeadColor', T('Head'), 'p-head'], ['TorsoColor', T('Torso'), 'p-torso'], ['RightArmColor', T('Right Arm'), 'p-rarm'], ['LeftArmColor', T('Left Arm'), 'p-larm'], ['RightLegColor', T('Right Leg'), 'p-rleg'], ['LeftLegColor', T('Left Leg'), 'p-lleg']];
   function hexOf(id) {
     var found = COLORS.filter(function (c) { return c[0] === Number(id); })[0];
@@ -67,6 +85,7 @@
       var tab = 'recent';
       var part = { recent: 'all', clothing: 'hats', body: 'colors', outfits: '' };
       var chosenPart = 'all';
+      var advanced = false; // every color, and the body's parts one by one
       var saveTimer = null;
 
       // Left: the picture and the body in its colors.
@@ -87,7 +106,7 @@
         view = window.Avatar3D.create(canvas);
         if (!view.works) { canvas.remove(); view = null; }
       }
-      if (view) turnable();
+      if (view) R.turnable(canvas, view);
       else {
         var img = el('img');
         img.alt = T('Your avatar');
@@ -96,6 +115,9 @@
         picture.appendChild(img);
       }
       picture.appendChild(note);
+      // The hats you wear, over the picture: a click takes one off.
+      var slots = picture.appendChild(el('div', 'worn-hats'));
+      if (view) picture.appendChild(flatButton());
       var types = el('div', 'button-group avatar-types');
       types.title = T('Some games choose for you');
       ['R6', 'R15'].forEach(function (type) {
@@ -109,26 +131,84 @@
       if (view) left.appendChild(add(el('p', 'avatar-redraw text-secondary'), el('span', null, T('Avatar isn\'t loading correctly?')), button(T('Redraw'), 'btn-secondary btn-xs', function () { redraw(T('Redrawn.')); })));
       var bar = el('nav', 'rbx-tabs');
       bar.setAttribute('aria-label', T('Avatar'));
-      var subs = el('nav', 'avatar-subs');
+      var drop = el('div', 'avatar-drop hidden');
+      var dropFor = null;
+      var tabs = add(el('div', 'avatar-tabs'), bar, drop);
+      var crumb = el('p', 'avatar-crumb');
       var panel = el('div', 'avatar-panel');
-      root.appendChild(add(el('div', 'avatar-layout'), left, add(el('div', 'avatar-right'), bar, subs, panel)));
+      root.appendChild(add(el('div', 'avatar-layout'), left, add(el('div', 'avatar-right'), tabs, crumb, panel)));
+      var leaving = null;
+      tabs.addEventListener('mouseleave', function () { leaving = setTimeout(closeDrop, 200); });
+      tabs.addEventListener('mouseenter', function () { clearTimeout(leaving); });
+      document.addEventListener('click', function (event) { if (!tabs.contains(event.target)) closeDrop(); });
+      document.addEventListener('keydown', function (event) { if (event.key === 'Escape') closeDrop(); });
+
+      // 3D or the flat picture others see.
+      function flatButton() {
+        var flat = null;
+        var turn = button(T('2D'), 'btn-secondary view-3d', function () {
+          if (!flat) {
+            flat = el('img', 'hidden');
+            flat.alt = T('Your avatar');
+            picture.insertBefore(flat, canvas);
+          }
+          var showing = flat.classList.toggle('hidden') === false;
+          if (showing) flat.src = R.avatarUrl(userId, 420);
+          canvas.classList.toggle('hidden', showing);
+          turn.textContent = showing ? T('3D') : T('2D');
+        });
+        return turn;
+      }
+
+      function closeDrop() {
+        dropFor = null;
+        drop.classList.add('hidden');
+        Array.prototype.forEach.call(bar.children, function (one) { if (one.hasAttribute('aria-expanded')) one.setAttribute('aria-expanded', 'false'); });
+      }
+      function openDrop(entry, link) {
+        if (dropFor === entry[0]) return;
+        closeDrop();
+        if (!entry[2].length) return;
+        dropFor = entry[0];
+        link.setAttribute('aria-expanded', 'true');
+        drop.textContent = '';
+        entry[2].forEach(function (group) {
+          var row = add(el('div', 'drop-row'), group[0] ? el('span', 'drop-name', group[0]) : null);
+          var list = el('div', 'drop-list');
+          group[1].forEach(function (sub) {
+            var pick = button(sub[1], '', function () { tab = entry[0]; part[tab] = sub[0]; closeDrop(); show(); });
+            pick.className = 'drop-item';
+            if (tab === entry[0] && part[tab] === sub[0]) pick.setAttribute('aria-current', 'true');
+            list.appendChild(pick);
+          });
+          drop.appendChild(add(row, list));
+        });
+        drop.classList.remove('hidden');
+      }
+
+      function drawHats() {
+        slots.textContent = '';
+        var hats = avatar.assets.filter(function (asset) { return asset.typeId === 8; });
+        for (var i = 0; i < 3; i++) {
+          if (!hats[i]) { slots.appendChild(add(el('span', 'worn-hat empty'), R.icon('hat'))); continue; }
+          slots.appendChild(hatButton(hats[i]));
+        }
+      }
+      function hatButton(hat) {
+        var node = add(el('button', 'worn-hat'), R.items.picture({ id: hat.id, kind: 'asset', name: hat.name, typeId: 8 }, 'worn-hat-picture'));
+        node.type = 'button';
+        node.title = T('Take off {0}', hat.name || T('Hat'));
+        node.setAttribute('aria-label', node.title);
+        node.addEventListener('click', function () { wear({ id: hat.id, typeId: 8, name: hat.name }); show(); });
+        return node;
+      }
 
       // What you wear now, on the page: the body's colors, R6 or R15, the character.
       function paint() {
         PARTS.forEach(function (p, index) { figure.children[index].style.background = hexOf(avatar.bodyColors[p[0]]); });
+        drawHats();
         types.childNodes.forEach(function (one) { one.setAttribute('aria-pressed', one.textContent === avatar.avatarType ? 'true' : 'false'); });
         return view ? view.show(avatar) : Promise.resolve();
-      }
-
-      function turnable() {
-        var from = null;
-        canvas.addEventListener('pointerdown', function (event) { from = event.clientX; canvas.setPointerCapture(event.pointerId); });
-        canvas.addEventListener('pointermove', function (event) {
-          if (from === null) return;
-          view.rotateBy((event.clientX - from) * 0.012);
-          from = event.clientX;
-        });
-        ['pointerup', 'pointercancel'].forEach(function (type) { canvas.addEventListener(type, function () { from = null; }); });
       }
 
       // Draws your picture again and sends it: games, friends and the launcher show it from the server.
@@ -240,7 +320,13 @@
         function fill(list, empty) {
           grid.textContent = '';
           if (!list.length) { grid.appendChild(add(el('div', 'empty-state wide'), empty, category === 'wearing' ? null : add(el('p'), a('/catalog', 'btn btn-secondary btn-sm', T('Shop'))))); return; }
-          list.forEach(function (item) { grid.appendChild(tile(item)); });
+          function next(from, count) {
+            list.slice(from, from + count).forEach(function (item) { grid.appendChild(tile(item)); });
+            if (list.length <= from + count) return;
+            var more = button(T('See More'), 'btn-secondary see-more', function () { more.remove(); next(from + count, 60); });
+            panel.insertBefore(more, grid.nextSibling);
+          }
+          next(0, FIRST);
         }
         if (category === 'wearing') { fill(avatar.assets.map(function (asset) { return { id: asset.id, kind: 'asset', name: asset.name, typeId: asset.typeId }; }), T('You are wearing nothing.')); return; }
         grid.appendChild(R.loadingState());
@@ -248,6 +334,20 @@
           if (!grid.isConnected) return;
           if (!result.ok || !result.data) { fill([], T('Could not load your items.')); return; }
           fill(result.data.items.filter(function (item) { return item.kind === 'bundle' || has(SINGLE, item.typeId) || has(ACCESSORIES, item.typeId) || item.typeId === GEAR; }).slice(0, 200), T('You own none of these.'));
+        });
+        recommended(category, grid);
+      }
+
+      // Five more of the kind from the catalog, ones you do not own.
+      function recommended(category, grid) {
+        var place = catalogPlace(category);
+        if (!place) return;
+        R.call('GET', 'catalog/search?' + place).then(function (result) {
+          var others = (result.ok && Array.isArray(result.data.items) ? result.data.items : []).filter(function (item) { return item.owned !== true; }).slice(0, 5);
+          if (!others.length || !grid.isConnected) return;
+          var list = el('ul', 'item-cards');
+          others.forEach(function (item) { list.appendChild(R.items.card(item, true, 'li')); });
+          panel.appendChild(add(el('section', 'section recommended'), R.sectionHead(T('Recommended'), '/catalog?' + place), list));
         });
       }
 
@@ -261,20 +361,39 @@
         });
         COLORS.forEach(function (c) {
           var on = chosenPart === 'all' ? PARTS.every(function (p) { return Number(avatar.bodyColors[p[0]]) === c[0]; }) : Number(avatar.bodyColors[chosenPart]) === c[0];
-          var dot = el('button', 'swatch');
-          dot.type = 'button';
-          dot.title = c[2];
-          dot.setAttribute('aria-label', c[2]);
-          dot.setAttribute('aria-pressed', on ? 'true' : 'false');
-          dot.style.background = c[1];
-          dot.addEventListener('click', function () {
+          swatches.appendChild(swatch(c, on, function (dot) {
             (chosenPart === 'all' ? PARTS.map(function (p) { return p[0]; }) : [chosenPart]).forEach(function (key) { avatar.bodyColors[key] = c[0]; });
             save();
             swatches.querySelectorAll('.swatch').forEach(function (other) { other.setAttribute('aria-pressed', other === dot ? 'true' : 'false'); });
-          });
-          swatches.appendChild(dot);
+          }));
         });
-        add(panel, add(el('div', 'section-content skin-box'), figure, add(el('div'), picks, swatches)));
+        add(panel, add(el('div', 'section-content skin-box'), figure, add(el('div'), picks, swatches)),
+          button(T('Basic Colors'), 'btn-secondary btn-sm skin-more', function () { advanced = false; chosenPart = 'all'; show(); }));
+      }
+
+      function swatch(c, on, choose) {
+        var dot = el('button', 'swatch');
+        dot.type = 'button';
+        dot.title = c[2];
+        dot.setAttribute('aria-label', c[2]);
+        dot.setAttribute('aria-pressed', on ? 'true' : 'false');
+        dot.style.background = c[1];
+        dot.addEventListener('click', function () { choose(dot); });
+        return dot;
+      }
+
+      // The plain page: one color for the whole body.
+      function basicColors() {
+        var box = el('div', 'section-content skin-tones');
+        BASIC.forEach(function (id) {
+          var c = COLORS.filter(function (one) { return one[0] === id; })[0];
+          box.appendChild(swatch(c, PARTS.every(function (p) { return Number(avatar.bodyColors[p[0]]) === id; }), function (dot) {
+            PARTS.forEach(function (p) { avatar.bodyColors[p[0]] = id; });
+            save();
+            box.querySelectorAll('.swatch').forEach(function (other) { other.setAttribute('aria-pressed', other === dot ? 'true' : 'false'); });
+          }));
+        });
+        add(panel, box, button(T('Advanced'), 'btn-secondary btn-sm skin-more', function () { advanced = true; show(); }));
       }
 
       function outfits() {
@@ -330,23 +449,15 @@
       }
 
       function show() {
-        bar.textContent = '';
-        TABS.forEach(function (entry) {
-          var link = button(entry[1], '', function () { tab = entry[0]; show(); });
-          link.className = 'rbx-tab';
-          if (entry[0] === tab) link.setAttribute('aria-current', 'page');
-          bar.appendChild(link);
-        });
-        subs.textContent = '';
-        TABS.filter(function (entry) { return entry[0] === tab; })[0][2].forEach(function (sub) {
-          var link = button(sub[1], 'link-button', function () { part[tab] = sub[0]; show(); });
-          link.classList.remove('btn');
-          if (part[tab] === sub[0]) link.setAttribute('aria-current', 'true');
-          subs.appendChild(link);
+        Array.prototype.forEach.call(bar.children, function (link, i) { if (TABS[i][0] === tab) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); });
+        var now = TABS.filter(function (entry) { return entry[0] === tab; })[0];
+        crumb.textContent = now[1];
+        now[2].forEach(function (group) {
+          group[1].forEach(function (sub) { if (sub[0] === part[tab]) add(crumb, el('span', 'crumb-arrow'), sub[1]); });
         });
         panel.textContent = '';
         if (tab === 'outfits') outfits();
-        else if (part[tab] === 'colors') colors();
+        else if (part[tab] === 'colors') { if (advanced) colors(); else basicColors(); }
         else items(part[tab]);
       }
 
@@ -363,6 +474,28 @@
         }).catch(function () { return ''; });
       }
 
+      TABS.forEach(function (entry) {
+        var link = button(entry[1], '', function () {
+          var again = tab === entry[0];
+          // A mouse has opened the menu already by being here.
+          if (again && dropFor === entry[0] && !link.hovered) { closeDrop(); return; }
+          if (!again) { tab = entry[0]; show(); }
+          openDrop(entry, link);
+        });
+        link.className = 'rbx-tab';
+        if (entry[2].length) {
+          link.setAttribute('aria-haspopup', 'true');
+          link.setAttribute('aria-expanded', 'false');
+          link.classList.add('drops');
+        }
+        link.addEventListener('pointerenter', function (event) {
+          if (event.pointerType !== 'mouse') return;
+          link.hovered = true;
+          if (entry[2].length) openDrop(entry, link); else closeDrop();
+        });
+        link.addEventListener('pointerleave', function () { link.hovered = false; });
+        bar.appendChild(link);
+      });
       if (view) view.resize(); // now that the canvas is on the page
       paint();
       if (!avatar.hasImage || avatar.hasHead === false) redraw(); // never drawn, or changed where nothing could draw it

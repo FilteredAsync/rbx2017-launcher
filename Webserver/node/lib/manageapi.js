@@ -34,6 +34,7 @@
 //   POST /api/manage/moderation/flags/<id> {action: "uphold"|"dismiss"}
 //   POST /api/manage/moderation/appeals/<id> {action: "accept"|"deny", answer}
 //   GET|POST /api/manage/moderation/users/<userId>   {action: "warn"|"ban"|"unban"|"clear-strikes", days, reason, note}
+//   DELETE /api/manage/samples/<id>             something the protection found (lib/samples.js; listed with moderation)
 //   POST /api/manage/inbox/decide | many | undo | message   decisions about players (lib/inbox.js)
 //   GET|POST /api/manage/ads, POST|DELETE /api/manage/ads/<id>   ad banners (lib/ads.js)
 //   GET|POST /api/manage/signin                 Discord and Roblox application IDs (lib/links.js)
@@ -59,6 +60,7 @@ const analytics = require('./analytics');
 const links = require('./links');
 const moderation = require('./moderation');
 const inbox = require('./inbox');
+const samples = require('./samples');
 
 const PAGE_DIR = path.join(__dirname, '..', 'manage');
 const PAGE_TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
@@ -286,7 +288,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
     const by = admin.who(ctx).name || 'Host';
     const reading = reads(ctx);
     if (!reading && ctx.method !== 'POST') return sendJson(ctx, 405, { error: 'use GET or POST' });
-    if (!id) return reading ? sendJson(ctx, 200, moderation.overview()) : sendJson(ctx, 405, { error: 'use GET' });
+    if (!id) return reading ? sendJson(ctx, 200, Object.assign(moderation.overview(), { samples: samples.all() })) : sendJson(ctx, 405, { error: 'use GET' });
     if (id === 'users' && /^\d{1,15}$/.test(item || '')) {
       return answer(ctx, reading ? moderation.user(item) : moderation.act(item, await jsonBody(ctx), by));
     }
@@ -342,6 +344,10 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
       return answer(ctx, inbox.call(id, await jsonBody(ctx), admin.who(ctx).name || 'Host') || { error: 'unknown inbox call', status: 404 });
     }
     if (area === 'moderation') return moderationApi(ctx, id, action);
+    if (area === 'samples') {
+      if (ctx.method !== 'DELETE') return sendJson(ctx, 405, { error: 'use DELETE' });
+      return samples.remove(id) ? sendJson(ctx, 200, { ok: true }) : sendJson(ctx, 404, { error: 'That sample is gone.' });
+    }
     // Ad blockers stop addresses with "ads" or "analytics" in them, so the page uses the other names.
     if (area === 'ads' || area === 'posters') return adsApi(ctx, id);
     if (area === 'analytics' || area === 'trends') return reads(ctx) ? sendJson(ctx, 200, analytics.overview(ctx.queryLower)) : sendJson(ctx, 405, { error: 'use GET' });
@@ -447,7 +453,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
       [/^api\/manage\/uploads((?:\/[a-z0-9]+){0,2})\/?$/i, uploads],
       [/^api\/manage\/pictures\/?$/i, picturesApi],
       [/^manage(?:\/([a-z0-9-]+\.(?:js|css|html)))?\/?$/i, page],
-      [/^api\/manage\/((?:overview|inbox|games|asset-search|stats|converter|analytics|trends|moderation|ads|posters|robux|signin)(?:\/[a-z0-9-]+){0,3})\/?$/i, api],
+      [/^api\/manage\/((?:overview|inbox|games|asset-search|stats|converter|analytics|trends|moderation|samples|ads|posters|robux|signin)(?:\/[a-z0-9-]+){0,3})\/?$/i, api],
     ],
   };
 };

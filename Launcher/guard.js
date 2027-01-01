@@ -296,7 +296,7 @@ function windowsOwn(file, windows = process.env.SystemRoot || 'C:\\Windows') {
   const root = `${windows.toLowerCase()}\\`;
   if (!lower.startsWith(root)) return false;
   const inside = lower.slice(root.length);
-  return /^(?:system32|syswow64|winsxs|systemapps|assembly|microsoft\.net)\\/.test(inside) && !OPEN_FOLDERS.test(inside);
+  return /^(?:system32|syswow64|winsxs|systemapps|assembly|microsoft\.net|apppatch)\\/.test(inside) && !OPEN_FOLDERS.test(inside);
 }
 
 const adminFolder = (file) => /^[a-z]:\\program files(?: \(x86\))?\\/i.test(file);

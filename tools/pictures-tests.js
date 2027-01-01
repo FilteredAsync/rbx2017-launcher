@@ -196,12 +196,12 @@ async function items() {
 
   // Pictures cut before 3.1.0 stay until the sharper one is there.
   const soft = drawing(420, 420, [10, 10, 410, 410]);
-  for (const size of [420, 150]) fs.writeFileSync(cacheFile(`asset-1050-cut-${size}.png`), soft);
+  for (const size of [420, 150]) fs.writeFileSync(cacheFile(`asset-1050-cut2-${size}.png`), soft);
   const kept = await thumbs.thumbnail('asset', '1050', 420, 420, 8);
   check('the old cut one first', [kept.bytes.equals(soft), kept.soon], [true, true]);
-  await until(() => fs.existsSync(cacheFile('asset-1050-cut2-150.png')) && !fs.existsSync(cacheFile('asset-1050-cut-150.png')));
+  await until(() => fs.existsSync(cacheFile('asset-1050-cut3-150.png')) && !fs.existsSync(cacheFile('asset-1050-cut2-150.png')));
   const sharper = await thumbs.thumbnail('asset', '1050', 420, 420, 8);
-  check('then the new one', [sharper.bytes.equals(soft), Boolean(sharper.soon), fs.existsSync(cacheFile('asset-1050-cut-420.png'))], [false, false, false]);
+  check('then the new one', [sharper.bytes.equals(soft), Boolean(sharper.soon), fs.existsSync(cacheFile('asset-1050-cut2-420.png'))], [false, false, false]);
 
   // A page of items with pictures from before.
   asked.length = 0;
@@ -214,7 +214,7 @@ async function items() {
   check('the others from before', page.slice(3).every((one) => one.bytes.equals(old)), true);
   check('three questions, or the next has begun', asked.length === 3 || asked.length === 4, true);
   most = 0;
-  await until(() => fs.existsSync(cacheFile('asset-1104-cut2-420.png')));
+  await until(() => fs.existsSync(cacheFile('asset-1104-cut3-420.png')));
   check('then one after the other', [most, asked.length], [1, 5]);
 
   // Packages: Roblox's picture until the engine has drawn one.
@@ -224,7 +224,7 @@ async function items() {
   check('a package', Boolean((await thumbs.thumbnail('bundle', '77', 420, 420)).soon), false);
   able = true;
   check('a better one soon', Boolean((await thumbs.thumbnail('bundle', '77', 420, 420)).soon), true);
-  await until(() => fs.existsSync(cacheFile('bundle-77-figure2-150.png')));
+  await until(() => fs.existsSync(cacheFile('bundle-77-figure3-150.png')));
   const figure = await thumbs.thumbnail('bundle', '77', 420, 420);
   check('drawn once', [Boolean(figure.soon), draws, filled(figure.bytes)], [false, 1, [52, 90]]);
 

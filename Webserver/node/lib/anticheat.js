@@ -118,6 +118,12 @@ function players(body) {
   return Array.isArray(list) ? [...new Set(list.map(Number).filter((id) => Number.isSafeInteger(id) && id !== 0))].slice(0, 200) : [];
 }
 
+// What each of them runs on, as their engine says: Map(user ID -> "Win32", "Android"...).
+function systems(body) {
+  const given = parse(body).systems;
+  return new Map(Object.entries(given && typeof given === 'object' ? given : {}).slice(0, 200).map(([id, name]) => [Number(id), text(name, 20)]));
+}
+
 // A game server's report -> clean events. job: the server it came from
 // (lib/games.js: the entry with that joinKey; id and placeId are used).
 // body: the request's body as it came (a Buffer; also text or the parsed object).
@@ -166,4 +172,4 @@ function reply(kicks) {
   return JSON.stringify({ kick });
 }
 
-module.exports = { CHECKS, MODES, SENSITIVITY: Object.keys(SENSITIVITY), DEFAULTS, KINDS, ACTIONS, BODY_LIMIT, clean, settingsFor, script, receive, flagged, players, reply };
+module.exports = { CHECKS, MODES, SENSITIVITY: Object.keys(SENSITIVITY), DEFAULTS, KINDS, ACTIONS, BODY_LIMIT, clean, settingsFor, script, receive, flagged, players, systems, reply };

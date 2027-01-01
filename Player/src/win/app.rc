@@ -1,0 +1,30 @@
+#include <winver.h>
+#include "version.h"
+1 ICON "../../../Launcher/build/icon.ico"
+2 ICON "../../../Launcher/build/studio.ico"
+1 24 "app.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION RADON_VERSION_NUMBERS
+PRODUCTVERSION RADON_VERSION_NUMBERS
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "Radon"
+      VALUE "FileDescription", "Radon Player"
+      VALUE "FileVersion", RADON_VERSION
+      VALUE "InternalName", "Radon Player"
+      VALUE "LegalCopyright", "Radon"
+      VALUE "OriginalFilename", "RobloxClient Launcher.exe"
+      VALUE "ProductName", "Radon Player"
+      VALUE "ProductVersion", RADON_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

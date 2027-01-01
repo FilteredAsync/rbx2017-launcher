@@ -63,6 +63,9 @@
       $('groups-popular').classList.toggle('hidden', Boolean(q));
       R.loadMe().then(function (me) { $('groups-mine').classList.toggle('hidden', Boolean(q) || !me || !me.account); });
       if (!q) return;
+      var title = $('groups-results-title');
+      title.textContent = '';
+      add(title, Lang.fill(T('Group results for {0}'), el('b', null, q)));
       var grid = $('groups-results-grid');
       grid.textContent = '';
       grid.appendChild(R.loadingState());
@@ -203,7 +206,7 @@
       all.value = '0';
       filter.appendChild(all);
       group.roles.slice().reverse().forEach(function (role) {
-        var option = el('option', null, role.name + ' (' + role.count + ')');
+        var option = el('option', null, T.server(role.name) + ' (' + role.count + ')');
         option.value = String(role.id);
         option.selected = role.id === roleFilter;
         filter.appendChild(option);
@@ -231,7 +234,7 @@
         pick.setAttribute('aria-label', T('{0}’s rank', member.name));
         group.roles.forEach(function (role) {
           if (role.rank >= Math.min(myRank, 255)) return;
-          var option = el('option', null, role.name);
+          var option = el('option', null, T.server(role.name));
           option.value = String(role.id);
           option.selected = role.id === member.roleId;
           pick.appendChild(option);

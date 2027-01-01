@@ -1,5 +1,23 @@
 [
   {
+    "version": "3.2.0",
+    "date": "2027-01-01",
+    "title": "Small and fast",
+    "items": [
+      "Radon Player is a new program of its own: 6 MB instead of 290, and it opens at once. Your settings, sign-in and game files are kept.",
+      "One installer for Windows 7 and later, and a Linux version that needs no browser engine.",
+      "Games use less of your processor, so slow PCs run them better.",
+      "Radon Studio is in the Start menu with the launcher, too.",
+      "Game Graphics and your other game settings are on the website as well: Settings > Game.",
+      "The website is much closer to Roblox in 2017, with the original Builders Club icons.",
+      "Avatars and items are pictured like in 2017.",
+      "Newer Roblox items with very long numbers load in games.",
+      "Studio's Toolbox shows Roblox's models first. Ours have a list of their own.",
+      "Stronger protection: an account that changes it is locked. A file it finds in the game is sent in and deleted after a day.",
+      "Please use a VPN when you play on fan projects like this one."
+    ]
+  },
+  {
     "version": "3.1.0",
     "date": "2026-12-31",
     "title": "No more lag spikes",

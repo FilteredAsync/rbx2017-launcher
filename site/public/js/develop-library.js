@@ -50,7 +50,7 @@
       picture.appendChild(S.playButton('/api/library/' + item.id + '/sound', item.name));
       if (item.seconds) picture.appendChild(el('span', 'dv-length', S.clock(item.seconds)));
     }
-    return add(node, add(link, picture, name), add(el('div', 'item-card-label'), Lang.fill(T('By {0}'), maker(item))), item.own ? el('div', 'item-owned', T('Owned')) : R.priceNode(0));
+    return add(node, add(link, picture, name), add(el('div', 'item-card-by'), Lang.fill(T('By {0}'), maker(item))), add(el('div', 'item-card-foot'), item.own ? el('div', 'item-owned', T('Owned')) : R.priceNode(0)));
   }
 
   // ---- the list ----

@@ -184,6 +184,10 @@ async function theToolbox({ wave }) {
   matches('own models', mine, /draggable="true" title="Oak Tree" data-id="2130000000" data-kind="model"/);
   matches('and a file from the PC', mine, /Insert a File\.\.\./);
   check('not somebody else\u2019s', /Oak Tree/.test(await page('Bengt', 'my-models')), false);
+  matches('our logo in the corner', mine, /data-id="2130000000"[^>]*><img[^>]*><i class="mark"/);
+  const radon = await page('Bengt', 'radon-models');
+  matches('a list for what is made on Radon', radon, /<option value="radon-models" selected>Radon Models<\/option>/);
+  check('only what is shared is in it', [/Oak Tree/.test(radon), /Nobody has shared any yet\./.test(radon)], [false, true]);
   matches('a decal needs a part', await page('Ann', 'my-decals'), /title="Banner" data-id="\d+" data-kind="model" data-decal="1"/);
   matches('scripts', await page('Ann', 'my-scripts'), /title="Greeter" data-id="(\d+)" data-kind="script"/);
   const greeter = (/title="Greeter" data-id="(\d+)"/.exec(await page('Ann', 'my-scripts')) || [])[1];

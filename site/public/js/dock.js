@@ -17,7 +17,7 @@
   var TALKING = 2 * 60000; // how long after the last message the fast poll goes on
   var AWAY = 5 * 60000; // nobody touched the page for this long
   var RUN = 5 * 60000; // lines closer than this from one sender share a name and picture
-  var WINDOW = 270; // a window's width with its gap (site.css)
+  var WINDOW = 256; // a window's width with its gap (site.css)
 
   // ---- parts the chat page uses too ----
   function sameDay(one, two) { return new Date(one).toDateString() === new Date(two).toDateString(); }

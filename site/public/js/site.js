@@ -321,6 +321,26 @@
     container.insertBefore(alert, container.firstChild);
   }
 
+  // Web Play: the page that runs a game in the browser, {0} for the game's ID.
+  // Empty: there is none yet, and nothing on the site speaks of it.
+  var WEB_PLAY = '';
+
+  // Before somebody plays: one line about VPNs, until they close it.
+  function vpnNote(container, before) {
+    try { if (localStorage.getItem('vpn-note')) return; } catch (error) { /* shown every time then */ }
+    var note = el('div', 'alert vpn-alert');
+    var close = button('', 'alert-close', function () {
+      note.remove();
+      try { localStorage.setItem('vpn-note', 'read'); } catch (error) { /* no storage */ }
+    });
+    close.classList.remove('btn');
+    close.setAttribute('aria-label', T('Close'));
+    close.title = T('Close');
+    close.appendChild(icon('close'));
+    add(note, add(el('p'), T('Game servers can see your network address. Please use a VPN.'), ' ', a('/help#privacy', null, T('Read more'))), close);
+    container.insertBefore(note, before || container.firstChild);
+  }
+
   // ---- dialogs (400 px, a title with a cross, buttons in the middle) ----
   var dialog = null;
   function closeDialog() {
@@ -495,7 +515,12 @@
     node.type = 'button';
     node.setAttribute('role', 'switch');
     node.setAttribute('aria-label', label);
-    function draw() { node.setAttribute('aria-checked', on ? 'true' : 'false'); }
+    function draw() {
+      var word = on ? T('ON') : T('OFF');
+      node.textContent = word;
+      node.classList.toggle('long', word.length > 4);
+      node.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
     node.addEventListener('click', function () {
       on = !on;
       draw();
@@ -710,7 +735,6 @@
     }
     arrow('first', T('First page'), 1, page <= 1);
     arrow('prev', T('Previous page'), page - 1, page <= 1);
-    nav.appendChild(el('span', null, T('Page')));
     var box = el('input');
     box.type = 'number';
     box.min = '1';
@@ -965,11 +989,53 @@
     return wrap;
   }
 
-  // The hat and its letters: blue, gold, black and orange.
-  function bcTag(tier) {
+  // The character in 3D (js/avatar3d.js). Its scripts are big and only fetched
+  // when someone asks: the page names them in <template id="avatar3d-scripts">,
+  // where site/stamp.mjs keeps their addresses. -> Promise
+  var loading3d = null;
+  function load3d() {
+    if (loading3d) return loading3d;
+    window.AVATAR3D_FROM = {
+      item: function (id) { return '/api/look/item/' + id; },
+      asset: function (id) { return '/api/look/asset/' + id; },
+      client: function (name) { return '/api/look/client/' + name; },
+    };
+    var from = $('avatar3d-scripts');
+    loading3d = Array.from(from ? from.content.querySelectorAll('script') : []).reduce(function (before, one) {
+      return before.then(function () {
+        return new Promise(function (resolve, reject) {
+          var script = el('script');
+          script.src = one.getAttribute('src');
+          script.onload = resolve;
+          script.onerror = function () { script.remove(); reject(new Error('not loaded')); };
+          document.head.appendChild(script);
+        });
+      });
+    }, Promise.resolve());
+    loading3d.catch(function () { loading3d = null; });
+    return loading3d;
+  }
+
+  // Turns with the mouse or a finger on it.
+  function turnable(canvas, view) {
+    var from = null;
+    canvas.addEventListener('pointerdown', function (event) { from = event.clientX; canvas.setPointerCapture(event.pointerId); });
+    canvas.addEventListener('pointermove', function (event) {
+      if (from === null) return;
+      view.rotateBy((event.clientX - from) * 0.012);
+      from = event.clientX;
+    });
+    ['pointerup', 'pointercancel'].forEach(function (type) { canvas.addEventListener(type, function () { from = null; }); });
+  }
+
+  // Builders Club beside a name: 2017's own picture when the game server has it
+  // (class has-club on <html>), else a hat and its letters. small: only the hat.
+  function bcTag(tier, small) {
     if (!BC_NAMES[tier]) return null;
-    var tag = add(el('span', 'bc-tag bc-' + tier.toLowerCase()), icon(tier.toLowerCase()), el('b', null, tier));
+    var tag = add(el('span', 'bc-tag bc-' + tier.toLowerCase() + (small ? ' small' : '')), icon(tier.toLowerCase()), small ? null : el('b', null, tier));
     tag.title = BC_NAMES[tier];
+    tag.setAttribute('role', 'img');
+    tag.setAttribute('aria-label', BC_NAMES[tier]);
     return tag;
   }
 
@@ -978,14 +1044,16 @@
   // The Robux sign. The real one is a picture only the game server has
   // (/api/art, class has-art on <html>); without it, "R$" in a ring.
   function findArt() {
-    var probe = new Image();
-    function found(yes) {
-      document.documentElement.classList.toggle('has-art', yes);
-      try { localStorage.setItem('rbx2017.art', yes ? '1' : ''); } catch (error) { /* asked again on the next page */ }
-    }
-    probe.onload = function () { found(true); };
-    probe.onerror = function () { found(false); };
-    probe.src = '/api/art/robux.svg';
+    [['art', 'robux.svg'], ['club', 'club/bc.svg']].forEach(function (one) {
+      var probe = new Image();
+      function found(yes) {
+        document.documentElement.classList.toggle('has-' + one[0], yes);
+        try { localStorage.setItem('rbx2017.' + one[0], yes ? '1' : ''); } catch (error) { /* asked again on the next page */ }
+      }
+      probe.onload = function () { found(true); };
+      probe.onerror = function () { found(false); };
+      probe.src = '/api/art/' + one[1];
+    });
   }
 
   // One of the website's badges; a trophy where the server has no picture of it.
@@ -1162,6 +1230,41 @@
     return node;
   }
 
+  function headerLogin() {
+    var form = el('form', 'header-login');
+    form.noValidate = true;
+    function field(label, type, autocomplete) {
+      var box = input({ type: type, max: type === 'password' ? 200 : 20, placeholder: label, label: label, autocomplete: autocomplete });
+      box.spellcheck = false;
+      box.autocapitalize = 'off';
+      return form.appendChild(box);
+    }
+    var name = field(T('Username'), 'text', 'username');
+    var password = field(T('Password'), 'password', 'current-password');
+    var go = form.appendChild(button(T('Log In'), 'btn-green'));
+    go.type = 'submit';
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var who = name.value.trim();
+      if (!who) { name.focus(); return; }
+      if (!password.value) { password.focus(); return; }
+      go.disabled = true;
+      post('login', { name: who, password: password.value }).then(function (result) {
+        if (result.ok) { storeMe(null); location.href = '/home'; return; }
+        go.disabled = false;
+        // A second step needs the log-in page.
+        if (result.data && result.data.twoStep) {
+          try { sessionStorage.setItem('login-step', JSON.stringify(result.data)); } catch (error) { /* then they type it again */ }
+          location.href = '/login';
+          return;
+        }
+        feedback((result.data && result.data.error) || T('That did not work. Try again.'));
+        password.select();
+      });
+    });
+    return form;
+  }
+
   function renderHeaderAccount(me) {
     var box = $('header-account');
     renderLeftCol(me);
@@ -1170,6 +1273,8 @@
     if (!me || me.offline) return;
     if (!me.account) {
       var page = document.body.dataset.page;
+      // The front page has the two fields right in the bar (narrow: the link).
+      if (page === 'home') { box.appendChild(headerLogin()); box.classList.add('with-login'); }
       if (page !== 'signup') box.appendChild(a('/signup', 'header-link', T('Sign Up')));
       if (page !== 'login') box.appendChild(a(page === 'home' || page === 'signup' ? '/login' : loginUrl(), 'header-link', T('Log In')));
       return;
@@ -1421,12 +1526,13 @@
     votes: votes, loadGames: loadGames, loadVotes: loadVotes, gamesWithVotes: gamesWithVotes, SORTS: SORTS, sorted: sorted,
     voteBar: voteBar, paintBar: paintBar, gameThumb: gameThumb, gameCard: gameCard, gameRow: gameRow, gameGrid: gameGrid, skeletonCards: skeletonCards,
     sectionHead: sectionHead, scroller: scroller, pageTabs: pageTabs, sideMenu: sideMenu, pager: pager, moreMenu: moreMenu, popover: popover,
-    report: report, reportLink: reportLink, emptyState: emptyState, loadingState: loadingState, feedback: feedback, offlineAlert: offlineAlert,
+    report: report, reportLink: reportLink, emptyState: emptyState, loadingState: loadingState, feedback: feedback, offlineAlert: offlineAlert, vpnNote: vpnNote,
     openDialog: openDialog, closeDialog: closeDialog, confirmBox: confirmBox, promptBox: promptBox,
     play: play, loadMe: loadMe, storeMe: storeMe, refreshMe: refreshMe, safeNext: safeNext, signedInOnly: signedInOnly, logOut: logOut,
     presenceWord: presenceWord, avatarPicture: avatarPicture, avatarUrl: avatarUrl, newAvatar: newAvatar, whenSized: whenSized, sizeFrom: sizeFrom, personPicture: personPicture, bcTag: bcTag, adminTag: adminTag, BC_NAMES: BC_NAMES,
+    load3d: load3d, turnable: turnable,
     rbxBadge: rbxBadge, badgePicture: badgePicture, priceNode: priceNode, robuxNode: robuxNode, showCounts: showCounts, refreshCounts: refreshCounts,
-    adSlot: adSlot, pages: pages, DISCORD: DISCORD,
+    adSlot: adSlot, pages: pages, DISCORD: DISCORD, WEB_PLAY: WEB_PLAY,
   };
 
   window.Lang.page(document.body);
@@ -1437,7 +1543,7 @@
   loadMe().then(function (me) {
     if (moderationGate(me)) return;
     renderHeaderAccount(me);
-    if (me && me.account) refreshCounts();
+    if (me && me.account && !me.moderation) refreshCounts();
   });
 
   // The 404 page's Go back button.

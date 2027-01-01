@@ -32,12 +32,16 @@ end
 -- The first one waits: the web server only knows this server once it is up.
 local queue, sending, sentAt, nextPoll, failures = {}, nil, tick() + 6, tick() + 10, 0
 local function talk()
-	local batch, here, mine = {}, {}, tick()
+	local batch, here, systems, mine = {}, {}, {}, tick()
 	while #queue > 0 and #batch < 40 do table.insert(batch, table.remove(queue, 1)) end
-	for _, p in pairs(Players:GetPlayers()) do table.insert(here, p.userId) end
+	for _, p in pairs(Players:GetPlayers()) do
+		table.insert(here, p.userId)
+		-- What the player's own engine says it runs on ("Win32", "Android"...).
+		pcall(function() systems[tostring(p.userId)] = p.OsPlatform end)
+	end
 	sending, sentAt = mine, mine
 	local ok, answer = pcall(function()
-		return game:HttpPostAsync(C.url, Http:JSONEncode({events = batch, players = here}), "application/json")
+		return game:HttpPostAsync(C.url, Http:JSONEncode({events = batch, players = here, systems = systems}), "application/json")
 	end)
 	if sending == mine then sending = nil end
 	if not ok then

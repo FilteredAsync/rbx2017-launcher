@@ -13,6 +13,7 @@
 //   GET  /api/me        -> {account|null, robux|null, moderation|null, turnstile: site key|null}
 //   GET|POST /api/account/...   settings: 2-step verification, linked accounts, a new username,
 //        and account/settings: privacy, notifications, language
+//        account/game: what the game runs with (graphics, frame rate, cache)
 //   GET  /api/badges            the website's badges and what they are for (cached)
 //   POST /api/moderation/<acknowledge|appeal>   a warning's or ban's page
 //   GET  /api/my/robux          your R$: how you earn it and the last changes
@@ -46,7 +47,7 @@
 // The session is the game server's own token, in an HttpOnly cookie page
 // scripts can't read. The game server limits wrong passwords per address;
 // these requests all come from Cloudflare, so each carries the visitor's
-// address and country (two letters, for the host's map), signed with the
+// address, country (two letters, for the host's map) and browser, signed with the
 // website key (env SITE_KEY, from /manage's Server page; the game server's
 // lib/sitekey.js). Sign-ups pass Cloudflare
 // Turnstile first when TURNSTILE_SITE_KEY and TURNSTILE_SECRET are set.
@@ -103,6 +104,9 @@ function visitorHeaders(context) {
   const headers = { 'X-Rbx-Site-Key': env.SITE_KEY, 'X-Rbx-Client-Ip': visitor };
   const country = String((request.cf && request.cf.country) || request.headers.get('CF-IPCountry') || '').toUpperCase();
   if (/^[A-Z]{2}$/.test(country) && country !== 'XX') headers['X-Rbx-Client-Country'] = country;
+  // The visitor's own browser: the one that gets there is this site's.
+  const agent = String(request.headers.get('User-Agent') || '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 300);
+  if (agent) headers['X-Visitor-Agent'] = agent;
   return headers;
 }
 
@@ -140,6 +144,8 @@ function moderationOf(found) {
     over: found.type === 'ban' && (found.active === false || Boolean(until && Date.parse(until) <= Date.now())),
     appeal: appeal ? { status: ['accepted', 'denied'].includes(appeal.status) ? appeal.status : 'open', text: str(appeal.text, 2000), answer: str(appeal.answer, 2000), at: str(appeal.at, 40) } : null,
     canAppeal: Boolean(found.canAppeal),
+    // Shut because the game's protection was changed, not for breaking a rule.
+    locked: found.locked === true,
   };
 }
 
@@ -716,7 +722,7 @@ function announcements(context) {
 function socialRoute(context, route) {
   const method = context.request.method === 'POST' ? 'POST' : 'GET';
   if (route === 'friends/all') return passOn(context, 'GET', 'friends');
-  if (route === 'account/settings') return passOn(context, method, route);
+  if (route === 'account/settings' || route === 'account/game') return passOn(context, method, route);
   if (route === 'badges') {
     return cached(context, '/badges', async () => {
       const result = await ask(context, 'GET', 'badges');

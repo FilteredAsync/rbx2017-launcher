@@ -15,7 +15,7 @@
 --   loads in the next game. The launcher reads and writes them too.
 local RATES = { "60", "120", "144", "240", "Unlimited" }
 local LEVELS = { "Off", "Low", "Medium", "High", "Ray tracing" }
-local SMALLEST = 0.0001
+local SMALLEST = 0.001
 local CARD = 9
 
 local Settings = game:GetService("CoreGui"):WaitForChild("RobloxGui"):WaitForChild("Modules"):WaitForChild("Settings")

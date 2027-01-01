@@ -1,65 +1,84 @@
 'use strict';
 
-// Publishes the small Setup.exe as a GitHub release that installed launchers
+// Publishes the players' program as a GitHub release that installed ones
 // update to on their own.
 //
-//   cd Launcher && npm run dist && npm run dist:win7 && cd ..
+//   node tools/build-player.js
 //   node tools/publish-release.js                  notes from Launcher/changelog.json
 //   node tools/publish-release.js --notes notes.md
 //
-// Uploads Radon-Setup-<version>.exe, its .blockmap and latest.yml
-// (what electron-updater reads), and the same three for the Windows 7, 8 and
-// 8.1 build (Radon-Setup-Win7-<version>.exe, win7.yml) to a new
-// release v<version>, using the
-// GitHub CLI (gh). Raise "version" in Launcher/package.json for each release
-// and add its entry at the top of Launcher/changelog.json.
+// Uploads what tools/build-player.js made (the installer, the same one under
+// the name Windows 7 copies up to 3.1 look for, the Linux file, and the three
+// .yml files installed copies read) to a new release v<version>, using the
+// GitHub CLI (gh). Raise Player/version.txt for each release and add its
+// entry at the top of Launcher/changelog.json. The server update with the
+// version's entry in Webserver/node/lib/programs.json goes out first.
 // Never upload the full installer: it contains Roblox's client.
 // tools/schedule-release.js uses the same checks for releases that go out later.
 
 const { spawnSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.dirname(__dirname);
-const LAUNCHER = path.join(ROOT, 'Launcher');
-const DIST = path.join(LAUNCHER, 'dist-installer');
-const CHANGELOG = path.join(LAUNCHER, 'changelog.json');
+const { DIST, PROGRAMS, version: launcherVersion } = require('./build-player.js');
+const CHANGELOG = path.join(ROOT, 'Launcher', 'changelog.json');
+const BUILD = 'node tools/build-player.js';
 
-const launcherVersion = () => JSON.parse(fs.readFileSync(path.join(LAUNCHER, 'package.json'), 'utf8')).version;
-
-// The three builds each release has: Windows 10 and 11 (latest.yml),
-// Windows 7, 8 and 8.1 (Electron 22, win7.yml) and Linux (an AppImage with
-// its block map inside, latest-linux.yml). Installed launchers update from
-// their own .yml in the newest release, so all three must be in every one.
+// Installed copies update from their own .yml in the newest release, so all
+// three must be in every one. win7.yml is for copies up to 3.1 on Windows 7,
+// 8 and 8.1; the file it names is the same program.
 const BUILDS = [
-  { setup: (version) => `Radon-Setup-${version}.exe`, yml: 'latest.yml', command: 'npm run dist', blockmap: true },
-  { setup: (version) => `Radon-Setup-Win7-${version}.exe`, yml: 'win7.yml', command: 'npm run dist:win7', blockmap: true },
-  { setup: (version) => `Radon-Linux-${version}.AppImage`, yml: 'latest-linux.yml', command: 'wsl -d Debian -- bash tools/linux/build-launcher.sh', blockmap: false },
+  { setup: (version) => `Radon-Setup-${version}.exe`, yml: 'latest.yml', system: 'windows', file: 'RobloxClient Launcher.exe' },
+  { setup: (version) => `Radon-Setup-Win7-${version}.exe`, yml: 'win7.yml', system: 'windows', file: 'RobloxClient Launcher.exe' },
+  { setup: (version) => `Radon-Linux-${version}.AppImage`, yml: 'latest-linux.yml', system: 'linux', file: 'radon' },
 ];
 
-// The built installer files for the version in package.json -> { version, tag, files }, or throws why not.
+const hash = (data, kind = 'sha256', as = 'hex') => crypto.createHash(kind).update(data).digest(as);
+
+// The program inside an installer: <program><nothing><JSON><its length, 4 bytes>RADONPKG (Player/tools/package.js).
+function programIn(data, name) {
+  if (data.subarray(-8).toString('latin1') !== 'RADONPKG') return data;
+  const length = data.readUInt32LE(data.length - 12);
+  const about = JSON.parse(data.subarray(data.length - 12 - length, data.length - 12).toString('utf8'));
+  if (about.pack) throw new Error(`${name} has game files inside. It must never be published.`);
+  return data.subarray(0, data.length - 12 - length);
+}
+
+// The built files for the version in Player/version.txt -> { version, tag, files }, or throws why not.
 function checkBuild(version = launcherVersion()) {
   const files = [];
+  let known = {};
+  try { known = JSON.parse(fs.readFileSync(PROGRAMS, 'utf8'))[version] || {}; } catch { /* said below */ }
   for (const build of BUILDS) {
-    const setup = path.join(DIST, build.setup(version));
+    const name = build.setup(version);
+    const setup = path.join(DIST, name);
     const yml = path.join(DIST, build.yml);
-    const parts = build.blockmap ? [setup, `${setup}.blockmap`, yml] : [setup, yml];
-    for (const file of parts) {
-      if (!fs.existsSync(file)) throw new Error(`Missing ${path.relative(ROOT, file)}: run "${build.command}" in Launcher first.`);
+    for (const file of [setup, yml]) {
+      if (!fs.existsSync(file)) throw new Error(`Missing ${path.relative(ROOT, file)}: run "${BUILD}" first.`);
     }
     const text = fs.readFileSync(yml, 'utf8');
-    if (!new RegExp(`^version: ${version.replace(/\./g, '\\.')}\\s*$`, 'm').test(text)) {
-      throw new Error(`${build.yml} is not for version ${version}: run "${build.command}" again.`);
-    }
-    if (/Radon-Setup-Full/i.test(text)) {
-      throw new Error(`${build.yml} points at the full installer, which must never be published.`);
-    }
-    if (!new RegExp(`^path: ${build.setup(version).replace(/\./g, '\\.')}\\s*$`, 'm').test(text)) {
-      throw new Error(`${build.yml} does not point at ${build.setup(version)}: run "${build.command}" again.`);
-    }
-    files.push(...parts);
+    const line = (key, value) => text.split(/\r?\n/).includes(`${key}: ${value}`);
+    if (!line('version', version)) throw new Error(`${build.yml} is not for version ${version}: run "${BUILD}" again.`);
+    if (/Radon-Setup-Full/i.test(text)) throw new Error(`${build.yml} points at the full installer, which must never be published.`);
+    if (!line('path', name)) throw new Error(`${build.yml} does not point at ${name}: run "${BUILD}" again.`);
+    const data = fs.readFileSync(setup);
+    if (!line('sha512', hash(data, 'sha512', 'base64'))) throw new Error(`${name} is not the file in ${build.yml}: run "${BUILD}" again.`);
+    const program = programIn(data, name);
+    checkAddress(program, name);
+    if ((known[build.system] || {})[build.file] !== hash(program)) throw new Error(`Webserver/node/lib/programs.json has another ${build.system} program for ${version}: the server would turn this one away. Run "${BUILD}" again.`);
+    files.push(setup, yml);
   }
   return { version, tag: `v${version}`, files };
+}
+
+// The program must carry the server's address, or players have to type it.
+function checkAddress(program, name) {
+  let address = '';
+  try { address = fs.readFileSync(path.join(ROOT, 'Launcher', 'default-server.txt'), 'utf8').trim(); } catch { /* said below */ }
+  if (!address) throw new Error('Launcher/default-server.txt is missing or empty.');
+  if (!program.includes(address)) throw new Error(`${name} has no server address in it: run "${BUILD}" again.`);
 }
 
 // Release notes ("## title" and "- item" lines) from the version's entry in Launcher/changelog.json.
@@ -111,10 +130,10 @@ function main() {
     process.exit(1);
   }
   if (state) {
-    console.error(`Release ${build.tag} already exists. Raise the version in Launcher/package.json.`);
+    console.error(`Release ${build.tag} already exists. Raise Player/version.txt.`);
     process.exit(1);
   }
-  // --latest: launchers (electron-updater) and the website follow GitHub's
+  // --latest: installed copies and the website follow GitHub's
   // "Latest" release. Left to GitHub, 1.21.0 and 1.21.1 never became Latest,
   // so players stayed on 1.20.0 until 1.22.0.
   const result = spawnSync('gh', ['release', 'create', build.tag, ...build.files, '--title', `Radon Player ${build.version}`, ...notesArgs, '--target', 'main', '--latest'],
@@ -122,6 +141,6 @@ function main() {
   process.exit(result.status === null ? 1 : result.status);
 }
 
-module.exports = { ROOT, LAUNCHER, DIST, CHANGELOG, launcherVersion, checkBuild, changelogNotes, releaseState };
+module.exports = { ROOT, DIST, CHANGELOG, launcherVersion, checkBuild, changelogNotes, releaseState };
 
 if (require.main === module) main();

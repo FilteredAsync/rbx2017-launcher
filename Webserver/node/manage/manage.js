@@ -470,7 +470,7 @@ function themeMenu() {
 
 // --- router -----------------------------------------------------------------------------------
 
-// #home, #inbox[/<item>|/<kind>|/game/<id>], #inbox/done[/game/<id>], #inbox/bans, #inbox/rules, #games, #games/converter[/<id>],
+// #home, #inbox[/<item>|/<kind>|/game/<id>], #inbox/done[/game/<id>], #inbox/bans, #inbox/samples, #inbox/rules, #games, #games/converter[/<id>],
 // #games/<id>[/<tab>], #assets[/<tab>[/<game>]], #players[/<name>[/<tab>]], #robux[/<days>], #ads, #analytics[/<range>],
 // #server, #performance, #logs[/<log>], #news, #signin
 const ALIASES = { announcements: 'news', accounts: 'players', overview: 'home', dashboard: 'home', reports: 'inbox', posters: 'ads' };   // older links
@@ -480,7 +480,7 @@ const AREAS = {
   home: { title: 'Home' },
   inbox: {
     title: 'Inbox',
-    tabs: [['inbox', 'Waiting', 'inbox', () => waiting().length], ['done', 'Done', 'inbox/done'], ['bans', 'Bans and warnings', 'inbox/bans', () => (data.moderation ? data.moderation.sanctions.filter((item) => item.active && item.type === 'ban').length : 0)], ['rules', 'Rules', 'inbox/rules']],
+    tabs: [['inbox', 'Waiting', 'inbox', () => waiting().length], ['done', 'Done', 'inbox/done'], ['bans', 'Bans and warnings', 'inbox/bans', () => (data.moderation ? data.moderation.sanctions.filter((item) => item.active && item.type === 'ban').length : 0)], ['samples', 'Samples', 'inbox/samples', () => (data.moderation ? data.moderation.samples.length : 0)], ['rules', 'Rules', 'inbox/rules']],
   },
   games: {
     title: 'Games', views: ['game'],
@@ -491,7 +491,7 @@ const AREAS = {
   server: { title: 'Server', tabs: [['server', 'Status', 'server'], ['performance', 'Performance', 'performance'], ['logs', 'Logs', 'logs'], ['playerlogs', 'Player logs', 'playerlogs'], ['news', 'Announcements', 'news'], ['signin', 'Sign-in', 'signin']] },
 };
 const areaOf = (name) => Object.keys(AREAS).find((key) => key === name || (AREAS[key].views || []).includes(name) || (AREAS[key].tabs || []).some(([tab]) => tab === name)) || 'home';
-const pageName = () => (view === 'moderation' ? (mod.tab === 'settings' ? 'rules' : 'bans') : view);
+const pageName = () => (view === 'moderation' ? (mod.tab === 'settings' ? 'rules' : mod.tab) : view);
 
 function renderAreaTabs() {
   if (!view) return;
@@ -507,7 +507,7 @@ function pageOf(hash) {
   const name = ALIASES[asked] || asked;
   if (name === 'games' && args[0] === 'converter') return ['converter', args.slice(1)];
   if (name === 'moderation') return { bans: ['moderation', ['bans']], settings: ['moderation', ['settings']], appeals: ['inbox', ['appeals']] }[args[0]] || ['inbox', ['players']];
-  if (name === 'inbox' && ['bans', 'rules'].includes(args[0])) return ['moderation', [args[0] === 'rules' ? 'settings' : 'bans']];
+  if (name === 'inbox' && ['bans', 'samples', 'rules'].includes(args[0])) return ['moderation', [args[0] === 'rules' ? 'settings' : args[0]]];
   if (name === 'inbox' && args[0] === 'done') return ['done', args.slice(1)];
   if (name === 'games' && args[0]) return ['game', args];
   if (name === 'players' && args[0]) return ['player', args];

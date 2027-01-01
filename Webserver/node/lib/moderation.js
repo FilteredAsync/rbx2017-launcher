@@ -4,7 +4,7 @@
 // admins do about players. Kept in data/moderation.json:
 //   { users: { "<userId>": { strikes: [{ id, at, points, category, flagId }], level,
 //                            sanctions: [{ id, type: "warn"|"ban", at, until, reason, note, text, by,
-//                                          acknowledged, liftedAt, liftedBy }] } },
+//                                          acknowledged, liftedAt, liftedBy, lock, flagId }] } },
 //     flags: [{ id, at, userId, name, source, placeId, text, filtered, category, severity, points, count, status,
 //               lines (the chat around it while it waits: lib/chatlines.js),
 //               by, decidedAt, outcome: "dismiss"|"uphold"|"warn"|"ban", reason, decision (lib/inbox.js) }],
@@ -17,6 +17,9 @@
 // gets that step by itself: a warning first, then bans that get longer. The
 // ladder has no permanent ban: only an admin gives one (/manage). Admin
 // accounts are flagged, never punished automatically.
+//
+// An account whose game protection was changed or taken out is locked (lockDown):
+// a ban that an admin has to lift, with everything else of Radon closed to it too.
 //
 // A banned account can sign in, read, appeal and nothing else
 // (lib/launcherapi.js); it can't join games, and is taken out of the one it
@@ -46,6 +49,9 @@ const DEFAULTS = {
   // (an old one, or a tampered one) are turned away -- the host switches this
   // on once players have had the new launcher (lib/playguard.js).
   protection: false,
+  // A player program whose protection was changed or taken out: "lock" the
+  // account, or only "flag" it.
+  tampering: 'lock',
   windowDays: 30,
   // days 0: a warning.
   ladder: [{ points: 2, days: 0 }, { points: 4, days: 1 }, { points: 6, days: 3 }, { points: 8, days: 7 }, { points: 12, days: 14 }],
@@ -84,6 +90,7 @@ function cleanSettings(value, base = DEFAULTS) {
   const out = {
     autoAction: typeof given.autoAction === 'boolean' ? given.autoAction : base.autoAction,
     protection: typeof given.protection === 'boolean' ? given.protection : base.protection,
+    tampering: ['lock', 'flag'].includes(given.tampering) ? given.tampering : base.tampering,
     windowDays: Number(given.windowDays) >= 1 && Number(given.windowDays) <= 365 ? Math.round(Number(given.windowDays)) : base.windowDays,
     ladder: base.ladder.map((step) => ({ points: step.points, days: step.days })),
     allowedLinks: base.allowedLinks.slice(),
@@ -319,7 +326,7 @@ function state(userId) {
   const appeal = appealOf(found.id);
   return {
     type: found.type, id: found.id, reason: found.reason, note: found.note, text: found.text || null, at: found.at, until: found.until,
-    active: running(found),
+    active: running(found), locked: Boolean(found.lock) && running(found),
     appeal: appeal ? { status: appeal.status, text: appeal.text, answer: appeal.answer || '', at: appeal.at } : null,
     canAppeal: !appeal && (running(found) || found.type === 'warn'),
     discord: DISCORD,
@@ -328,6 +335,7 @@ function state(userId) {
 
 // One line for places that can only show an error (older launchers, the game's join).
 function banText(ban) {
+  if (ban.lock) return `This account is locked${ban.until ? ` until ${ban.until.slice(0, 16).replace('T', ' ')} UTC` : ''}: the game's protection was changed or taken out. If that is a mistake, appeal at www.rbx2017.com or ${DISCORD.replace('https://', '')}.`;
   const until = ban.until ? `until ${ban.until.slice(0, 16).replace('T', ' ')} UTC` : 'for good';
   return `This account is banned ${until}: ${ban.reason}. Appeal at www.rbx2017.com or ${DISCORD.replace('https://', '')}.`;
 }
@@ -454,8 +462,10 @@ function counts() {
 function dropStrike(flag, by) {
   const entry = userEntry(flag.userId);
   const strikes = entry.strikes.filter((item) => item.flagId === flag.id);
-  if (!strikes.length) return null;
-  const change = { strikes, level: entry.level, lifted: [] };
+  const locks = entry.sanctions.filter((item) => item.lock && item.flagId === flag.id && !item.liftedAt);
+  if (!strikes.length && !locks.length) return null;
+  const change = { strikes, level: entry.level, lifted: locks.map((item) => item.id) };
+  for (const lock of locks) Object.assign(lock, { liftedAt: now(), liftedBy: by });
   entry.strikes = entry.strikes.filter((item) => item.flagId !== flag.id);
   const step = stepFor(livePoints(entry), load().settings.ladder);
   if (step >= entry.level) return change;
@@ -596,6 +606,19 @@ function cheating(event, placeId) {
   });
 }
 
+// The player program's protection was changed or taken out (lib/playguard.js): a
+// flag, and the account is locked until an admin lifts it or dismisses the flag,
+// or for some days. Admins are only flagged. -> the ban in force, or null.
+function lockDown(userId, detail, days = 0) {
+  const id = Number(userId);
+  const flag = cheating({ userId: id, check: 'client', kind: 'tampered', action: 'report', detail }, null);
+  const account = accountOf(id);
+  if (!flag || !account || account.admin || load().settings.tampering !== 'lock' || activeBan(id)) return activeBan(id);
+  Object.assign(addSanction(userEntry(id, true), { type: 'ban', days, reason: 'The game protection was changed or taken out', text: detail, by: 'Automatic' }), { lock: true, flagId: flag.id });
+  save();
+  return activeBan(id);
+}
+
 // A deleted account (lib/accounts.js remove): its record goes, flags stay as text.
 function forget(userId) {
   const data = load();
@@ -607,5 +630,5 @@ function forget(userId) {
 
 module.exports = {
   say, clean, filter, badName, activeBan, state, banText, acknowledge, appeal, act, user, overview, counts, decideFlag, decideFlags, putBack, flagsById, decideAppeal, keepLines, dropOldLines,
-  settings, setSettings, test, kicks, cheating, forget, REASON_LIST, DISCORD,
+  settings, setSettings, test, kicks, cheating, lockDown, forget, REASON_LIST, DISCORD,
 };

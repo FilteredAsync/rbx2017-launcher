@@ -15,7 +15,8 @@ What it changes:
     two rows and hands it on. The name and the space come from TestHttpGet, a
     test of the phone app's avatar editor that a PC never runs;
   - the wait between two frames (0xBB6830, 240 bytes): 60 a second as before,
-    unless the menu asked for more (client-menu/wait.asm);
+    unless the menu asked for more (client-menu/wait.asm). With the client's
+    other scheduler (FFlagTaskSchedulerUseMk2) the menu's number goes there;
   - the property ThrottledJobSleepTime of settings().TaskScheduler. Setting it
     did nothing in this client. Now a negative number is the time between two
     frames and a number from 1 on a level for the shaders; reading it gives what
@@ -57,10 +58,23 @@ WAIT_NEW = bytes.fromhex(
     'f20f10442404660f28e0f20f5c4110f20f101d11111111f20f101522222222660f50c3a801744b0f57c9f20f5ccb'
     '660f2fd1763ef20f10d9f20f585910660f28ecf20f5cebb8000040bf660f6ed0660f73f220660f2fd57716660f2f'
     'e97704660f28e3f20f116110c681d801000000c208008b81e001000083f8017408f20f101533333333660f2fd077'
+    'e44083f803750233c08981e0010000ebc8f20f104424048b44240885c078133d0000f03f7209f20f2cc0a3444444'
+    '44c20800b955555555f20f1181701906008079ef0074eaf20f5981709c82fff20f2cc0f7d83d2a50fe0077d58b49'
+    '7c898108020000ebca')
+WAIT_SET = 0x9B           # where the setter begins in it
+ADDRESSES = {0x11111111: LINK_RATE, 0x22222222: 0x1280C08, 0x33333333: 0x1280C10, 0x44444444: LINK_WISH, 0x55555555: 0x1A57990}
+# Until 3.1.0: the same without the client's other scheduler.
+WAIT_310 = bytes.fromhex(
+    'f20f10442404660f28e0f20f5c4110f20f101d11111111f20f101522222222660f50c3a801744b0f57c9f20f5ccb'
+    '660f2fd1763ef20f10d9f20f585910660f28ecf20f5cebb8000040bf660f6ed0660f73f220660f2fd57716660f2f'
+    'e97704660f28e3f20f116110c681d801000000c208008b81e001000083f8017408f20f101533333333660f2fd077'
     'e44083f803750233c08981e0010000ebc890f20f104424048b44240885c078133d0000f03f7209f20f2cc0a34444'
     '4444c20800f20f110555555555c20800')
-WAIT_SET = 0x9C           # where the setter begins in it
-ADDRESSES = {0x11111111: LINK_RATE, 0x22222222: 0x1280C08, 0x33333333: 0x1280C10, 0x44444444: LINK_WISH, 0x55555555: LINK_RATE}
+WAIT_310_SET = 0x9C
+ADDRESSES_310 = {**ADDRESSES, 0x55555555: LINK_RATE}
+# What that scheduler has in this client: its time between frames (1/60 s in
+# nanoseconds) where it is made, where it is kept, and a billion.
+MK2 = {0xBBFB25: 'c786080200002a50fe00', 0xBB8420: 'a30c7aa501', 0xBB83C9: '803d7f79a50100', 0x1281600: '0000000065cdcd41'}
 
 GETTER, GETTER_OLD = 0x5CA310, 0x1474068  # fld qword ptr [..]; ret
 SETTER, SETTER_OLD = 0x412225, 0x589F00   # push ..
@@ -118,22 +132,31 @@ class Exe:
         return found
 
 
+def wait_code(code, addresses):
+    """The code with its addresses in it, and where they are."""
+    places = sorted(WAIT + code.index(struct.pack('<I', stand_in)) for stand_in in addresses)
+    for stand_in, address in addresses.items():
+        code = code.replace(struct.pack('<I', stand_in), struct.pack('<I', address))
+    return code.ljust(WAIT_ROOM, b'\xCC'), places
+
+
 def patch(path, check_only=False):
     exe = Exe(path)
     if exe.base != 0x400000 or len(exe.sections) < 5:
         raise ValueError('not the 0.300 client')
 
-    code = WAIT_NEW
-    for stand_in, address in ADDRESSES.items():
-        code = code.replace(struct.pack('<I', stand_in), struct.pack('<I', address))
-    code = code.ljust(WAIT_ROOM, b'\xCC')
-    places = sorted(WAIT + WAIT_NEW.index(struct.pack('<I', stand_in)) for stand_in in ADDRESSES)
+    code, places = wait_code(WAIT_NEW, ADDRESSES)
+    before = wait_code(WAIT_310, ADDRESSES_310)
+    if any(exe.read(at, len(text) // 2).hex() != text for at, text in MK2.items()):
+        raise ValueError('not the 0.300 client')
 
     page, spare = [exe.number(PAGE + i) for i in (0, 4, 8)], [exe.number(SPARE + i) for i in (0, 4, 8)]
     done = exe.read(ROOM, len(MARK)) == MARK
     if done:
-        fits = (exe.read(WAIT, WAIT_ROOM) == code and exe.name(page[0]) == PAGE_NAME and exe.name(spare[0]) == OWN_NAME
-                and spare[1:] == [PAGE_DATA, PAGE_SIZE] and exe.number(GETTER + 2) == LINK_STATE and exe.number(SETTER + 1) == WAIT + WAIT_SET)
+        now = (exe.read(WAIT, WAIT_ROOM), exe.number(SETTER + 1) - WAIT)
+        fits = (now in ((code, WAIT_SET), (before[0], WAIT_310_SET)) and exe.name(page[0]) == PAGE_NAME and exe.name(spare[0]) == OWN_NAME
+                and spare[1:] == [PAGE_DATA, PAGE_SIZE] and exe.number(GETTER + 2) == LINK_STATE)
+        current = fits and now[0] == code
     else:
         fits = (exe.read(WAIT, len(WAIT_OLD)) == WAIT_OLD and exe.name(page[0]) == PAGE_NAME and exe.name(spare[0]) == SPARE_NAME
                 and page[1:] == [PAGE_DATA, PAGE_SIZE] and spare[1:] == [ROOM, ROOM_SIZE]
@@ -146,7 +169,7 @@ def patch(path, check_only=False):
     if not data[0] + data[1] <= LINK - exe.base <= (data[0] + data[1] + 0xFFF & ~0xFFF) - 24:
         raise ValueError('its data ends somewhere else')
     moves = exe.addresses(WAIT, WAIT_ROOM)
-    if len(moves) != len(places) or done and sorted(moves) != places:
+    if len(moves) != len(places) or done and sorted(moves) != (places if current else before[1]):
         raise ValueError('its list of addresses is another one')
 
     # The client's own page has to be one luac.py understands: then ours will be read too.
@@ -163,7 +186,7 @@ def patch(path, check_only=False):
     if len(room) > ROOM_SIZE:
         raise ValueError(f'rows.lua is too long by {len(room) - ROOM_SIZE} bytes')
     room = room.ljust(ROOM_SIZE, b'\0')
-    if done and exe.read(ROOM, ROOM_SIZE) == room and page[1:] == [ROOM + start, len(script)]:
+    if done and current and exe.read(ROOM, ROOM_SIZE) == room and page[1:] == [ROOM + start, len(script)]:
         return 'has the rows already'
     if check_only:
         return 'would get the rows anew' if done else 'would get the rows'

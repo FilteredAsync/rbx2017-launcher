@@ -13,7 +13,7 @@
     R.loadMe(true).then(function (me) {
       var signedIn = Boolean(me && me.account);
       var TABS = (signedIn ? [['account', T('Account Info')], ['security', T('Security')], ['privacy', T('Privacy')], ['billing', T('Billing')], ['notifications', T('Notifications')]] : [])
-        .concat([[null, T('Radon Settings')], ['general', T('General')], ['theme', T('Theme')], ['about', T('About')]]);
+        .concat([[null, T('Radon Settings')], ['general', T('General')]], signedIn ? [['game', T('Game')]] : [], [['theme', T('Theme')], ['about', T('About')]]);
       var nav = el('nav', 'side-menu');
       nav.setAttribute('aria-label', T('Settings'));
       var panel = el('div', 'side-main');
@@ -31,6 +31,8 @@
           billing(panel, me);
         } else if (key === 'about') {
           about(panel);
+        } else if (key === 'game') {
+          game(panel);
         } else if (key === 'general' && !signedIn) {
           general(panel, null);
         } else if (key === 'general' || key === 'privacy' || key === 'notifications') {
@@ -128,6 +130,118 @@
       return { ok: true };
     }));
     if (data) noticeLine(box, T('Message notifications'), 'messages', data);
+  }
+
+  // ---- the game's own settings, kept with the account ----
+  // The same names, words and order as in Radon Player. A value the account
+  // does not have is the program's own: then nothing is marked here.
+  var LEVELS = [
+    ['off', T('Off'), ''],
+    ['low', T('Low'), T('Shade in corners, glow and smooth edges.')],
+    ['medium', T('Medium'), T('Also sun shadows, light in the air and water that mirrors.')],
+    ['high', T('High'), T('Also soft shadows and shine on smooth things.')],
+    ['rays', T('Ray tracing'), T('Light and reflections from what is on the screen. Needs a fast graphics card.')],
+  ];
+  var RATES = [[60, '60'], [120, '120'], [144, '144'], [240, '240'], [0, T('Unlimited')]];
+  var SCALES = [[100, '100%'], [75, '75%'], [50, '50%']];
+  var DLSS = [['off', T('Off')], ['4', 'DLSS 4'], ['4.5', 'DLSS 4.5']];
+  var CACHE = [['auto', T('Automatic')], [1, '1 GB'], [2, '2 GB'], [5, '5 GB'], [10, '10 GB'], ['none', T('No limit')]];
+
+  // One of a few, side by side. choose(value) -> Promise of whether it was kept.
+  function segments(label, options, choose) {
+    var box = el('div', 'segments');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', label);
+    options.forEach(function (option) {
+      var node = el('button', 'segment', option[1]);
+      node.type = 'button';
+      node.addEventListener('click', function () { if (node.getAttribute('aria-pressed') !== 'true') choose(option[0]); });
+      box.appendChild(node);
+    });
+    box.show = function (value) {
+      options.forEach(function (option, i) { box.children[i].setAttribute('aria-pressed', String(option[0] === value)); });
+    };
+    return box;
+  }
+
+  function game(panel) {
+    panel.appendChild(R.loadingState());
+    R.call('GET', 'account/game').then(function (result) {
+      panel.textContent = '';
+      if (!result.ok || !result.data.game) { panel.appendChild(R.emptyState(result.data.error || T('Could not load your settings.'))); return; }
+      var now = result.data.game;
+      var asked = 0;
+
+      // Shown at once, taken back when the server says no.
+      function save(change) {
+        var before = now;
+        var turn = ++asked;
+        now = Object.assign({}, now, change);
+        draw();
+        return R.post('account/game', change).then(function (saved) {
+          if (saved.ok && saved.data.game) { if (turn === asked) { now = saved.data.game; draw(); } return saved; }
+          now = before;
+          draw();
+          R.feedback(saved.data.error || T('That did not work. Try again.'));
+          return saved;
+        });
+      }
+
+      panel.appendChild(el('p', 'game-when', T('Changes count from your next game, or at once while you play.')));
+      var box = part(panel, T('Game Graphics'));
+      var level = box.appendChild(segments(T('Game Graphics'), LEVELS, function (value) { save({ level: value }); }));
+      var about = box.appendChild(el('p', 'text-secondary segments-note'));
+
+      var strength = el('input', 'strength');
+      strength.type = 'range';
+      strength.min = '0';
+      strength.max = '100';
+      strength.step = '5';
+      strength.setAttribute('aria-label', T('Strength'));
+      var percent = el('span', 'strength-value');
+      strength.addEventListener('input', function () { percent.textContent = strength.value + '%'; });
+      strength.addEventListener('change', function () { save({ strength: Number(strength.value) / 100 }); });
+      var strengthRow = line(box, T('Strength'), strength, percent);
+
+      function choice(name, label, options) {
+        var node = segments(label, options, function (value) { var change = {}; change[name] = value; save(change); });
+        var note = el('p', 'text-secondary segments-note');
+        line(box, label, add(el('div'), node, note), null).classList.add('wide');
+        return { node: node, note: note };
+      }
+      var rate = choice('rate', T('Frame Rate Limit'), RATES);
+      var scale = choice('scale', T('Resolution'), SCALES);
+      var dlss = choice('dlss', 'DLSS', DLSS);
+
+      var files = part(panel, T('Files'));
+      var cacheOptions = [['', T('As in Radon Player')]].concat(CACHE);
+      line(files, T('Game downloads'), null, pick(T('Game downloads'), cacheOptions, 'cacheGB' in now ? String(now.cacheGB) : '', function (value) {
+        return save({ cacheGB: !value ? null : /^\d+$/.test(value) ? Number(value) : value });
+      }));
+      line(files, T('Send logs'), el('span', 'text-secondary', T('Launcher and game logs go to the server after a game. They are deleted after 2 hours.')),
+        R.toggle(T('Send logs'), now.sendLogs !== false, function (on) { return save({ sendLogs: on }); }));
+
+      var studio = part(panel, T('Studio'));
+      line(studio, T('Studio'), el('span', 'text-secondary', T('Installed with Radon Player. You find it in the Start menu.')), a('/download', 'btn btn-secondary btn-sm', T('Download')));
+
+      function draw() {
+        level.show(now.level);
+        about.textContent = (LEVELS.filter(function (one) { return one[0] === now.level; })[0] || ['', '', ''])[2];
+        about.classList.toggle('hidden', !about.textContent);
+        strengthRow.classList.toggle('hidden', !now.level || now.level === 'off');
+        if (document.activeElement !== strength) strength.value = String(Math.round((typeof now.strength === 'number' ? now.strength : 1) * 100));
+        percent.textContent = strength.value + '%';
+        rate.node.show(now.rate);
+        rate.note.classList.add('hidden');
+        var dlssOn = Boolean(now.dlss) && now.dlss !== 'off';
+        scale.node.show(dlssOn ? 100 : now.scale);
+        Array.prototype.forEach.call(scale.node.children, function (node) { node.disabled = dlssOn; });
+        scale.note.textContent = dlssOn ? T('Not together with DLSS.') : T('Lower is faster. At 50%, small text on signs gets harder to read.');
+        dlss.node.show(now.dlss);
+        dlss.note.textContent = (now.dlss === '4.5' ? T('Smoother edges, also in motion. Needs a faster card.') : T('Smoother edges.')) + ' ' + T('Needs a GeForce RTX card.');
+      }
+      draw();
+    });
   }
 
   function about(panel) {

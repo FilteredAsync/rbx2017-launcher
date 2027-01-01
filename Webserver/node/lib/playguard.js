@@ -5,9 +5,18 @@
 //
 //   POST /api/launcher/guard { ticket, state: "start", platform, files }
 //        before the game starts -> { required, pass, everySeconds }, or
-//        { error, repair: true } when its game files are not ours
-//   POST /api/launcher/guard { pass, state: "on"|"found"|"lost"|"off"|"end", finding, detail }
+//        { error, repair: true } when its game files are not ours. Radon Player
+//        also sends program: { version, files }, its own files, which have to
+//        be the released ones (programs.json)
+//   POST /api/launcher/guard { pass, state: "on"|"found"|"lost"|"off"|"tampered"|"end", finding, detail }
 //        every 20 seconds while the game runs, and when something happens
+//        -> { ok, settings: the revision of the game settings (lib/gamesettings.js) }
+//   GET  /api/launcher/guard/sample?pass=&sha256=   -> { wanted }
+//   POST /api/launcher/guard/sample?pass=&kind=&name=&sha256=   what it found (lib/samples.js)
+//
+// "tampered" (the protection itself was changed or blocked) locks the account
+// (lib/moderation.js lockDown) until an admin lifts it; a game that goes on without
+// its protection three times in a day locks it for a day. A locked account's calls get 423 { locked: true, error }.
 //
 // Game servers ask about a player when they join (/game/join-check) and every
 // few seconds after that (/game/anticheat): problem() is why they have to go.
@@ -26,18 +35,24 @@ const accounts = require('./accounts');
 
 const EVERY_SECONDS = 20;
 const SILENT_MS = 100 * 1000;
+const SAMPLE_MS = 10 * 60 * 1000; // after a finding
+const DAY = 24 * 60 * 60 * 1000;
 const KEEP_MS = 24 * 60 * 60 * 1000;
 const PLATFORMS = ['win32', 'linux', 'darwin'];
+const PHONES = ['android', 'iphone', 'ipad'];
 const LOG = path.join(__dirname, '..', 'logs', 'server.log');
 
 const TEXT = {
   none: 'Restart the launcher to update it, then play again.',
   silent: "The game's protection stopped. Restart the launcher and play again.",
   found: 'Another program was changing your game.',
+  tampered: "The game's protection was changed.",
+  program: 'Radon Player was changed on this PC. Install it again from www.rbx2017.com.',
 };
 
 const upSince = Date.now();
-const watches = new Map(); // userId -> { platform, started, lastBeat, state }
+const watches = new Map(); // userId -> { platform, started, lastBeat, state, ours: Radon Player, foundAt, name }
+const gaps = new Map(); // userId -> times their game went on without its protection
 
 const line = (value, length) => String(value === undefined || value === null ? '' : value).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, length);
 const log = (text) => core.appendLog(LOG, `${core.gmdate()}  protection: ${text}`, 5 * 1024 * 1024);
@@ -129,6 +144,19 @@ async function changedFile(files) {
   return others.every(Boolean) ? line(others[0][0], 60) : null;
 }
 
+// The player programs this server knows: { "<version>": { "windows"|"linux": { "<file>": sha256 } } }.
+// Written by tools/publish-release.js with every release. An unknown version (one
+// still being tested) is not judged.
+let programs = null;
+function changedProgram(platform, program) {
+  if (programs === null) programs = core.readJsonFile(process.env.RADON_PROGRAMS || path.join(__dirname, 'programs.json')) || {};
+  const released = programs[String(program.version)];
+  const ours = released && released[platform === 'linux' ? 'linux' : 'windows'];
+  if (!ours) return null;
+  const given = program.files && typeof program.files === 'object' ? program.files : {};
+  return Object.keys(ours).find((name) => ours[name] !== String(given[name] || '')) || null;
+}
+
 // --- what launchers say ----------------------------------------------------------------------
 
 const passText = (userId, platform, started) => `guard.${userId}.${platform}.${started}`;
@@ -142,18 +170,35 @@ function readPass(pass) {
 async function start(identity, body) {
   prune();
   const platform = PLATFORMS.includes(body.platform) ? body.platform : 'win32';
+  const ours = Boolean(body.program && typeof body.program === 'object');
+  const strange = ours ? changedProgram(platform, body.program) : null;
+  if (strange) {
+    log(`${identity.name} (${identity.userId}): ${strange} of Radon Player ${line(body.program.version, 20)} is not the released one`);
+    flag(identity.userId, 'program', `${strange} of Radon Player is not the released one`);
+    return { error: TEXT.program };
+  }
   if (platform === 'win32') {
     const changed = await changedFile(body.files);
     if (changed) {
       log(`${identity.name} (${identity.userId}): ${changed} is not the one from this server`);
-      if (required() && changed.toLowerCase() === 'd3d11.dll') return { error: 'The game graphics have changed. Press Play again.' };
-      if (required()) return { error: 'The game files on this PC were changed. Download them again (Settings > Storage).', repair: true };
+      if ((required() || ours) && changed.toLowerCase() === 'd3d11.dll') return { error: 'The game graphics have changed. Press Play again.' };
+      if (required() || ours) return { error: 'The game files on this PC were changed. Download them again (Settings > Storage).', repair: true };
     }
   }
   const started = Date.now();
-  watches.set(identity.userId, { platform, started, lastBeat: started, state: 'on', name: identity.name });
-  return { required: required(), everySeconds: EVERY_SECONDS, pass: `${identity.userId}.${platform}.${started}.${accounts.mac(passText(identity.userId, platform, started))}` };
+  watches.set(identity.userId, { platform, started, lastBeat: started, state: 'on', name: identity.name, ours });
+  return { required: required(), everySeconds: EVERY_SECONDS, pass: `${identity.userId}.${platform}.${started}.${accounts.mac(passText(identity.userId, platform, started))}`, settings: revision(identity.userId) };
 }
+
+const revision = (userId) => (userId > 0 ? require('./gamesettings').of(userId).revision : 0);
+
+// For the admins. Guests have no account to act on.
+function flag(userId, kind, detail, action = 'report') {
+  if (userId > 0) require('./moderation').cheating({ userId, check: 'client', action, kind, detail }, null);
+}
+
+// The ban or lock on the account a pass or a join ticket is for, or null.
+const banOn = (userId) => require('./moderation').activeBan(userId);
 
 // A running game's word. -> { ok } or null for a pass that is not ours.
 function beat(body) {
@@ -171,22 +216,30 @@ function beat(body) {
     watches.set(pass.userId, watch);
   }
   watch.lastBeat = Date.now();
-  if (['found', 'lost', 'off'].includes(body.state)) watch.state = body.state;
+  if (watch.state !== 'tampered' && ['found', 'lost', 'off', 'tampered'].includes(body.state)) watch.state = body.state;
   const finding = body.finding && typeof body.finding === 'object' ? { kind: line(body.finding.kind, 20), detail: line(body.finding.detail, 200) } : null;
-  if (finding || body.state === 'lost' || body.state === 'off') {
+  if (finding || body.state === 'tampered') watch.foundAt = Date.now();
+  if (finding || ['lost', 'off', 'tampered'].includes(body.state)) {
     log(`${watch.name || 'player'} (${pass.userId}): ${body.state}${finding ? `, ${finding.kind}: ${finding.detail}` : ''}${body.detail ? `, ${line(body.detail, 200)}` : ''}`);
   }
-  // Guests have no account to act on; their game is closed all the same.
-  if (pass.userId > 0 && (body.state === 'found' || body.state === 'lost')) {
-    require('./moderation').cheating({
-      userId: pass.userId, check: 'client', action: body.state === 'found' ? 'kick' : 'report',
-      kind: finding ? finding.kind : 'stopped', detail: finding ? finding.detail : 'the protection was stopped while playing',
-    }, null);
-  }
-  return { ok: true };
+  // A guest's game is closed all the same.
+  if (body.state === 'found') flag(pass.userId, finding ? finding.kind : 'stopped', finding ? finding.detail : 'the protection was stopped while playing', 'kick');
+  else if (body.state === 'lost') flag(pass.userId, finding ? finding.kind : 'stopped', finding ? finding.detail : 'the protection was stopped while playing');
+  else if (body.state === 'tampered' && pass.userId > 0) require('./moderation').lockDown(pass.userId, `the protection was changed: ${finding ? finding.detail : line(body.detail, 200) || 'no details'}`);
+  return { ok: true, settings: revision(pass.userId) };
 }
 
-// A player on something the launcher does not protect: "Android", "Xbox"...
+// What the protection found, on its way here: only for a player whose game it
+// has just found something in. -> { userId, name, platform } or null.
+function sampleFrom(text) {
+  const pass = readPass(text);
+  const watch = pass && watches.get(pass.userId);
+  if (!watch || watch.started !== pass.started || !watch.foundAt || Date.now() - watch.foundAt > SAMPLE_MS) return null;
+  return { userId: pass.userId, name: watch.name || '', platform: pass.platform };
+}
+
+// A player on something the launcher does not protect: "android", "xbox"...
+// (kicks() compares a phone with what the player's engine says.)
 function exempt(userId, platform) {
   prune();
   watches.set(Number(userId), { platform, started: Date.now(), lastBeat: Date.now(), state: 'on' });
@@ -196,13 +249,39 @@ function exempt(userId, platform) {
 function problem(userId) {
   const watch = watches.get(Number(userId));
   if (watch && watch.state === 'found') return TEXT.found;
-  if (!required()) return null;
+  if (watch && watch.state === 'tampered') return TEXT.tampered;
+  if (!required() && !(watch && watch.ours)) return null;
   // After a restart, launchers get a moment to be heard again.
   if (!watch) return Date.now() - upSince < SILENT_MS ? null : TEXT.none;
+  if (watch.state === 'posing') return TEXT.none;
   if (watch.platform !== 'win32') return null;
   return watch.state !== 'on' || Date.now() - watch.lastBeat > SILENT_MS ? TEXT.silent : null;
 }
 
-const kicks = (userIds) => userIds.map((userId) => ({ userId, reason: problem(userId) })).filter((entry) => entry.reason);
+// For players in a game server. One whose Radon Player went quiet while the
+// game goes on is flagged; the third time in a day locks the account for a day.
+// systems: what their engines say they run on (lib/anticheat.js). The Windows
+// game with a phone's word is one that wants to go without the protection.
+function kicks(userIds, systems = new Map()) {
+  for (const userId of userIds) {
+    const watch = watches.get(Number(userId));
+    if (!watch || watch.state === 'posing' || !PHONES.includes(watch.platform) || systems.get(Number(userId)) !== 'Win32') continue;
+    watch.state = 'posing';
+    log(`${watch.name || 'player'} (${userId}): says ${watch.platform}, but runs the Windows game`);
+    flag(Number(userId), 'posing', `joined as ${watch.platform}, but runs the Windows game`);
+  }
+  const out = userIds.map((userId) => ({ userId, reason: problem(userId) })).filter((entry) => entry.reason);
+  for (const { userId, reason } of out) {
+    const watch = watches.get(Number(userId));
+    if (reason !== TEXT.silent || !watch.ours || watch.told) continue;
+    watch.told = true;
+    const times = [...(gaps.get(Number(userId)) || []).filter((at) => Date.now() - at < DAY), Date.now()];
+    gaps.set(Number(userId), times);
+    log(`${watch.name || 'player'} (${userId}): the game went on without its protection`);
+    if (times.length >= 3 && Number(userId) > 0) require('./moderation').lockDown(userId, 'the game went on without its protection three times in a day', 1);
+    else flag(Number(userId), 'silent', 'the game went on without its protection');
+  }
+  return out;
+}
 
-module.exports = { start, beat, exempt, problem, kicks, required, knownGames, filesInZip, EVERY_SECONDS };
+module.exports = { readPass, banOn, sampleFrom, start, beat, exempt, problem, kicks, required, knownGames, filesInZip, EVERY_SECONDS };

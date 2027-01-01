@@ -1,7 +1,8 @@
 'use strict';
 
 // Studio's Toolbox (IDE/ClientToolbox.aspx), like 2017's: search Roblox's free
-// models, decals, meshes and audio made before 2018, or list the signed-in
+// models, decals, meshes and audio made before 2018, see what Radon's players
+// share (a list of its own, our logo in the corner), or list the signed-in
 // player's things; clicking an item inserts it, dragging one drops it where the
 // mouse is. Studio's web view gives the page window.external (RobloxStudio
 // RbxWorkspace): Insert(url) loads the model at url and puts it in the place,
@@ -45,6 +46,12 @@ const SEARCHES = [
   ['meshes', 'Free Meshes', 40, 'mesh'],
   ['audio', 'Free Audio', 3, 'sound'],
 ];
+// What players here share, each with the asset types in it.
+const RADON = [
+  ['radon-models', 'Radon Models', [10]], ['radon-decals', 'Radon Decals', [13]],
+  ['radon-meshes', 'Radon Meshes', [4, 40]], ['radon-audio', 'Radon Audio', [3]],
+];
+const RADON_SHOWN = 200;
 // The player's inventory: things that are models in a place.
 const INVENTORY = [
   ['hats', 'Hats'], ['gear', 'Gear'], ['hair', 'Hair'], ['faces', 'Faces'], ['heads', 'Heads'],
@@ -214,6 +221,8 @@ select{width:100%;font-size:13px;padding:2px;margin:0 0 5px}
 .tile:hover{border-color:#00a2ff;background:#eef8ff}.tile img{width:70px;height:70px;display:block;margin:0 auto 2px}
 .tname{display:block;height:2.6em;overflow:hidden;font-size:11px;padding:0 2px;word-wrap:break-word}
 .tby{display:block;height:1.3em;overflow:hidden;font-size:10px;color:#888;padding:0 2px;white-space:nowrap;text-overflow:ellipsis}
+/* tools/build-logo.py's picture at 32 px */
+.tile{position:relative}.mark{position:absolute;right:7px;top:57px;width:16px;height:16px;background:url(data:image/png;base64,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) no-repeat;background-size:16px 16px}
 .tile,.tile img{-webkit-user-select:none}
 .file{padding:0 6px 6px;background:#f2f2f2;border-bottom:1px solid #ddd}.file input{position:absolute;left:-999px;width:1px}
 .file button{width:100%;height:24px;font:inherit;border:1px solid #b8b8b8;background:#fff;color:#191919;cursor:pointer;padding:0}.file button:hover{border-color:#00a2ff;background:#eef8ff}
@@ -233,6 +242,7 @@ module.exports = function toolboxPages({ send, sendUtf8, launcher, assetBytes, c
     const option = ([key, label]) => `<option value="${key}"${key === category ? ' selected' : ''}>${escapeHtml(label)}</option>`;
     return '<form id="f" method="get" action="/IDE/ClientToolbox.aspx">'
       + `<select name="category" id="cat"><optgroup label="Made before 2018">${SEARCHES.map(option).join('')}</optgroup>`
+      + `<optgroup label="Made on Radon">${RADON.map(option).join('')}</optgroup>`
       + `<optgroup label="My things">${MINE.map(option).join('')}</optgroup>`
       + `<optgroup label="My inventory">${INVENTORY.map(option).join('')}</optgroup></select>`
       + `<div class="find"><input type="text" name="q" value="${escapeHtml(keyword)}" placeholder="Search" maxlength="60"><button type="submit" title="Search">&#9906;</button></div>`
@@ -242,7 +252,7 @@ module.exports = function toolboxPages({ send, sendUtf8, launcher, assetBytes, c
   // decal: it needs a part to sit on, so the page says what to do next.
   function tiles(items, kind, decal = false) {
     return items.map((item) => `<div class="tile" draggable="true" title="${escapeHtml(item.name)}" data-id="${escapeHtml(item.id)}" data-kind="${kind}"${decal ? ' data-decal="1"' : ''}>`
-      + `<img src="/asset-thumbnail/image?assetId=${encodeURIComponent(item.id)}&amp;width=110&amp;height=110" alt="">`
+      + `<img src="/asset-thumbnail/image?assetId=${encodeURIComponent(item.id)}&amp;width=110&amp;height=110" alt="">${userassets.known(item.id) ? '<i class="mark" title="Made on Radon"></i>' : ''}`
       + `<span class="tname">${escapeHtml(item.name)}</span>${item.creator ? `<span class="tby">by ${escapeHtml(item.creator)}</span>` : ''}</div>`).join('');
   }
 
@@ -310,7 +320,8 @@ module.exports = function toolboxPages({ send, sendUtf8, launcher, assetBytes, c
     const searchEntry = SEARCHES.find(([key]) => key === asked);
     const inventoryEntry = INVENTORY.find(([key]) => key === asked);
     const mineEntry = MINE.find(([key]) => key === asked);
-    const category = searchEntry || inventoryEntry || mineEntry ? asked : 'models';
+    const radonEntry = RADON.find(([key]) => key === asked);
+    const category = searchEntry || inventoryEntry || mineEntry || radonEntry ? asked : 'models';
     let body = form(category, keyword) + '<div class="status" id="status"></div>';
 
     if (inventoryEntry) {
@@ -336,6 +347,13 @@ module.exports = function toolboxPages({ send, sendUtf8, launcher, assetBytes, c
       return html(ctx, body + SCRIPT);
     }
 
+    if (radonEntry) {
+      const shared = library.shared(radonEntry[2], keyword).slice(0, RADON_SHOWN);
+      body += shared.length ? `<div class="grid" id="grid">${shared.map((item) => tiles([{ id: item.id, name: item.name, creator: userassets.makerOf(item).name }], insertKind(item.id, item.type), item.type === 13)).join('')}</div>`
+        : `<p class="note">${keyword ? 'Nothing made on Radon matches that.' : 'Nobody has shared any yet.'}</p>`;
+      return html(ctx, body + SCRIPT);
+    }
+
     const [, , typeId, kind] = searchEntry || SEARCHES[0];
     let result;
     try {
@@ -343,14 +361,8 @@ module.exports = function toolboxPages({ send, sendUtf8, launcher, assetBytes, c
     } catch (error) {
       return html(ctx, `${body}<p class="note">Search is not answering right now (${escapeHtml(error.message)}). Try again in a moment.</p>${SCRIPT}`);
     }
-    // What players here share comes first.
-    const ours = ctx.queryLower.page ? [] : library.shared(typeId === 40 ? [4, 40] : [typeId], keyword).slice(0, 60)
-      .map((item) => tiles([{ id: item.id, name: item.name, creator: userassets.makerOf(item).name }], insertKind(item.id, item.type), item.type === 13));
-    if (!result.items.length && !ours.length) {
-      body += `<p class="note">${keyword ? 'Nothing from before 2018 matches that.' : 'Nothing found.'}</p>`;
-    } else {
-      body += `<div class="grid" id="grid">${ours.join('')}${tiles(result.items, kind, typeId === 13)}</div>`;
-    }
+    if (!result.items.length) body += `<p class="note">${keyword ? 'Nothing from before 2018 matches that.' : 'Nothing found.'}</p>`;
+    else body += `<div class="grid" id="grid">${tiles(result.items, kind, typeId === 13)}</div>`;
     const links = [];
     if (ctx.queryLower.page) links.push('<a href="javascript:history.back()">&lsaquo; Back</a>');
     if (result.next) {

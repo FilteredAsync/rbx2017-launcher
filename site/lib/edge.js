@@ -162,6 +162,8 @@ export function trimItems(items, withPrice) {
   });
 }
 
+const club = (tier) => (['BC', 'TBC', 'OBC'].includes(tier) ? tier : null);
+
 // What a game's page shows besides its entry in the list, trimmed.
 export function trimPage(page, placeId) {
   const votes = page.votes || {};
@@ -172,7 +174,8 @@ export function trimPage(page, placeId) {
     createdAt: date(page.createdAt), updatedAt: date(page.updatedAt),
     allowGear: page.allowGear === true,
     leaders: (Array.isArray(page.leaders) ? page.leaders : []).slice(0, 25).filter((entry) => entry && count(entry.userId))
-      .map((entry) => ({ userId: count(entry.userId), name: text(entry.name, 40), points: count(entry.points) })),
+      .map((entry) => ({ userId: count(entry.userId), name: text(entry.name, 40), points: count(entry.points), membership: club(entry.membership) })),
+    creatorMembership: club(page.creatorMembership),
     votes: { up: count(votes.up), down: count(votes.down) },
     badges: trimItems(page.badges, false),
     passes: trimItems(page.passes, true),

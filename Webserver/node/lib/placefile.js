@@ -26,6 +26,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const bigids = require('./bigids');
 const luacompat = require('./luacompat');
 const unionmesh = require('./unionmesh');
 const unionshapes = require('./unionshapes');
@@ -587,7 +588,9 @@ function convertProperties(className, props, options, counts) {
       const id = type === 'Content' ? (/rbxassetid:\/\/(\d+)|[?&]id=(\d+)/i.exec(body) || []).slice(1).find(Boolean) : body.trim();
       if (type === 'int' && to === name) return match;
       counts.contentIds++;
-      return /^\d{1,10}$/.test(String(id || '')) && Number(id) <= 2147483647 ? `<int name="${to}">${id}</int>` : '';
+      if (!/^\d{1,16}$/.test(String(id || ''))) return '';
+      if (bigids.isBig(Number(id))) bigids.note([id]);
+      return `<int name="${to}">${bigids.standIn(id)}</int>`;
     });
   }
   if (INT_VALUE_CLASSES[className]) {

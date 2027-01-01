@@ -117,9 +117,11 @@ const MAX_LATER = 400;
 const MAX_NOW = 3;
 const RETRY_MS = 6 * 3600 * 1000;
 
-// The 2 is for the sharper ones since 3.1.0; those from before are shown until theirs are made.
-const itemFile = (kind, id, how, size) => path.join(core.cacheDir('thumbs'), `${kind}-${id}-${how}2-${size}.png`);
-const before = (kind, id, how) => ['420', '150'].map((size) => path.join(core.cacheDir('thumbs'), `${kind}-${id}-${how}-${size}.png`));
+const MARGIN = 0.15; // around an item: 2017's filled about three quarters of their pictures
+
+// The 3 is for the room around them; those from before are shown until theirs are made.
+const itemFile = (kind, id, how, size) => path.join(core.cacheDir('thumbs'), `${kind}-${id}-${how}3-${size}.png`);
+const before = (kind, id, how) => ['420', '150', '250'].map((size) => path.join(core.cacheDir('thumbs'), `${kind}-${id}-${how}2-${size}.png`));
 
 function kept(file) {
   try {
@@ -138,7 +140,7 @@ async function makeCut(kind, id) {
   const source = await limited(() => download(kind, id, kind === 'bundle' ? '420x420' : '700x700'));
   if (!source.ok) return null;
   // At most as many pixels as Roblox's picture has, or it would be blurry.
-  return picturework.cut(source.bytes, ITEM_SIZES, { most: kind === 'bundle' ? 1.4 : 2 });
+  return picturework.cut(source.bytes, ITEM_SIZES, { margin: kind === 'bundle' ? 0.04 : MARGIN, most: kind === 'bundle' ? 1.4 : 2 });
 }
 
 async function makeFigure(kind, id) {

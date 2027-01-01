@@ -15,6 +15,7 @@ const FIND_PAGES = [
   ['Inbox', 'inbox', 'reports flags flagged messages moderation chat filter queue appeals waiting'],
   ['Decided', 'inbox/done', 'log history moderation upheld dismissed'],
   ['Warnings and bans', 'inbox/bans', 'moderation banned sanctions'],
+  ['Samples', 'inbox/samples', 'anti-cheat executor exploit dll file found protection'],
   ['Rules', 'inbox/rules', 'moderation settings filter blocked words allowed links strikes ladder anti-cheat'],
   ['Announcements', 'news', 'messages post'],
   ['Ads', 'ads', 'banners advertising'],

@@ -233,7 +233,13 @@
         var link = $('auth-other') && $('auth-other').querySelector('a');
         var next = R.safeNext();
         if (link && next) link.href += '?next=' + encodeURIComponent(next);
-        authForm($('auth-form'), mode, me);
+        var step = null;
+        if (mode === 'signin') {
+          // Came from the fields in the front page's bar: only the second step is left.
+          try { step = JSON.parse(sessionStorage.getItem('login-step')); sessionStorage.removeItem('login-step'); } catch (error) { /* no storage */ }
+        }
+        if (step && step.challenge && Array.isArray(step.methods)) twoStep($('auth-form'), step, me);
+        else authForm($('auth-form'), mode, me);
       });
     };
   }

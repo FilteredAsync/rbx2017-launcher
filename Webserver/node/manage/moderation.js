@@ -1,11 +1,12 @@
 'use strict';
 
-// Bans and warnings (#inbox/bans) and the rules (#inbox/rules): strikes, the
+// Bans and warnings (#inbox/bans), what the protection found in players' games
+// (#inbox/samples, lib/samples.js) and the rules (#inbox/rules): strikes, the
 // filter, makers who are trusted and the anti-cheat (lib/moderation.js). The
 // dialog that warns or bans a player is used by a player's page too. What
 // waits for a decision is in inbox.js.
 
-const MOD_TABS = ['bans', 'settings'];
+const MOD_TABS = ['bans', 'samples', 'settings'];
 const mod = {
   tab: 'bans',
   text: '',
@@ -15,6 +16,7 @@ const mod = {
   answers: new Map(),   // appeal ID -> the answer being typed, so polling can't lose it
   tested: null,         // the last answer of "Try the filter"
   testText: '',
+  open: new Set(),      // samples unfolded
 };
 
 const CATEGORIES = {
@@ -30,6 +32,7 @@ const sourceName = (key) => SOURCES[key] || String(key || '');
 // "Warning", "3 day ban", "Permanent ban"
 function sanctionName(item) {
   if (item.type !== 'ban') return 'Warning';
+  if (item.lock) return 'Locked';
   if (!item.until) return 'Permanent ban';
   const hours = (Date.parse(item.until) - Date.parse(item.at)) / 3600000;
   return hours < 23 ? `${Math.max(1, Math.round(hours))} hour ban` : `${Math.round(hours / 24)} day ban`;
@@ -145,7 +148,7 @@ function paintSanctions() {
   const shown = all.filter(kinds[mod.who]).filter((item) => !text || `${item.name} ${item.reason} ${item.by}`.toLowerCase().includes(text))
     .sort((a, b) => (b.active && b.type === 'ban') - (a.active && a.type === 'ban') || String(b.at).localeCompare(String(a.at)));
   const state = (item) => (item.liftedAt ? ['off', `Lifted${item.liftedBy ? ` by ${item.liftedBy}` : ''}`] : item.type !== 'ban' ? ['off', item.acknowledged ? 'Seen' : 'Not seen yet']
-    : item.active ? ['error', item.until ? `${duration(Date.parse(item.until) - Date.now())} left` : 'For good'] : ['off', 'Ended']);
+    : item.active ? ['error', item.until ? `${duration(Date.parse(item.until) - Date.now())} left` : item.lock ? 'Until lifted' : 'For good'] : ['off', 'Ended']);
   // How much of a running ban is over.
   const served = (item) => (item.active && item.type === 'ban' && item.until
     ? h('span', { class: 'served', title: `Until ${whenIn(item.until)}` }, h('i', { style: `width: ${Math.min(100, ((Date.now() - Date.parse(item.at)) / (Date.parse(item.until) - Date.parse(item.at))) * 100)}%` })) : null);
@@ -163,10 +166,29 @@ function paintSanctions() {
           h('td', {}, item.reason, item.text ? h('div', { class: 'sub clip', text: item.text, title: item.text }) : null, item.note ? h('div', { class: 'sub', text: item.note }) : null),
           h('td', { class: 'nowrap' }, h('span', { class: `state ${kind}`, text: status }), served(item)),
           h('td', { class: 'sub hide-sm nowrap', text: when(item.at) }),
-          h('td', { class: 'sub hide-md', text: item.by === 'Automatic' ? 'Filter' : item.by }),
+          h('td', { class: 'sub hide-md', text: item.by !== 'Automatic' ? item.by : item.lock ? 'Protection' : 'Filter' }),
           h('td', { class: 'actions' }, item.active && item.type === 'ban' && account ? btn('Lift', 'small', () => liftBan(account)) : null));
       })))) : h('p', { class: 'empty', text: mod.who === 'active' && !text ? 'Nobody is banned.' : 'None here.' }),
   ];
+}
+
+// --- samples --------------------------------------------------------------------------------------------------
+
+const SAMPLE_KINDS = { dll: 'Loaded into the game', program: 'Changed the game from outside', code: 'Changed code in the game' };
+function paintSamples() {
+  const list = data.moderation.samples;
+  if (!list.length) return [h('p', { class: 'empty', text: 'Nothing was found in the last day.' })];
+  const row = (label, value) => (value ? h('div', {}, h('dt', { text: label }), h('dd', {}, value)) : null);
+  return [h('div', { class: 'card rows samples' }, list.map((item) => h('details', { dataset: { keep: `s${item.id}` }, open: mod.open.has(item.id), ontoggle: (event) => { mod.open[event.target.open ? 'add' : 'delete'](item.id); } },
+    h('summary', {}, h('span', { class: 'sample-name' }, h('b', { text: item.file }), h('small', { text: `${SAMPLE_KINDS[item.kind] || item.kind}, ${ago(item.at)}` })),
+      h('span', { class: 'who-cell' }, facePic(item.name, item.userId), playerLink(item.userId, item.name || `Player ${item.userId}`, 'record')),
+      h('span', { class: 'sub hide-sm nowrap', text: `Deleted in ${duration(Math.max(0, Date.parse(item.until) - Date.now()))}` })),
+    h('dl', { class: 'sample-about' },
+      row('Kind', item.about.what), row('Size', size(item.size)), row('Built', item.about.built ? day(item.about.built) : ''),
+      row('Parts', item.about.sections.join(', ')), row('Windows calls', item.about.calls.join(', ')),
+      row('SHA-256', h('a', { class: 'mono', href: `https://www.virustotal.com/gui/file/${item.sha256}`, target: '_blank', rel: 'noreferrer', title: 'Look it up on VirusTotal', text: item.sha256 })),
+      row('Texts in it', item.about.texts.length ? h('ul', { class: 'mono' }, item.about.texts.map((text) => h('li', { text }))) : '')),
+    h('div', { class: 'sample-actions' }, btn('Delete now', 'small', () => act(async () => { await change('DELETE', `/api/manage/samples/${item.id}`); await loadModeration(); }, 'Deleting', 'Deleted'))))))];
 }
 
 // --- settings -----------------------------------------------------------------------------------------------
@@ -228,6 +250,8 @@ function modSettings() {
   paintLadder();
   const auto = h('input', { type: 'checkbox', class: 'switch', checked: draft.autoAction, onchange: (event) => { draft.autoAction = event.target.checked; changed(); } });
   const protection = h('input', { type: 'checkbox', class: 'switch', checked: draft.protection !== false, onchange: (event) => { draft.protection = event.target.checked; changed(); } });
+  const tampering = h('select', { onchange: (event) => { draft.tampering = event.target.value; changed(); } }, [['lock', 'Lock the account'], ['flag', 'Only flag it']].map(([value, label]) => h('option', { value, text: label })));
+  tampering.value = draft.tampering;
   const windowDays = h('input', { type: 'number', min: 1, max: 365, value: String(draft.windowDays) });
   windowDays.addEventListener('input', () => { draft.windowDays = Number(windowDays.value); changed(); });
 
@@ -238,6 +262,7 @@ function modSettings() {
         h('div', { class: 'form-body' },
           h('label', { class: 'switch-row first' }, h('div', {}, h('b', { text: 'Warn and ban automatically' }), h('small', { text: 'Off: messages are still censored and flagged.' })), auto),
           h('label', { class: 'switch-row' }, h('div', {}, h('b', { text: 'Require the launcher protection' }), h('small', { text: 'Windows players whose launcher cannot keep executors out are not let into games. Phones, Xbox and Linux are exempt.' })), protection),
+          h('label', { class: 'field short' }, h('span', { text: 'Protection changed or taken out' }), tampering),
           h('label', { class: 'field short' }, h('span', { text: 'Points count for' }), h('span', { class: 'with-unit' }, windowDays, 'days')),
           h('div', { class: 'field' }, h('span', { text: 'Steps' }),
             h('table', { class: 'table ladder' }, h('thead', {}, h('tr', {}, h('th', { text: 'Points' }), h('th', { text: 'Then' }), h('th', {}))), ladder),
@@ -362,9 +387,9 @@ function renderModeration(force) {
   // The settings are only drawn again when nothing in them is being changed.
   if (mod.tab === 'settings' && !force && body.dataset.tab === 'settings' && (mod.dirty || body.contains(document.activeElement))) return;
   body.dataset.tab = mod.tab;
-  const build = { bans: paintSanctions, settings: modSettings }[mod.tab];
+  const build = { bans: paintSanctions, samples: paintSamples, settings: modSettings }[mod.tab];
   const { flags, sanctions, settings } = data.moderation;
-  const signature = JSON.stringify([mod.tab, mod.tab === 'bans' ? sanctions : [settings, flags.filter((flag) => flag.source === 'anti-cheat').length, data.trusted, data.hasUploads, data.places.map((place) => [place.placeId, place.name, place.anticheat])], mod.text, mod.who, data.accounts.length]);
+  const signature = JSON.stringify([mod.tab, mod.tab === 'bans' ? sanctions : mod.tab === 'samples' ? data.moderation.samples : [settings, flags.filter((flag) => flag.source === 'anti-cheat').length, data.trusted, data.hasUploads, data.places.map((place) => [place.placeId, place.name, place.anticheat])], mod.text, mod.who, data.accounts.length]);
   if (force) body.dataset.sig = '';
   keepFocus(body, () => paint(body, signature, build));
 }

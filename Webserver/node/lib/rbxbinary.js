@@ -1773,8 +1773,53 @@ function placeToStore(xml) {
   return { bytes: result.bytes, notes: [] };
 }
 
+// A binary file with other scripts in it: change(source) (latin1, every byte
+// kept) -> the new source, or null to leave it. The rest of the file stays as
+// it is, byte for byte. -> the new file, or null when no script changed.
+function replaceSources(bytes, classNames, change) {
+  header(bytes);
+  const classes = new Map(); // class ID -> how many, for the classes wanted
+  const out = [];
+  let from = 0;
+  for (const part of chunkList(bytes)) {
+    if (part.name === 'INST') {
+      const d = chunkData(bytes, part);
+      const [nameAt, nameLength] = lengthString(d, 4);
+      if (classNames.has(d.toString('latin1', nameAt, nameAt + nameLength))) classes.set(d.readUInt32LE(0), d.readUInt32LE(nameAt + nameLength + 1));
+    }
+    if (part.name !== 'PROP') continue;
+    const d = chunkData(bytes, part);
+    const count = classes.get(d.readUInt32LE(0));
+    if (count === undefined) continue;
+    const [nameAt, nameLength] = lengthString(d, 4);
+    let p = nameAt + nameLength;
+    if (d.toString('latin1', nameAt, p) !== 'Source' || d[p] !== T.String) continue;
+    p++;
+    const made = [d.subarray(0, p)];
+    let changed = false;
+    for (let i = 0; i < count; i++) {
+      const [start, length] = lengthString(d, p);
+      const source = change(d.toString('latin1', start, start + length));
+      if (source === null) made.push(d.subarray(p, start + length));
+      else {
+        const text = Buffer.from(source, 'latin1');
+        const size = Buffer.alloc(4);
+        size.writeUInt32LE(text.length);
+        made.push(size, text);
+        changed = true;
+      }
+      p = start + length;
+    }
+    if (!changed) continue;
+    out.push(bytes.subarray(from, part.start - 16));
+    chunk(out, 'PROP', Buffer.concat(made), true);
+    from = part.end;
+  }
+  return out.length === 0 ? null : Buffer.concat([...out, bytes.subarray(from)]);
+}
+
 module.exports = {
-  isBinary, read, toXml, fromXml, modelFor2017, xmlFor2017, parseXml, placeXml, placeToStore, lz4Compress, lz4Decompress, decodeText, apiType, ROTATIONS, T, typeName,
+  isBinary, read, toXml, fromXml, modelFor2017, xmlFor2017, parseXml, placeXml, placeToStore, replaceSources, lz4Compress, lz4Decompress, decodeText, apiType, ROTATIONS, T, typeName,
   // for a quick look through a file without reading all of it (lib/assetobjects.js)
   reader: { chunks: chunkList, chunkData, refs, readValues },
 };

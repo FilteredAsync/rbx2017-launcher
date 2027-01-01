@@ -14,12 +14,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@300;400;600;700&amp;display=swap">
-<script src="/js/theme.js?v=50b921de2e"></script>
-<script src="/js/i18n.js?v=a9b0e883a2" data-lang="05815025b1"></script>
-<link rel="stylesheet" href="/css/site.css?v=54a843519f">
-<script src="/js/icons.js?v=70253a9401" defer></script>
-<script src="/js/site.js?v=9728dfc93f" defer></script>
-<script src="/js/dock.js?v=76538f2c68" defer></script>
+<script src="/js/theme.js?v=47cb3e09e2"></script>
+<script src="/js/i18n.js?v=a9b0e883a2" data-lang="612898a022"></script>
+<link rel="stylesheet" href="/css/site.css?v=fa6782b1e4">
+<script src="/js/icons.js?v=cef2787112" defer></script>
+<script src="/js/site.js?v=175c6105eb" defer></script>
+<script src="/js/dock.js?v=7aff0051c8" defer></script>
 </head>
 <body data-page="help">
 <header class="rbx-header" id="header">
@@ -129,13 +129,36 @@
   <section class="section" id="privacy">
     <h2>Privacy</h2>
     <div class="faq">
+    <details open>
+      <summary>Who runs Radon?</summary>
+      <div class="answer"><p>Radon is a fan project run by private people, not by Roblox. Don't reuse your Roblox password.</p></div>
+    </details>
+    <details open>
+      <summary>Should I use a VPN?</summary>
+      <div class="answer"><p>Yes, please. Game servers, and the people who run them, can see the network address of everyone who joins, as with any game server. A VPN hides yours.</p></div>
+    </details>
+    <details>
+      <summary>What does Radon keep about me?</summary>
+      <div class="answer">
+        <p>Your username and a scrambled form of your password. What you own, make, write and set here. Which games you play and when, and from which country.</p>
+        <p>The server also notes which system (Windows, Linux, Android) and which version you play with, to count how many people use which.</p>
+        <p>Your network address isn't saved with your account. The server looks at it to find your country and to stop too many wrong passwords. This website runs at Cloudflare, which sees it too.</p>
+        <p>Chats and messages are kept on the server. What you say in games is checked for bad words, and the admins see the lines that were caught, with a few around them.</p>
+      </div>
+    </details>
     <details>
       <summary>Who can message me or join my game?</summary>
       <div class="answer"><p>You choose that in <a href="/my/account#privacy">Settings</a>.</p></div>
     </details>
     <details>
-      <summary>What does Radon send about me?</summary>
-      <div class="answer"><p>After a game, or when something fails, the launcher sends its log and the game's log to the server, so problems can be found. Your Windows name is taken out first. Logs are deleted after 2 hours. You can turn this off in the launcher under Settings, General.</p></div>
+      <summary>What does Radon Player send?</summary>
+      <div class="answer">
+        <p>After a game, or when something fails, Radon Player sends its log and the game's log to the server, so problems can be found. Your Windows name is taken out first. Logs are deleted after 2 hours. You can turn this off in <a href="/my/account#game">Settings</a>.</p>
+      </div>
+    </details>
+    <details>
+      <summary>What does the game's protection do?</summary>
+      <div class="answer"><p>While a game runs, Radon Player checks for programs that change the game. When it finds one, it sends that one file and its name, or the changed piece of the game's memory, to the server, where an admin can look at it. It is never run there and is deleted after 24 hours. Your other files are not sent.</p></div>
     </details>
     </div>
   </section>
@@ -147,7 +170,7 @@
     <a href="/badges">Badges</a>
     <a href="/download">Download</a>
     <a href="/help">Help</a>
-    <a href="/help#privacy">Privacy</a>
+    <a class="privacy" href="/help#privacy">Privacy</a>
     <a href="https://github.com/FilteredAsync/rbx2017-launcher">GitHub</a>
   </nav>
   <p class="footer-note">Radon is a fan project. It is not affiliated with or endorsed by Roblox Corporation.</p>

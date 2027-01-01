@@ -136,11 +136,11 @@
 
     var calls = el('div', 'game-calls');
     calls.appendChild(el('h1', 'game-name', game.name));
-    if (game.creator) calls.appendChild(add(el('p', 'game-creator'), Lang.fill(T('By {0}'), a(game.creatorId ? R.profileUrl(game.creatorId) : '/games?q=' + encodeURIComponent(game.creator), null, game.creator))));
+    if (game.creator) calls.appendChild(add(el('p', 'game-creator'), add(el('span'), Lang.fill(T('By {0}'), a(game.creatorId ? R.profileUrl(game.creatorId) : '/games?q=' + encodeURIComponent(game.creator), null, game.creator))), R.bcTag(page && page.creatorMembership)));
     var playArea = el('div', 'game-play-area');
     var playButton = button('', '', function () { start(); });
     var playNote = el('p', 'game-play-note');
-    add(playArea, playButton, playNote);
+    add(playArea, playButton, R.WEB_PLAY && game.online ? a(R.WEB_PLAY.replace('{0}', game.placeId), 'btn btn-secondary game-web-play', T('Play in your browser')) : null, playNote);
     function paintPlay() {
       var buying = access.known && access.mustBuy;
       playButton.className = 'btn btn-green game-play' + (game.online ? '' : ' offline') + (buying ? ' game-buy' : '');
@@ -154,6 +154,7 @@
     calls.appendChild(playArea);
     calls.appendChild(add(el('div', 'game-likes'), favoriteButton(game, page), voteBox(game, page)));
     add(main, media, calls);
+    R.vpnNote(root);
     root.appendChild(main);
 
     var badges = page && Array.isArray(page.badges) ? page.badges : [];
@@ -322,8 +323,9 @@
     });
     card.appendChild(stats);
     about.appendChild(card);
+    var foot = card.appendChild(add(el('div', 'game-foot'), el('span', null, T('This game is copylocked'))));
     R.loadMe().then(function (me) {
-      if (me && me.account && game.creatorId !== me.account.userId) card.appendChild(add(el('div', 'report-line'), R.reportLink({ about: 'game', id: String(game.placeId) }, game.name)));
+      if (me && me.account && game.creatorId !== me.account.userId) foot.appendChild(R.reportLink({ about: 'game', id: String(game.placeId) }, game.name));
     });
     add(row, about, R.adSlot('rectangle'));
     panel.appendChild(row);
@@ -373,7 +375,9 @@
       var card = el('div', 'pass-card');
       card.dataset.item = pass.id;
       if (pass.description) card.title = pass.description;
-      add(card, itemIcon(game, pass), el('h3', null, pass.name), R.priceNode(pass.price), el('span', 'own-mark hidden', T('Owned')));
+      var name = el('h3', null, pass.name);
+      name.title = pass.name;
+      add(card, itemIcon(game, pass), add(el('div', 'pass-words'), name, R.priceNode(pass.price)), el('span', 'own-mark hidden', T('Owned')));
       grid.appendChild(card);
     });
     section.appendChild(grid);
@@ -391,7 +395,7 @@
     var list = el('ol', 'section-content leaders');
     leaders.forEach(function (one, index) {
       list.appendChild(add(el('li'), el('span', 'leader-rank', number(index + 1)), R.avatarPicture(one.userId, one.name),
-        a(R.profileUrl(one.userId), 'leader-name', one.name), el('span', 'leader-points', number(one.points))));
+        a(R.profileUrl(one.userId), 'leader-name', one.name), R.bcTag(one.membership), el('span', 'leader-points', number(one.points))));
     });
     section.appendChild(list);
   }
@@ -447,13 +451,13 @@
     function drawPrivate(servers, me) {
       privates.classList.remove('hidden');
       head(privates, T('Private Servers'));
-      privates.appendChild(add(el('div', 'section-content private-make'), el('p', null, T('Play this game with friends and people you invite.')), add(el('div', 'button-row'),
-        button(T('Enter Code'), 'btn-secondary btn-sm', function () {
+      privates.appendChild(add(el('div', 'section-content private-make'), el('p', null, T('Play this game with friends and other people you invite.')), add(el('div', 'button-row'),
+        button(T('Enter Code'), 'btn-secondary', function () {
           R.promptBox({ title: T('Enter Code'), label: T('Invite code'), max: 12, yes: T('Add') }).then(function (code) {
             if (code) R.post('my/private-servers/redeem', { code: code }).then(function (result) { changed(result, result.ok && T('You can join {0} now.', result.data.server.name)); });
           });
         }),
-        button(T('Create Private Server'), 'btn-primary btn-sm', function () {
+        button(T('Create Private Server'), 'btn-primary', function () {
           R.promptBox({ title: T('Create Private Server'), label: T('Name'), value: (T('{0}’s server', me.account.name)).slice(0, 40), max: 40, yes: T('Create') }).then(function (name) {
             if (name !== null) R.post('my/private-servers', { placeId: String(game.placeId), name: name.trim() }).then(function (result) { changed(result, result.ok && T('Made {0}.', result.data.server.name)); });
           });
@@ -498,22 +502,19 @@
       var list = el('ul', 'stack-list');
       servers.forEach(function (server) {
         var max = server.maxPlayers || game.maxPlayers;
-        var line = el('li', 'server-row');
-        var info = el('div', 'server-info');
-        info.appendChild(el('p', null, max ? T('{0} of {1} players max', number(server.playing), number(max)) : R.plural(server.playing, 'player', 'players')));
-        if (max) {
-          // One square per place, taken ones filled (as many as fit a glance).
-          var seats = el('span', 'server-seats');
-          for (var i = 0; i < Math.min(max, 40); i++) seats.appendChild(el('i', i < server.playing ? 'on' : null));
-          info.appendChild(seats);
-        }
-        var inIt = el('span', 'server-friends');
-        (friendsIn[server.id] || []).forEach(function (friend) {
-          var link = a(R.profileUrl(friend.userId));
-          link.title = friend.name;
-          inIt.appendChild(add(link, R.avatarPicture(friend.userId, friend.name)));
+        var line = el('li', 'server-row live');
+        var info = add(el('div', 'server-status'), el('p', null, max ? T('{0} of {1} players max', number(server.playing), number(max)) : R.plural(server.playing, 'player', 'players')),
+          button(T('Join'), 'btn-secondary btn-xs', function () { start(server.id); }));
+        // A face for everyone in it: those we know, then plain heads for the rest.
+        var inIt = el('div', 'server-players');
+        var known = (server.players && server.players.length ? server.players : friendsIn[server.id] || []).slice(0, 30);
+        known.forEach(function (player) {
+          var link = a(R.profileUrl(player.userId));
+          link.title = player.name;
+          inIt.appendChild(add(link, R.avatarPicture(player.userId, player.name)));
         });
-        add(line, info, inIt, button(T('Join'), 'btn-secondary btn-sm', function () { start(server.id); }));
+        for (var i = known.length; i < Math.min(server.playing, 30); i++) inIt.appendChild(add(el('span', 'headshot'), icon('person')));
+        add(line, info, inIt);
         list.appendChild(line);
       });
       where.appendChild(list);

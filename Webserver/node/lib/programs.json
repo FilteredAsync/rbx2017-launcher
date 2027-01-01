@@ -1,0 +1,10 @@
+{
+  "3.2.0": {
+    "windows": {
+      "RobloxClient Launcher.exe": "11051577b7313aa8edde4c3bdefb128367619dc66dae8535673a0dcbd68fc464"
+    },
+    "linux": {
+      "radon": "de00b909148aae890884b0886f54c907f733966da128d7022cbf6d2500d04d52"
+    }
+  }
+}

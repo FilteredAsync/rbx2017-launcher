@@ -26,10 +26,13 @@
 // by the converter (lib/luacompat.js); dedicated.js has it made before the
 // first server of a version starts (running, below). Studio's Play Solo asks
 // for the same through its Radon plugin (tools/studio-plugin, lib/studio.js).
+// Asset IDs too big for 2017 get their stand-ins there as well, whatever the
+// switch says (lib/bigids.js).
 
 const fs = require('fs');
 const path = require('path');
 const core = require('./core');
+const bigids = require('./bigids');
 const convertsettings = require('./convertsettings');
 const luacompat = require('./luacompat');
 const luaulower = require('./luaulower');
@@ -40,7 +43,7 @@ const apidump = require('./apidump');
 const specialservice = require('./specialservice');
 
 const DIR = core.rootPath('Server', 'content', 'places', 'running');
-const VERSION = 2; // raise it to have every copy made again
+const VERSION = 3; // raise it to have every copy made again
 
 const LUAU_MARKS = new Set(['luau', 'strict', 'nonstrict', 'nocheck', 'native', 'optimize']);
 
@@ -89,7 +92,7 @@ function modeByLook(text) {
 // For Studio's plugin (tools/studio-plugin/Radon.lua), which has no patterns
 // like these: plain texts one of which is in every script that may need
 // something here. It asks for those, and is told when one needs nothing.
-const words = [...new Set([...rewriter.WORDS, '--!', '-- !', 'SpecialService', ...METHOD_NAMES.map((name) => `:${name}(`), ':split(', 'Random.new', 'RaycastParams.new', ...MEMBER_NAMES.map((name) => `.${name}`),
+const words = [...new Set([...rewriter.WORDS, '--!', '-- !', 'SpecialService', ...METHOD_NAMES.map((name) => `:${name}(`), ...bigids.METHODS.map((name) => `:${name}(`), ':split(', 'Random.new', 'RaycastParams.new', ...MEMBER_NAMES.map((name) => `.${name}`),
   ...Object.entries(luacompat.LIBRARY).filter(([name]) => name !== 'debug').flatMap(([name, members]) => (['task', 'bit32', 'buffer', 'DateTime', 'OverlapParams'].includes(name) ? [`${name}.`] : Object.keys(members).map((member) => `${name}.${member}`))),
   '+=', '-=', '*=', '/=', '%=', '^=', '..=', '`', 'continue', '//', 'type ', ': ', '= if ', '(if ', 'return if ', ', if ', '::'])];
 const studioSigns = () => ({ sure: rewriter.SURE, quoted: rewriter.QUOTED, words });
@@ -130,7 +133,7 @@ function translate(source, options = {}) {
   }
 }
 const ASKS_SERVICE = `WaitForChild("${specialservice.NAME}")`;
-function translateOne(source, { whole = false, look = true, classes = null }) {
+function translateOne(source, { whole = false, look = true, classes = null, ids = true }) {
   const own = modeOf(source);
   const result = { text: source, changed: false, mode: own, service: false, problems: [] };
   if (own === 'lua51') return result;
@@ -148,6 +151,7 @@ function translateOne(source, { whole = false, look = true, classes = null }) {
     if (mode === 'luau') result.problems = luaulower.leftovers(text);
   }
   if (!converted) result.problems.push(...missing(source));
+  if (ids && bigids.inText(source).size > 0) text = bigids.inScript(text) || text;
   result.text = text;
   result.changed = text !== source;
   result.service = text.includes(ASKS_SERVICE);
@@ -233,7 +237,7 @@ function countWanting(texts, each, converted) {
     each(text, (match, open, className, props, close, found, source) => {
       if (!found) { if (!converted && instanceIn(props)) count++; return match; }
       if (Date.now() > until || modeOf(source) !== null || source.startsWith(luacompat.MARK) || !SIGNS.test(source)) return match;
-      const script = translate(source);
+      const script = translate(source, { ids: false });
       if (script.changed || script.service) count++;
       return match;
     });
@@ -247,7 +251,34 @@ function countWanting(texts, each, converted) {
 // what its scripts use). ask: a switch in the file counts instead. Then the
 // answer has "switch" when there is one, and "wanted" (scripts that would need
 // it) when it is off; bytes is null when the file itself will do.
-function translatePlace(bytes, { whole = false, look = true, on = null, ask = false } = {}) {
+function translatePlace(bytes, options = {}) {
+  const ids = bigids.inPlace(bytes);
+  const result = translateScripts(bytes, options);
+  if (ids.length === 0) return result;
+  bigids.note(ids);
+  const withIds = idScripts((result && result.bytes) || bytes, ids);
+  return withIds ? Object.assign({ scripts: 0, problems: [], onlyIds: !(result && result.bytes) }, result, { bytes: withIds }) : result;
+}
+
+// The scripts of a place that do something with big IDs made ready for 2017
+// -> its file with them, or null.
+function idScripts(bytes, ids) {
+  const withIds = (source) => (modeOf(source) === 'lua51' ? null : bigids.inScript(source, ids));
+  if (rbxbinary.isBinary(bytes)) return rbxbinary.replaceSources(bytes, placefile.SCRIPT_CLASSES, withIds);
+  let changed = false;
+  const pieces = placefile.pieces(rbxbinary.placeXml(bytes).xml).map((piece) => Buffer.from(placefile.replaceItems(piece.toString('latin1'), (match, open, className, props, close) => {
+    const found = placefile.SCRIPT_CLASSES.has(className) ? SOURCE.exec(props) : null;
+    if (!found) return match;
+    const source = found[2] !== undefined ? found[2].replace(/\]\]><!\[CDATA\[/g, '') : placefile.xmlUnescape(found[3]);
+    const text = withIds(source);
+    if (text === null) return match;
+    changed = true;
+    return open + props.slice(0, found.index) + found[1] + cdata(text) + found[4] + props.slice(found.index + found[0].length) + close;
+  }), 'latin1'));
+  return changed ? rbxbinary.placeToStore(Buffer.concat(pieces)).bytes : null;
+}
+
+function translateScripts(bytes, { whole = false, look = true, on = null, ask = false }) {
   const own = ask ? switchIn(bytes) : undefined;
   if (own !== undefined) on = own;
   const extra = own === undefined ? null : { bytes: null, scripts: 0, problems: [], switch: own };
@@ -293,7 +324,7 @@ function translatePlace(bytes, { whole = false, look = true, on = null, ask = fa
         return open + tagged(props) + close;
       }
       if (left(source)) return match;
-      const script = translate(source, { whole, look, classes: [...classes] });
+      const script = translate(source, { whole, look, classes: [...classes], ids: false });
       if (script.service) result.service = true;
       if (script.problems.length > 0) {
         const name = /<string\s+name="Name">([^<]*)<\/string>/.exec(props);
@@ -391,7 +422,7 @@ function current(placeId, place) {
 // copy, or a subplace's, has something newer in it.
 function isOn(placeId, place) {
   if (typeof place.special === 'boolean') return place.special;
-  const uses = (id) => { const info = core.readJsonFile(infoFile(id)); return Boolean(info && info.file); };
+  const uses = (id) => { const info = core.readJsonFile(infoFile(id)); return Boolean(info && info.file && !info.onlyIds); };
   return place.luau === true || uses(placeId) || require('./places').subplacesOf(placeId).some(uses);
 }
 // How much in the game would need it, while it is off.
@@ -413,15 +444,15 @@ function running(placeId, place, file, make) {
   const work = (async () => {
     const { special = null, switchDue = false } = place;
     const result = await make(file, { whole: place.luau === true, look: looks(place), on: special, ask: switchDue });
-    const uses = Boolean(result && result.bytes);
+    const uses = Boolean(result && result.bytes && !result.onlyIds);
     if (switchDue || special === null) place = require('./places').settleSpecial(id, place.version || 1, result ? result.switch : undefined, uses) || place;
     fs.mkdirSync(DIR, { recursive: true });
     const info = { stamp: stamp(place), file: null, scripts: 0, problems: [], madeAt: new Date().toISOString() };
     if (result && result.wanted) info.wanted = result.wanted;
-    if (uses) {
+    if (result && result.bytes) {
       const name = `${id}.${rbxbinary.isBinary(result.bytes) ? 'rbxl' : 'rbxlx'}`;
       if (!core.writeFileAtomic(path.join(DIR, name), result.bytes)) throw new Error('could not save the translated copy');
-      Object.assign(info, { file: `places/running/${name}`, scripts: result.scripts, service: result.service, problems: result.problems.slice(0, 50) });
+      Object.assign(info, { file: `places/running/${name}`, scripts: result.scripts, service: result.service, problems: result.problems.slice(0, 50) }, result.onlyIds ? { onlyIds: true } : {});
     }
     core.writeFileAtomic(infoFile(id), JSON.stringify(info, null, 2));
     return info;
@@ -437,7 +468,7 @@ function soon(placeId, say = () => {}) {
   const place = places.get(placeId);
   if (!place) return Promise.resolve(null);
   return running(placeId, place, places.filePath(place), require('./convertchild')({ assetBytes: null }).runningCopy).then((info) => {
-    if (info.file) say(`${place.name}: ${info.scripts} script${info.scripts === 1 ? '' : 's'} translated for its servers`);
+    if (info.file && info.scripts > 0) say(`${place.name}: ${info.scripts} script${info.scripts === 1 ? '' : 's'} translated for its servers`);
     for (const problem of info.problems) say(`${place.name}: ${problem}`);
     return info;
   }).catch((error) => { say(`${place.name}: could not translate its scripts: ${error.message}`); return null; });
