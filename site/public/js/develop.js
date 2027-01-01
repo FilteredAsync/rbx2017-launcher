@@ -974,7 +974,7 @@
     price.max = 1000;
     price.inputMode = 'numeric';
     var profile = toggle(T('Show on your profile'), game.onProfile, function () { changed(); });
-    var luau = toggle(T('Luau'), game.luau, function () { changed(); });
+    var special = toggle('SpecialService', game.special, function () { changed(); });
     var error = el('p', 'form-error hidden');
     error.setAttribute('role', 'alert');
     var switchLine = function (label, node, words) {
@@ -985,15 +985,15 @@
     var players = R.field(T('Players per server'), most, T('1 to 50'));
     players.classList.add('c-short');
     var whoLine = switchLine(T('Who can play'), access, T('Everyone'));
-    var luauLine = switchLine(T('Luau'), luau, T('For every script in the game.') + ' ');
-    luauLine.querySelector('.field-note').appendChild(R.a('/develop/scripting', null, T('More')));
+    var specialLine = switchLine('SpecialService', special, T('Newer instances, functions and Luau for its scripts.') + ' ' + (game.needsSpecial ? T('This game uses some of it.') + ' ' : ''));
+    specialLine.querySelector('.field-note').appendChild(R.a('/develop/scripting', null, T('More')));
     var priceField = R.field(T('Price in ROBUX'), price, T('25 to 1,000, paid once') + (game.buyers ? '. ' + T('Bought by {0}', R.plural(game.buyers, 'player', 'players')) : ''));
     priceField.classList.add('c-short');
     var bar = el('div', 'c-savebar hidden');
     var yes = R.button(T('Save'), 'btn-primary btn-sm', save);
     add(bar, el('span', null, T('Not saved yet')), R.button(T('Discard'), 'btn-secondary btn-sm', function () { guard = null; show(); }), yes);
     add(form, R.field(T('Name'), name), R.field(T('Description'), about), players,
-      whoLine, priceField, switchLine(T('Show on your profile'), profile, null), luauLine, error);
+      whoLine, priceField, switchLine(T('Show on your profile'), profile, null), specialLine, error);
     add(main, viewHead(T('Settings')), game.enabled ? null : el('div', 'alert', T('An admin turned this game off. Nobody can play it.')), form, bar);
     paintAccess();
 
@@ -1010,7 +1010,7 @@
       if (access.value !== game.access) out.access = access.value;
       if (Number(price.value) !== game.price) out.price = Number(price.value);
       if (profile.on !== game.onProfile) out.onProfile = profile.on;
-      if (typeof game.luau === 'boolean' && luau.on !== game.luau) out.luau = luau.on;
+      if (typeof game.special === 'boolean' && special.on !== game.special) out.special = special.on;
       return out;
     }
     function changed() {

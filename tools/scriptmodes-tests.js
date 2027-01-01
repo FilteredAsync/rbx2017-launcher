@@ -162,6 +162,26 @@ function wholePlace() {
   check('what has a UICorner gets its look folder first', /name="Name">F<\/string>[\s\S]{0,60}<\/Properties>\s*<Item class="Folder"[^>]*>\s*<Properties>\s*<string name="Name">SpecialServiceLook</.test(rbxbinary.placeXml(round.bytes).xml.toString('latin1')), true);
   check('any other StringValue is one', modes.translatePlace(place(saved('Radon:Nothing')), {}), null);
   check('a tag of its own stays', (() => { const out = rbxbinary.placeXml(modes.translatePlace(place(saved('Radon:Highlight', `<BinaryString name="Tags">${Buffer.from('Mine').toString('base64')}</BinaryString>`))).bytes).xml.toString('latin1'); return Buffer.from(/<BinaryString\s+name="Tags">(?:<!\[CDATA\[)?([^<\]]*)/.exec(out)[1], 'base64').toString(); })(), `Mine\0${service.TAG}`);
+
+  // The game's switch, and the one Studio keeps in the place.
+  const newer = script('Script', 'A', 'local a = 1 a += 1');
+  const marked = script('Script', 'B', '--!luau\nlocal b = 1 b += 1');
+  const converted = script('Script', 'C', '--[[2017]] local S = require(game:GetService("ReplicatedStorage"):WaitForChild("SpecialService"))');
+  const flagged = (on, name = 'SpecialService') => `<Item class="BoolValue" referent="RBXF"><Properties><string name="Name">${name}</string><bool name="Value">${on}</bool></Properties></Item>`;
+  check('off: scripts stay as they are, and are counted', (({ bytes, wanted }) => [bytes, wanted])(modes.translatePlace(place(newer, script('Script', 'Z', 'print(1)')), { on: false })), [null, 1]);
+  check('but for those with a mark', (() => { const out = modes.translatePlace(place(newer, marked), { on: false }); const now = texts(out.bytes); return [out.scripts, out.wanted, /\+=/.test(now.A), /\+=/.test(now.B)]; })(), [1, 1, true, false]);
+  check('and what the converter made', (() => { const out = modes.translatePlace(place(newer, converted, saved('Radon:ProximityPrompt')), { on: false }); const now = texts(out.bytes); return [out.service, out.wanted, /\+=/.test(now.A), 'SpecialService' in now]; })(), [true, 1, true, true]);
+  check('newer instances count too', modes.translatePlace(place(saved('Radon:Highlight')), { on: false }).wanted, 1);
+  check('off with nothing newer', modes.translatePlace(place(script('Script', 'Z', 'print(1)')), { on: false }), null);
+  const both = (xml) => [modes.switchIn(xml), modes.switchIn(rbxbinary.placeToStore(xml).bytes)];
+  check('the switch in a place is found', [both(place(newer, flagged(true, 'Other'), flagged(true))), both(place(flagged(false, 'Other'), flagged(false))), both(place(flagged(true, 'Other'))), both(place(newer))],
+    [[true, true], [false, false], [undefined, undefined], [undefined, undefined]]);
+  check('it goes before the game\'s', [
+    modes.translatePlace(place(newer, flagged(true)), { on: false, ask: true }).scripts,
+    (({ bytes, switch: own, wanted }) => [bytes, own, wanted])(modes.translatePlace(place(newer, flagged(false)), { on: true, ask: true })),
+    modes.translatePlace(place(newer, flagged(false)), { on: true }).scripts,
+    (({ bytes, switch: own }) => [bytes, own])(modes.translatePlace(place(script('Script', 'Z', 'print(1)'), flagged(true)), { ask: true })),
+  ], [1, [null, false, 1], 1, [null, true]]);
   const split = modes.translatePlace(place(script('Script', 'A', '--!luau\nlocal a = 1 a += 1\nif t[t[1]]]]><![CDATA[>0 then end')));
   check('a text in two CDATA sections', texts(split.bytes).A.replace(/&gt;/g, '>').includes('if t[t[1]]>0 then end'), true);
   check('the same from a binary file', (() => { const stored = rbxbinary.placeToStore(mixed); const made = modes.translatePlace(stored.bytes); return [rbxbinary.isBinary(stored.bytes), made && made.scripts, made && made.service]; })(), [rbxbinary.isBinary(rbxbinary.placeToStore(mixed).bytes), 2, true]);
@@ -212,15 +232,26 @@ async function server() {
   } }));
   await start();
 
+  const on = async (id) => /On<\/string><bool name="Value">(\w+)</.exec((await ask('GET', `asset/?radon=special&placeId=${id}`)).text)[1];
   const special = async (id, all) => (await ask('GET', `asset/?radon=special&placeId=${id}${all ? '&all=1' : ''}`)).text;
   const says = (xml) => /name="Luau"?>?[\s\S]*?<bool name="Value">(\w+)</.exec(xml) || /Luau<\/string><bool name="Value">(\w+)</.exec(xml);
   check('off at first', [(await ask('GET', 'api/launcher/creator/games', { headers: as('Ann') })).status, says(await special(3000))[1]], [200, 'false']);
   check('the module only when asked for', [(await special(3000)).includes('SpecialServiceClient'), (await special(3000, true)).includes('SpecialServiceClient'), (await special('nope', true)).includes('SpecialServiceClient')], [false, true, true]);
 
   check('only its owner can turn it on', (await ask('POST', 'api/launcher/creator/games/3000', { headers: as('Bengt'), body: { luau: true } })).status >= 400, true);
-  const on = await ask('POST', 'api/launcher/creator/games/3000', { headers: as('Ann'), body: { luau: true } });
-  check('turned on', [on.status, on.json.game.luau, says(await special(3000))[1]], [200, true, 'true']);
-  const made = await until(() => info(3000));
+  // An older game nobody decided for goes by what it uses, until its copy is made.
+  const stored = () => JSON.parse(fs.readFileSync(path.join(root, 'Webserver', 'node', 'data', 'places.json'), 'utf8')).places;
+  const older = await modes.soon('3000');
+  check('an older game that uses something newer stays on', [older.scripts, stored()['3000'].special, await on(3000), await on(3001)], [1, true, 'true', 'true']);
+  const switched = await ask('POST', 'api/launcher/creator/games/3000', { headers: as('Ann'), body: { special: false } });
+  check('its owner turns it off', [switched.status, switched.json.game.special, await on(3000), await on(3001)], [200, false, 'false', 'false']);
+  const plain = await until(() => { const now = info(3000); return now && now.stamp.split(':')[2] === 'off' ? now : null; });
+  check('then its servers run the game\'s own file', plain && [plain.file, plain.wanted], [null, 1]);
+  check('and the page can say that the game uses some of it', (await ask('GET', 'api/launcher/creator/games', { headers: as('Ann') })).json.games.map((game) => [game.special, game.needsSpecial]), [[false, true]]);
+  check('/manage too', (await ask('GET', 'api/places', { headers: HOST })).json.places.map((one) => [one.placeId, one.specialOn, one.needsSpecial]), [['3000', false, true], ['3001', undefined, false]]);
+  const turned = await ask('POST', 'api/launcher/creator/games/3000', { headers: as('Ann'), body: { luau: true } });
+  check('turned on', [turned.status, turned.json.game.luau, says(await special(3000))[1], await on(3000)], [200, true, 'true', 'true']);
+  const made = await until(() => { const now = info(3000); return now && now.stamp.split(':')[2] === '1' ? now : null; });
   check('its servers\' copy is made at once', made && [made.file, made.scripts, fs.existsSync(path.join(PLACES, 'running', path.basename(made.file || 'x'))), made.problems], ['places/running/3000.rbxl', 1, true, []]);
   check('and its subplace\'s', [Boolean(await until(() => info(3001))), says(await special(3001))[1]], [true, 'true']);
 
@@ -242,7 +273,7 @@ async function server() {
   check('nobody can keep it busy', [many.some((one) => one.status === 200), many.some((one) => one.status === 429), (await translate({ placeId: 0, scripts: ['print(1)'] })).scripts.length], [true, true, 1]);
 
   const off = await ask('POST', 'api/places/3000', { headers: HOST, body: { luau: false } });
-  check('/manage turns it off', [off.status, off.json.place.luau], [200, false]);
+  check('/manage turns it off', [off.status, off.json.place.luau, off.json.place.special], [200, false, true]);
   const flag = () => ((info(3000) || {}).stamp || '').split(':')[2];
   check('and a new copy is made', await until(() => flag() === '0'), true);
   await ask('POST', 'api/places/3000', { headers: HOST, body: { converter: { luau: false } } });

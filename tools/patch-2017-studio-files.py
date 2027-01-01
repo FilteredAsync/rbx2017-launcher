@@ -1,5 +1,6 @@
 """Make Studio's own files fit the Studio we have (RobloxStudioBeta.exe 0.299),
-and add Radon's plugin (tools/studio-plugin).
+and add Radon's plugin (tools/studio-plugin) and the "Radon Only" settings
+(tools/studio-addon, which Studio loads as one of its picture formats).
 
 Some things in Studio/ come from another build than the exe:
 
@@ -14,6 +15,9 @@ Some things in Studio/ come from another build than the exe:
     has them, so they are copied from Client/.
   - So are the R15 body and its animations under the names this exe asks for.
     Without them Studio crashes on Play for everyone with an R15 avatar.
+
+The settings complete and check scripts with the client's list of the API,
+which goes beside Studio as apidump.txt.
 
     python tools/patch-2017-studio-files.py                    (Studio/ and Client/)
     python tools/patch-2017-studio-files.py <Studio> <Client>  (other folders)
@@ -33,6 +37,7 @@ OLD_TERRAIN = '!StudioEnableHomeTerrainButtons'
 TEXTURES = 'PlatformContent/pc/textures'
 R15 = ['content/fonts/characterR15.rbxm', 'content/fonts/humanoidAnimateR15_4.rbxm']
 PLUGIN = Path(__file__).resolve().parent / 'studio-plugin'
+ADDON = Path(__file__).resolve().parent / 'studio-addon' / 'radonstudio.dll'
 
 ACTION = re.compile(r'[ \t]*<addaction\b[^>]*?/>[ \t]*\r?\n?')
 EMPTY_GROUP = re.compile(r'[ \t]*<Group\b[^>]*>(?:\s|<addseparator\b[^>]*/>)*</Group>[ \t]*\r?\n?')
@@ -80,14 +85,18 @@ def plugin_files():
     return files
 
 
-def old_plugin_files(studio):
-    return [name for name, content in plugin_files().items() if not (studio / name).is_file() or (studio / name).read_bytes() != content]
+def addon_files(client):
+    return {'Plugins/Qt5/imageformats/radonstudio.dll': ADDON.read_bytes(), 'apidump.txt': (client / 'apidump.txt').read_bytes()}
+
+
+def old_files(studio, files):
+    return [name for name, content in files.items() if not (studio / name).is_file() or (studio / name).read_bytes() != content]
 
 
 def left_to_do(studio, client):
     """What a run would still change, for tools/build-client-files.py."""
     _, buttons = ribbon((studio / 'RobloxStudioRibbon.xml').read_bytes().decode('utf-8'))
-    return buttons + [str(file) for file in missing_files(studio, client)] + old_plugin_files(studio)
+    return buttons + [str(file) for file in missing_files(studio, client)] + old_files(studio, {**plugin_files(), **addon_files(client)})
 
 
 def main():
@@ -105,11 +114,12 @@ def main():
         (studio / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(client / name, studio / name)
     print('missing files:', f'copied {", ".join("/".join(name.parts[-2:]) for name in files)}' if files else 'already done')
-    ours = old_plugin_files(studio)
-    for name in ours:
-        (studio / name).parent.mkdir(parents=True, exist_ok=True)
-        (studio / name).write_bytes(plugin_files()[name])
-    print("Radon's plugin:", f'wrote {", ".join(ours)}' if ours else 'already done')
+    for title, files in (("Radon's plugin:", plugin_files()), ('Radon Only settings:', addon_files(client))):
+        old = old_files(studio, files)
+        for name in old:
+            (studio / name).parent.mkdir(parents=True, exist_ok=True)
+            (studio / name).write_bytes(files[name])
+        print(title, f'wrote {", ".join(old)}' if old else 'already done')
 
 
 if __name__ == '__main__':

@@ -44,8 +44,9 @@ static void fillTables() {
 // Where the functions are in those tables (d3d11.h's order).
 enum DeviceSlot { CreateBufferSlot = 3, CreateTexture2DSlot = 5, CreateViewSlot = 7, CreateVertexShaderSlot = 12, CreatePixelShaderSlot = 15, CheckSamplesSlot = 30 };
 enum ContextSlot {
-  SetPixelShaderSlot = 9, SetVertexShaderSlot = 11, DrawIndexedSlot = 12, DrawSlot = 13, MapSlot = 14,
-  DrawInstancedSlot = 20, SetTargetsSlot = 33, SetDepthStateSlot = 36, UpdateSlot = 48, ClearDepthSlot = 53,
+  SetViewsSlot = 8, SetPixelShaderSlot = 9, SetVertexShaderSlot = 11, DrawIndexedSlot = 12, DrawSlot = 13, MapSlot = 14,
+  DrawInstancedSlot = 20, SetTargetsSlot = 33, SetDepthStateSlot = 36,
+  SetPortsSlot = 44, CopyPartSlot = 46, CopySlot = 47, UpdateSlot = 48, ClearColorSlot = 50, ClearDepthSlot = 53, ResolveSlot = 57,
 };
 template <class... A> static HRESULT device(int slot, A... a) {
   return ((HRESULT(STDMETHODCALLTYPE*)(A...))gDeviceReal[slot])(a...);
@@ -97,9 +98,11 @@ static HRESULT STDMETHODCALLTYPE onCreatePixelShader(ID3D11Device* d, const void
 
 // --- what the game makes -----------------------------------------------------------------------
 
-// The world's depth has to be readable for us.
+// The world's depth has to be readable for us, and its picture when it has more than one sample (hlsl/seams.hlsl).
 static HRESULT STDMETHODCALLTYPE onCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* wish, const D3D11_SUBRESOURCE_DATA* data, ID3D11Texture2D** out) {
-  if (wish && !gInside && wish->Format == DXGI_FORMAT_R32_TYPELESS && wish->BindFlags == D3D11_BIND_DEPTH_STENCIL && wish->Usage == D3D11_USAGE_DEFAULT) {
+  if (wish && !gInside) scaleMade(*wish);
+  if (wish && !gInside && wish->Usage == D3D11_USAGE_DEFAULT && ((wish->Format == DXGI_FORMAT_R32_TYPELESS && wish->BindFlags == D3D11_BIND_DEPTH_STENCIL)
+      || (wish->SampleDesc.Count > 1 && wish->Format == DXGI_FORMAT_R8G8B8A8_UNORM && wish->BindFlags == D3D11_BIND_RENDER_TARGET))) {
     D3D11_TEXTURE2D_DESC readable = *wish;
     readable.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
     HRESULT result = device(CreateTexture2DSlot, d, (const D3D11_TEXTURE2D_DESC*)&readable, data, out);
@@ -121,6 +124,7 @@ static HRESULT STDMETHODCALLTYPE onCreateView(ID3D11Device* d, ID3D11Resource* r
   if (FAILED(result) || !out || !*out || !resource || gInside) return result;
   D3D11_RESOURCE_DIMENSION shape;
   resource->GetType(&shape);
+  if (shape == D3D11_RESOURCE_DIMENSION_TEXTURE2D) scaleSaw(*out, (ID3D11Texture2D*)resource);
   if (shape == D3D11_RESOURCE_DIMENSION_TEXTURE3D) {
     D3D11_TEXTURE3D_DESC desc;
     ((ID3D11Texture3D*)resource)->GetDesc(&desc);
@@ -145,6 +149,7 @@ static ID3D11VertexShader* gVertexShader;
 static ID3D11DepthStencilState* gDepthState;
 static bool gSolid; // what is drawn now also writes the depth
 static Kind gSurface = Other, gShape = Other;
+static bool gScaled; // scale.cpp is asked
 
 static bool busy() { return gLevel || dlssWanted(); }
 
@@ -220,7 +225,8 @@ static bool isWorld(ID3D11RenderTargetView* color, ID3D11DepthStencilView* depth
 }
 
 static void STDMETHODCALLTYPE onSetTargets(ID3D11DeviceContext* c, UINT count, ID3D11RenderTargetView* const* views, ID3D11DepthStencilView* depth) {
-  if (!gInside && busy()) {
+  ID3D11RenderTargetView* ours[8];
+  if (!gInside && (busy() || gScaled)) {
     if (gWorld && gSawSky && !gDone) drawNow();
     if (gWorld && gDone) {
       gInside = true;
@@ -231,15 +237,63 @@ static void STDMETHODCALLTYPE onSetTargets(ID3D11DeviceContext* c, UINT count, I
     }
     ID3D11RenderTargetView* color = count && views ? views[0] : nullptr;
     gWorld = color && depth && isWorld(color, depth);
+    if (gScaled) {
+      gInside = true;
+      if (scaleTargets(gWorld, count, views, depth, ours)) {
+        views = ours;
+        color = ours[0];
+        if (gWorld) isWorld(color, depth);
+      }
+      gInside = false;
+    }
     if (gWorld) { gColorView = color; gDepthView = depth; }
   }
   context(SetTargetsSlot, c, count, views, depth);
+}
+
+// With the world smaller than the window (scale.cpp) the calls below are for the small pictures.
+static void STDMETHODCALLTYPE onSetViews(ID3D11DeviceContext* c, UINT start, UINT count, ID3D11ShaderResourceView* const* views) {
+  ID3D11ShaderResourceView* ours[16];
+  if (!gInside && views && count <= 16) {
+    for (UINT i = 0; i < count; i++) ours[i] = views[i] ? scaleView(views[i]) : nullptr;
+    views = ours;
+  }
+  context(SetViewsSlot, c, start, count, views);
+}
+static void STDMETHODCALLTYPE onSetPorts(ID3D11DeviceContext* c, UINT count, const D3D11_VIEWPORT* ports) {
+  D3D11_VIEWPORT port;
+  if (!gInside && count == 1) { scalePort(port = *ports); ports = &port; }
+  context(SetPortsSlot, c, count, ports);
+}
+static void STDMETHODCALLTYPE onClearColor(ID3D11DeviceContext* c, ID3D11RenderTargetView* view, const FLOAT* color) {
+  context(ClearColorSlot, c, gInside ? view : scaleColor(view), color);
+}
+static void STDMETHODCALLTYPE onCopy(ID3D11DeviceContext* c, ID3D11Resource* to, ID3D11Resource* from) {
+  if (!gInside) { gInside = true; scaleCopy(to, from, true); gInside = false; }
+  context(CopySlot, c, to, from);
+}
+static void STDMETHODCALLTYPE onCopyPart(ID3D11DeviceContext* c, ID3D11Resource* to, UINT part, UINT x, UINT y, UINT z, ID3D11Resource* from, UINT fromPart, const D3D11_BOX* box) {
+  if (!gInside) { gInside = true; scaleCopy(to, from, false); gInside = false; }
+  context(CopyPartSlot, c, to, part, x, y, z, from, fromPart, box);
+}
+static void STDMETHODCALLTYPE onResolve(ID3D11DeviceContext* c, ID3D11Resource* to, UINT part, ID3D11Resource* from, UINT fromPart, DXGI_FORMAT format) {
+  if (!gInside) { gInside = true; scaleCopy(to, from, true); gInside = false; }
+  context(ResolveSlot, c, to, part, from, fromPart, format);
+}
+static void scaleHooks() {
+  static struct { ContextSlot at; void* other; } entries[] = { { SetViewsSlot, (void*)onSetViews }, { SetPortsSlot, (void*)onSetPorts }, { ClearColorSlot, (void*)onClearColor },
+                                                               { CopySlot, (void*)onCopy }, { CopyPartSlot, (void*)onCopyPart }, { ResolveSlot, (void*)onResolve } };
+  if (gScaled == scaleOn()) return;
+  gScaled = !gScaled;
+  for (auto& entry : entries) std::swap(gContextTable[entry.at], entry.other);
 }
 
 static void STDMETHODCALLTYPE onClearDepth(ID3D11DeviceContext* c, ID3D11DepthStencilView* view, UINT flags, FLOAT depth, UINT8 stencil) {
   if (!gInside) {
     gInside = true;
     settingsLook();
+    scaleHooks();
+    if (gScaled) view = scaleClear(view);
     toastNewFrame();
     gInside = false;
     if (!busy()) gWorld = false; // switched off: from here on nobody looks at what the game draws on
@@ -274,17 +328,24 @@ static void STDMETHODCALLTYPE onUpdate(ID3D11DeviceContext* c, ID3D11Resource* r
       if (resource == gBlockBuffer && gWorld) {
         const GameBlock* block = (const GameBlock*)data;
         if (block->view[3][0] || block->view[3][1] || block->view[3][2]) {
-          gFrame.game = gFrame.drawn = *block;
-          gHaveBlock = true;
-          if (!gDone && dlssOn()) {
-            dlssShake(gFrame.drawn);
-            data = &gFrame.drawn;
+          gFrame.game = *block;
+          if (gLevel && !gBroken) { // no dark lines along the edges of parts: what Lighting.Outlines = false does
+            gFrame.game.outline[0] = 0;
+            gFrame.game.outline[1] = 1;
           }
+          gFrame.drawn = gFrame.game;
+          data = &gFrame.drawn;
+          gHaveBlock = true;
+#ifdef RADONFX_TESTS
+          testBlock(gFrame.drawn);
+#endif
+          if (!gDone && dlssOn()) dlssShake(gFrame.drawn);
         }
       }
     }
     sunWrote(resource);
   }
+  if (gScaled && !gInside && data && !box) data = scaleConstants(resource, data);
   context(UpdateSlot, c, resource, part, box, data, row, slice);
 }
 
@@ -321,17 +382,27 @@ static bool before() {
   return gSurface != Shade || gBroken || !gLevel;
 }
 
+static void after() {
+  if (gInside || !gScaled || !scaleLast()) return;
+  gInside = true;
+  scaleEnlarge();
+  gInside = false;
+}
+
 static void STDMETHODCALLTYPE onDrawIndexed(ID3D11DeviceContext* c, UINT count, UINT start, INT base) {
   if (before()) context(DrawIndexedSlot, c, count, start, base);
+  after();
   if (gInside || !gWorld || !gSolid || gSawSky || gShape < Still) return;
   if (gLevel >= Medium) sunSaw(gVertexShader, gShape, gSurface, count, start, base);
   if (gShape == Moving && dlssOn()) movesSaw(gVertexShader, count, start, base);
 }
 static void STDMETHODCALLTYPE onDraw(ID3D11DeviceContext* c, UINT count, UINT start) {
   if (before()) context(DrawSlot, c, count, start);
+  after();
 }
 static void STDMETHODCALLTYPE onDrawInstanced(ID3D11DeviceContext* c, UINT count, UINT instances, UINT start, INT base, UINT first) {
   if (before()) context(DrawInstancedSlot, c, count, instances, start, base, first);
+  after();
 }
 
 void hook(ID3D11Device* d, ID3D11DeviceContext* c) {

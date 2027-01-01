@@ -1,7 +1,7 @@
 'use strict';
 
 // The only bridge between the window and the launcher's main process.
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 contextBridge.exposeInMainWorld('launcher', {
   // The pages can be newer than this launcher (interface.js). bridge says what
@@ -24,7 +24,10 @@ contextBridge.exposeInMainWorld('launcher', {
   setOptions: (change) => ipcRenderer.invoke('options:set', change),
   accountSettings: (change) => ipcRenderer.invoke('account:settings', change || null),
   onPlayFailed: (callback) => ipcRenderer.on('play-failed', (event, info) => callback(info)),
-  onPlayEmbed: (callback) => ipcRenderer.on('play-embed', (event, info) => callback(info)),
+  onPlayEmbed: (callback) => ipcRenderer.on('play-embed', (event, info) => {
+    callback(info);
+    if (info.state === 'embedded') setTimeout(() => webFrame.clearCache(), 1000); // the pictures of the pages before
+  }),
   onOpenView: (callback) => ipcRenderer.on('open-view', (event, name) => callback(name)),
   openLauncherLog: () => ipcRenderer.invoke('open:launcher-log'),
   storage: () => ipcRenderer.invoke('storage:scan'),
@@ -100,6 +103,10 @@ contextBridge.exposeInMainWorld('launcher', {
   setEffect: (id, change) => ipcRenderer.invoke('shaders:effect', id, change),
   removeEffect: (id) => ipcRenderer.invoke('shaders:remove', id),
   saveExampleEffect: () => ipcRenderer.invoke('shaders:example'),
+  importPack: () => ipcRenderer.invoke('shaders:pack-import'),
+  setPack: (id, change) => ipcRenderer.invoke('shaders:pack', id, change),
+  packPicture: (id) => ipcRenderer.invoke('shaders:pack-picture', id),
+  removePack: (id) => ipcRenderer.invoke('shaders:pack-remove', id),
   onShadersNote: (callback) => ipcRenderer.on('shaders-note', (event, text) => callback(text)),
   addMusic: () => ipcRenderer.invoke('music:add'),
   removeMusic: (id) => ipcRenderer.invoke('music:remove', id),

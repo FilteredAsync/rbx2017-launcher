@@ -30,7 +30,7 @@ const SIZES = {
   avatar: ['30x30', '48x48', '60x60', '75x75', '100x100', '110x110', '140x140', '150x150', '150x200', '180x180', '250x250',
     '352x352', '420x420', '720x720'],
   headshot: ['48x48', '50x50', '60x60', '75x75', '100x100', '110x110', '150x150', '180x180', '352x352', '420x420', '720x720'],
-  bundle: ['150x150', '420x420'],
+  bundle: ['150x150', '250x250', '420x420'],
 };
 
 const ENDPOINTS = {
@@ -111,13 +111,15 @@ async function download(kind, id, size) {
 // Hats and accessories, shirts, pants, heads, gear, body parts. Not faces and
 // T-shirts: how big they are and where they sit is part of the picture.
 const CUT_TYPES = new Set([8, 11, 12, 17, 19, 27, 28, 29, 30, 31, 41, 42, 43, 44, 45, 46, 47]);
-const ITEM_SIZES = [420, 150];
+const ITEM_SIZES = [420, 250, 150];
 const LATER_PAUSE_MS = 1500; // between two pictures made in the background
 const MAX_LATER = 400;
 const MAX_NOW = 3;
 const RETRY_MS = 6 * 3600 * 1000;
 
-const itemFile = (kind, id, how, size) => path.join(core.cacheDir('thumbs'), `${kind}-${id}-${how}-${size}.png`);
+// The 2 is for the sharper ones since 3.1.0; those from before are shown until theirs are made.
+const itemFile = (kind, id, how, size) => path.join(core.cacheDir('thumbs'), `${kind}-${id}-${how}2-${size}.png`);
+const before = (kind, id, how) => ['420', '150'].map((size) => path.join(core.cacheDir('thumbs'), `${kind}-${id}-${how}-${size}.png`));
 
 function kept(file) {
   try {
@@ -161,6 +163,7 @@ async function makeItem(kind, id, how) {
     return null;
   }
   ITEM_SIZES.forEach((size, i) => core.writeFileAtomic(itemFile(kind, id, how, size), made[i]));
+  for (const file of before(kind, id, how)) fs.rmSync(file, { force: true });
   return made;
 }
 
@@ -192,18 +195,21 @@ function makeLater(kind, id, how) {
 async function itemPicture(kind, id, size, type) {
   const [w, h] = size.split('x').map(Number);
   if (w !== h || w > 420 || (kind === 'asset' ? !CUT_TYPES.has(type) : kind !== 'bundle')) return null;
-  const at = w > ITEM_SIZES[1] ? 0 : 1;
+  const at = ITEM_SIZES.findLastIndex((edge) => edge >= w);
   const file = (how) => itemFile(kind, id, how, ITEM_SIZES[at]);
   const figure = kind === 'bundle' ? kept(file('figure')) : null;
   if (figure) return { ok: true, bytes: figure };
   const better = kind === 'bundle' && Boolean(figures && figures.on()) && !triedLately(kind, id, 'figure');
   if (better) makeLater(kind, id, 'figure');
+  const last = (how) => kept(before(kind, id, how)[w > 150 ? 0 : 1]);
+  const drawn = kind === 'bundle' ? last('figure') : null;
+  if (drawn) return { ok: true, bytes: drawn, soon: better };
   const cut = kept(file('cut'));
   if (cut) return { ok: true, bytes: cut, soon: better };
   if (triedLately(kind, id, 'cut')) return null;
   // A page full of items whose pictures are from before: a few are made while
   // the page waits, the others later.
-  const old = makingNow >= MAX_NOW ? [size, '420x420', '150x150'].map((one) => kept(path.join(core.cacheDir('thumbs'), `${kind}-${id}-${one}.png`))).find(Boolean) : null;
+  const old = last('cut') || (makingNow >= MAX_NOW ? [size, '420x420', '150x150'].map((one) => kept(path.join(core.cacheDir('thumbs'), `${kind}-${id}-${one}.png`))).find(Boolean) : null);
   if (old) {
     makeLater(kind, id, 'cut');
     return { ok: true, bytes: old, soon: true };
@@ -219,9 +225,10 @@ async function itemPicture(kind, id, size, type) {
 
 // -> { ok: true, bytes, soon } or { ok: false, message }
 async function thumbnail(kind, id, width, height, type = 0) {
-  const size = pickSize(kind, width, height);
+  let size = pickSize(kind, width, height);
   const item = await itemPicture(kind, id, size, type);
   if (item) return item;
+  if (kind === 'bundle' && size === '250x250') size = '420x420'; // Roblox has none of that size
   const file = path.join(core.cacheDir('thumbs'), `${kind}-${id}-${size}.png`);
   const missing = `${file}.missing`;
   try {

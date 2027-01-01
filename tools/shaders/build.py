@@ -23,13 +23,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TARGET = HERE.parent.parent / 'Webserver' / 'node' / 'shaders' / 'radonfx.dll'
 HELPER = TARGET.with_name('radondlss.exe')
-SOURCES = ['main', 'calls', 'passes', 'sun', 'effects', 'settings', 'menu', 'toast', 'dlss', 'moves']
+PACK_KEY = HERE.parent.parent / 'Launcher' / 'effects' / 'pack-key.txt'
+SOURCES = ['main', 'calls', 'passes', 'sun', 'effects', 'pack', 'settings', 'menu', 'toast', 'dlss', 'moves', 'scale']
 
 
 def jobs(tests):
     """Every shader: the name in the C++, its file, its kind and what is defined for it."""
     plain = [('Normal', 'normal'), ('ShadeBlur', 'shadeblur'), ('ShadowBlur', 'shadowblur'), ('AirBlur', 'airblur'), ('Bounce', 'bounce'),
-             ('GlowDown', 'glowdown'), ('GlowUp', 'glowup'), ('Edges', 'edges'), ('Depth', 'depth'), ('Round', 'round'), ('Sunny', 'sunny'), ('Hide', 'hide'),
+             ('GlowDown', 'glowdown'), ('GlowUp', 'glowup'), ('Edges', 'edges'), ('Seams', 'seams'), ('Half', 'half'), ('Depth', 'depth'), ('Round', 'round'), ('Sunny', 'sunny'), ('Hide', 'hide'),
              ('Skyline', 'skyline'), ('MirrorBlur', 'mirrorblur')]
     out = [(name, file, 'cs', {}) for name, file in plain]
     out += [('DepthSamples', 'depth', 'cs', {'SAMPLES': 1}), ('MirrorBlurAgain', 'mirrorblur', 'cs', {'AGAIN': 1})]
@@ -39,7 +40,7 @@ def jobs(tests):
         out += [(f'{name}{q}', file, 'cs', {'Q': q}) for q in levels]
     out += [(f'Smooth{wide}', 'smooth', 'cs', {'WIDE': wide}) for wide in (1, 2, 4)]
     out += [(f'Mark{name}', 'mark', 'ps', {'VALUE': value}) for name, value in [('Mirror', 0.6), ('Metal', 0.4), ('Polished', 0.25), ('Plastic', 0.1)]]
-    out += [('FullVS', 'fullvs', 'vs', {}), ('FullPS', 'fullps', 'ps', {}), ('Sign', 'sign', 'ps', {}), ('CardVS', 'card', 'vs', {'VS': 1}), ('CardPS', 'card', 'ps', {})]
+    out += [('FullVS', 'fullvs', 'vs', {}), ('FullPS', 'fullps', 'ps', {}), ('Enlarge', 'enlarge', 'ps', {}), ('Sign', 'sign', 'ps', {}), ('CardVS', 'card', 'vs', {'VS': 1}), ('CardPS', 'card', 'ps', {})]
     if tests:
         out.append(('Show', 'show', 'cs', {}))
     return out
@@ -148,24 +149,37 @@ def write_tables(work, more=()):
     (work / 'effecthead.inc').write_text(f'static const char kEffectHead[] = R"RADON({head})RADON";\n', newline='\n')
 
 
+def write_pack_key(work, file):
+    """The public key shader packs are checked with (pack.js key) -> packkey.inc; without one none is taken."""
+    key = bytes.fromhex(file.read_text(encoding='utf8').strip()) if file.exists() else b''
+    if len(key) not in (0, 64):
+        raise SystemExit(f'{file} is not a key.')
+    (work / 'packkey.inc').write_text(f'static const bool kHavePackKey = {"true" if key else "false"};\nstatic const unsigned char kPackKey[64] = {{{",".join(map(str, key)) or "0"}}};\n', newline='\n')
+    print('shader packs:', hashlib.sha256(key).hexdigest()[:16] if key else 'no key, so none is taken (pack.js key)')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--tests', action='store_true')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--out', type=Path)
     parser.add_argument('--work', type=Path, help='keeps compiled shaders there for the next time')
+    parser.add_argument('--pack-key', type=Path, default=PACK_KEY, help='another public key for shader packs, for tests')
     options = parser.parse_args()
     if options.tests and not options.out:
         raise SystemExit('A test build needs --out: it does not belong into the repo.')
+    if options.pack_key != PACK_KEY and not options.out:
+        raise SystemExit('Another key only with --out: the one in the repo is made with ours.')
     fxc, env, env64 = tools()
     with tempfile.TemporaryDirectory() as temporary:
         work = (options.work or Path(temporary)).resolve()
         work.mkdir(parents=True, exist_ok=True)
         compile_shaders(fxc, work, options.tests)
         write_tables(work, [build_standin(fxc, env, work, options.out.resolve().with_name('standin.exe'))] if options.tests else [])
+        write_pack_key(work, options.pack_key)
         helper = build_helper(env64, work)
         code = compile_cpp(env, 'src', SOURCES + (['tests'] if options.tests else []), work / 'radonfx.dll', work, ['/LD'] + (['/DRADONFX_TESTS'] if options.tests else []),
-                           ['/DEF:radonfx.def', 'dxguid.lib', 'user32.lib', 'gdi32.lib', 'dxgi.lib', 'advapi32.lib'])
+                           ['/DEF:radonfx.def', 'dxguid.lib', 'user32.lib', 'gdi32.lib', 'dxgi.lib', 'advapi32.lib', 'bcrypt.lib'])
         target = options.out or TARGET
         both = [(target, code), (target.with_name(HELPER.name), helper)]
         if options.check:

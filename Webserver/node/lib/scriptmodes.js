@@ -2,21 +2,24 @@
 
 // Luau and newer functions in games made with Studio 2017.
 //
-// The 2017 engine runs Lua 5.1. A script that uses what came later works all
-// the same: one with Luau in it, or a call of a newer function (table.find,
-// task.wait, Raycast...), would only stop with an error there, so it is
-// translated. The first line of a script can say it outright:
+// The 2017 engine runs Lua 5.1. In a game with SpecialService turned on, a
+// script that uses what came later works all the same: one with Luau in it, or
+// a call of a newer function (table.find, task.wait, Raycast...), would only
+// stop with an error there, so it is translated. The switch is on Develop
+// (Configure), on /manage and in Studio, which keeps it in the place: a
+// BoolValue "SpecialService", read when a new version comes. Off, scripts are
+// left as they are, but for those whose first line asks for it:
 //
 //   --!luau        the script is written in Luau (as is one that starts with
 //                  Luau's own --!strict, --!nonstrict, --!nocheck, --!native)
 //   --!backports   still Lua, with newer functions
 //   --!lua51       it runs exactly as it is written
 //
-// and a game's "luau" setting (Develop, Configure, and /manage) makes every
-// script Luau. game:GetService("SpecialService") works in all of them
-// (lib/specialservice.js), and so do its newer instances: in a game that uses
-// a ProximityPrompt or a UICorner, every script can treat it like any other
-// object (lib/specialservice/rewrite.js).
+// (A game's older "luau" setting makes every script Luau.) With it come the
+// newer instances: in a game that uses a ProximityPrompt or a UICorner, every
+// script can treat it like any other object (lib/specialservice/rewrite.js),
+// and game:GetService("SpecialService") has Radon's own functions
+// (lib/specialservice.js).
 //
 // Studio keeps the maker's own file. A server of the game runs a copy of it,
 // Server/content/places/running/<placeId>.rbxl, with those scripts translated
@@ -193,12 +196,66 @@ function tagged(props) {
   return found ? props.replace(TAGS, () => text) : props + text;
 }
 
+// The switch Studio's plugin keeps in a place: a BoolValue "SpecialService".
+// -> true, false or undefined (it has none).
+function switchIn(bytes) {
+  if (!rbxbinary.isBinary(bytes)) {
+    for (const [, props] of bytes.toString('latin1').matchAll(/<Item\s+class="BoolValue"[^>]*>\s*<Properties>([\s\S]*?)<\/Properties>/g)) {
+      if (props.includes(`<string name="Name">${specialservice.NAME}</string>`)) return /<bool\s+name="Value">\s*true/.test(props);
+    }
+    return undefined;
+  }
+  let type = -1;
+  const found = {};
+  for (const chunk of rbxbinary.reader.chunks(bytes)) {
+    if (chunk.name !== 'INST' && (chunk.name !== 'PROP' || type < 0)) continue;
+    const data = rbxbinary.reader.chunkData(bytes, chunk);
+    const name = data.toString('latin1', 8, 8 + data.readUInt32LE(4));
+    if (chunk.name === 'INST') { if (name === 'BoolValue') type = data.readInt32LE(0); continue; }
+    if (data.readInt32LE(0) === type && (name === 'Name' || name === 'Value')) found[name] = data.subarray(9 + name.length); // (a byte for the property's type)
+  }
+  if (!found.Name || !found.Value) return undefined;
+  for (let at = 0, i = 0; at + 4 <= found.Name.length; i++) {
+    const length = found.Name.readUInt32LE(at);
+    if (found.Name.toString('latin1', at + 4, at + 4 + length) === specialservice.NAME) return found.Value[i] === 1;
+    at += 4 + length;
+  }
+  return undefined;
+}
+
+// How many scripts and newer instances would need the switch, while it is off
+// (looked for three seconds at most: a server may be waiting to start). The
+// instances of a converted place work without it.
+function countWanting(texts, each, converted) {
+  const until = Date.now() + 3000;
+  let count = 0;
+  for (const text of texts) {
+    each(text, (match, open, className, props, close, found, source) => {
+      if (!found) { if (!converted && instanceIn(props)) count++; return match; }
+      if (Date.now() > until || modeOf(source) !== null || source.startsWith(luacompat.MARK) || !SIGNS.test(source)) return match;
+      const script = translate(source);
+      if (script.changed || script.service) count++;
+      return match;
+    });
+  }
+  return count;
+}
+
 // A place's file -> null when its servers can run it as it is, else
 // { bytes, scripts, service, problems: ["Script: what is left"] }.
-function translatePlace(bytes, { whole = false, look = true } = {}) {
-  if (!whole && !mayNeed(bytes)) return null;
+// on: the game's switch (null: an older game that never had one, so it goes by
+// what its scripts use). ask: a switch in the file counts instead. Then the
+// answer has "switch" when there is one, and "wanted" (scripts that would need
+// it) when it is off; bytes is null when the file itself will do.
+function translatePlace(bytes, { whole = false, look = true, on = null, ask = false } = {}) {
+  const own = ask ? switchIn(bytes) : undefined;
+  if (own !== undefined) on = own;
+  const extra = own === undefined ? null : { bytes: null, scripts: 0, problems: [], switch: own };
+  if (on === false) whole = look = false;
+  if (!whole && !mayNeed(bytes)) return extra;
   const { xml } = rbxbinary.placeXml(bytes);
   const result = { scripts: 0, service: false, problems: [] };
+  if (own !== undefined) result.switch = own;
   let objects = 0;
   const each = (text, change) => placefile.replaceItems(text, (match, open, className, props, close) => {
     if (className === 'StringValue') return change(match, open, className, props, close, null);
@@ -210,8 +267,19 @@ function translatePlace(bytes, { whole = false, look = true } = {}) {
   const texts = placefile.pieces(xml).map((piece) => piece.toString('latin1')); // keeps every byte
   // The newer classes the game uses, in any script or in the place itself.
   const classes = new Set();
+  // Off: the scripts that asked by themselves, and what the converter made of
+  // a newer place, go on as before.
+  const left = (source) => on === false && modeOf(source) === null && !source.startsWith(luacompat.MARK);
+  if (on === false) {
+    let converted = false;
+    for (const text of texts) each(text, (match, open, className, props, close, found, source) => { converted = converted || Boolean(found && source.includes(ASKS_SERVICE)); return match; });
+    const wanted = countWanting(texts, each, converted);
+    if (wanted > 0) result.wanted = wanted;
+    if (!converted && !texts.some((text) => /--\s?!/.test(text))) return wanted > 0 || extra ? Object.assign({ bytes: null }, result) : null;
+  }
   for (const text of texts) {
     each(text, (match, open, className, props, close, found, source) => {
+      if (found && left(source)) return match;
       if (!found) { const name = instanceIn(props); if (name) { classes.add(name); objects++; } } else if (modeOf(source) !== 'lua51' && (!source.startsWith(luacompat.MARK) || source.includes(ASKS_SERVICE))) rewriter.classesIn(source, classes);
       return match;
     });
@@ -224,6 +292,7 @@ function translatePlace(bytes, { whole = false, look = true } = {}) {
         changed = true;
         return open + tagged(props) + close;
       }
+      if (left(source)) return match;
       const script = translate(source, { whole, look, classes: [...classes] });
       if (script.service) result.service = true;
       if (script.problems.length > 0) {
@@ -238,7 +307,7 @@ function translatePlace(bytes, { whole = false, look = true } = {}) {
     return changed ? out : text;
   });
   if (objects > 0) { result.service = true; addLooks(pieces); }
-  if (result.scripts === 0 && !result.service) return null;
+  if (result.scripts === 0 && !result.service) return result.wanted || extra ? Object.assign({ bytes: null }, result) : null;
   if (result.service) addService(pieces);
   const stored = rbxbinary.placeToStore(Buffer.concat(pieces.map((text) => Buffer.from(text, 'latin1'))));
   return Object.assign(result, { bytes: stored.bytes });
@@ -306,7 +375,7 @@ const infoFile = (placeId) => path.join(DIR, `${placeId}.json`);
 // A game whose converter is told to leave scripts alone keeps them as they are
 // (lib/convertsettings.js), but for those with a mark.
 const looks = (place) => { const steps = convertsettings.stepsFor(place); return steps.luau && steps.standIns; };
-const stamp = (place) => `${VERSION}:${place.version || 1}:${place.luau === true ? 1 : 0}${looks(place) ? '' : '-'}:${specialservice.version()}`;
+const stamp = (place) => `${VERSION}:${place.version || 1}:${place.special === false ? 'off' : place.luau === true ? 1 : 0}${looks(place) ? '' : '-'}:${specialservice.version()}`;
 
 // The copy a server of this place runs, when it has one that is current:
 // { file: "places/running/<id>.rbxl" or null (it runs the place's own file),
@@ -316,6 +385,19 @@ function current(placeId, place) {
   if (!info || info.stamp !== stamp(place)) return undefined;
   if (info.file && !core.isFile(path.join(DIR, path.basename(info.file)))) return undefined;
   return info;
+}
+
+// What the switch shows: an older game's that nobody touched is on when its
+// copy, or a subplace's, has something newer in it.
+function isOn(placeId, place) {
+  if (typeof place.special === 'boolean') return place.special;
+  const uses = (id) => { const info = core.readJsonFile(infoFile(id)); return Boolean(info && info.file); };
+  return place.luau === true || uses(placeId) || require('./places').subplacesOf(placeId).some(uses);
+}
+// How much in the game would need it, while it is off.
+function wanting(placeId) {
+  const info = core.readJsonFile(infoFile(placeId));
+  return (info && info.wanted) || 0;
 }
 
 const making = new Map();
@@ -329,10 +411,14 @@ function running(placeId, place, file, make) {
   const key = `${id} ${stamp(place)}`;
   if (making.has(key)) return making.get(key);
   const work = (async () => {
-    const result = await make(file, { whole: place.luau === true, look: looks(place) });
+    const { special = null, switchDue = false } = place;
+    const result = await make(file, { whole: place.luau === true, look: looks(place), on: special, ask: switchDue });
+    const uses = Boolean(result && result.bytes);
+    if (switchDue || special === null) place = require('./places').settleSpecial(id, place.version || 1, result ? result.switch : undefined, uses) || place;
     fs.mkdirSync(DIR, { recursive: true });
     const info = { stamp: stamp(place), file: null, scripts: 0, problems: [], madeAt: new Date().toISOString() };
-    if (result) {
+    if (result && result.wanted) info.wanted = result.wanted;
+    if (uses) {
       const name = `${id}.${rbxbinary.isBinary(result.bytes) ? 'rbxl' : 'rbxlx'}`;
       if (!core.writeFileAtomic(path.join(DIR, name), result.bytes)) throw new Error('could not save the translated copy');
       Object.assign(info, { file: `places/running/${name}`, scripts: result.scripts, service: result.service, problems: result.problems.slice(0, 50) });
@@ -364,4 +450,4 @@ function forget(placeId) {
   }
 }
 
-module.exports = { VERSION, modeOf, translate, studioSigns, mayNeed, translatePlace, current, running, soon, forget, DIR };
+module.exports = { VERSION, modeOf, translate, studioSigns, mayNeed, switchIn, translatePlace, isOn, wanting, current, running, soon, forget, DIR };

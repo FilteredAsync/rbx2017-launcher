@@ -13,7 +13,8 @@
 // (offline-data/config/offline-key.pem) and patches its copies of RCC
 // (Offline/Server/RCCService.exe) and of the game client
 // (Client/RobloxPlayerBetaOffline.exe) to trust it, as tools/patch-studio-key.py
-// does for Studio. Assets the place needs come from Radon's server
+// does for Studio. That client copy also talks to this PC (localhost.) instead of
+// Radon's server, with a settings file of its own that says so. Assets the place needs come from Radon's server
 // (RBX2017_ASSET_SERVER) and stay in offline-data/cache.
 // With "others can join", phones and the Xbox app on the same network can join
 // at this PC's address; they need an app made for that address.
@@ -33,6 +34,10 @@ const path = require('path');
 // The key blob in the 2017 exes: 1024-bit RSA, base64 (tools/patch-studio-key.py).
 const BLOB_RE = /BgIAAA[A-Za-z0-9+/]{192}[A-Za-z0-9+/=]{2}/g;
 const OFFLINE_CLIENT = 'RobloxPlayerBetaOffline.exe';
+// The settings file the client reads, beside it, and the copy's own. The name
+// keeps its length: a longer one overruns the client's buffer.
+const SETTINGS = 'AppSettings.xml';
+const OFFLINE_SETTINGS = 'AppSettingO.xml';
 const MAX_PLACE_BYTES = 200 * 1024 * 1024;
 
 // PUBLICKEYBLOB: BLOBHEADER (PUBLICKEYBLOB, version 2, CALG_RSA_SIGN), RSAPUBKEY
@@ -52,21 +57,36 @@ function keyBlob(publicKey) {
   return Buffer.concat([header, Buffer.from(modulus).reverse()]).toString('base64');
 }
 
-// A copy of an exe that trusts blob, written only when it differs.
-function patchedCopy(source, target, blob) {
+// Writes a file only when it differs.
+function writeNew(target, data) {
+  try { if (fs.readFileSync(target).equals(data)) return; } catch (error) { /* not there yet */ }
+  fs.writeFileSync(`${target}.new`, data);
+  fs.renameSync(`${target}.new`, target);
+}
+
+// A copy of an exe that trusts blob; change(data) for more.
+function patchedCopy(source, target, blob, change = () => {}) {
   const data = fs.readFileSync(source);
+  change(data);
   const text = data.toString('latin1');
   if (!text.includes(blob)) {
     const found = text.match(BLOB_RE) || [];
     if (found.length !== 1) throw new Error(`${path.basename(source)} has ${found.length} script keys, not one; it cannot be set up for offline play`);
     data.write(blob, text.indexOf(found[0]), 'latin1');
   }
-  let same = false;
-  try { same = fs.readFileSync(target).equals(data); } catch (error) { same = false; }
-  if (!same) {
-    fs.writeFileSync(`${target}.new`, data);
-    fs.renameSync(`${target}.new`, target);
-  }
+  writeNew(target, data);
+}
+
+// The game client's copy: for a server on this PC, with its own settings file.
+function localClient(addresses, source, target, blob) {
+  patchedCopy(source, target, blob, (data) => {
+    addresses.point(data, null);
+    const name = data.indexOf(`\0\\${SETTINGS}\0`, 0, 'latin1');
+    if (name < 0) throw new Error(`${path.basename(source)} does not name ${SETTINGS}; it cannot be set up for offline play`);
+    data.write(`\\${OFFLINE_SETTINGS}`, name + 1, 'latin1');
+  });
+  const settings = fs.readFileSync(path.join(path.dirname(source), SETTINGS), 'latin1');
+  writeNew(path.join(path.dirname(target), OFFLINE_SETTINGS), Buffer.from(addresses.pointSettings(settings, null), 'latin1'));
 }
 
 function portFree(port) {
@@ -143,7 +163,7 @@ module.exports = function offlinePlay({ root, nodeScript, log = () => {} }) {
     const rcc = path.join(files, 'Server', 'RCCService.exe');
     patchedCopy(rcc, rcc, key.blob);
     const clientExe = path.join(root, 'Client', OFFLINE_CLIENT);
-    patchedCopy(client, clientExe, key.blob);
+    localClient(require(path.join(root, 'Webserver', 'node', 'lib', 'addresses.js')), client, clientExe, key.blob);
     return { clientExe };
   }
 

@@ -25,8 +25,8 @@ module.exports = function mobileShop({ page, send, launcher, q, redirect, sameSi
     ? '<span class="price off">Off Sale</span>'
     : `<span class="price">${price === 0 ? 'Free' : look.robux(price)}</span>`);
   const picture = (item) => (item.kind === 'bundle'
-    ? `/bundle-thumbnail/image?bundleId=${encodeURIComponent(item.id)}&amp;width=150&amp;height=150`
-    : `/asset-thumbnail/image?assetId=${encodeURIComponent(item.id)}&amp;width=150&amp;height=150`);
+    ? `/bundle-thumbnail/image?bundleId=${encodeURIComponent(item.id)}&amp;width=420&amp;height=420`
+    : `/asset-thumbnail/image?assetId=${encodeURIComponent(item.id)}&amp;width=420&amp;height=420`);
 
   // What a card's button buys: the item, or the package a body part comes in.
   function purchaseOf(item) {

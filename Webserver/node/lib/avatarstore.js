@@ -174,31 +174,34 @@ function readImage(file) {
 }
 
 // The saved picture for a player of this server, or null. size: how many
-// pixels are shown; the small copy is made when it is first asked for, and
-// until then the large one is sent.
+// pixels are shown; small copies are made when they are first asked for, and
+// until then a larger one is sent.
 const SMALL = 150;
+const COPIES = [60, 100, SMALL, 250];
 const shrinking = new Set();
-function imageFor(userId, size = 0) {
-  const name = imageName(userId);
+const imageFor = (userId, size = 0) => sized(imageName(userId), '', size);
+function sized(name, part, size) {
   if (!name) return null;
-  if (size > 0 && size <= SMALL) {
-    const stamp = core.mtimeMs(beside(name, '.png'));
-    if (stamp > 0 && core.mtimeMs(beside(name, '-150.png')) >= stamp) return readImage(beside(name, '-150.png'));
-    if (stamp > 0) shrinkLater(name, stamp);
-  }
-  return readImage(beside(name, '.png'));
+  const full = beside(name, `${part}.png`);
+  const edges = size > 0 ? COPIES.filter((one) => one >= size) : [];
+  const stamp = edges.length ? core.mtimeMs(full) : 0;
+  if (stamp === 0) return readImage(full);
+  const copy = (edge) => beside(name, `${part}-${edge}.png`);
+  const ready = edges.find((edge) => core.mtimeMs(copy(edge)) >= stamp);
+  if (ready !== edges[0]) shrinkLater(full, copy(edges[0]), edges[0], stamp);
+  return (ready && readImage(copy(ready))) || readImage(full);
 }
-async function shrinkLater(name, stamp) {
-  if (shrinking.has(name)) return;
-  shrinking.add(name);
+async function shrinkLater(full, copy, edge, stamp) {
+  if (shrinking.has(copy)) return;
+  shrinking.add(copy);
   try {
-    const [small] = (await require('./picturework').small(readImage(beside(name, '.png')), [SMALL])) || [];
+    const [small] = (await require('./picturework').small(readImage(full), [edge])) || [];
     // A newer picture may have come in meanwhile.
-    if (small && core.mtimeMs(beside(name, '.png')) === stamp) core.writeFileAtomic(beside(name, '-150.png'), small);
+    if (small && core.mtimeMs(full) === stamp) core.writeFileAtomic(copy, small);
   } catch (error) {
     /* the large one stays in use */
   } finally {
-    shrinking.delete(name);
+    shrinking.delete(copy);
   }
 }
 
@@ -211,8 +214,7 @@ function hasHead(userId) {
 }
 function headFor(userId, size = 0) {
   if (!hasHead(userId)) return imageFor(userId, size);
-  const name = imageName(userId);
-  return (size > 0 && size <= SMALL && readImage(beside(name, '-head-150.png'))) || readImage(beside(name, '-head.png'));
+  return sized(imageName(userId), '-head', size);
 }
 
 // Whether that picture shows what the player wears now: a change made where
@@ -248,7 +250,7 @@ async function saveHead(userId, bytes, small = null) {
   const [large, less] = small ? [bytes, small] : (await require('./picturework').small(bytes, [420, SMALL])) || [];
   if (!less) return { error: 'this PNG could not be read' };
   fs.mkdirSync(IMAGES, { recursive: true });
-  if (!core.writeFileAtomic(beside(name, '-head-150.png'), less) || !core.writeFileAtomic(beside(name, '-head.png'), large)) return { error: 'could not save the picture' };
+  if (!core.writeFileAtomic(beside(name, '-head.png'), large) || !core.writeFileAtomic(beside(name, '-head-150.png'), less)) return { error: 'could not save the picture' };
   return { ok: true };
 }
 

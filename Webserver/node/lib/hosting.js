@@ -683,9 +683,23 @@ function resolvePublicAddress(address, log) {
   return `127.0.0.1:${tailscale[1]}`;
 }
 
-function fixedDomain(config) {
+function fixedDomain(config, site) {
   if (String(config.rccDomain).toLowerCase() === 'none') return null;
-  return /^[A-Za-z0-9.-]+$/.test(String(config.rccDomain || '')) ? config.rccDomain : 'localhost.';
+  return /^[A-Za-z0-9.-]+$/.test(String(config.rccDomain || '')) ? config.rccDomain : site ? `m.${site}` : 'localhost.';
+}
+
+// The domain RCC uses for its own web server, or null for the localhost. names.
+// Radon's, on a machine where those names lead to itself: the server's
+// /etc/hosts says so (tools/linux/setup-linux-server.sh). Anywhere else they
+// would leave the machine, and come back as a stranger's.
+// All of them, or none: without gamepersistence, for one, no game could save.
+const SITE_NAMES = ['m', 'api', 'assetgame', 'gamepersistence', 'data', 'clientsettings.api',
+  'versioncompatibility.api', 'ephemeralcounters.api'];
+async function siteDomain(config) {
+  if (platform.WINDOWS || config.rccDomain) return null;
+  const { DOMAIN } = require('./addresses');
+  const found = await Promise.all(SITE_NAMES.map((name) => dns.lookup(`${name}.${DOMAIN}`, { family: 4 }).catch(() => null)));
+  return found.every((entry) => entry && proxy.isLoopbackHost(entry.address)) ? DOMAIN : null;
 }
 
 async function startHosting(rawConfig, { log = console.log, startRcc = true, dedicated = false } = {}) {
@@ -776,7 +790,9 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
       // way. There a copy whose memory the servers share goes first
       // (lib/rccpatch.js), and the exe itself when that does not start.
       const { sharedExe, dropShared } = require('./rccpatch');
-      let exe = platform.WINDOWS ? rccExe : sharedExe(rccExe);
+      let site = local ? await siteDomain(config) : null;
+      let exe = platform.WINDOWS ? rccExe : sharedExe(rccExe, site);
+      if (exe === rccExe) site = null;
       for (;;) {
         rcc = startRccExe(exe, soapPort, placeId);
         if (await rccReady(rcc, soapPort)) break;
@@ -785,12 +801,13 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
         if (!ended(rcc)) platform.killTree(rcc.pid);
         dropShared(rccExe);
         exe = rccExe;
+        site = null;
         await sleep(1000);
       }
       for (const patch of MEMORY_PATCHES) {
         if (config[patch.skip] !== false) runMemoryPatch(patch.script, rcc.pid, exe, patch.label, patch.consequence, log);
       }
-      const domain = fixedDomain(config);
+      const domain = fixedDomain(config, site);
       const scriptTimeout = config.scriptTimeout === undefined ? 10 : Number(config.scriptTimeout) || 0;
       await startGameJob(jobId, placeId, gamePort, domain, scriptTimeout, log, soapPort, placeFile, config.cloudEdit || null, config.maxPlayers || null, joinKey, config.reservedId || null);
       log(`game job submitted on UDP port ${gamePort} (RCC web address ${domain === null ? 'not set' : `http://${domain}/`}, script timeout ${scriptTimeout ? `${scriptTimeout} s` : 'off'})`);
@@ -961,5 +978,5 @@ async function startHosting(rawConfig, { log = console.log, startRcc = true, ded
 
 module.exports = {
   startHosting, startGameJob, rccReady, howEnded, loadConfig, saveConfig, localHostKey, lanAddress, rccPlayers, takeOutPlayer, rccOnPort, processAlive,
-  dedicatedServerPid, CONFIG, SOAP_PORT, DEDICATED_PID,
+  dedicatedServerPid, CONFIG, SOAP_PORT, DEDICATED_PID, SITE_NAMES,
 };

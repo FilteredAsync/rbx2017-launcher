@@ -6,6 +6,13 @@ REM   launchClient.bat SkySkipy   (force a username)
 REM It then asks which Place ID to join (leave blank to use the server's current place).
 setlocal
 
+if exist "%~dp0Client\ClientDirect.txt" (
+    echo This game client talks to the public server. Play with the launcher, or point the client at this PC first:
+    echo   node tools\patch-2017-domain.js Client\RobloxPlayerBeta.exe --local
+    pause
+    exit /b 1
+)
+
 if "%~1"=="" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0detect-roblox-user.ps1"
 ) else (

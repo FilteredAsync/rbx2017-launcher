@@ -4,13 +4,17 @@
 //   level=off|low|medium|high|rays
 //   rate=60|120|144|240|0       frames a second, 0: as many as it can
 //   strength=0..1
-//   effect=C:\...\comic.hlsl      a player's effect, in their order,
+//   scale=100|75|50             how large the world is drawn, in percent of the window (scale.cpp)
+//   pack=C:\...\name.radonfx    a shader pack (pack.cpp) instead of the level it builds on,
 //   slider=1.5                    and after it its sliders
+//   effect=C:\...\comic.hlsl      a player's effect, in their order,
+//   slider=1.5                    and theirs
 //   dlss=C:\...\radondlss.exe     NVIDIA's DLSS for the edges, by this helper
 //   model=4.5                     of DLSS, 4 without it
 // Next to it goes the same name with .status: the graphics card, the level
-// really in use, what is wrong with it, per effect the name of its file with
-// "ok", "wait" or its problem, and the same for dlss (card, driver, file, ...).
+// really in use, what is wrong with it, for the pack and each effect the name of
+// its file with "ok", "wait" or its problem, and the same for dlss (card, driver,
+// file, ...). scale has "ok" or its problem behind it as well.
 // What was picked in the game's own menu (menu.cpp) is there as asked= and
 // rate=, with picks= counting how often.
 #include "radonfx.h"
@@ -74,10 +78,11 @@ static void read() {
   text.resize(got);
   last = data.ftLastWriteTime;
 
-  int asked = Off, slider = 0, rate = -1;
+  int asked = Off, slider = 0, rate = -1, scale = 100;
   float strength = 1;
   std::vector<EffectWish> effects;
-  std::string dlss;
+  std::string dlss, pack;
+  float knobs[8] = {};
   bool newer = false;
   for (size_t at = 0; at < text.size();) {
     size_t end = std::min(text.find('\n', at), text.size());
@@ -91,24 +96,30 @@ static void read() {
     if (!isfinite(number)) number = 0;
     if (name == "level") { for (int i = 0; i < 5; i++) if (value == kLevels[i]) asked = i; }
     else if (name == "rate") { for (int i = 0; i < 5; i++) if (value == std::to_string(kRates[i])) rate = i; }
+    else if (name == "scale") scale = number >= 25 && number <= 100 ? (int)number : 100;
     else if (name == "strength") strength = std::min(1.f, std::max(0.f, number));
     else if (name == "effect") { effects.push_back({ value, {} }); slider = 0; }
+    else if (name == "pack") { pack = value; slider = 0; }
     else if (name == "dlss") dlss = value;
     else if (name == "model") newer = value == "4.5";
-    else if (name == "slider" && !effects.empty() && slider < 8) effects.back().sliders[slider++] = number;
+    else if (name == "slider" && slider < 8) (effects.empty() ? knobs : effects.back().sliders)[slider++] = number;
   }
   gStrength = strength;
+  static bool hadPack;
   if (asked != gAsked) {
-    if (gStarted) toast(asked == Off ? "Turned off" : gAsked == Off ? std::string("Turned on, ") + kNames[asked] : std::string(asked > gAsked ? "Increased to " : "Decreased to ") + kNames[asked]);
+    if (gStarted && pack.empty()) toast(asked == Off ? "Turned off" : gAsked == Off ? std::string("Turned on, ") + kNames[asked] : std::string(asked > gAsked ? "Increased to " : "Decreased to ") + kNames[asked]);
     use(asked);
-  }
+  } else if (gStarted && hadPack && pack.empty() && asked) toast(std::string("Changed to ") + kNames[asked]);
+  hadPack = !pack.empty();
   if (rate >= 0 && rate != gRate) {
     gRate = gRateNews = rate;
     menuPace(rate);
     menuShow(gAsked, gRateNews);
   }
   gStarted = true;
+  packSet(pack, knobs);
   dlssSet(dlss, newer);
+  scaleSet(dlss.empty() ? scale : 100); // DLSS smooths edges at the window's size
   effectsSet(effects);
   settingsChanged();
 }
@@ -156,8 +167,10 @@ void settingsChanged() {
   if (!gProblem.empty()) text += "problem=" + gProblem + "\n";
   else if (gBroken) text += "problem=broken\n";
   else if (gLevel != gAsked) text += "problem=memory\n";
+  packStatus(text);
   effectsStatus(text);
   dlssStatus(text);
+  scaleStatus(text);
   text += std::string("asked=") + kLevels[gAsked] + "\n";
   if (gRate >= 0) text += "rate=" + std::to_string(kRates[gRate]) + "\n";
   text += "picks=" + std::to_string(gPicks) + "\n";

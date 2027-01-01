@@ -293,7 +293,7 @@ function settingsForm(place) {
   chat.value = CHAT_STYLES[place.chatStyle] ? place.chatStyle : 'ClassicAndBubble';
   const keepRunning = input({ type: 'checkbox', class: 'switch', checked: place.keepRunning });
   const allowGear = input({ type: 'checkbox', class: 'switch', checked: place.allowGear });
-  const luau = input({ type: 'checkbox', class: 'switch', checked: place.luau });
+  const special = input({ type: 'checkbox', class: 'switch', checked: place.specialOn });
   const teamCreate = input({ type: 'checkbox', class: 'switch', checked: place.teamCreate });
   const universe = input({ value: place.universeId || '', inputmode: 'numeric', placeholder: 'None' });
   const creator = input({
@@ -344,7 +344,7 @@ function settingsForm(place) {
       toggle('Keep a server running', 'Otherwise one starts on join and stops when empty.', keepRunning),
       toggle('Team Create', 'The owner and editors build it together in Studio.', teamCreate),
       toggle('Gear', 'Players bring the gear they equipped. Joins after saving.', allowGear),
-      place.parentId ? [] : toggle('Luau', 'Its scripts are written in Luau. New servers.', luau)),
+      place.parentId ? [] : toggle('SpecialService', `Newer instances, functions and Luau.${place.needsSpecial ? ' This game uses some.' : ''} New servers.`, special)),
     antiCheat ? antiCheat.node : [],
     h('h3', { text: 'Studio access' }),
     h('div', { class: 'pair' }, field('Owner', owner), field('Editors', editors)),
@@ -361,7 +361,7 @@ function settingsForm(place) {
         chatStyle: chat.value,
         allowGear: allowGear.checked,
       };
-      if (!place.parentId) Object.assign(fields, { luau: luau.checked, access: access.value, price: Number(price.value) || 0 });
+      if (!place.parentId) Object.assign(fields, { special: special.checked === place.specialOn ? undefined : special.checked, access: access.value, price: Number(price.value) || 0 });
       if (antiCheat) fields.anticheat = antiCheat.value();
       if (!ownedHere) Object.assign(fields, { creator: creator.value.trim(), importer: importer.checked });
       if (parentPick.value !== (place.parentId || '')) fields.parentId = parentPick.value;

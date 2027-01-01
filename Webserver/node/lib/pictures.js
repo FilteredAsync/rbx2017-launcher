@@ -5,7 +5,7 @@
 //                    the notes cameras and programs leave in it taken out
 //   decode(bytes)    a PNG's pixels, always RGBA; encode(picture) writes one
 //   used(picture)    the part that isn't empty
-//   shrink(picture, size, square)  smaller by averaging, which smooths edges
+//   shrink(picture, size, square)  smaller, with smooth edges and still sharp
 // For uploads (lib/userassets.js), the pictures the 2017 engine draws of
 // players, and item pictures with their empty border cut off.
 
@@ -181,42 +181,84 @@ function used({ width, height, data }) {
   return x1 ? { x0, y0, x1, y1 } : null;
 }
 
-// size x size pixels averaged from a square of the picture. The square may
-// reach past the picture: it is empty there. multiplied: the colors were
-// already multiplied by their alpha, as the 2017 engine writes them.
+// How much each of a line's `length` pixels counts for one of `size` new ones
+// (Lanczos over three pixels: averaging alone comes out soft)
+// -> [{ from, weights }]. A new one that lies past the end counts less.
+const REACH = 3;
+const lanczos = (x) => (x === 0 ? 1 : Math.abs(x) >= REACH ? 0 : (REACH * Math.sin(Math.PI * x) * Math.sin((Math.PI * x) / REACH)) / (Math.PI * Math.PI * x * x));
+function weigh(start, step, size, length) {
+  const wide = Math.max(1, step);
+  return Array.from({ length: size }, (_, n) => {
+    const at = start + n * step;
+    const inside = (Math.min(length, at + step) - Math.max(0, at)) / step;
+    if (inside <= 0) return { from: 0, weights: [] };
+    const middle = at + step / 2;
+    const from = Math.max(0, Math.ceil(middle - REACH * wide - 0.5));
+    const weights = [];
+    let sum = 0;
+    for (let i = from; i < length && i + 0.5 < middle + REACH * wide; i++) {
+      weights.push(lanczos((i + 0.5 - middle) / wide));
+      sum += weights[weights.length - 1];
+    }
+    return { from, weights: weights.map((weight) => (weight / sum) * inside) };
+  });
+}
+
+// size x size pixels out of a square of the picture. The square may reach past
+// the picture: it is empty there. multiplied: the colors were already
+// multiplied by their alpha, as the 2017 engine writes them.
 function shrink({ width, height, data }, size, { left = 0, top = 0, edge = width, multiplied = false } = {}) {
   const out = Buffer.alloc(size * size * 4);
   const step = edge / size;
-  for (let y = 0; y < size; y++) {
-    const fromY = top + y * step;
-    const toY = fromY + step;
+  const across = weigh(left, step, size, width);
+  const down = weigh(top, step, size, height);
+  const used = down.filter((line) => line.weights.length);
+  const first = used.length ? used[0].from : 0;
+  const last = used.length ? Math.max(...used.map((line) => line.from + line.weights.length)) : 0;
+  // Every line across first, then all of them down.
+  const lines = new Float32Array((last - first) * size * 4);
+  for (let y = first; y < last; y++) {
     for (let x = 0; x < size; x++) {
-      const fromX = left + x * step;
-      const toX = fromX + step;
+      const { from, weights } = across[x];
       let [r, g, b, a] = [0, 0, 0, 0];
-      for (let sy = Math.max(0, Math.floor(fromY)); sy < toY && sy < height; sy++) {
-        const wy = Math.min(toY, sy + 1) - Math.max(fromY, sy);
-        for (let sx = Math.max(0, Math.floor(fromX)); sx < toX && sx < width; sx++) {
-          const weight = wy * (Math.min(toX, sx + 1) - Math.max(fromX, sx));
-          if (weight <= 0) continue;
-          const i = (sy * width + sx) * 4;
-          const alpha = data[i + 3];
-          const color = multiplied ? weight : (weight * alpha) / 255;
-          r += data[i] * color;
-          g += data[i + 1] * color;
-          b += data[i + 2] * color;
-          a += alpha * weight;
-        }
+      for (let k = 0; k < weights.length; k++) {
+        const i = (y * width + from + k) * 4;
+        const alpha = data[i + 3];
+        if (alpha === 0 && !multiplied) continue;
+        const weight = weights[k];
+        const color = multiplied ? weight : (weight * alpha) / 255;
+        r += data[i] * color;
+        g += data[i + 1] * color;
+        b += data[i + 2] * color;
+        a += alpha * weight;
       }
-      const area = step * step;
-      const alpha = a / area;
-      if (alpha < 0.5) continue;
-      const undo = 255 / alpha / area;
+      const to = ((y - first) * size + x) * 4;
+      lines[to] = r;
+      lines[to + 1] = g;
+      lines[to + 2] = b;
+      lines[to + 3] = a;
+    }
+  }
+  const byte = (value) => Math.max(0, Math.min(255, Math.round(value)));
+  for (let y = 0; y < size; y++) {
+    const { from, weights } = down[y];
+    for (let x = 0; x < size; x++) {
+      let [r, g, b, a] = [0, 0, 0, 0];
+      for (let k = 0; k < weights.length; k++) {
+        const i = ((from + k - first) * size + x) * 4;
+        const weight = weights[k];
+        r += lines[i] * weight;
+        g += lines[i + 1] * weight;
+        b += lines[i + 2] * weight;
+        a += lines[i + 3] * weight;
+      }
+      if (a < 0.5) continue;
+      const undo = 255 / Math.min(255, a);
       const to = (y * size + x) * 4;
-      out[to] = Math.min(255, Math.round(r * undo));
-      out[to + 1] = Math.min(255, Math.round(g * undo));
-      out[to + 2] = Math.min(255, Math.round(b * undo));
-      out[to + 3] = Math.min(255, Math.round(alpha));
+      out[to] = byte(r * undo);
+      out[to + 1] = byte(g * undo);
+      out[to + 2] = byte(b * undo);
+      out[to + 3] = byte(a);
     }
   }
   return { width: size, height: size, data: out };

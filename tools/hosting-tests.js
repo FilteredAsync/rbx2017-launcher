@@ -274,12 +274,17 @@ async function rccItself(root) {
   check('another program is left alone', [rccpatch.sharedExe(exe), files()], [exe, ['RCCService.exe']]);
   fs.writeFileSync(exe, madeUpExe('BgIAAA' + 'y'.repeat(194)));
   fs.utimesSync(exe, 1, 1);
-  const copy = rccpatch.sharedExe(exe, known);
+  const copy = rccpatch.sharedExe(exe, null, known);
   check('a copy beside it', [path.dirname(copy), files().length, fs.readFileSync(copy).length, fs.readFileSync(copy).includes('y'.repeat(194))], [path.dirname(exe), 2, 0x3000, true]);
   fs.writeFileSync(exe, plain); // an update
-  check('made again for a new one', [rccpatch.sharedExe(exe, known), fs.readFileSync(copy).equals(made), fs.readFileSync(exe).equals(plain)], [copy, true, true]);
+  check('made again for a new one', [rccpatch.sharedExe(exe, null, known), fs.readFileSync(copy).equals(made), fs.readFileSync(exe).equals(plain)], [copy, true, true]);
+  check('pointed at a domain: only the program whose names it knows', rccpatch.sharedExe(exe, 'rbx2017.com', known), exe);
+  check('and back', rccpatch.sharedExe(exe, null, known), copy);
   rccpatch.dropShared(exe);
-  check('not after it failed to start', rccpatch.sharedExe(exe, known), exe);
+  check('not after it failed to start', rccpatch.sharedExe(exe, null, known), exe);
+  // The names the service needs for that stand in two places.
+  const script = fs.readFileSync(path.join(__dirname, 'linux/setup-linux-server.sh'), 'utf8').match(/^SITE_NAMES="([^"]+)"/m)[1].split(/\s+/);
+  check('the setup script lists every name', require('../Webserver/node/lib/hosting').SITE_NAMES.map((name) => `${name}.rbx2017.com`).sort(), script.sort());
   check('no program there', rccpatch.sharedExe(path.join(root, 'none.exe')), path.join(root, 'none.exe'));
 
   // One that is killed (out of memory) has a signal and no exit code.

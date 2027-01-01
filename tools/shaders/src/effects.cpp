@@ -115,9 +115,35 @@ struct Own {
 };
 static std::vector<Own> gOwn;
 
-// How long they take on the card, a few frames later.
-struct Timer { ID3D11Query *whole = nullptr, *from = nullptr, *to = nullptr; int of = -1; };
-static Timer gTimers[4];
+bool CardTimer::start(int what) {
+  if (!whole) {
+    D3D11_QUERY_DESC query = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
+    gDevice->CreateQuery(&query, &whole);
+    query.Query = D3D11_QUERY_TIMESTAMP;
+    gDevice->CreateQuery(&query, &from);
+    gDevice->CreateQuery(&query, &to);
+  }
+  if (!(whole && from && to)) return false;
+  gContext->Begin(whole);
+  gContext->End(from);
+  of = what;
+  return true;
+}
+void CardTimer::stop() { gContext->End(to); gContext->End(whole); }
+int CardTimer::ready(double& ms) {
+  D3D11_QUERY_DATA_TIMESTAMP_DISJOINT all;
+  UINT64 first, last;
+  // On AMD's cards each of them can be there before the others.
+  auto there = [](ID3D11Query* query, void* data, UINT size) { return gContext->GetData(query, data, size, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK; };
+  if (of < 0 || !there(to, &last, 8) || !there(from, &first, 8) || !there(whole, &all, sizeof all)) return -1;
+  const int what = of;
+  of = -1;
+  if (all.Disjoint || last < first) return -1;
+  ms = (last - first) * 1000.0 / all.Frequency;
+  return what;
+}
+void CardTimer::free() { drop(whole); drop(from); drop(to); of = -1; }
+static CardTimer gTimers[4];
 static ID3D11Buffer* gSliders;
 static unsigned gNext;
 
@@ -156,13 +182,13 @@ void effectsSet(const std::vector<EffectWish>& wishes) {
     next.push_back(std::move(own));
   }
   for (Own& old : gOwn) drop(old.code);
-  for (Timer& timer : gTimers) timer.of = -1;
+  for (CardTimer& timer : gTimers) timer.of = -1;
   gOwn = std::move(next);
 }
 
 void effectsFree() {
   for (Own& own : gOwn) drop(own.code);
-  for (Timer& timer : gTimers) { drop(timer.whole); drop(timer.from); drop(timer.to); timer.of = -1; }
+  for (CardTimer& timer : gTimers) timer.free();
   drop(gSliders);
 }
 
@@ -187,16 +213,12 @@ static void look() {
       settingsChanged();
     }
   }
-  for (Timer& timer : gTimers) {
-    if (timer.of < 0) continue;
-    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT whole;
-    UINT64 from, to;
-    if (gContext->GetData(timer.whole, &whole, sizeof whole, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
-    int of = timer.of;
-    timer.of = -1;
-    if (whole.Disjoint || gContext->GetData(timer.from, &from, 8, 0) != S_OK || gContext->GetData(timer.to, &to, 8, 0) != S_OK || of >= (int)gOwn.size()) continue;
+  for (CardTimer& timer : gTimers) {
+    double ms;
+    const int of = timer.ready(ms);
+    if (of < 0 || of >= (int)gOwn.size()) continue;
     Own& own = gOwn[of];
-    own.sum += (to - from) * 1000.0 / whole.Frequency;
+    own.sum += ms;
     if (++own.timed < 40) continue;
     if (own.sum / own.timed > SLOW) {
       drop(own.code);
@@ -225,19 +247,10 @@ void effectsRun(Tex*& picture, Tex*& other) {
     gContext->UpdateSubresource(gSliders, 0, nullptr, own.wish.sliders, 0, 0);
     ID3D11Buffer* buffers[2] = { facts, gSliders };
     gContext->CSSetConstantBuffers(0, 2, buffers);
-    Timer* timer = nullptr;
-    if (index == timing) for (Timer& free : gTimers) if (free.of < 0) { timer = &free; break; }
-    if (timer && !timer->whole) {
-      D3D11_QUERY_DESC query = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
-      gDevice->CreateQuery(&query, &timer->whole);
-      query.Query = D3D11_QUERY_TIMESTAMP;
-      gDevice->CreateQuery(&query, &timer->from);
-      gDevice->CreateQuery(&query, &timer->to);
-    }
-    if (timer && !(timer->whole && timer->from && timer->to)) timer = nullptr;
-    if (timer) { gContext->Begin(timer->whole); gContext->End(timer->from); }
+    CardTimer* timer = nullptr;
+    if (index == timing) for (CardTimer& free : gTimers) if (free.of < 0) { if (free.start(index)) timer = &free; break; }
     runEffect(own.code, *picture, *other);
-    if (timer) { gContext->End(timer->to); gContext->End(timer->whole); timer->of = index; }
+    if (timer) timer->stop();
     std::swap(picture, other);
     tick("own effect");
   }

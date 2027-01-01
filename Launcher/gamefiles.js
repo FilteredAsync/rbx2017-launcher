@@ -35,7 +35,10 @@ const path = require('path');
 const zlib = require('zlib');
 
 const KINDS = {
-  client: { file: 'client-files', folder: 'Client', what: 'the game files', missing: 'the client is missing', build: 'tools/build-client-files.py' },
+  // Until 3.1.0 these were "client-files", with two game clients in them; the
+  // server still hands those to launchers that start the second one. The name
+  // of the installed version's file stayed.
+  client: { file: 'game-files', state: 'client-files', folder: 'Client', what: 'the game files', missing: 'the client is missing', build: 'tools/build-client-files.py' },
   studio: { file: 'studio-files', folder: 'Studio', what: 'Studio', missing: 'Studio is missing', build: 'tools/build-client-files.py studio' },
   // keep: folders the launcher fills itself (offline play's places), moved
   // into each new download.
@@ -97,7 +100,7 @@ function cancelledError() {
 
 module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = () => {}, kind = 'client', log = () => {} }) {
   const k = KINDS[kind];
-  const stateFile = path.join(root, 'config', `${k.file}.json`);
+  const stateFile = path.join(root, 'config', `${k.state || k.file}.json`);
   const downloads = path.join(root, 'downloads');
   const target = path.join(root, k.folder);
   let busy = false;
@@ -126,7 +129,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
   }
 
   // The installed files are whole, as far as a quick look can tell.
-  function intact() {
+  function whole() {
     if (!canPlay()) return false;
     const state = installed();
     if (state && state.incomplete) return false;
@@ -136,9 +139,12 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
         try { return fs.statSync(path.join(target, path.basename(name))).size === size; } catch (error) { return false; }
       });
     }
-    // Installed by a launcher that kept no sizes.
-    return !fs.existsSync(path.join(target, 'ClientDirect.txt')) || fs.existsSync(path.join(target, 'RobloxPlayerBetaDirect.exe'));
+    return true; // installed by a launcher that kept no sizes
   }
+
+  // And this launcher can play with them: not with the ones from before 3.1.0,
+  // whose RobloxPlayerBeta.exe needs a proxy. They update like any others.
+  const intact = () => whole() && !(kind === 'client' && fs.existsSync(path.join(target, 'RobloxPlayerBetaDirect.exe')));
 
   function checkCancelled() {
     if (abort && abort.signal.aborted) throw cancelledError();
@@ -453,7 +459,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
       checkCancelled();
       fs.mkdirSync(downloads, { recursive: true });
       // Only the changed files are no help when the installed ones are damaged.
-      const current = intact() ? installed() : null;
+      const current = whole() ? installed() : null;
       let plan = planFor(manifest, current);
       if (plan.type === 'delta') {
         log(`Updating ${k.what} ${current.version} -> ${manifest.version}: ${plan.entry.changed !== undefined ? `${plan.entry.changed} changed files, ` : ''}${(plan.entry.size / 1048576).toFixed(1)} MB.`);
@@ -500,8 +506,8 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
   // files and files nothing is known about.
   async function check(centralUrl, { tries = 2, timeoutMs = 5000 } = {}) {
     const state = installed();
-    const whole = intact();
-    const result = { state: 'unknown', installed: state ? state.version || null : null, available: null, size: 0, intact: whole, error: null };
+    const ready = intact();
+    const result = { state: 'unknown', installed: state ? state.version || null : null, available: null, size: 0, intact: ready, error: null };
     const url = normalizeUrl(centralUrl || '');
     if (url === null) return Object.assign(result, { error: 'No server address is set.' });
     let manifest = null;
@@ -510,7 +516,7 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
         manifest = await manifestFrom(url, timeoutMs);
       } catch (error) {
         // A server that hands out no files: what is installed is what there is.
-        if (error.status === 404 && whole) return Object.assign(result, { state: 'current' });
+        if (error.status === 404 && ready) return Object.assign(result, { state: 'current' });
         result.error = error.message;
         if (error.status === 404 || attempt >= tries) return result;
         await sleep(500);
@@ -518,8 +524,8 @@ module.exports = function gameFiles({ root, normalizeUrl, canPlay, onProgress = 
     }
     result.error = null;
     result.available = manifest.version;
-    result.size = planFor(manifest, whole ? state : null).entry.size;
-    result.state = !whole ? 'damaged' : result.installed !== manifest.version ? 'outdated' : 'current';
+    result.size = planFor(manifest, whole() ? state : null).entry.size;
+    result.state = !ready ? 'damaged' : result.installed !== manifest.version ? 'outdated' : 'current';
     return result;
   }
 

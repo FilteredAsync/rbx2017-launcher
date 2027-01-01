@@ -142,8 +142,8 @@ export async function publicOrOwn(context, id, path, produce) {
   return open.status !== 200 && sessionOf(context.request) ? ownFile(context, id, path) : open;
 }
 
-const thumbPath = (id) => `asset-thumbnail/image?assetId=${id}&width=420&height=420`;
-export const thumbOf = (context, id) => publicOrOwn(context, id, thumbPath(id), () => cached(context, `/asset-thumb/${id}`, () => noSpare(image(`${gameServer(context.env)}/${thumbPath(id)}`, SHORT))));
+const thumbPath = (id, size = '420') => `asset-thumbnail/image?assetId=${id}&width=${size}&height=${size}`;
+export const thumbOf = (context, id, size) => publicOrOwn(context, id, thumbPath(id, size), () => cached(context, `/asset-thumb/${id}/${size}`, () => noSpare(image(`${gameServer(context.env)}/${thumbPath(id, size)}`, SHORT))));
 
 async function madeFile(context, id, kind) {
   const query = new URL(context.request.url).searchParams;

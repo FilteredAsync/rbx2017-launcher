@@ -1,12 +1,11 @@
 """Two more rows in the game's own menu (Esc > Settings): Frame Rate Limit and
 Shaders. For the 0.300.0.138971 client only.
 
-    python tools/patch-client-menu.py                       (both exes in Client/)
+    python tools/patch-client-menu.py                       (Client/RobloxPlayerBeta.exe)
     python tools/patch-client-menu.py <RobloxPlayerBeta.exe>...
     python tools/patch-client-menu.py --check [<exe>...]    (report only)
 
-Run it before patch-0300-client.py --domain, which copies the finished exe, or
-on both exes. The file size stays the same. Running it again puts the rows in
+The file size stays the same. Running it again puts the rows in
 anew, so it is also how a changed client-menu/rows.lua gets in.
 
 What it changes:
@@ -38,7 +37,7 @@ sys.path.insert(0, os.path.join(HERE, 'client-menu'))
 import luac  # noqa: E402
 
 CLIENT = os.path.join(os.path.dirname(HERE), 'Client')
-EXES = ('RobloxPlayerBeta.exe', 'RobloxPlayerBetaDirect.exe')
+EXES = ('RobloxPlayerBeta.exe',)
 
 # Entries of the client's script list: name, data, size.
 PAGE, SPARE = 0x10444E4, 0x1044BB0

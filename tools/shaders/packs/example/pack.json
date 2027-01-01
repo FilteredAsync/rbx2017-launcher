@@ -1,0 +1,19 @@
+{
+  "id": "example",
+  "name": "Morning Mist",
+  "author": "Radon",
+  "version": "1.0",
+  "about": "Mist over the ground and a warm light.",
+  "base": "low",
+  "sliders": [
+    { "name": "Mist", "use": "Mist", "min": 0, "max": 1, "value": 0.5 },
+    { "name": "Warmth", "use": "Warmth", "min": 0, "max": 1, "value": 0.4 }
+  ],
+  "targets": {
+    "Veil": { "size": "1/4", "format": "r8", "keep": true }
+  },
+  "passes": [
+    { "file": "veil.hlsl", "after": "depth", "in": ["Depth", "Veil.last"], "out": ["Veil"] },
+    { "file": "morning.hlsl", "after": "final", "in": ["Now", "Depth", "Veil"], "out": ["Now"] }
+  ]
+}

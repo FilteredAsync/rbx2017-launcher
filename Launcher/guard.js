@@ -14,11 +14,11 @@
 // anything done here. The game servers' own checks (lib/anticheat.js) do not
 // depend on it.
 //
-// Electron cannot look into another process, so a PowerShell helper does it,
-// like embed.js: no files on disk, and nothing newer than PowerShell 2.0
+// Electron cannot look into another process, so the Windows helper does it
+// (helper.js): no files on disk, and nothing newer than PowerShell 2.0
 // (Windows 7) in it. It only ever opens the game it was given.
 //
-//   const guard = require('./guard')({ log });
+//   const guard = require('./guard')({ log, helper });
 //   guard.warmUp()              starts the helper (takes a second)
 //   await guard.files(exe)      -> { 'RobloxPlayerBeta.exe': sha256, 'fmod.dll': sha256 }
 //   shaders: the sha256 of the d3d11.dll next to the game when it is our own
@@ -31,16 +31,13 @@
 //   onFound({ kind, detail, act })   act false: worth knowing, no reason to end the game
 //   onLost()                    it worked and then stopped (somebody ended the helper)
 
-const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { short } = require('./helper');
 
-// Lines in: "open <pid> <exe>", "scan", "sign <path>", "close". Lines out:
-// fields separated by tabs, "done" after each command.
-const HELPER = String.raw`
-$ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
+// The helper's part of it (C#).
+const LOOKER = String.raw`
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -50,37 +47,40 @@ public static class GameGuard {
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr p, IntPtr at, byte[] into, IntPtr size, out IntPtr read);
+  [DllImport("kernel32.dll", EntryPoint = "ReadProcessMemory")] static extern bool ReadLongs(IntPtr p, IntPtr at, long[] into, IntPtr size, out IntPtr read);
   [DllImport("kernel32.dll")] static extern IntPtr VirtualQueryEx(IntPtr p, IntPtr at, out REGION r, IntPtr size);
   [DllImport("psapi.dll", CharSet = CharSet.Unicode)] static extern uint GetMappedFileNameW(IntPtr p, IntPtr at, StringBuilder name, uint size);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint QueryDosDeviceW(string drive, StringBuilder target, uint size);
-  [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(uint what, uint pid);
-  [DllImport("kernel32.dll")] static extern bool Thread32First(IntPtr s, ref THREAD t);
-  [DllImport("kernel32.dll")] static extern bool Thread32Next(IntPtr s, ref THREAD t);
-  [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, uint tid);
+  [DllImport("ntdll.dll")] static extern int NtGetNextThread(IntPtr p, IntPtr after, uint access, uint attributes, uint flags, out IntPtr next);
+  [DllImport("kernel32.dll")] static extern uint GetThreadId(IntPtr t);
   [DllImport("ntdll.dll")] static extern int NtQueryInformationThread(IntPtr t, int what, out IntPtr value, int size, IntPtr used);
   [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string text, uint revision, out IntPtr sd, IntPtr size);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetKernelObjectSecurity(IntPtr h, uint what, IntPtr sd);
   [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
   [DllImport("kernel32.dll")] static extern bool CheckRemoteDebuggerPresent(IntPtr p, out bool there);
   [StructLayout(LayoutKind.Sequential)] struct REGION { public IntPtr Base, Allocation; public uint FirstProtect; public IntPtr Size; public uint State, Protect, Type; }
-  [StructLayout(LayoutKind.Sequential)] struct THREAD { public uint Size, Usage, Id, Owner; public int A, B; public uint Flags; }
   const uint COMMIT = 0x1000, IMAGE = 0x1000000, EXECUTE = 0xF0;
   static readonly long END = IntPtr.Size == 4 ? 0x7FFF0000L : 0x100000000L; // the game is a 32-bit program
 
   static IntPtr process = IntPtr.Zero;
-  static uint id;
   static string exe;
-  static long codeAt, codeFrom; static byte[] code; // the game's own code as it should be in memory
+  // The game's own code as it should be in memory: a sum for each quarter
+  // megabyte, and the bytes of those where something is different.
+  const int PART = 0x40000;
+  static long codeAt, codeFrom; static int codeSize; static ulong[] sums;
+  static Dictionary<int, byte[]> known = new Dictionary<int, byte[]>();
+  static long[] part = new long[PART / 8];
+  static readonly ulong SEED = BitConverter.ToUInt64(Guid.NewGuid().ToByteArray(), 0) | 1;
   static Dictionary<long, string> images = new Dictionary<long, string>();
   static Dictionary<long, long[]> blocks = new Dictionary<long, long[]>(); // block -> its size, how often it was looked at
-  static Dictionary<uint, bool> threads = new Dictionary<uint, bool>();
+  static Dictionary<uint, long> threads = new Dictionary<uint, long>(); // thread -> where it began
 
   public static string Open(uint pid, string file) {
     Close();
     // query, read memory, read and write its access list, wait
     process = OpenProcess(0x400 | 0x10 | 0x20000 | 0x40000 | 0x100000, false, pid);
     if (process == IntPtr.Zero) return "open " + Marshal.GetLastWin32Error();
-    id = pid; exe = file;
+    exe = file;
     return Lock();
   }
 
@@ -100,8 +100,8 @@ public static class GameGuard {
 
   public static void Close() {
     if (process != IntPtr.Zero) CloseHandle(process);
-    process = IntPtr.Zero; code = null;
-    images.Clear(); blocks.Clear(); threads.Clear();
+    process = IntPtr.Zero; sums = null;
+    known.Clear(); images.Clear(); blocks.Clear(); threads.Clear();
   }
 
   static byte[] Read(long at, int size) {
@@ -127,8 +127,27 @@ public static class GameGuard {
     return full;
   }
 
+  static ulong Sum(int bytes) {
+    ulong sum = SEED;
+    for (int i = 0; i < (bytes + 7) / 8; i++) { sum = (sum ^ (ulong)part[i]) * 0x9E3779B97F4A7C15UL; sum ^= sum >> 29; }
+    return sum;
+  }
+
+  static void LearnCode(long at) {
+    byte[] code = OwnCode(at);
+    codeSize = code.Length;
+    ulong[] all = new ulong[(codeSize + PART - 1) / PART];
+    for (int i = 0; i < all.Length; i++) {
+      int size = Math.Min(PART, codeSize - i * PART);
+      Array.Clear(part, 0, part.Length);
+      Buffer.BlockCopy(code, i * PART, part, 0, size);
+      all[i] = Sum(size);
+    }
+    sums = all;
+  }
+
   // The code section from the file, moved to where Windows put the program.
-  static void ReadOwnCode(long at) {
+  static byte[] OwnCode(long at) {
     byte[] file = File.ReadAllBytes(exe);
     int pe = BitConverter.ToInt32(file, 0x3c), sections = BitConverter.ToUInt16(file, pe + 6), table = pe + 24 + BitConverter.ToUInt16(file, pe + 20);
     long moved = at - BitConverter.ToUInt32(file, pe + 24 + 28);
@@ -153,7 +172,8 @@ public static class GameGuard {
       }
       from += length; left -= length;
     }
-    codeAt += at; codeFrom = at; code = bytes;
+    codeAt += at; codeFrom = at;
+    return bytes;
   }
 
   static readonly string[] WORDS = { "getrawmetatable", "hookfunction", "getgenv", "getsenv", "newcclosure", "checkcaller", "getnamecallmethod", "setreadonly", "firetouchinterest", "fireclickdetector", "getconnections", "gethiddenproperty", "readfile", "writefile", "loadstring" };
@@ -173,7 +193,7 @@ public static class GameGuard {
     REGION r; long at = 0; int size = Marshal.SizeOf(typeof(REGION));
     Dictionary<long, long> running = new Dictionary<long, long>(); // blocks with code in them -> how much of it
     Dictionary<long, long> whole = new Dictionary<long, long>();
-    List<long[]> known = new List<long[]>(); // the DLLs and programs in it
+    List<long[]> files = new List<long[]>(); // the DLLs and programs in it
     Dictionary<long, bool> here = new Dictionary<long, bool>();
     int looked = 0;
     while (VirtualQueryEx(process, new IntPtr(at), out r, new IntPtr(size)) != IntPtr.Zero && looked++ < 400000) {
@@ -181,14 +201,14 @@ public static class GameGuard {
       if (length <= 0) break;
       if (r.State == COMMIT) {
         if (r.Type == IMAGE) {
-          known.Add(new long[] { start, start + length });
+          files.Add(new long[] { start, start + length });
           if (!here.ContainsKey(block)) {
             here[block] = true;
             string name = MappedName(block), before;
             if (images.TryGetValue(block, out before) && before == name) { at = start + length; if (at >= END) break; continue; }
             images[block] = name;
             string file = DrivePath(name);
-            if (code == null && string.Equals(file, exe, StringComparison.OrdinalIgnoreCase)) ReadOwnCode(block);
+            if (sums == null && string.Equals(file, exe, StringComparison.OrdinalIgnoreCase)) { LearnCode(block); GC.Collect(); }
             lines.Add("image\t" + file);
           }
         } else {
@@ -212,28 +232,41 @@ public static class GameGuard {
       lines.Add("block\t" + item.Key.ToString("X") + "\t" + item.Value + "\t" + whole[item.Key] + "\t" + (program ? 1 : 0) + "\t" + Words(item.Key, whole[item.Key]));
     }
 
-    IntPtr snapshot = CreateToolhelp32Snapshot(4, 0);
-    THREAD t = new THREAD(); t.Size = (uint)Marshal.SizeOf(typeof(THREAD));
-    for (bool more = Thread32First(snapshot, ref t); more; more = Thread32Next(snapshot, ref t)) {
-      if (t.Owner != id || threads.ContainsKey(t.Id)) continue;
-      IntPtr thread = OpenThread(0x40, false, t.Id), begin;
-      if (thread == IntPtr.Zero) continue;
-      int bad = NtQueryInformationThread(thread, 9, out begin, IntPtr.Size, IntPtr.Zero);
-      CloseHandle(thread);
-      if (bad != 0) continue;
-      threads[t.Id] = true;
-      long first = begin.ToInt64(); bool ours = first == 0 || first >= END;
-      foreach (long[] range in known) if (first >= range[0] && first < range[1]) ours = true;
+    // The game's own threads one by one: a list of every thread on the PC takes
+    // thirty times as long.
+    IntPtr thread = IntPtr.Zero, next;
+    for (int count = 0; count < 10000 && NtGetNextThread(process, thread, 0x40, 0, 0, out next) == 0; count++) {
+      if (thread != IntPtr.Zero) CloseHandle(thread);
+      thread = next;
+      IntPtr begin; long first, before; uint number = GetThreadId(thread);
+      if (NtQueryInformationThread(thread, 9, out begin, IntPtr.Size, IntPtr.Zero) != 0) continue;
+      first = begin.ToInt64();
+      if (threads.TryGetValue(number, out before) && before == first) continue;
+      threads[number] = first;
+      bool ours = first == 0 || first >= END;
+      foreach (long[] range in files) if (first >= range[0] && first < range[1]) ours = true;
       if (!ours) lines.Add("thread\t" + first.ToString("X"));
     }
-    CloseHandle(snapshot);
+    if (thread != IntPtr.Zero) CloseHandle(thread);
 
-    if (code != null) {
-      int changed = 0; string where = "";
-      for (int done = 0; done < code.Length; done += 0x40000) {
-        byte[] now = Read(codeAt + done, Math.Min(0x40000, code.Length - done));
+    if (sums != null) {
+      int changed = 0; string where = ""; byte[] all = null;
+      for (int done = 0; done < codeSize; done += PART) {
+        int length = Math.Min(PART, codeSize - done);
+        byte[] right;
+        if (!known.TryGetValue(done, out right)) {
+          IntPtr got;
+          if (length < PART) Array.Clear(part, 0, part.Length);
+          ReadLongs(process, new IntPtr(codeAt + done), part, new IntPtr(length), out got);
+          if (got.ToInt64() == length && Sum(length) == sums[done / PART]) continue;
+          if (all == null) all = OwnCode(codeFrom);
+          right = new byte[length];
+          Array.Copy(all, done, right, 0, length);
+          known[done] = right;
+        }
+        byte[] now = Read(codeAt + done, length);
         for (int i = 0; i < now.Length; i++) {
-          if (now[i] == code[done + i]) continue;
+          if (now[i] == right[i]) continue;
           changed++;
           if (changed <= 8) where += " " + (codeAt - codeFrom + done + i).ToString("X");
         }
@@ -244,22 +277,6 @@ public static class GameGuard {
     if (CheckRemoteDebuggerPresent(process, out debugged) && debugged) lines.Add("debugger");
     return lines;
   }
-}
-'@
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-$in = New-Object System.IO.StreamReader ([Console]::OpenStandardInput()), (New-Object System.Text.UTF8Encoding $false)
-[Console]::Out.WriteLine('ready')
-while ($null -ne ($line = $in.ReadLine())) {
-  $word, $rest = $line -split ' ', 2
-  try {
-    switch ($word) {
-      'open' { $which, $file = $rest -split ' ', 2; $problem = [GameGuard]::Open([uint32]$which, $file); if ($problem) { "problem${'`'}t$problem" } }
-      'scan' { [GameGuard]::Scan() }
-      'sign' { $s = Get-AuthenticodeSignature -FilePath ($rest -replace '([\[\]])', '${'`'}$1'); "sign${'`'}t$($s.Status)${'`'}t$(if ($s.SignerCertificate) { $s.SignerCertificate.Subject })" }
-      'close' { [GameGuard]::Close() }
-    }
-  } catch { "problem${'`'}t$($_.Exception.Message)" }
-  'done'
 }
 `;
 
@@ -339,61 +356,20 @@ function reason(found) {
   return 'The game closed because a program was changing it. Close any cheats and play again.';
 }
 
-module.exports = function guard({ log = () => {} } = {}) {
-  let helper = null; // { process, up, waiting, lines, buffer }
+module.exports = function guard({ log = () => {}, helper = require('./helper')() } = {}) {
+  let taught = null; // the helper that has LOOKER
 
   function warmUp() {
-    if (helper && helper.process.exitCode === null) return helper;
-    const encoded = Buffer.from(HELPER.replace(/^\s+(?:\/\/.*)?/gm, ''), 'utf16le').toString('base64');
-    // As in embed.js: the 64-bit PowerShell for the 32-bit Windows 7 build.
-    const sysnative = path.join(process.env.SystemRoot || 'C:\\Windows', 'Sysnative', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const shell = process.arch === 'ia32' && process.env.PROCESSOR_ARCHITEW6432 && fs.existsSync(sysnative) ? sysnative : 'powershell.exe';
-    const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-    const state = { process: child, waiting: null, lines: [], buffer: '' };
-    state.up = new Promise((resolve) => { state.isUp = resolve; });
-    const gone = () => {
-      state.isUp(false);
-      if (state.waiting) state.waiting(null);
-      state.waiting = null;
-    };
-    child.on('error', gone);
-    child.on('exit', gone);
-    child.stdin.on('error', () => { /* it ended: exit tells */ });
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (text) => {
-      state.buffer += text;
-      let at;
-      while ((at = state.buffer.indexOf('\n')) >= 0) {
-        const line = state.buffer.slice(0, at).replace(/\r$/, '');
-        state.buffer = state.buffer.slice(at + 1);
-        if (line === 'ready') state.isUp(true);
-        else if (line === 'done') {
-          const answer = state.waiting;
-          const { lines } = state;
-          state.waiting = null;
-          state.lines = [];
-          if (answer) answer(lines);
-        } else if (line) state.lines.push(line);
-      }
-    });
-    helper = state;
+    const state = helper.start();
+    if (taught !== state) {
+      taught = state;
+      state.taught = helper.guard(`add ${Buffer.from(short(LOOKER)).toString('base64')}`, state);
+    }
     return state;
   }
 
   // One command after the other; its lines, or null when the helper is gone.
-  let chain = Promise.resolve();
-  function ask(state, command) {
-    const run = async () => {
-      if (!await state.up || state.process.exitCode !== null) return null;
-      return new Promise((resolve) => {
-        state.waiting = resolve;
-        state.process.stdin.write(`${command}\n`);
-      });
-    };
-    const result = chain.then(run, run);
-    chain = result.catch(() => {});
-    return result;
-  }
+  const ask = (state, command) => helper.guard(command, state);
 
   const sha256 = (file) => new Promise((resolve) => {
     const hash = crypto.createHash('sha256');
@@ -462,7 +438,8 @@ module.exports = function guard({ log = () => {} } = {}) {
     }
 
     watch.ready = (async () => {
-      const answer = await ask(state, `open ${pid} ${exe}`);
+      const learned = await state.taught;
+      const answer = learned && learned.length ? learned : await ask(state, `open ${pid} ${exe}`);
       if (answer === null) watch.why = 'PowerShell did not start';
       else if (answer.length) watch.why = answer[0].split('\t')[1] || 'unknown';
       if (watch.why) {
@@ -478,9 +455,7 @@ module.exports = function guard({ log = () => {} } = {}) {
       if (watch.stopped) return;
       watch.stopped = true;
       clearTimeout(timer);
-      if (state.process.exitCode === null) state.process.stdin.end(); // the next game gets a new one
-      if (helper === state) helper = null;
-      chain = Promise.resolve();
+      ask(state, 'close');
     };
     return watch;
   }
@@ -543,6 +518,6 @@ module.exports = function guard({ log = () => {} } = {}) {
     return watch;
   }
 
-  return { warmUp, files, start, announce, protect, stop: () => { if (helper && helper.process.exitCode === null) helper.process.stdin.end(); helper = null; } };
+  return { warmUp, files, start, announce, protect, stop: () => helper.stop() };
 };
-Object.assign(module.exports, { HELPER, judge, judgeSigned, windowsOwn, reason });
+Object.assign(module.exports, { LOOKER, judge, judgeSigned, windowsOwn, reason });

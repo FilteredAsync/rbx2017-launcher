@@ -200,6 +200,7 @@ return function(radon)
 			end
 		end
 		History:SetWaypoint("Insert " .. class)
+		radon.inserted()
 		Selection:Set(made)
 	end
 
@@ -492,6 +493,7 @@ return function(radon)
 			object.Parent = game:GetService("ServerScriptService")
 		end
 		History:SetWaypoint("Insert example")
+		radon.inserted()
 		Selection:Set({object})
 		say("The example is in " .. object.Parent.Name .. ".")
 		pcall(function() radon.plugin:OpenScript(object) end)

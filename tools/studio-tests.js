@@ -5,7 +5,9 @@
 // uploads, the save page, the Game Explorer's names and products, the
 // Toolbox's own things and "Insert a File...". A real server on a port of its
 // own and in a folder of its own; nothing is asked from Roblox.
-//   node tools/studio-tests.js [--api-dumps <dir with api2017.txt>]
+//   node tools/studio-tests.js [--api-dumps <dir with api2017.txt>] [--checker <program>]
+// --checker also tests what the "Radon Only" settings say about scripts; it is
+// built with: python tools/studio-addon/build.py --checker <program>
 
 const { spawn } = require('child_process');
 const crypto = require('crypto');
@@ -209,8 +211,158 @@ async function theToolbox({ wave }) {
   check('a drawn tile', [await shown('Ann', '2130000000'), await shown(null, wave), (await shown('Bengt', '2130000000'))[0]], [[200, 'image/png'], [200, 'image/png'], 404]);
 }
 
+// Studio on the server's public name: no launcher proxy in between, the VPS
+// passes the request on (here: a header that says so).
+const PUBLIC = path.join(root, 'public.js');
+fs.writeFileSync(PUBLIC, `const publicnet = require(${JSON.stringify(path.join(NODE, 'lib', 'publicnet.js'))});
+const { requestInfo } = publicnet;
+publicnet.requestInfo = (req) => (req.headers['x-test-public'] ? { remote: '203.0.113.9', publicHost: req.headers['x-test-public'] } : requestInfo(req));
+publicnet.ipv4Of = async (name) => (name === 'm.example.com' ? '198.51.100.7' : null);\n`);
+
+async function publicName() {
+  const direct = (route) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: PORT, path: route, headers: { Host: 'm.example.com', 'X-Test-Public': 'm.example.com', 'X-Forwarded-Proto': 'https', Cookie: `.ROBLOSECURITY=${tokens.Ann.token}` } }, (res) => {
+      let text = '';
+      res.on('data', (chunk) => { text += chunk; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(text); } catch (error) { /* not JSON */ } resolve({ status: res.statusCode, text, json }); });
+    }).on('error', reject);
+  });
+  check('a head through the proxy', (await get('Ann', '/thumbnail/avatar-headshot?userid=5')).json,
+    { Url: 'http://localhost./headshot-thumbnail/image?userId=5&width=150&height=150&format=png', Final: true, RetryUrl: '' });
+  check('a head on the public name', (await direct('//thumbnail/avatar-headshot?userid=5')).json.Url, 'https://m.example.com/headshot-thumbnail/image?userId=5&width=150&height=150&format=png');
+  check('a head of nobody', (await get('Ann', '/thumbnail/avatar-headshot')).status, 400);
+  matches('signing in on the public name', (await direct('//login/RequestAuth.ashx')).text, /^https:\/\/m\.example\.com\/Login\/Negotiate\.ashx\?suggest=/i);
+  check('the start page on both', [(await get(null, '/ide/welcome')).status, (await direct('//ide/welcome')).status], [200, 200]);
+
+  // Team Create: the game's engine wants an address, not a name.
+  const id = (await get('Ann', '/studio/api/games?scope=all')).json.games[0].placeId;
+  check('Team Create on', (await post('Ann', `/universes/${id}/enablecloudedit`)).status, 200);
+  fs.writeFileSync(path.join(root, 'Webserver', 'node', 'data', 'runner-status.json'), JSON.stringify({
+    updatedAt: new Date().toISOString(), pid: process.pid, games: {}, cloudEdit: { [id]: { state: 'running', gamePort: 53659, address: '10.0.0.1:53659', startedAt: new Date().toISOString() } },
+  }));
+  const asked = await direct(`/Game/PlaceLauncher.ashx?request=CloudEdit&placeId=${id}`);
+  check('Team Create from elsewhere', asked.json && asked.json.settings && [asked.json.status, asked.json.settings.MachineAddress, asked.json.settings.ServerPort, asked.json.settings.BaseUrl], [2, '198.51.100.7', 53659, 'https://m.example.com/']);
+  const local = (await get('Ann', `/Game/PlaceLauncher.ashx?request=CloudEdit&placeId=${id}`)).json;
+  check('Team Create on this PC', local && local.settings && local.settings.MachineAddress, '127.0.0.1');
+}
+
+// --- the "Radon Only" settings (tools/studio-addon) ---------------------------------------------
+
+const ADDON_API = `Class Instance
+	Property string Instance.Name
+	Property Object Instance.Parent
+	Function Instance Instance:Clone()
+	Function Instance Instance:FindFirstChild(string name, bool recursive = false)
+	Function Objects Instance:GetChildren()
+	Function Objects Instance:children() [deprecated]
+	YieldFunction Instance Instance:WaitForChild(string childName, double timeOut)
+	Event Instance.Changed(Property property)
+Class ServiceProvider : Instance
+	Function Object ServiceProvider:GetService(string className)
+Class DataModel : ServiceProvider [notCreatable]
+	Property Object DataModel.Workspace [readonly]
+Class Folder : Instance
+Class Model : Instance
+Class Workspace : Model [notCreatable]
+Class BasePart : Instance [notCreatable]
+	Property bool BasePart.Anchored
+	Property Enum.Material BasePart.Material
+	Property float BasePart.Transparency
+	Event BasePart.Touched(Instance otherPart)
+Class Part : BasePart
+Class ClickDetector : Instance
+Class Lighting : Instance [notCreatable]
+	Property string Lighting.TimeOfDay
+Class Players : Instance [notCreatable]
+	Event Players.PlayerAdded(Instance player)
+Class Player : Instance [notCreatable]
+	Property Object Player.Character
+Class ReplicatedStorage : Instance [notCreatable]
+Class ServerScriptService : Instance [notCreatable]
+Class LuaSourceContainer : Instance [notCreatable]
+Class Script : LuaSourceContainer
+Class ModuleScript : LuaSourceContainer
+Enum Material
+	EnumItem Material.Plastic : 256
+	EnumItem Material.Wood : 512
+`;
+const ADDON_PLACE = ['0 DataModel game', '1 Workspace Workspace', '2 Part Baseplate', '2 Model House', '3 Part Door', '4 ClickDetector ClickDetector', '3 Part Old Wall', '1 Lighting Lighting', '1 Players Players',
+  '1 ReplicatedStorage ReplicatedStorage', '2 ModuleScript Config', '1 ServerScriptService ServerScriptService', '2 Script Main'].join('\n');
+
+async function scripts(program) {
+  fs.writeFileSync(path.join(root, 'addon-api.txt'), ADDON_API);
+  const child = spawn(program, [path.join(root, 'addon-api.txt')], { windowsHide: true });
+  const waiting = [];
+  let text = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    text += chunk;
+    for (let end; (end = text.startsWith('.\n') ? 0 : text.indexOf('\n.\n') + 1) > 0 || text.startsWith('.\n');) {
+      const got = text.slice(0, end);
+      text = text.slice(end + 2);
+      waiting.shift().resolve(got.split('\n').filter(Boolean));
+    }
+  });
+  const gone = (error) => { for (const one of waiting.splice(0)) one.reject(error); };
+  child.on('error', gone);
+  child.on('exit', (code) => gone(new Error(`the checker ended with ${code}`)));
+  const tell = (command, body, rest = '') => { const bytes = Buffer.from(body); child.stdin.write(`${command} ${bytes.length}${rest && ` ${rest}`}\n`); child.stdin.write(bytes); };
+  const ask = (command, body) => new Promise((resolve, reject) => { waiting.push({ resolve, reject }); tell(command, body); });
+  tell('place', ADDON_PLACE);
+  tell('source', 'local Config = {}\nConfig.Speed = 16\nfunction Config.Double(x)\n\treturn x * 2\nend\nreturn Config\n', 'ReplicatedStorage/Config');
+  child.stdin.write('self ServerScriptService/Main\n');
+
+  // Completion: the names, in order; | is the cursor.
+  const offered = async (source, command = 'complete') => (await ask(command, source.replace('|', '\u00a6'))).map((line) => line.split('\t')[0].replace(/^\w+ /, ''));
+  const starts = async (name, source, want) => check(name, (await offered(source)).slice(0, want.length), want);
+  await starts('children first', 'workspace.House.|', ['Door', 'Old Wall', 'Name', 'Parent']);
+  check('a name with a gap in it', (await ask('complete', 'workspace.House.\u00a6'))[1].split('\t')[1], '["Old Wall"]');
+  const part = await offered('local door = workspace.House.Door\ndoor.|');
+  check('what a part has', [part[0], part.includes('Transparency'), part.includes('Touched'), part.includes('WaitForChild')], ['ClickDetector', true, true, false]);
+  check('and can do', (await offered('local door = workspace.House.Door\ndoor:|')).slice(0, 2), ['FindFirstChild', 'WaitForChild']);
+  await starts('part of a name', 'local p = Instance.new("Part")\np.Tr|', ['Transparency']);
+  await starts('services', 'local L = game:GetService("Li|', ['Lighting']);
+  await starts('after WaitForChild', 'workspace:WaitForChild("|', ['Baseplate', 'House']);
+  await starts('enum values', 'local p = Instance.new("Part")\np.Material = |', ['Enum.Material.Plastic', 'Enum.Material.Wood']);
+  check('a ModuleScript', (await offered('local C = require(game.ReplicatedStorage.Config)\nC.|')).sort(), ['Double', 'Speed']);
+  await starts('own variables and functions', 'local coins = 0\nlocal function count() end\nco|', ['coins', 'count']);
+  await starts('the player of an event', 'game:GetService("Players").PlayerAdded:Connect(function(player)\n player.Ch|\nend)', ['Character']);
+  await starts('newer things', 'task.w|', ['wait']);
+  check('not in a comment, a text or a new name', [await offered('-- wor|'), await offered('print("wor|'), await offered('local wor|')], [[], [], []]);
+  await starts('in the command bar', 'workspace.House.D|', ['Door']);
+  check('what a function takes', await ask('hint', 'workspace.House:WaitForChild("Door", \u00a6)'), ['WaitForChild(name, timeout)', 'timeout']);
+
+  // The checks: "LINE kind text".
+  const said = async (source) => (await ask('lint', source)).map((line) => line.replace(/^(\d+) \d+-\d+ /, '$1 '));
+  check('nothing about good Lua', await said('local function open(door)\n\tdoor.Transparency = 0.5\nend\nopen(workspace.House.Door)\n'), []);
+  check('nothing about good Luau', await said('--!luau\ntype Coin = { part: Part, value: number }\nlocal coins: { Coin } = {}\nlocal total = 0\nfor _, coin in coins do\n\tif coin.value == 0 then continue end\n\ttotal += coin.value\nend\nprint(`{#coins} coins, {total} in all`)\n'), []);
+  matches('Luau in a Lua 5.1 script', await said('--!lua51\nlocal n = 0\nn += 1\nprint(n)\n'), /^3 error /);
+  matches('an error has its line, in Luau too', await said('--!luau\nlocal n: number = 1\nif n > 0 then\n\tprint(n\nend\n'), /^5 error .*'\('/);
+  matches('something after return', await said('local function f()\n\treturn 1\n\tprint(2)\nend\nf()\n'), /^3 error /);
+  matches('a name that is nowhere', await said('prnt("a")\n'), /^1 unknown .*'prnt'.*'print'/);
+  matches('never used', await said('local unused = 1\n'), /^1 unused .*'unused'/);
+  matches('hides another', await said('local a = 1\nlocal function f(a)\n\tlocal a = a + 1\n\treturn a\nend\nf(a)\n'), /^3 hidden .*'a'/);
+  matches('a misspelt property', await said('workspace.House.Door.Tranparency = 1\n'), /^1 member .*'Tranparency'.*'Transparency'/);
+  matches('a misspelt function', await said('workspace:FindFirstChlid("House")\n'), /^1 member .*'FindFirstChild'/);
+  matches('an outdated one', await said('print(workspace:children())\n'), /^1 old .*'GetChildren'/);
+  check('a child may have any name', await said('print(workspace.House.Whatever)\n'), []);
+  check('colors', await ask('color', 'local a = "x" -- hi'), ['0-5k 8-9o 10-13s 14-19c ']);
+  // Whatever is written, half or whole, it ends and says something sensible.
+  const whole = 'local t = { [1] = "a", b = function(...) return ... end }\nfor i = 1, #t do if t[i] then print(t[i] .. `x{i}`) else break end end\nrepeat local x = t.b() until x == nil';
+  for (let i = 0; i <= whole.length; i += 1) { await ask('lint', whole.slice(0, i)); await ask('complete', `${whole.slice(0, i)}\u00a6`); }
+  check('every half of a script', await said(whole), []);
+  child.stdin.end();
+}
+
 (async () => {
-  const child = spawn(process.execPath, [path.join(NODE, 'server.js')], {
+  const names = require('./studio-addon/names');
+  check('names-newer.txt is up to date', fs.readFileSync(names.FILE, 'utf8') === names.text(), true);
+  const addon = fs.readFileSync(path.join(__dirname, 'studio-addon', 'radonstudio.dll'));
+  check('the add-on is not the one for tests', addon.includes('RADON_TEST_DIR'), false);
+  const program = process.argv.indexOf('--checker');
+  if (program > 0) await scripts(path.resolve(process.argv[program + 1]));
+
+  const child = spawn(process.execPath, ['-r', PUBLIC, path.join(NODE, 'server.js')], {
     env: Object.assign({}, process.env, { LEGACY_WEB_PORT: String(PORT), LEGACY_WEB_HTTPS_PORT: '0', LEGACY_WEB_HOSTS: '127.0.0.1' }), stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -226,6 +378,7 @@ async function theToolbox({ wave }) {
     const made = await saving();
     await gameExplorer();
     await theToolbox(made);
+    await publicName();
   } finally {
     child.kill();
     await new Promise((r) => setTimeout(r, 300));

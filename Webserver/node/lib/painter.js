@@ -21,7 +21,7 @@
 // memory or its games are full. Avatars from before are drawn again only while
 // nobody plays. Needs the Linux server with its games on port 80 as usual, and
 // the players' game files: the shaders in Server/shaders are of another build
-// and leave parts white, those in downloads/client-files.zip are right.
+// and leave parts white, those in downloads/game-files.zip are right.
 //
 //   data/painter.json      { on, drawn }
 //   cache/painter/         the shaders, and which process was started
@@ -39,7 +39,7 @@ const picturework = require('./picturework');
 const platform = require('./platform');
 
 // Raise it when pictures come out better than before: all are drawn again.
-const VERSION = 2;
+const VERSION = 3;
 
 const FILE = core.rootPath('Webserver', 'node', 'data', 'painter.json');
 const EXE = () => core.rootPath('Server', 'RCCService.exe');
@@ -100,7 +100,7 @@ function failed(text) {
 
 // --- can it work here? ------------------------------------------------------------
 
-const zipFile = () => core.rootPath('downloads', 'client-files.zip');
+const zipFile = () => core.rootPath('downloads', 'game-files.zip');
 const home = () => core.cacheDir('painter');
 const packFile = () => path.join(home(), 'shaders', 'shaders_glsl.pack');
 
@@ -109,7 +109,7 @@ let packKey = null;
 let packProblem = null;
 async function fetchShaders() {
   let stat;
-  try { stat = fs.statSync(zipFile()); } catch (error) { return 'The players\' game files (downloads/client-files.zip) are missing.'; }
+  try { stat = fs.statSync(zipFile()); } catch (error) { return 'The players\' game files (downloads/game-files.zip) are missing.'; }
   const key = `${stat.size} ${Math.floor(stat.mtimeMs)}`;
   const note = path.join(home(), 'shaders', 'from.txt');
   if (core.isFile(packFile()) && core.readText(note) === key) return null;

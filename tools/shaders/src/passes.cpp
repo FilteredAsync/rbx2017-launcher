@@ -16,6 +16,9 @@ bool Tex::make(UINT width, UINT height, DXGI_FORMAT format, UINT bind, UINT samp
   desc.SampleDesc.Count = samples;
   desc.BindFlags = bind;
   desc.MiscFlags = more;
+#ifdef RADONFX_TESTS
+  if (testFull(w * h)) return false;
+#endif
   return SUCCEEDED(gDevice->CreateTexture2D(&desc, nullptr, &t))
     && (!(bind & D3D11_BIND_SHADER_RESOURCE) || SUCCEEDED(gDevice->CreateShaderResourceView(t, nullptr, &s)))
     && (!(bind & D3D11_BIND_UNORDERED_ACCESS) || SUCCEEDED(gDevice->CreateUnorderedAccessView(t, nullptr, &u)))
@@ -24,12 +27,12 @@ bool Tex::make(UINT width, UINT height, DXGI_FORMAT format, UINT bind, UINT samp
 void Tex::free() { drop(s); drop(u); drop(r); drop(t); w = h = 0; }
 
 static Tex tPicture, tLit, tChange, tOut, tSpare, tDepth, tNormal, tRound, tMask, tMarks; // the game's picture, ours, and what we know about it
-static Tex tShade[2], tShadow[2], tAir[2], tMirror, tSharp, tWide, tSkyline[2], tBelow, tSunny, tGlow[5], tGlowUp[5];
+static Tex tHalf, tShade[2], tShadow[2], tAir[2], tMirror, tSharp, tWide, tSkyline[2], tBelow, tSunny, tGlow[5], tGlowUp[5];
 static Tex tBounce[2], tBounceDepth[2], tEven[2];
 static Tex tSeen, tSeenNormal; // tDepth and tNormal for players' effects
 static ID3D11Texture2D* gUnder; // the depth before the water came
-static ID3D11ShaderResourceView *gUnderView, *gDepthRead;
-static ID3D11Resource* gDepthReadOf;
+static ID3D11ShaderResourceView *gUnderView, *gDepthRead, *gSamplesRead; // gSamplesRead: null when the game's picture cannot be read
+static ID3D11Resource *gDepthReadOf, *gSamplesReadOf;
 static bool gUnderNow;
 bool gFlat;
 static ID3D11Texture2D* gTold; // tSunny, for us to read
@@ -79,16 +82,18 @@ ID3D11PixelShader* markShader(Kind surface) {
 }
 
 void freePictures() {
-  for (Tex* t : { &tPicture, &tLit, &tChange, &tOut, &tSpare, &tDepth, &tNormal, &tRound, &tMask, &tMarks, &tMirror, &tSharp, &tWide, &tBelow, &tSunny, &tSeen, &tSeenNormal }) t->free();
+  for (Tex* t : { &tPicture, &tLit, &tChange, &tOut, &tSpare, &tDepth, &tNormal, &tRound, &tMask, &tMarks, &tMirror, &tSharp, &tWide, &tBelow, &tSunny, &tSeen, &tSeenNormal, &tHalf }) t->free();
   for (Tex* pair : { tShade, tShadow, tAir, tSkyline, tBounce, tBounceDepth, tEven }) { pair[0].free(); pair[1].free(); }
   for (int i = 0; i < 5; i++) { tGlow[i].free(); tGlowUp[i].free(); }
+  packDrop();
   drop(gUnderView);
   drop(gUnder);
   drop(gDepthRead);
+  drop(gSamplesRead);
   drop(gTold);
   gAsked = gFlat = false;
   gAnswers = 0;
-  gDepthReadOf = nullptr;
+  gDepthReadOf = gSamplesReadOf = nullptr;
   gWidth = gHeight = 0;
   gHasLast = gUnderNow = false;
 }
@@ -96,9 +101,11 @@ void freePictures() {
 void forgetDevice() {
   freePictures();
   sunFree();
+  packFree();
   effectsFree();
   toastFree();
   movesFree(true);
+  scaleFree();
   dlssForgetDevice();
   drop(gMoveFacts);
   drop(gTwoPlaces);
@@ -161,6 +168,7 @@ static bool pictures() {
     && tLit.make(w, h, LIGHT, READ | WRITE) && tChange.make(w, h, LIGHT, READ | WRITE) && tDepth.make(w, h, ONE, READ | WRITE)
     && tNormal.make(w, h, DXGI_FORMAT_R10G10B10A2_UNORM, READ | WRITE) && tMask.make(w, h, DXGI_FORMAT_R8G8_UNORM, READ | WRITE);
   for (Tex& t : tShade) ok = ok && t.make(w / 2, h / 2, TWO, READ | WRITE);
+  ok = ok && tHalf.make(w / 2, h / 2, ONE, READ | WRITE);
   if (gLevel >= Medium) {
     for (Tex& t : tShadow) ok = ok && t.make(w, h, DXGI_FORMAT_R8G8_UNORM, READ | WRITE);
     for (Tex& t : tAir) ok = ok && t.make(w / 4, h / 4, WIDE, READ | WRITE);
@@ -232,10 +240,9 @@ void beforeWater() {
 }
 
 // One pass over a picture of ours.
-static void run(ID3D11ComputeShader* code, std::initializer_list<ID3D11ShaderResourceView*> in, Tex& out, Tex* second = nullptr) {
+void runPack(ID3D11ComputeShader* code, ID3D11ShaderResourceView* const* in, size_t count, Tex& out, Tex* second) {
   ID3D11ShaderResourceView* views[12] = {};
-  UINT n = 0;
-  for (auto* view : in) views[n++] = view;
+  std::copy(in, in + count, views);
   ID3D11UnorderedAccessView *none[2] = {}, *outs[2] = { out.u, second ? second->u : nullptr };
   gContext->CSSetShaderResources(0, 12, views);
   gContext->CSSetUnorderedAccessViews(0, 2, outs, nullptr);
@@ -243,6 +250,46 @@ static void run(ID3D11ComputeShader* code, std::initializer_list<ID3D11ShaderRes
   gContext->Dispatch((out.w + 7) / 8, (out.h + 7) / 8, 1);
   gContext->CSSetUnorderedAccessViews(0, 2, none, nullptr);
 }
+static void run(ID3D11ComputeShader* code, std::initializer_list<ID3D11ShaderResourceView*> in, Tex& out, Tex* second = nullptr) { runPack(code, in.begin(), in.size(), out, second); }
+
+// --- what a shader pack can do between them (pack.cpp, pack.js knows the same names) ------------
+
+enum Step { Start, DepthDone, NormalStep, RoundStep, ShadeStep, ShadeBlurStep, ShadowStep, ShadowBlurStep, AirStep, AirBlurStep, LightStep, SkylineStep, MirrorStep, MirrorBlurStep, MirrorBlur2Step, BounceStep, GlowInStep, GlowDone, FinalStep };
+static const char* const kSteps[] = { "start", "depth", "normal", "round", "shade", "shadeblur", "shadow", "shadowblur", "air", "airblur", "light", "skyline", "mirror", "mirrorblur", "mirrorblur2", "bounce", "glowin", "glow", "final" };
+static_assert(sizeof kSteps / sizeof *kSteps == FinalStep + 1, "a name for each");
+int stepNamed(const char* name) {
+  for (int i = 0; i <= FinalStep; i++) if (!strcmp(name, kSteps[i])) return i;
+  return -1;
+}
+
+static Tex *gNow, *gNext; // the finished picture, and one that is free
+Tex* nextPicture() { return gNext; }
+void turnPicture() { std::swap(gNow, gNext); }
+
+typedef ID3D11ShaderResourceView* View;
+static const struct { const char* name; View (*view)(); } kPictures[] = {
+  { "Picture", []() -> View { return tPicture.s; } }, { "Depth", []() -> View { return tDepth.s; } }, { "HalfDepth", []() -> View { return tHalf.s; } },
+  { "Normal", []() -> View { return tNormal.s; } }, { "Faces", []() -> View { return gLevel == Low ? tNormal.s : tRound.s; } }, { "Mask", []() -> View { return tMask.s; } },
+  { "ShadeRaw", []() -> View { return tShade[1].s; } }, { "Shade", []() -> View { return tShade[0].s; } }, { "ShadowRaw", []() -> View { return tShadow[1].s; } }, { "Shadow", []() -> View { return tShadow[0].s; } },
+  { "AirRaw", []() -> View { return tAir[1].s; } }, { "Air", []() -> View { return tAir[0].s; } }, { "Lit", []() -> View { return tLit.s; } }, { "Change", []() -> View { return tChange.s; } },
+  { "Skyline", []() -> View { return tSkyline[0].s; } }, { "SkylineLast", []() -> View { return tSkyline[1].s; } }, { "Mirror", []() -> View { return tMirror.s; } }, { "MirrorSharp", []() -> View { return tSharp.s; } },
+  { "Wide", []() -> View { return tWide.s; } }, { "Bounce", []() -> View { return tEven[1].s; } }, { "BounceDepth", []() -> View { return tBounceDepth[gTurn].s; } },
+  { "BounceLast", []() -> View { return tBounce[1 - gTurn].s; } }, { "BounceDepthLast", []() -> View { return tBounceDepth[1 - gTurn].s; } }, { "Glow", []() -> View { return tGlowUp[0].s; } },
+  { "Below", []() -> View { return gUnderNow ? tBelow.s : nullptr; } }, { "Light", []() -> View { return gFrame.light; } }, { "SunMap", []() -> View { return gSunMap; } }, { "Sunny", []() -> View { return tSunny.s; } },
+  { "Now", []() -> View { return gNow ? gNow->s : nullptr; } },
+};
+int pictureNamed(const char* name) {
+  for (int i = 0; i < (int)(sizeof kPictures / sizeof *kPictures); i++) if (!strcmp(name, kPictures[i].name)) return i;
+  return -1;
+}
+View pictureAt(int named) { return kPictures[named].view(); }
+
+// One of a level's passes: a pack may have its own for it, and more after it.
+static void step(Step at, ID3D11ComputeShader* code, std::initializer_list<View> in, Tex& out, Tex* second = nullptr) {
+  if (!packInstead(at, out, second)) run(code, in, out, second);
+  packAfter(at);
+}
+
 // Before a frame's first effect: what they get to know (hlsl/hide.hlsl).
 bool effectSight() {
   const UINT BOTH = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
@@ -390,58 +437,73 @@ static Tex* lightUp(Kept& kept, Tex*& other) {
     tick("mask");
   }
   if (!constants()) return nullptr;
+  gNow = &tOut;
+  gNext = &tSpare;
+  packBegin();
+  packAfter(Start);
 
   run(gSamples > 1 ? COMPUTE(DepthSamples) : COMPUTE(Depth), { gDepthRead, gUnderView, tMarks.s, tPicture.s }, tDepth, &tMask);
-  run(COMPUTE(Normal), { tDepth.s }, tNormal);
+  run(COMPUTE(Half), { tDepth.s }, tHalf);
+  packAfter(DepthDone);
+  step(NormalStep, COMPUTE(Normal), { tDepth.s }, tNormal);
   Tex& faces = gLevel == Low ? tNormal : tRound;
   if (gLevel >= Medium) {
-    run(COMPUTE(Round), { tDepth.s, tNormal.s }, tRound);
+    step(RoundStep, COMPUTE(Round), { tDepth.s, tNormal.s }, tRound);
     run(COMPUTE(Sunny), { gFrame.light }, tSunny);
     askSunny();
   }
   tick("depth, normals");
-  run(gLevel == Low ? COMPUTE(Shade1) : gLevel == Medium ? COMPUTE(Shade2) : COMPUTE(Shade3), { tDepth.s, tNormal.s }, tShade[1]);
-  run(COMPUTE(ShadeBlur), { tShade[1].s }, tShade[0]);
+  step(ShadeStep, gLevel == Low ? COMPUTE(Shade1) : gLevel == Medium ? COMPUTE(Shade2) : COMPUTE(Shade3), { tDepth.s, tNormal.s, tHalf.s }, tShade[1]);
+  step(ShadeBlurStep, COMPUTE(ShadeBlur), { tShade[1].s }, tShade[0]);
   tick("shade");
   if (gLevel >= Medium) {
     Tex& first = gLevel == Medium ? tShadow[0] : tShadow[1];
-    run(gLevel == Medium ? COMPUTE(Shadow2) : COMPUTE(Shadow3), { tDepth.s, tNormal.s, gFrame.light, gSunMap, tSunny.s }, first);
-    if (gLevel > Medium) run(COMPUTE(ShadowBlur), { tShadow[1].s, tDepth.s, tNormal.s }, tShadow[0]);
+    step(ShadowStep, gLevel == Medium ? COMPUTE(Shadow2) : COMPUTE(Shadow3), { tDepth.s, tNormal.s, gFrame.light, gSunMap, tSunny.s }, first);
+    if (gLevel > Medium) step(ShadowBlurStep, COMPUTE(ShadowBlur), { tShadow[1].s, tDepth.s, tNormal.s }, tShadow[0]);
     tick("shadows");
-    run(gLevel == Medium ? COMPUTE(Air2) : COMPUTE(Air3), { tDepth.s, gFrame.light, gSunMap, tSunny.s }, tAir[1]);
-    run(COMPUTE(AirBlur), { tAir[1].s }, tAir[0]);
+    step(AirStep, gLevel == Medium ? COMPUTE(Air2) : COMPUTE(Air3), { tDepth.s, gFrame.light, gSunMap, tSunny.s }, tAir[1]);
+    step(AirBlurStep, COMPUTE(AirBlur), { tAir[1].s }, tAir[0]);
     tick("air");
   }
-  run(BY_LEVEL(Light), { tPicture.s, tDepth.s, faces.s, tShade[0].s, gFrame.light, tShadow[0].s, tMask.s, gUnderNow ? tBelow.s : nullptr }, tLit, &tChange);
+  step(LightStep, BY_LEVEL(Light), { tPicture.s, tDepth.s, faces.s, tShade[0].s, gFrame.light, tShadow[0].s, tMask.s, gUnderNow ? tBelow.s : nullptr }, tLit, &tChange);
   tick("light");
   if (gLevel >= Medium) {
-    if (gLevel == Medium) run(COMPUTE(Mirror2), { tDepth.s, faces.s, tLit.s, tMask.s }, tMirror);
+    if (gLevel == Medium) step(MirrorStep, COMPUTE(Mirror2), { tDepth.s, faces.s, tLit.s, tMask.s }, tMirror);
     else {
       std::swap(tSkyline[0], tSkyline[1]);
-      run(COMPUTE(Skyline), { tDepth.s, tPicture.s, tSkyline[1].s }, tSkyline[0]);
-      run(gLevel == High ? COMPUTE(Mirror3) : COMPUTE(Mirror4), { tDepth.s, faces.s, tLit.s, tMask.s, tSkyline[0].s, gFrame.light }, tMirror, &tWide);
-      run(COMPUTE(MirrorBlur), { tMirror.s, tWide.s, tDepth.s, faces.s }, tSharp);
-      run(COMPUTE(MirrorBlurAgain), { tSharp.s, tWide.s, tDepth.s, faces.s }, tMirror);
+      step(SkylineStep, COMPUTE(Skyline), { tDepth.s, tPicture.s, tSkyline[1].s }, tSkyline[0]);
+      step(MirrorStep, gLevel == High ? COMPUTE(Mirror3) : COMPUTE(Mirror4), { tDepth.s, faces.s, tLit.s, tMask.s, tSkyline[0].s, gFrame.light }, tMirror, &tWide);
+      step(MirrorBlurStep, COMPUTE(MirrorBlur), { tMirror.s, tWide.s, tDepth.s, faces.s }, tSharp);
+      step(MirrorBlur2Step, COMPUTE(MirrorBlurAgain), { tSharp.s, tWide.s, tDepth.s, faces.s }, tMirror);
     }
     tick("mirrors");
   }
   if (gLevel == Rays) {
     int old = gTurn, now = gTurn = 1 - gTurn;
-    run(COMPUTE(Bounce), { tDepth.s, tNormal.s, tLit.s, tMask.s, tBounce[old].s, tBounceDepth[old].s }, tBounce[now], &tBounceDepth[now]);
+    if (!packInstead(BounceStep, tBounce[now], &tBounceDepth[now])) run(COMPUTE(Bounce), { tDepth.s, tNormal.s, tLit.s, tMask.s, tBounce[old].s, tBounceDepth[old].s }, tBounce[now], &tBounceDepth[now]);
     tick("bounce");
     run(COMPUTE(Smooth1), { tBounce[now].s, tBounceDepth[now].s, tNormal.s }, tEven[1]);
     run(COMPUTE(Smooth2), { tEven[1].s, tBounceDepth[now].s, tNormal.s }, tEven[0]);
     run(COMPUTE(Smooth4), { tEven[0].s, tBounceDepth[now].s, tNormal.s }, tEven[1]);
+    packAfter(BounceStep);
     tick("smoothing");
   }
-  run(gLevel == Low ? COMPUTE(GlowIn1) : COMPUTE(GlowIn2), { tLit.s, tMask.s, tDepth.s }, tGlow[0]);
+  step(GlowInStep, gLevel == Low ? COMPUTE(GlowIn1) : COMPUTE(GlowIn2), { tLit.s, tMask.s, tDepth.s }, tGlow[0]);
   for (int i = 1; i < 5; i++) run(COMPUTE(GlowDown), { tGlow[i - 1].s }, tGlow[i]);
   for (int i = 3; i >= 0; i--) run(COMPUTE(GlowUp), { tGlow[i].s, i == 3 ? tGlow[4].s : tGlowUp[i + 1].s }, tGlowUp[i]);
+  packAfter(GlowDone);
   tick("glow");
-  run(BY_LEVEL(Final), { tPicture.s, tLit.s, tDepth.s, faces.s, tGlowUp[0].s, tMask.s, tAir[0].s, tMirror.s, tEven[1].s, tBounceDepth[gTurn].s, gFrame.light }, tOut);
+  step(FinalStep, BY_LEVEL(Final), { tPicture.s, tLit.s, tDepth.s, faces.s, tGlowUp[0].s, tMask.s, tAir[0].s, tMirror.s, tEven[1].s, tBounceDepth[gTurn].s, gFrame.light }, tOut);
   tick("together");
-  Tex* picture = &tOut;
-  other = &tSpare;
+  packEnd();
+  Tex* picture = gNow;
+  other = gNext;
+  gNow = gNext = nullptr;
+  if (gSamplesRead) {
+    run(COMPUTE(Seams), { gSamplesRead, gDepthRead, tPicture.s, picture->s, tDepth.s }, *other);
+    std::swap(picture, other);
+    tick("seams");
+  }
   effectsRun(picture, other);
 #ifdef RADONFX_TESTS
   extern std::string gTestShow;
@@ -525,6 +587,11 @@ void draw() {
     if (!readable(gFrame.depth, &gDepthRead)) { gBroken = true; settingsChanged(); return; }
     gDepthReadOf = gFrame.depth;
   }
+  if (gSamplesReadOf != gFrame.color) {
+    drop(gSamplesRead);
+    if (gFrame.samples > 1) gDevice->CreateShaderResourceView(gFrame.color, nullptr, &gSamplesRead);
+    gSamplesReadOf = gFrame.color;
+  }
   testFrameStart();
   Kept kept;
   Tex *other = nullptr, *picture = level ? lightUp(kept, other) : nullptr;
@@ -564,6 +631,34 @@ void draw() {
   gHasLast = true;
   gCount++;
   gDrew = level && !gBroken;
+}
+
+// The small world (scale.cpp) onto the window's picture.
+bool enlarge(ID3D11ShaderResourceView* world, ID3D11RenderTargetView* window, const D3D11_VIEWPORT& port) {
+  Kept kept; // which also brings the game to the window's picture
+  drop(kept.targets[0]);
+  (kept.targets[0] = window)->AddRef();
+  kept.ports = 1;
+  kept.port[0] = port;
+  ID3D11PixelShader* ours = tools() ? PIXEL(Enlarge) : nullptr;
+  if (!ours) return false;
+  ID3D11SamplerState* sampler = nullptr;
+  gContext->PSGetSamplers(0, 1, &sampler);
+  gContext->OMSetRenderTargets(1, &window, nullptr);
+  gContext->RSSetViewports(1, &port);
+  gContext->VSSetShader(shader<ID3D11VertexShader>(kCardVS, sizeof kCardVS), nullptr, 0);
+  gContext->PSSetShader(ours, nullptr, 0);
+  gContext->IASetInputLayout(nullptr);
+  gContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  gContext->OMSetBlendState(gNoBlend, nullptr, ~0u);
+  gContext->OMSetDepthStencilState(gNoDepth, 0);
+  gContext->RSSetState(gPlain);
+  gContext->PSSetSamplers(0, 1, gSampler);
+  gContext->PSSetShaderResources(0, 1, &world);
+  gContext->Draw(3, 0);
+  gContext->PSSetSamplers(0, 1, &sampler);
+  drop(sampler);
+  return true;
 }
 
 void card(ID3D11ShaderResourceView* picture, int width, int height, float left, float up) {

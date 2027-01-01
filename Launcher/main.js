@@ -251,7 +251,7 @@ function quitWhenDone() {
   let quiet = 0;
   doneTimer = setInterval(() => {
     const working = !isStandalone() || playSession || boot || linkPlaying || standalone().busy() || studioFiles().isBusy() || gameFiles().isBusy()
-      || (studioWatchModule && studioWatchModule.held()) || ['checking', 'downloading'].includes(updateStatus.state) || logs().sending();
+      || (studioWatchModule && studioWatchModule.forwarding()) || ['checking', 'downloading'].includes(updateStatus.state) || logs().sending();
     quiet = working ? 0 : quiet + 1;
     if (quiet >= 3) app.quit();
   }, 2000);
@@ -828,6 +828,15 @@ function studioFiles() {
       onProgress: (info) => { send('studio-progress', info); onStudioProgress(info); },
       log: logger('play'),
     });
+    const { download } = studioFilesModule;
+    studioFilesModule.download = async (...args) => {
+      pointStudio(true);
+      try {
+        return await download(...args);
+      } finally {
+        pointStudio(false);
+      }
+    };
   }
   return studioFilesModule;
 }
@@ -853,14 +862,36 @@ function offlineFiles() {
   return offlineFilesModule;
 }
 
+// Studio knows the server by its public name, like the game client, unless it
+// is an older one (localhost. names) that needs the local proxy. Windows 7 and
+// 8 cannot do the encryption the server wants on their own, so Studio is set
+// back to the proxy there after a download, and forward again before an update
+// (byte for byte the server's file).
+const studioDirect = () => lib('joining').publicBase(STUDIO_EXE()) !== null;
+function pointStudio(there) {
+  if (!lib('joining').OLD_TLS || !fs.existsSync(STUDIO_EXE())) return;
+  const addresses = lib('addresses');
+  const folder = path.dirname(STUDIO_EXE());
+  const mark = path.join(folder, 'ClientDirect.txt');
+  const away = path.join(folder, 'ClientDirect.off');
+  if (!fs.existsSync(there ? away : mark)) return;
+  const domain = there ? addresses.DOMAIN : null;
+  const settings = path.join(folder, 'AppSettings.xml');
+  const data = fs.readFileSync(STUDIO_EXE());
+  addresses.point(data, domain);
+  fs.writeFileSync(STUDIO_EXE(), data);
+  fs.writeFileSync(settings, addresses.pointSettings(fs.readFileSync(settings, 'latin1'), domain, 'https'), 'latin1');
+  fs.renameSync(there ? away : mark, there ? mark : away);
+}
 // Studio windows from this install (each opened place is its own process),
-// and the proxy hold that keeps them reaching the server (studiowatch.js).
+// and the proxy hold that keeps an older Studio reaching the server
+// (studiowatch.js).
 let studioWatchModule = null;
 function studioWatch() {
   if (!studioWatchModule) {
     studioWatchModule = require('./studiowatch')({
       studioDir: path.join(ROOT, 'Studio'),
-      acquire: (url) => lib('proxy').acquireProxy(url, logger('play')),
+      acquire: (url) => (studioDirect() ? null : lib('proxy').acquireProxy(url, logger('play'))),
       log: logger('play'),
       ...(process.platform === 'linux' ? { listPaths: require('./linuxstudio').studioProcessPaths } : {}),
     });
@@ -885,11 +916,14 @@ async function holdProxyForStudio(url) {
   await studioWatch().hold(url);
 }
 
-// Every 20 s while Studio is installed: holds the proxy for a Studio this
-// launcher did not start, and lets go once Studio is closed.
+// Every 20 s while Studio is installed (2 minutes during a game or for a Studio
+// that needs no proxy): friends see that Studio is open, and an older one gets
+// the proxy also when this launcher did not start it.
 function startStudioWatch() {
   if (process.platform !== 'win32' && process.platform !== 'linux') return;
+  let looks = 0;
   const look = () => {
+    if ((playSession || studioDirect()) && looks++ % 6) return;
     if (!fs.existsSync(STUDIO_EXE()) && !(studioWatchModule && studioWatchModule.held())) return;
     studioWatch().check(studioServerUrl()).catch((error) => logger('play')(`Studio check failed: ${error.message}`));
   };
@@ -897,7 +931,8 @@ function startStudioWatch() {
   setInterval(look, 20000);
 }
 
-// Linux: the one-time setup for Studio's proxy (linuxstudio.js), after a yes.
+// Linux: the one-time setup for the local proxy of an older Studio and of games
+// from a file (linuxstudio.js), after a yes.
 async function studioSetupOnLinux(log) {
   const linuxStudio = require('./linuxstudio');
   const missing = await linuxStudio.missing();
@@ -937,7 +972,7 @@ async function openStudio(centralUrl) {
   if (linux) {
     clientwine = lib('clientwine');
     if (!clientwine.wineVersion()) throw new Error(clientwine.INSTALL_HINT);
-    await studioSetupOnLinux(log);
+    if (!studioDirect()) await studioSetupOnLinux(log);
     await clientwine.ensurePrefix(log);
   }
   await holdProxyForStudio(url);
@@ -968,15 +1003,26 @@ let embedModule = null;
 let embedState = 'off'; // off | waiting | embedded
 let fullScreenForGame = false;
 
+// The hidden PowerShell both of the next two work with (helper.js): only there
+// for a game.
+let helperModule = null;
+function windowsHelper() {
+  if (!helperModule) {
+    helperModule = require('./helper')();
+    helperModule.onStill = (ms) => noteStill('game', ms);
+  }
+  return helperModule;
+}
+
 function embedder() {
-  if (!embedModule) embedModule = require('./embed')({ log: logger('play'), onFront: (front) => { gameInFront = front; holdKeys(); } });
+  if (!embedModule) embedModule = require('./embed')({ log: logger('play'), helper: windowsHelper(), onFront: (front) => { gameInFront = front; holdKeys(); } });
   return embedModule;
 }
 
 // Keeps executors out of the game (guard.js), Windows only.
 let guardModule = null;
 function guardian() {
-  if (!guardModule) guardModule = require('./guard')({ log: logger('play') });
+  if (!guardModule) guardModule = require('./guard')({ log: logger('play'), helper: windowsHelper() });
   return guardModule;
 }
 
@@ -1064,6 +1110,8 @@ async function embedClient(session) {
     }
     setEmbedState('embedded');
     relayoutGame();
+    giveMemoryBack(session);
+    watchStills();
   } catch (error) {
     logger('play')(`Could not put the game window inside the launcher (${error.message}); it stays a window of its own.`);
     setEmbedState('off');
@@ -1116,8 +1164,53 @@ async function closeBootWithGame(session) {
   if (boot === ui) closeBoot();
 }
 
+// --- the PC is the game's while one runs ---------------------------------------------
+// What looks after itself on a clock waits until it is over: updates, new
+// pages, a server that moved.
+const afterGame = new Set();
+const unlessPlaying = (work) => () => {
+  if (playSession) afterGame.add(work);
+  else work();
+};
+
+// The covered page and what draws it need none of their memory: it goes back
+// to Windows once the game has loaded. Not this process's own, which has to
+// answer at once.
+const MEMORY_BACK_MS = 20000;
+function giveMemoryBack(session) {
+  setTimeout(() => {
+    if (playSession !== session || embedState !== 'embedded') return;
+    windowsHelper().trim(app.getAppMetrics().map((one) => one.pid).filter((pid) => pid !== process.pid));
+  }, MEMORY_BACK_MS);
+}
+
+// Long pauses in a game, for the log: the game's own, or this program's.
+let stills = 0;
+let stillTimer = null;
+function noteStill(who, ms) {
+  if (!playSession || ++stills > 40) return;
+  logger('play')(`The ${who} stood still for ${(ms / 1000).toFixed(1)} s (${megabytes(os.freemem())} of memory free).`);
+}
+function watchStills() {
+  stills = 0;
+  let last = Date.now();
+  clearInterval(stillTimer);
+  stillTimer = setInterval(() => {
+    const late = Date.now() - last - 1000;
+    last = Date.now();
+    if (late > 700) noteStill('launcher', late);
+  }, 1000);
+}
+
 function gameClosed() {
+  clearInterval(stillTimer);
   if (embedModule) embedModule.forget();
+  if (helperModule) helperModule.stop(20000); // unless another game starts
+  setTimeout(() => {
+    if (playSession || quitting) return;
+    for (const work of afterGame) work();
+    afterGame.clear();
+  }, 5000);
   if (fullScreenForGame && win && !win.isDestroyed() && win.isFullScreen()) win.setFullScreen(false);
   fullScreenForGame = false;
   if (embedState !== 'off') setEmbedState('off');
@@ -2004,17 +2097,15 @@ function launcherIcon() {
   return launcherIconImage;
 }
 function clientIcon() {
-  for (const name of ['RobloxPlayerBetaDirect.exe', 'RobloxPlayerBeta.exe']) {
-    const exe = path.join(ROOT, 'Client', name);
-    let key;
-    try { key = `${exe}|${fs.statSync(exe).mtimeMs}`; } catch (error) { continue; }
-    if (clientIconCache && clientIconCache.key === key) return clientIconCache.image;
+  const exe = path.join(ROOT, 'Client', 'RobloxPlayerBeta.exe');
+  let key;
+  try { key = `${exe}|${fs.statSync(exe).mtimeMs}`; } catch (error) { return null; }
+  if (!clientIconCache || clientIconCache.key !== key) {
     const png = require('./exeicon').largestPng(exe);
-    if (!png) continue;
+    if (!png) return null;
     clientIconCache = { key, image: nativeImage.createFromBuffer(png) };
-    return clientIconCache.image;
   }
-  return null;
+  return clientIconCache.image;
 }
 function wearClientIcon(on) {
   if (!win || win.isDestroyed()) return;
@@ -2085,9 +2176,10 @@ function createWindow({ behind = false } = {}) {
   // A question on a minimised window would not show.
   const ask = (options) => (win.isMinimized() ? dialog.showMessageBox(options) : dialog.showMessageBox(win, options));
   win.on('close', async (event) => {
-    // Studio reaches the server through the launcher's proxy too; it stays
-    // open, but cannot publish until the launcher is back (studiowatch.js).
-    if (!playSession && !quitWithStudioConfirmed && studioWatchModule && studioWatchModule.held()) {
+    // A Studio from before 3.1.0 reaches the server through the launcher's
+    // proxy; it stays open, but cannot publish until the launcher is back
+    // (studiowatch.js).
+    if (!playSession && !quitWithStudioConfirmed && studioWatchModule && studioWatchModule.forwarding()) {
       event.preventDefault();
       const answer = await ask({
         type: 'question',
@@ -2113,7 +2205,7 @@ function createWindow({ behind = false } = {}) {
         defaultId: 1,
         cancelId: 1,
         message: 'Quitting the launcher ends your game.',
-        detail: studioWatchModule && studioWatchModule.held()
+        detail: studioWatchModule && studioWatchModule.forwarding()
           ? 'The game and Studio reach your server through the launcher.'
           : 'The game reaches your server through the launcher.',
       });
@@ -2414,9 +2506,9 @@ app.whenReady().then(async () => {
   }
   setTimeout(() => syncMenuMusic(), 3000);
   setTimeout(checkMovedServer, 4000);
-  setInterval(checkMovedServer, 10 * 60 * 1000);
+  setInterval(unlessPlaying(checkMovedServer), 10 * 60 * 1000);
   setTimeout(pages.check, 6000);
-  setInterval(pages.check, 20 * 60 * 1000);
+  setInterval(unlessPlaying(pages.check), 20 * 60 * 1000);
 }).catch((error) => {
   // Without a window nobody would know, and the next start would only find this one.
   launcherFailed('The launcher did not start', error);
@@ -2523,5 +2615,5 @@ function setupUpdates() {
     autoUpdater.checkForUpdates().catch(() => answerUpdate());
   };
   setTimeout(checkForUpdatesNow, 8000);
-  setInterval(checkForUpdatesNow, 30 * 60 * 1000);
+  setInterval(unlessPlaying(checkForUpdatesNow), 30 * 60 * 1000);
 }

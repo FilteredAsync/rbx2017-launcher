@@ -1,0 +1,522 @@
+# What Studio's API list (apidump.txt) does not say about Roblox of 2017: Lua's
+# own functions, the kinds of values, and results the list only calls Instance.
+# The form is that of Webserver/node/lib/specialservice/reference.js:
+#   Name: type          event Name(arguments)
+#   :Name(arguments) -> type      .Name(arguments) -> type      -- what it is
+# "old" in front: still works, but there is a better way.
+
+global
+.print(...) -- Writes to the Output.
+.warn(...) -- Writes to the Output in orange.
+.error(message, level) -- Stops the script with an error.
+.assert(value, message) -> any -- Stops with an error when value is false or nil.
+.pcall(f, ...) -> boolean -- Runs f. false and the message when it fails.
+.xpcall(f, handler, ...) -> boolean -- Like pcall, and handler gets the message.
+.ypcall(f, ...) -> boolean
+.pairs(t) -> pairs -- Everything in a table, in no order.
+.ipairs(t) -> pairs -- A list from 1 on, up to the first nil.
+.next(t, key) -> any
+.select(n, ...) -> any -- The arguments from the n-th on; "#": how many.
+.type(value) -> string -- "table", "number", "userdata"...
+.typeof(value) -> string -- Like type, and knows "Vector3", "Instance"...
+.tostring(value) -> string
+.tonumber(value, base) -> number -- nil when it is not a number.
+.rawequal(a, b) -> boolean
+.rawget(t, key) -> any
+.rawset(t, key, value) -> table
+.setmetatable(t, metatable) -> table
+.getmetatable(t) -> table
+.unpack(list, first, last) -> any
+.require(module) -> any -- What a ModuleScript returns.
+.newproxy(metatable) -> any
+.collectgarbage(what) -> number
+.loadstring(text, name) -> function
+.getfenv(f) -> table
+.setfenv(f, t) -> function
+.wait(seconds) -> number -- Waits, and returns how long it was.
+.spawn(f) -- Runs f a moment later.
+.delay(seconds, f) -- Runs f after so many seconds.
+.tick() -> number -- The time on this computer, in seconds.
+.time() -> number -- How long the game runs, in seconds.
+.elapsedTime() -> number
+.settings() -> GlobalSettings
+.UserSettings() -> UserSettings
+.version() -> string
+.stats() -> Stats
+.printidentity()
+.LoadLibrary(name) -> table
+.PluginManager() -> PluginManager
+old .Wait(seconds) -> number
+old .Spawn(f)
+old .Delay(seconds, f)
+old .ElapsedTime() -> number
+old .Stats() -> Stats
+old .Version() -> string
+old .gcinfo() -> number
+_G: table -- Shared by all scripts on this side.
+shared: table -- Shared by all scripts on this side.
+_VERSION: string
+game: DataModel
+workspace: Workspace
+script: LuaSourceContainer -- This script.
+plugin: Plugin
+old Game: DataModel
+old Workspace: Workspace
+
+library math
+.abs(x) -> number
+.acos(x) -> number
+.asin(x) -> number
+.atan(x) -> number
+.atan2(y, x) -> number
+.ceil(x) -> number -- Rounds up.
+.cos(x) -> number
+.cosh(x) -> number
+.deg(x) -> number -- Radians to degrees.
+.exp(x) -> number
+.floor(x) -> number -- Rounds down.
+.fmod(x, y) -> number
+.frexp(x) -> number
+.ldexp(m, e) -> number
+.log(x) -> number
+.log10(x) -> number
+.max(...) -> number -- The biggest.
+.min(...) -> number -- The smallest.
+.modf(x) -> number -- The whole part, and the rest.
+.pow(x, y) -> number
+.rad(x) -> number -- Degrees to radians.
+.random(least, most) -> number -- 0 to 1, or a whole number from least to most.
+.randomseed(x)
+.sin(x) -> number
+.sinh(x) -> number
+.sqrt(x) -> number
+.tan(x) -> number
+.tanh(x) -> number
+.noise(x, y, z) -> number -- Smooth chance, -1 to 1.
+.clamp(x, least, most) -> number -- Never less, never more.
+.sign(x) -> number -- -1, 0 or 1.
+.pi: number
+.huge: number -- Bigger than any number.
+
+library string
+.byte(text, first, last) -> number
+.char(...) -> string
+.dump(f) -> string
+.find(text, pattern, from, plain) -> number -- Where it starts and ends.
+.format(form, ...) -> string -- "%d coins" and a number.
+.gmatch(text, pattern) -> function
+.gsub(text, pattern, with, most) -> string -- Replaces.
+.len(text) -> number
+.lower(text) -> string
+.match(text, pattern, from) -> string
+.rep(text, count) -> string
+.reverse(text) -> string
+.sub(text, first, last) -> string -- A part of it.
+.upper(text) -> string
+
+library table
+.concat(list, between, first, last) -> string
+.insert(list, value) -- At the end, or table.insert(list, place, value).
+.remove(list, place) -> any -- The last one, or the one at that place.
+.sort(list, smaller)
+old .getn(list) -> number
+old .foreach(t, f)
+old .foreachi(list, f)
+
+library coroutine
+.create(f) -> thread
+.resume(thread, ...) -> boolean
+.running() -> thread
+.status(thread) -> string
+.wrap(f) -> function
+.yield(...) -> any
+
+library os
+.time(parts) -> number -- Seconds since 1970.
+.difftime(a, b) -> number
+
+library debug
+.traceback(message, level) -> string
+.profilebegin(name)
+.profileend()
+
+library utf8
+.char(...) -> string
+.codepoint(text, first, last) -> number
+.codes(text) -> function
+.graphemes(text, first, last) -> function
+.len(text, first, last) -> number
+.nfcnormalize(text) -> string
+.nfdnormalize(text) -> string
+.offset(text, n, from) -> number
+.charpattern: string
+
+data Instance
+.new(class, parent) -> Instance -- Makes an object.
+
+data Vector3
+.new(x, y, z) -> Vector3
+.FromNormalId(side) -> Vector3
+.FromAxis(axis) -> Vector3
+X: number
+Y: number
+Z: number
+Magnitude: number -- How long it is.
+Unit: Vector3 -- The same direction, one stud long.
+:Lerp(goal, alpha) -> Vector3
+:Dot(other) -> number
+:Cross(other) -> Vector3
+:isClose(other, epsilon) -> boolean
+old x: number
+old y: number
+old z: number
+old magnitude: number
+old unit: Vector3
+old :lerp(goal, alpha) -> Vector3
+
+data Vector2
+.new(x, y) -> Vector2
+X: number
+Y: number
+Magnitude: number
+Unit: Vector2
+:Lerp(goal, alpha) -> Vector2
+:Dot(other) -> number
+:Cross(other) -> number
+old x: number
+old y: number
+old magnitude: number
+old unit: Vector2
+old :lerp(goal, alpha) -> Vector2
+
+data Vector3int16
+.new(x, y, z) -> Vector3int16
+X: number
+Y: number
+Z: number
+old x: number
+old y: number
+old z: number
+
+data Vector2int16
+.new(x, y) -> Vector2int16
+X: number
+Y: number
+old x: number
+old y: number
+
+data CFrame
+.new(position, lookAt) -> CFrame -- Also CFrame.new(x, y, z).
+.Angles(x, y, z) -> CFrame -- Turned, in radians.
+.fromEulerAnglesXYZ(x, y, z) -> CFrame
+.fromEulerAnglesYXZ(x, y, z) -> CFrame
+.fromAxisAngle(axis, angle) -> CFrame
+p: Vector3 -- The place alone.
+X: number
+Y: number
+Z: number
+lookVector: Vector3 -- Where it looks.
+rightVector: Vector3
+upVector: Vector3
+:inverse() -> CFrame
+:lerp(goal, alpha) -> CFrame
+:toWorldSpace(other) -> CFrame
+:toObjectSpace(other) -> CFrame
+:pointToWorldSpace(point) -> Vector3
+:pointToObjectSpace(point) -> Vector3
+:vectorToWorldSpace(vector) -> Vector3
+:vectorToObjectSpace(vector) -> Vector3
+:components() -> number
+:toEulerAnglesXYZ() -> number
+:toEulerAnglesYXZ() -> number
+:toAxisAngle() -> Vector3
+old x: number
+old y: number
+old z: number
+
+data Color3
+.new(red, green, blue) -> Color3 -- From 0 to 1.
+.fromRGB(red, green, blue) -> Color3 -- From 0 to 255.
+.fromHSV(hue, saturation, value) -> Color3
+.toHSV(color) -> number
+:lerp(goal, alpha) -> Color3
+r: number
+g: number
+b: number
+
+data BrickColor
+.new(name) -> BrickColor -- A name, a number or a Color3.
+.palette(number) -> BrickColor
+.random() -> BrickColor
+old .New(name) -> BrickColor
+old .Random() -> BrickColor
+old name: string
+old number: number
+.White() -> BrickColor
+.Gray() -> BrickColor
+.DarkGray() -> BrickColor
+.Black() -> BrickColor
+.Red() -> BrickColor
+.Yellow() -> BrickColor
+.Green() -> BrickColor
+.Blue() -> BrickColor
+Name: string
+Number: number
+Color: Color3
+r: number
+g: number
+b: number
+
+data UDim
+.new(scale, offset) -> UDim
+Scale: number
+Offset: number
+
+data UDim2
+.new(xScale, xOffset, yScale, yOffset) -> UDim2
+X: UDim
+Y: UDim
+Width: UDim
+Height: UDim
+:Lerp(goal, alpha) -> UDim2
+
+data Ray
+.new(origin, direction) -> Ray
+Origin: Vector3
+Direction: Vector3
+Unit: Ray
+old unit: Ray
+:ClosestPoint(point) -> Vector3
+:Distance(point) -> number
+
+data Region3
+.new(least, most) -> Region3
+CFrame: CFrame
+Size: Vector3
+:ExpandToGrid(resolution) -> Region3
+
+data Region3int16
+.new(least, most) -> Region3int16
+Min: Vector3int16
+Max: Vector3int16
+
+data Rect
+.new(minX, minY, maxX, maxY) -> Rect
+Min: Vector2
+Max: Vector2
+Width: number
+Height: number
+
+data Faces
+.new(...) -> Faces
+Top: boolean
+Bottom: boolean
+Left: boolean
+Right: boolean
+Back: boolean
+Front: boolean
+
+data Axes
+.new(...) -> Axes
+X: boolean
+Y: boolean
+Z: boolean
+Top: boolean
+Bottom: boolean
+Left: boolean
+Right: boolean
+Back: boolean
+Front: boolean
+
+data NumberRange
+.new(least, most) -> NumberRange
+Min: number
+Max: number
+
+data NumberSequence
+.new(keypoints) -> NumberSequence
+Keypoints: list
+
+data NumberSequenceKeypoint
+.new(time, value, envelope) -> NumberSequenceKeypoint
+Time: number
+Value: number
+Envelope: number
+
+data ColorSequence
+.new(keypoints) -> ColorSequence
+Keypoints: list
+
+data ColorSequenceKeypoint
+.new(time, color) -> ColorSequenceKeypoint
+Time: number
+Value: Color3
+Envelope: number
+
+data TweenInfo
+.new(seconds, style, direction, repeatCount, reverses, delay) -> TweenInfo
+Time: number
+EasingStyle: Enum.EasingStyle
+EasingDirection: Enum.EasingDirection
+RepeatCount: number
+Reverses: boolean
+DelayTime: number
+
+data PhysicalProperties
+.new(density, friction, elasticity, frictionWeight, elasticityWeight) -> PhysicalProperties
+Density: number
+Friction: number
+Elasticity: number
+FrictionWeight: number
+ElasticityWeight: number
+
+data RBXScriptSignal
+:Connect(f) -> RBXScriptConnection -- Calls f every time it fires.
+:Wait() -> any -- Waits until it fires.
+old :connect(f) -> RBXScriptConnection
+old :wait() -> any
+
+data RBXScriptConnection
+Connected: boolean
+:Disconnect() -- f is no longer called.
+old connected: boolean
+old :disconnect()
+
+data EnumItem
+Name: string
+Value: number
+EnumType: any
+
+data Enum
+:GetEnumItems() -> list
+
+data Enums
+:GetEnums() -> list
+
+class Instance
+Parent: Instance
+:Clone() -> Instance -- A copy of it and everything in it.
+:FindFirstChild(name, recursive) -> Instance -- The child of that name, or nil.
+:WaitForChild(name, timeout) -> Instance -- Waits until it is there.
+:GetChildren() -> list of Instance -- A list of what is in it.
+:Destroy() -- Removes it for good.
+:IsA(className) -> boolean -- Is it that class, or one made from it?
+
+class DataModel
+Workspace: Workspace
+:GetService(name) -> Instance -- The service of that name.
+old :service(name) -> Instance
+old :getService(name) -> Instance
+old :FindService(name) -> Instance
+
+class Workspace
+CurrentCamera: Camera
+Terrain: Terrain
+:FindPartOnRay(ray, ignore, cells, water) -> BasePart -- The part, the point, the normal and the material.
+:FindPartOnRayWithIgnoreList(ray, ignore, cells, water) -> BasePart
+:FindPartOnRayWithWhitelist(ray, list, water) -> BasePart
+
+class Players
+LocalPlayer: Player -- Only in LocalScripts.
+:GetPlayers() -> list of Player
+:GetPlayerFromCharacter(character) -> Player
+:GetPlayerByUserId(userId) -> Player
+old :playerFromCharacter(character) -> Player
+old :getPlayers() -> list of Player
+event PlayerAdded(player: Player)
+event PlayerRemoving(player: Player)
+
+class Player
+Character: Model
+Team: Team
+:GetMouse() -> Mouse
+event CharacterAdded(character: Model)
+event CharacterRemoving(character: Model)
+event Chatted(message: string, recipient: Player)
+
+class Team
+:GetPlayers() -> list of Player
+
+class Humanoid
+Torso: BasePart
+SeatPart: BasePart
+WalkToPart: BasePart
+LeftLeg: BasePart
+RightLeg: BasePart
+:LoadAnimation(animation) -> AnimationTrack
+event Touched(touchingPart: BasePart, humanoidPart: BasePart)
+
+class Animator
+:LoadAnimation(animation) -> AnimationTrack
+
+class AnimationController
+:LoadAnimation(animation) -> AnimationTrack
+
+class BasePart
+:GetTouchingParts() -> list of BasePart
+:GetConnectedParts(recursive) -> list of BasePart
+:GetRootPart() -> BasePart
+event Touched(otherPart: BasePart)
+event TouchEnded(otherPart: BasePart)
+
+class Model
+PrimaryPart: BasePart
+:GetPrimaryPartCFrame() -> CFrame
+
+class JointInstance
+Part0: BasePart
+Part1: BasePart
+
+class Constraint
+Attachment0: Attachment
+Attachment1: Attachment
+
+class ObjectValue
+Value: Instance
+
+class Mouse
+Target: BasePart
+TargetFilter: Instance
+Hit: CFrame
+
+class Camera
+CameraSubject: Instance
+
+class RemoteEvent
+event OnServerEvent(player: Player, ...)
+
+class RemoteFunction
+callback OnServerInvoke(player: Player, ...)
+
+class ClickDetector
+event MouseClick(player: Player)
+event MouseHoverEnter(player: Player)
+event MouseHoverLeave(player: Player)
+
+class TweenService
+:Create(object, info, goals) -> Tween
+
+class UserInputService
+event InputBegan(input: InputObject, gameProcessed: boolean)
+event InputChanged(input: InputObject, gameProcessed: boolean)
+event InputEnded(input: InputObject, gameProcessed: boolean)
+
+class DataStoreService
+:GetDataStore(name, scope) -> GlobalDataStore
+:GetGlobalDataStore() -> GlobalDataStore
+:GetOrderedDataStore(name, scope) -> OrderedDataStore
+
+class Tool
+event Equipped(mouse: Mouse)
+
+class HopperBin
+event Selected(mouse: Mouse)
+
+class GlobalSettings
+
+# What is used most, first: the order of the completion.
+common: Name Parent Position CFrame Size Anchored CanCollide Transparency BrickColor Color Material Text Value Visible Enabled Character LocalPlayer Humanoid Health MaxHealth WalkSpeed JumpPower UserId PlayerGui Backpack TeamColor Team CurrentCamera Velocity Rotation Orientation Image TextColor3 BackgroundColor3 BackgroundTransparency Font TextSize ZIndex SoundId Volume Magnitude Unit X Y Z p lookVector
+common: Connect FindFirstChild WaitForChild GetChildren GetDescendants Destroy Clone IsA GetService new Touched Changed PlayerAdded PlayerRemoving CharacterAdded MouseButton1Click MouseClick Activated Died Heartbeat RenderStepped Stepped InputBegan InputEnded OnServerEvent OnClientEvent OnServerInvoke OnClientInvoke FireServer FireClient FireAllClients InvokeServer InvokeClient GetPlayers GetPlayerFromCharacter GetMouse LoadAnimation Play Stop Create TakeDamage MoveTo BreakJoints Wait Disconnect
+common: print wait pairs ipairs spawn delay require pcall tostring tonumber game workspace script math string table Instance Vector3 CFrame Color3 UDim2 Enum random floor insert remove concat format sub find match gsub min max abs huge pi fromRGB Angles
+common: Workspace Players Lighting ReplicatedStorage ServerStorage ServerScriptService UserInputService RunService TweenService StarterGui Debris DataStoreService MarketplaceService TeleportService HttpService SoundService CollectionService ContextActionService Teams Chat BadgeService PathfindingService
+common: Part Script LocalScript ModuleScript Model Folder RemoteEvent RemoteFunction BindableEvent ScreenGui Frame TextLabel TextButton TextBox ImageLabel ImageButton ScrollingFrame Sound IntValue StringValue NumberValue BoolValue ObjectValue BodyVelocity BodyPosition BodyGyro ClickDetector Tool SpawnLocation WedgePart MeshPart SpecialMesh Decal PointLight ParticleEmitter Fire Smoke Sparkles Explosion Weld WeldConstraint Attachment Animation Humanoid SurfaceGui BillboardGui ProximityPrompt

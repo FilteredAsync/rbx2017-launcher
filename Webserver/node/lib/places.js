@@ -297,7 +297,12 @@ function describe(placeId, place, library) {
     versionSource: place.versionSource || 'upload',
     // Converter steps this game turns on or off ({ key: bool }), or null.
     converter: convertsettings.clean(place.converter),
-    // Every script of the game is Luau (lib/scriptmodes.js); a subplace follows its game.
+    // SpecialService: newer instances and functions (lib/scriptmodes.js). null:
+    // an older game nobody decided for. A subplace follows its game.
+    special: typeof game.special === 'boolean' ? game.special : null,
+    // A new version can bring Studio's own switch; it has not been read yet.
+    switchDue: place.switchRead !== (place.version || 1),
+    // Every script of the game is Luau.
     luau: game.luau === true,
     anticheat: anticheat.settingsFor(place),
   };
@@ -427,6 +432,7 @@ function create({ name, description, universeId, enabled, access, bytes, notes, 
   else if (importer === true) library.places[placeId].importer = true;
   if (access === 'private') library.places[placeId].private = true;
   if (parentKey !== null) attach(library.places[placeId], library.places[parentKey], parentKey);
+  else library.places[placeId].special = false;
   library.nextPlaceId = id + 1;
   save(library);
   return describe(placeId, library.places[placeId], library);
@@ -492,9 +498,15 @@ function update(placeId, fields) {
   }
   if (fields.keepRunning !== undefined && fields.keepRunning !== null) place.keepRunning = Boolean(fields.keepRunning);
   if (fields.allowGear !== undefined && fields.allowGear !== null) place.allowGear = Boolean(fields.allowGear);
-  const wasLuau = place.luau === true;
+  const scriptsWere = `${place.special} ${place.luau === true}`;
   if (isGame && fields.luau === true) place.luau = true;
   else if (isGame && fields.luau === false) delete place.luau;
+  if (isGame && (fields.special === true || fields.special === false)) {
+    place.special = fields.special;
+    if (!place.special) delete place.luau;
+    // This is newer than what the files say.
+    for (const one of [id, ...subplacesIn(library, id)]) library.places[one].switchRead = library.places[one].version || 1;
+  } else if (isGame && fields.luau === true) place.special = true;
   if (AVATAR_TYPES.includes(fields.avatarType)) place.avatarType = fields.avatarType;
   if (CHAT_STYLES.includes(fields.chatStyle)) place.chatStyle = fields.chatStyle;
   if (fields.maxPlayers !== undefined && fields.maxPlayers !== null && fields.maxPlayers !== '') {
@@ -527,15 +539,36 @@ function update(placeId, fields) {
   }
   place.updatedAt = now();
   save(library);
-  if (wasLuau !== (place.luau === true)) for (const one of [id, ...subplacesIn(library, id)]) scriptmodes().soon(one);
+  if (scriptsWere !== `${place.special} ${place.luau === true}`) for (const one of [id, ...subplacesIn(library, id)]) scriptmodes().soon(one);
   return describe(id, place, library);
 }
 
 // A subplace that becomes a game of its own: its scripts go on as they did.
-function keepLuau(place, game) {
+function keepScripts(place, game) {
   if (game.luau === true) place.luau = true;
   else delete place.luau;
+  if (typeof game.special === 'boolean') place.special = game.special;
+  else delete place.special;
 }
+
+// A version's file has been looked through (lib/scriptmodes.js): "own" is the
+// switch Studio put into it, if any; "uses": it has something newer. An older
+// game without a switch is on when it does. -> the place, or null.
+function settleSpecial(placeId, version, own, uses) {
+  const id = placeKey(placeId);
+  const library = load();
+  const place = id === null ? null : library.places[id];
+  if (!place || (place.version || 1) !== version) return null;
+  const game = (place.parentId && library.places[place.parentId]) || place;
+  place.switchRead = version;
+  if (typeof own === 'boolean') game.special = own;
+  else if (game.special === undefined && uses) game.special = true;
+  else if (game.special === undefined && game === place && subplacesIn(library, id).length === 0) game.special = false;
+  if (game.special === false) delete game.luau;
+  save(library);
+  return describe(id, place, library);
+}
+const subplacesOf = (placeId) => subplacesIn(load(), String(placeId));
 
 // Makes a place a subplace of the game parentId, or its own game again
 // (parentId '' or null; it stays off or private when the game was).
@@ -551,7 +584,7 @@ function setParent(placeId, parentId) {
     const game = library.places[place.parentId];
     if (game && game.private) place.private = true;
     if (game && game.offByAdmin) place.offByAdmin = true;
-    if (game) keepLuau(place, game);
+    if (game) keepScripts(place, game);
     delete place.parentId;
   } else {
     if (String(place.parentId || '') === parentKey) return { place: describe(id, place, library) };
@@ -613,7 +646,7 @@ function remove(placeId) {
   const place = id === null ? null : library.places[id];
   if (!place) return false;
   for (const sub of subplacesIn(library, id)) {
-    keepLuau(library.places[sub], place);
+    keepScripts(library.places[sub], place);
     delete library.places[sub].parentId;
     library.places[sub].enabled = false;
   }
@@ -733,7 +766,7 @@ function writeRunnerStatus(status) {
 
 module.exports = {
   load, exists, ensure, list, get, create, replaceFile, oldVersions, oldVersionBytes, removeOldVersion, update, setAccess, remove, filePath, placeKey,
-  setParent, universeOf, rootIn, subplacesIn,
+  setParent, universeOf, rootIn, subplacesIn, subplacesOf, settleSpecial,
   priceOf, isPrice, MIN_PRICE, MAX_PRICE,
   creatorOf, setLookedUpCreator, maxPlayersOf, MAX_MAX_PLAYERS, avatarTypeOf, chatStyleOf, needs2017, set2017, storeOriginal, originalFile, keepOriginal,
   requestRestart, requestStart, requestStopServer, requestCloudEdit, requestServer, readRequests, runnerStatus, writeRunnerStatus,

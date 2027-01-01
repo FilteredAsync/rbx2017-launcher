@@ -39,6 +39,8 @@ module.exports = function mobileEconomy({ page, send, q, redirect, sameSite, for
   function robuxPage(ctx) {
     if (ctx.method !== 'GET') return NEXT;
     const who = accounts.fromRequest(ctx.req);
+    // The PC client's purchase prompt opens the same address: routes.js has its page.
+    if (!who && !/android|iphone|ipad/i.test(String(ctx.req.headers['user-agent'] || ''))) return NEXT;
     if (!who) return page(ctx, 'ROBUX', look.empty('Sign up to earn ROBUX.'));
     robux.checkIn(who.userId);
     const { earn, invites, history } = robux.summary(who.userId);

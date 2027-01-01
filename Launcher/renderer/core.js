@@ -339,7 +339,7 @@ function setBalance(balance) {
 }
 
 window.addEventListener('focus', () => { if (screen === 'shell') refreshRobux(); });
-setInterval(() => { if (screen === 'shell') refreshRobux(); }, 30000);
+UI.every(30000, () => { if (screen === 'shell') refreshRobux(); });
 
 // --- the bar: tabs, search ----------------------------------------------------------------
 
@@ -553,7 +553,7 @@ document.addEventListener('mouseup', (event) => {
 // A controller works too (standard layout): stick or d-pad move, A select,
 // B back, X settings, Y mutes the music, LB/RB the next page, LT/RT (or the
 // right stick) turn the avatar.
-const pad = { pressed: {}, nextRepeat: 0, held: false };
+const pad = { pressed: {}, nextRepeat: 0, held: false, looking: false };
 function pollGamepad(time) {
   const gamepad = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(Boolean);
   if (gamepad) {
@@ -587,5 +587,13 @@ function pollGamepad(time) {
       pad.nextRepeat = 0;
     }
   }
+  // Each frame, for as long as there is one and the page shows.
+  pad.looking = Boolean(gamepad) && !UI.covered();
+  if (pad.looking) requestAnimationFrame(pollGamepad);
+}
+function startGamepad() {
+  if (pad.looking) return;
+  pad.looking = true;
   requestAnimationFrame(pollGamepad);
 }
+window.addEventListener('gamepadconnected', startGamepad);

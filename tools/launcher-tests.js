@@ -27,8 +27,11 @@ const gameFiles = require(path.join(LAUNCHER, 'gamefiles.js'));
 const bootstrapper = require(path.join(LAUNCHER, 'bootstrapper.js'));
 const { parseLink, linkIn, linkPlay } = require(path.join(LAUNCHER, 'playlink.js'));
 const { restoreKept } = require(path.join(LAUNCHER, 'cleanup.js'));
+const addresses = require(path.join(__dirname, '..', 'Webserver', 'node', 'lib', 'addresses.js'));
 const { closeClient } = require(path.join(__dirname, '..', 'Webserver', 'node', 'lib', 'joining.js'));
 const gameShaders = require(path.join(LAUNCHER, 'shaders.js'));
+const shaderpack = require(path.join(LAUNCHER, 'shaderpack.js'));
+const packTool = require('./shaders/pack.js');
 const { gitId } = require(path.join(LAUNCHER, 'dlss.js'));
 const gameMenu = require(path.join(__dirname, '..', 'Webserver', 'node', 'lib', 'gamemenu.js'));
 const guard = require(path.join(LAUNCHER, 'guard.js'));
@@ -62,18 +65,18 @@ function pack(files) {
   return zlib.zstdCompressSync(fs.readFileSync(tar));
 }
 
-const GAME = (text) => ({ 'Client/RobloxPlayerBeta.exe': `game ${text}`, 'Client/RobloxPlayerBetaDirect.exe': `direct ${text}`, 'Client/ClientDirect.txt': 'https://m.example.test/', 'Client/content/a.txt': text });
+const GAME = (text) => ({ 'Client/RobloxPlayerBeta.exe': `game ${text}`, 'Client/fmod.dll': `sound ${text}`, 'Client/ClientDirect.txt': 'https://m.example.test/', 'Client/content/a.txt': text });
 
 // slow: a pause between chunks; fail: answers by path; served counts requests.
 async function server(version, files, { from = null, slow = 0, fail = {} } = {}) {
   const full = pack(files);
   const entry = (file, bytes) => ({ file, size: bytes.length, sha256: sha256(bytes) });
-  const packages = { 'client-files.tar.zst': full };
-  const manifest = { version, size: 1, sha256: sha256(Buffer.from('zip')), package: entry('client-files.tar.zst', full), deltas: {} };
+  const packages = { 'game-files.tar.zst': full };
+  const manifest = { version, size: 1, sha256: sha256(Buffer.from('zip')), package: entry('game-files.tar.zst', full), deltas: {} };
   if (from) {
     const contents = Object.fromEntries(Object.entries(files).map(([name, text]) => [name, sha256(Buffer.from(text))]));
     const delta = pack(Object.assign({}, from.changed, { '.delta.json': JSON.stringify({ from: from.version, to: version, removed: from.removed || [], contents }) }));
-    const name = `client-files-from-${from.version}.tar.zst`;
+    const name = `game-files-from-${from.version}.tar.zst`;
     packages[name] = delta;
     manifest.deltas[from.version] = entry(name, delta);
   }
@@ -83,7 +86,7 @@ async function server(version, files, { from = null, slow = 0, fail = {} } = {})
     served.push(name + (request.headers.range ? ` ${request.headers.range}` : ''));
     const broken = fail[name];
     if (broken) { response.writeHead(broken); response.end('{}'); return; }
-    if (name === 'client-files.json') { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(manifest)); return; }
+    if (name === 'game-files.json') { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(manifest)); return; }
     const bytes = packages[name];
     if (!bytes) { response.writeHead(404); response.end(); return; }
     const start = request.headers.range ? Number(/bytes=(\d+)-/.exec(request.headers.range)[1]) : 0;
@@ -137,9 +140,29 @@ test('an old game is updated with the changed files only, then counts as current
   assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: two.url, ui }), 'updated');
   assert.deepStrictEqual(ui.seen, [T.connect, T.update]);
   assert.strictEqual(read(root, 'Client/content/a.txt'), 'two');
-  assert.deepStrictEqual(two.served.filter((name) => name.endsWith('.zst')), ['client-files-from-aaaaaaaaaaaa.tar.zst']);
+  assert.deepStrictEqual(two.served.filter((name) => name.endsWith('.zst')), ['game-files-from-aaaaaaaaaaaa.tar.zst']);
   assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: two.url, ui: fakeUi() }), 'current');
   one.close(); two.close();
+});
+
+test('a game with two clients gets the one, as an update, and does not start without it', async () => {
+  const root = folder(GAME('one'));
+  const two = { 'Client/RobloxPlayerBeta.exe': 'needs a proxy', 'Client/RobloxPlayerBetaDirect.exe': 'direct' };
+  const old = await server('aaaaaaaaaaaa', Object.assign(GAME('one'), two));
+  const files = install(root);
+  await files.download(old.url);
+  assert.strictEqual(files.intact(), false);
+  const removed = ['Client/RobloxPlayerBetaDirect.exe'];
+  const web = await server('bbbbbbbbbbbb', GAME('two'), { from: { version: 'aaaaaaaaaaaa', changed: GAME('two'), removed }, fail: { 'game-files.json': 500 } });
+  const ui = fakeUi(['cancel']);
+  await assert.rejects(bootstrapper.bringUpToDate({ files, url: web.url, ui }), /Cancelled/);
+  assert.strictEqual(ui.seen[1], 'Could not check for updates? again'); // no "Play anyway"
+  delete web.fail['game-files.json'];
+  assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: web.url, ui: fakeUi() }), 'updated');
+  assert.deepStrictEqual(web.served.filter((name) => name.endsWith('.zst')), ['game-files-from-aaaaaaaaaaaa.tar.zst']);
+  assert.strictEqual(files.intact(), true);
+  assert.strictEqual(fs.existsSync(path.join(root, 'Client', 'RobloxPlayerBetaDirect.exe')), false);
+  old.close(); web.close();
 });
 
 test('a game nothing is known about is replaced', async () => {
@@ -174,17 +197,17 @@ test('a missing or cut-off program is noticed and downloaded again', async () =>
   await files.download(web.url);
   assert.strictEqual((await files.check(web.url)).state, 'current');
   for (const spoil of [(file) => fs.rmSync(file), (file) => fs.writeFileSync(file, 'x')]) {
-    spoil(path.join(root, 'Client', 'RobloxPlayerBetaDirect.exe'));
+    spoil(path.join(root, 'Client', 'fmod.dll'));
     assert.strictEqual((await files.check(web.url)).state, 'damaged');
     assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: web.url, ui: fakeUi() }), 'updated');
-    assert.strictEqual(read(root, 'Client/RobloxPlayerBetaDirect.exe'), 'direct one');
+    assert.strictEqual(read(root, 'Client/fmod.dll'), 'sound one');
   }
   // Files from a launcher that kept no sizes.
   const state = JSON.parse(read(root, 'config/client-files.json'));
   delete state.key;
   fs.writeFileSync(path.join(root, 'config', 'client-files.json'), JSON.stringify(state));
   assert.strictEqual((await files.check(web.url)).state, 'current');
-  fs.rmSync(path.join(root, 'Client', 'RobloxPlayerBetaDirect.exe'));
+  fs.rmSync(path.join(root, 'Client', 'RobloxPlayerBeta.exe'));
   assert.strictEqual((await files.check(web.url)).state, 'damaged');
   web.close();
 });
@@ -194,18 +217,18 @@ test('a check that fails asks, and "Play anyway" is only for whole files', async
   const web = await server('aaaaaaaaaaaa', GAME('one'));
   const files = install(root);
   await files.download(web.url);
-  web.fail['client-files.json'] = 500;
+  web.fail['game-files.json'] = 500;
   let ui = fakeUi(['anyway']);
   assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: web.url, ui }), 'anyway');
   assert.deepStrictEqual(ui.seen, [T.connect, 'Could not check for updates? again/anyway']);
   await assert.rejects(bootstrapper.bringUpToDate({ files, url: web.url, ui: fakeUi(['cancel']) }), /^Error: Cancelled\.$/);
-  fs.rmSync(path.join(root, 'Client', 'RobloxPlayerBetaDirect.exe'));
+  fs.rmSync(path.join(root, 'Client', 'fmod.dll'));
   ui = fakeUi(['cancel']);
   await assert.rejects(bootstrapper.bringUpToDate({ files, url: web.url, ui }), /Cancelled/);
   assert.strictEqual(ui.seen[1], 'Could not check for updates? again');
   // "Try again" once the server is back.
   ui = fakeUi(['again']);
-  ui.ask = async () => { delete web.fail['client-files.json']; return 'again'; };
+  ui.ask = async () => { delete web.fail['game-files.json']; return 'again'; };
   assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: web.url, ui }), 'updated');
   web.close();
 });
@@ -215,7 +238,7 @@ test('a server without game files does not hold a game up', async () => {
   const web = await server('aaaaaaaaaaaa', GAME('one'));
   const files = install(root);
   await files.download(web.url);
-  web.fail['client-files.json'] = 404;
+  web.fail['game-files.json'] = 404;
   assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: web.url, ui: fakeUi() }), 'current');
   web.close();
 });
@@ -225,7 +248,7 @@ test('an update the server refuses asks, and the old files still play', async ()
   const one = await server('aaaaaaaaaaaa', GAME('one'));
   const files = install(root);
   await files.download(one.url);
-  const two = await server('bbbbbbbbbbbb', GAME('two'), { fail: { 'client-files.tar.zst': 403 } });
+  const two = await server('bbbbbbbbbbbb', GAME('two'), { fail: { 'game-files.tar.zst': 403 } });
   const ui = fakeUi(['anyway']);
   assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: two.url, ui }), 'anyway');
   assert.strictEqual(ui.seen[2], 'The update did not work? again/anyway');
@@ -249,7 +272,7 @@ test('Cancel stops the download and the next try goes on from there', async () =
   assert.strictEqual(files.isBusy(), false);
   assert.strictEqual(read(root, 'Client/RobloxPlayerBeta.exe'), 'older');
   assert.strictEqual(await bootstrapper.bringUpToDate({ files, url: web.url, ui: fakeUi() }), 'updated');
-  assert.ok(web.served.some((name) => /^client-files\.tar\.zst bytes=\d+-$/.test(name)), web.served.join(', '));
+  assert.ok(web.served.some((name) => /^game-files\.tar\.zst bytes=\d+-$/.test(name)), web.served.join(', '));
   web.close();
 });
 
@@ -389,11 +412,21 @@ test('a game with no window to ask is killed without waiting', async () => {
 
 // --- game graphics ----------------------------------------------------------------
 
+// The key of this run's shader packs, and one of them; more: other rows for its head.
+const PACK_PEM = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' });
+const PACK_KEY = shaderpack.keyFrom(packTool.publicHalf(PACK_PEM));
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 1, 2, 3]);
+function packOf({ id = 'dusk', base = 'high', more = [], picture = PNG, pem = PACK_PEM } = {}) {
+  const rows = ['api=1', `id=${id}`, `name=Pack ${id}`, 'author=Radon', 'version=1.2', 'about=Warm evenings.', `base=${base}`, 'slider=Rays|0|2|1', 'slider=Film|0|1|0.25', 'pass=instead|light||0|Picture,Depth|', ...more];
+  return packTool.seal(rows, [Buffer.concat([Buffer.from('DXBC'), Buffer.alloc(60)])], picture, pem);
+}
+const packFileOf = (options) => path.join(folder({ 'a pack.radonfx': packOf(options) }), 'a pack.radonfx');
+
 // A launcher with its app data, a game folder and a server that has a DLL.
 // has: the server's DLL (null: an older server); asked counts its requests.
 // idle: the server wants it next to every game; rows: this client's menu has ours.
 // helper: the program for DLSS there, null: none; card: this PC can do it.
-function graphics({ has = 'dll one', check = async () => null, idle = undefined, rows = false, helper = null, card = false, able = '' } = {}) {
+function graphics({ has = 'dll one', check = async () => null, idle = undefined, rows = false, helper = null, card = false, able = '', packKey = PACK_KEY } = {}) {
   const root = folder({ 'Client/RobloxPlayerBeta.exe': 'game' });
   const world = { has, asked: [], dir: path.join(root, 'data'), exe: path.join(root, 'Client', 'RobloxPlayerBeta.exe'), dll: path.join(root, 'Client', 'd3d11.dll'), url: 'http://server.test' };
   const answer = (status, bytes) => ({ ok: status === 200, status, json: async () => JSON.parse(bytes), arrayBuffer: async () => Buffer.from(bytes) });
@@ -413,7 +446,7 @@ function graphics({ has = 'dll one', check = async () => null, idle = undefined,
   };
   const dlss = { card: async () => card, check: async () => able, nvidia: NVIDIA, fetchNvidia };
   world.picks = 0;
-  world.open = () => { world.it = gameShaders({ dir: world.dir, check, fetchFile, exe: () => world.exe, hasRows: () => rows, onPick: () => { world.picks += 1; }, dlss }); return world.it; };
+  world.open = () => { world.it = gameShaders({ dir: world.dir, check, packKey, fetchFile, exe: () => world.exe, hasRows: () => rows, onPick: () => { world.picks += 1; }, dlss }); return world.it; };
   world.open();
   world.there = () => (fs.existsSync(world.dll) ? fs.readFileSync(world.dll, 'utf8') : null);
   world.game = () => fs.readFileSync(path.join(world.dir, 'game.txt'), 'utf8').trim().split('\n');
@@ -650,6 +683,196 @@ test('DLSS: two games that close right away turn it off too', async () => {
   assert.strictEqual(world.it.info().dlss.model, 'off');
 });
 
+// --- shader packs ---------------------------------------------------------------------
+
+test('shader pack: imported, picked like a level, its sliders, removed', async () => {
+  const world = graphics({ has: 'dll RADON PACK 1' });
+  const { id, sliders, picture } = world.it.importPack(packFileOf());
+  assert.deepStrictEqual([id, sliders.length, picture], ['dusk', 2, `data:image/png;base64,${PNG.toString('base64')}`]);
+  const shown = () => world.it.info().packs[0];
+  assert.deepStrictEqual([shown().name, shown().author, shown().version, shown().about, shown().on], ['Pack dusk', 'Radon', '1.2', 'Warm evenings.', false]);
+  assert.strictEqual(world.it.packPicture('dusk'), picture);
+  assert.strictEqual(world.it.packPicture('constructor'), null);
+  world.it.setPack('dusk', { on: true, values: [5, 'x'] });
+  assert.strictEqual(world.it.info().level, 'high');
+  assert.ok((await world.prepare()).sha256);
+  const kept = path.join(world.dir, 'packs', 'dusk.radonfx');
+  assert.deepStrictEqual(world.game().slice(0, 6), ['level=high', 'rate=60', 'strength=1.00', `pack=${kept}`, 'slider=2', 'slider=0.25']);
+  world.it.setPack('dusk', { values: [0.5, 1] }); // while it runs
+  assert.deepStrictEqual(world.game().slice(4), ['slider=0.5', 'slider=1']);
+  assert.strictEqual(world.open().info().packs[0].on, true); // kept
+  assert.strictEqual(world.it.info().packsWait, false);
+  await world.it.set({ level: 'high' }, world.url); // the plain level again
+  assert.strictEqual(shown().on, false);
+  assert.deepStrictEqual(world.game(), ['level=high', 'rate=60', 'strength=1.00']);
+  world.it.setPack('dusk', { on: true });
+  world.it.removePack('dusk');
+  assert.deepStrictEqual([world.it.info().packs, fs.existsSync(kept), world.game().length], [[], false, 3]);
+  assert.throws(() => world.it.setPack('dusk', { on: true }), /gone/);
+});
+
+test('shader pack: only ours, whole and not too new', () => {
+  const world = graphics();
+  const other = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const refused = (bytes, why) => assert.throws(() => world.it.importPack(path.join(folder({ 'x.radonfx': bytes }), 'x.radonfx')), why);
+  const good = packOf();
+  refused(packOf({ pem: other }), /not one of ours/);
+  for (const at of [8, 80, good.length - 1]) { // in the signature, the head and the picture
+    const changed = Buffer.from(good);
+    changed[at] ^= 1;
+    refused(changed, /not one of ours/);
+  }
+  refused(Buffer.concat([good, Buffer.from('more')]), /not one of ours/);
+  refused(good.subarray(0, good.length - 1), /not one of ours/);
+  refused(Buffer.from('float3 effect(float2 uv)'), /not a shader pack/);
+  refused(Buffer.alloc(5 * 1024 * 1024), /too big/);
+  refused(packOf({ more: ['api=2'] }), /newer launcher/);
+  refused(packOf({ id: '../up' }), /broken/);
+  refused(packOf({ base: 'ultra' }), /broken/);
+  assert.deepStrictEqual(world.it.info().packs, []);
+  const none = graphics({ packKey: null }); // before there is a key
+  assert.strictEqual(none.it.info().packs, null);
+  assert.throws(() => none.it.importPack(packFileOf()), /no shader packs yet/);
+});
+
+test('shader pack: a file changed on disk does not get to the game', async () => {
+  const world = graphics();
+  world.it.importPack(packFileOf());
+  world.it.setPack('dusk', { on: true });
+  const kept = path.join(world.dir, 'packs', 'dusk.radonfx');
+  fs.writeFileSync(kept, `${fs.readFileSync(kept, 'latin1')}x`);
+  assert.match(world.it.info().packs[0].problem, /not one of ours/);
+  await world.prepare();
+  assert.deepStrictEqual(world.game(), ['level=high', 'rate=60', 'strength=1.00']);
+  fs.rmSync(kept);
+  assert.match(world.it.info().packs[0].problem, /Import it again/);
+  world.it.importPack(packFileOf());
+  assert.deepStrictEqual([world.it.info().packs[0].problem, world.it.info().packs[0].on], ['', true]);
+});
+
+test('shader pack: what the game says about it, a pick in its menu, an older server', async () => {
+  const world = graphics(); // its DLL does not know them
+  world.it.importPack(packFileOf());
+  world.it.setPack('dusk', { on: true });
+  await world.prepare();
+  assert.strictEqual(world.it.info().packsWait, true);
+  world.say('asked=high\npicks=0\npack=dusk.radonfx It is too slow on this graphics card.\n');
+  assert.strictEqual(world.it.info().packs[0].problem, 'It is too slow on this graphics card.');
+  world.say('asked=high\npicks=0\npack=dusk.radonfx ok\n');
+  assert.strictEqual(world.it.info().packs[0].problem, '');
+  world.say('asked=low\npicks=1\npack=dusk.radonfx off\n');
+  assert.deepStrictEqual([world.it.info().level, world.it.info().packs[0].on], ['low', false]);
+  assert.strictEqual(world.game().some((row) => row.startsWith('pack=')), false);
+});
+
+test('shader pack: the key in the game goes through the levels and then the packs', async () => {
+  const world = graphics();
+  world.it.importPack(packFileOf());
+  world.it.importPack(packFileOf({ id: 'noon', base: 'medium' }));
+  const names = [];
+  for (let i = 0; i < 7; i++) names.push(await world.it.next());
+  assert.deepStrictEqual(names.slice(3), ['Ray tracing', 'Pack dusk', 'Pack noon', 'Off']);
+  assert.strictEqual(world.it.info().level, 'off');
+});
+
+test('shader pack: two games that close right away turn it off too', async () => {
+  const world = graphics();
+  world.it.importPack(packFileOf());
+  world.it.setPack('dusk', { on: true });
+  await world.prepare();
+  world.it.ended(CRASH);
+  await world.prepare();
+  world.it.ended(LATE);
+  await world.prepare();
+  world.it.ended(CRASH);
+  assert.deepStrictEqual([world.it.info().level, world.it.info().packs[0].on], ['off', false]);
+});
+
+test('shader pack: the tool says what is wrong with a pack.json', () => {
+  const plan = (change) => {
+    const info = { id: 'x', name: 'X', author: 'A', version: '1.0', base: 'medium', targets: { Fog: { size: '1/2', format: 'r8' } }, passes: [{ file: 'a.hlsl', after: 'final', in: ['Now', 'Fog'], out: ['Now'] }] };
+    change(info);
+    return packTool.plan(folder({ 'pack.json': JSON.stringify(info) }));
+  };
+  assert.match(plan(() => {}).shaders[0].head, /Texture2D<float> Fog : register\(t1\);\nRWTexture2D<float4> Out : register\(u0\);/);
+  const wrong = (change, why) => assert.throws(() => plan(change), why);
+  wrong((info) => { info.id = 'A b'; }, /id has to be/);
+  wrong((info) => { info.passes[0].in.push('Fog.last'); }, /"keep": true/);
+  wrong((info) => { info.passes[0].in.push('Nothing'); }, /no picture Nothing/);
+  wrong((info) => { info.passes[0].out = ['Lit']; }, /own targets/);
+  wrong((info) => { info.passes[0].after = 'bounce'; }, /medium has no bounce/);
+  wrong((info) => { info.passes[0] = { file: 'a.hlsl', instead: 'glow' }; }, /after it/);
+});
+
+test('shader pack: the example in the repository can be built and imported', async () => {
+  try { packTool.findFxc(); } catch (error) { return; } // needs a Windows SDK
+  const root = folder({ 'key.pem': PACK_PEM });
+  const { file } = await packTool.build(path.join(__dirname, 'shaders', 'packs', 'example'), { key: path.join(root, 'key.pem'), out: path.join(root, 'example.radonfx') });
+  const world = graphics();
+  world.it.setPack(world.it.importPack(file).id, { on: true });
+  assert.deepStrictEqual([world.it.info().level, world.it.info().packs[0].sliders.length], ['low', 2]);
+});
+
+test('shader pack: the DLL and the tool know the same names', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'shaders', 'src', 'passes.cpp'), 'utf8');
+  const steps = /kSteps\[\] = \{([^}]*)\}/.exec(source)[1].match(/\w+/g);
+  assert.deepStrictEqual(steps, Object.keys(packTool.STEPS));
+  const pictures = [.../kPictures\[\] = \{([^]*?)\n\};/.exec(source)[1].matchAll(/\{ "(\w+)"/g)].map(([, name]) => name);
+  assert.deepStrictEqual(pictures.sort(), Object.keys(packTool.PICTURES).sort());
+  const number = (file, what) => Number(what.exec(fs.readFileSync(file, 'utf8'))[1]);
+  assert.strictEqual(number(path.join(__dirname, 'shaders', 'src', 'pack.cpp'), /int API = (\d+)/), shaderpack.API);
+});
+
+// --- the resolution -----------------------------------------------------------------
+
+test('resolution: 100% changes nothing, less brings the DLL without a level', async () => {
+  const world = graphics({ has: 'dll RADON SCALE 1' });
+  assert.deepStrictEqual([world.it.info().scale, world.it.info().scaleProblem], [100, '']);
+  await world.it.set({ scale: 100 }, world.url);
+  assert.strictEqual((await world.prepare()).sha256, null);
+  assert.deepStrictEqual(world.asked, []);
+  await world.it.set({ scale: 50 }, world.url);
+  assert.notStrictEqual((await world.prepare()).sha256, null);
+  assert.deepStrictEqual(world.game(), ['level=off', 'rate=60', 'strength=1.00', 'scale=50']);
+  assert.strictEqual(world.it.active(), false); // F8 stays the player's
+  await world.it.set({ scale: 75 }, world.url);
+  assert.strictEqual(world.game()[3], 'scale=75');
+  await world.it.set({ scale: 100 }, world.url);
+  assert.strictEqual(world.game().length, 3);
+  world.it.ended(LATE);
+  await assert.rejects(world.it.set({ scale: 10 }), /Unknown/);
+  await world.it.set({ scale: 75 }, world.url);
+  assert.strictEqual(world.open().info().scale, 75);
+});
+
+test('resolution: what is in its way', async () => {
+  const world = graphics({ has: 'dll RADON SCALE 1' });
+  await world.it.set({ scale: 50 }, world.url);
+  await world.prepare();
+  for (const [said, problem] of [['ok', ''], ['memory', 'memory'], ['other', 'other']]) {
+    world.say(`card=Some Card\nlevel=off\nscale=50 ${said}\n`);
+    assert.strictEqual(world.it.info().scaleProblem, problem);
+  }
+  world.it.ended(LATE);
+  const older = graphics(); // the server's DLL knows nothing of it
+  await older.it.set({ scale: 50 }, older.url);
+  assert.strictEqual(older.it.info().scaleProblem, 'old');
+  await older.it.set({ scale: 100 }, older.url);
+  assert.strictEqual(older.it.info().scaleProblem, '');
+});
+
+test('resolution: two early crashes turn it off too', async () => {
+  const world = graphics({ has: 'dll RADON SCALE 1' });
+  await world.it.set({ scale: 50 }, world.url);
+  await world.prepare();
+  assert.match(world.it.ended(CRASH), /runs without/);
+  await world.prepare(); // that one
+  world.it.ended(LATE);
+  await world.prepare();
+  assert.match(world.it.ended(CRASH), /are off now/);
+  assert.strictEqual(world.it.info().scale, 100);
+});
+
 // --- the rows in the game's own menu ------------------------------------------------
 
 const IDLE = { has: 'dll RADON MENU 1', idle: true, rows: true };
@@ -826,6 +1049,72 @@ test('effects: what the game says about them', async () => {
   world.it.setEffect('comic', { on: true }); // tried again
   info = world.it.info();
   assert.strictEqual(info.effects[0].problem, '');
+});
+
+// A stand-in for the game client or RCC: its size, and the names in their places.
+function program(name) {
+  const { size, strings } = addresses.PROGRAMS[name];
+  const data = Buffer.alloc(size, 0);
+  for (const [at, local, , length] of strings) {
+    data.write(local, at, 'latin1');
+    if (length) data.set([0x6a, local.length], length - 1);
+  }
+  return data;
+}
+const textAt = (data, at) => data.toString('latin1', at, data.indexOf(0, at));
+
+test('the programs are pointed at a domain and back, byte for byte', () => {
+  for (const name of ['client', 'server']) {
+    const local = program(name);
+    const data = Buffer.from(local);
+    assert.strictEqual(addresses.programOf(data), name);
+    assert.strictEqual(addresses.point(data, null).length, 0);
+    addresses.point(data, 'rbx2017.com');
+    assert.strictEqual(addresses.point(data, 'rbx2017.com').length, 0);
+    const names = () => addresses.PROGRAMS[name].strings.map(([at]) => textAt(data, at));
+    const now = names();
+    for (const text of ['rbx2017.com', 'm.', 'http://m.', 'https://m.', 'assetgame.rbx2017.com', 'http://m.rbx2017.com', '%s://%sapi.rbx2017.com/%s?apiKey=%s']) assert.ok(now.includes(text), `${name}: ${text}`);
+    for (const [at, , , length] of addresses.PROGRAMS[name].strings) if (length) assert.strictEqual(data[length], textAt(data, at).length);
+    // The game server goes on trusting localhost.; the client cannot.
+    assert.strictEqual(now.some((text) => text.includes('localhost.')), name === 'server');
+    // A longer name: nothing is half done.
+    const before = Buffer.from(data);
+    assert.throws(() => addresses.point(data, 'a-name-with-many-letters.example.com'), /too long/);
+    assert.ok(data.equals(before));
+    addresses.point(data, 'ab.net'); // and a shorter one leaves nothing of the longer
+    for (const text of ['.ab.net', 'ab.net/', 'm', 'http://m', 'https://m']) assert.ok(names().includes(text), `${name}: ${text}`);
+    addresses.point(data, null);
+    assert.ok(data.equals(local));
+  }
+  assert.throws(() => addresses.point(Buffer.alloc(100), null), /not one of/);
+  const settings = '<Settings>\r\n\t<BaseUrl>http://localhost./</BaseUrl>\r\n</Settings>';
+  assert.strictEqual(addresses.pointSettings(settings, 'rbx2017.com'), settings.replace('localhost.', 'm.rbx2017.com'));
+  assert.strictEqual(addresses.pointSettings(addresses.pointSettings(settings, 'rbx2017.com'), null), settings);
+});
+
+test('offline play makes its own client from the one for the domain', () => {
+  const key = (letter) => `BgIAAA${letter.repeat(192)}==`;
+  const client = program('client');
+  addresses.point(client, 'rbx2017.com');
+  client.write('\\AppSettings.xml', 0xBAA220, 'latin1');
+  client.write(key('A'), 0x400000, 'latin1');
+  const settings = '<Settings>\r\n<BaseUrl>http://m.rbx2017.com/</BaseUrl></Settings>';
+  const root = folder({ 'Client/RobloxPlayerBeta.exe': client, 'Client/AppSettings.xml': settings, 'Client/ClientDirect.txt': 'https://m.rbx2017.com/',
+    'Offline/Server/RCCService.exe': `x${key('B')}x`, 'Offline/Webserver/www/a.txt': '',
+    'Webserver/node/lib/addresses.js': fs.readFileSync(path.join(__dirname, '..', 'Webserver', 'node', 'lib', 'addresses.js')) });
+  const { clientExe } = require('../Launcher/offline')({ root }).prepare();
+  assert.strictEqual(clientExe, path.join(root, 'Client', 'RobloxPlayerBetaOffline.exe'));
+  const made = fs.readFileSync(clientExe);
+  assert.strictEqual(textAt(made, 0xBAA220), '\\AppSettingO.xml');
+  assert.strictEqual(textAt(made, 0xBC9C7C), 'localhost.');
+  assert.ok(!made.includes('rbx2017'));
+  const own = /BgIAAA[A-Za-z0-9+/]+=*/.exec(read(root, 'Offline/Server/RCCService.exe'))[0];
+  assert.notStrictEqual(own, key('B'));
+  assert.strictEqual(textAt(made, 0x400000), own);
+  assert.strictEqual(read(root, 'Client/AppSettingO.xml'), settings.replace('m.rbx2017.com', 'localhost.'));
+  // The players' client stays as it was.
+  assert.ok(fs.readFileSync(path.join(root, 'Client', 'RobloxPlayerBeta.exe')).equals(client));
+  assert.strictEqual(read(root, 'Client/AppSettings.xml'), settings);
 });
 
 test('the guard lets exactly our d3d11.dll through', async () => {

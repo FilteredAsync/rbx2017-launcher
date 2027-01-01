@@ -1,8 +1,9 @@
 'use strict';
 
-// Keeps the local proxy up while Roblox Studio from this install is open.
-// Studio reaches the server only through that proxy (http and https on
-// localhost), which closes when its last holder lets go. A game holds it while
+// Knows whether Roblox Studio from this install is open, and keeps the local
+// proxy up for one from before 3.1.0. That one reaches the server only through
+// the proxy (http and https on localhost; the newer one goes there itself),
+// which closes when its last holder lets go. A game holds it while
 // it runs; Studio needs a hold of its own, or it can publish only while a game
 // is open and otherwise says just "Error while publishing:".
 //
@@ -15,9 +16,11 @@
 //   await watch.state()     'running' | 'stopped' | 'unknown' (Windows could not say)
 //   await watch.hold(url)   hold the proxy now (the launcher is starting Studio)
 //   await watch.check(url)  one look: hold while Studio runs, let go after it closed
-//   watch.held()            true while holding (or about to)
+//   watch.held()            true while Studio is open (or about to be)
+//   watch.forwarding()      true while it needs the proxy
 //
-// acquire(url) -> Promise<{ release() }> (lib/proxy.js acquireProxy).
+// acquire(url) -> Promise<{ release() }> (lib/proxy.js acquireProxy), or null
+// when Studio needs no proxy.
 
 const fs = require('fs');
 const path = require('path');
@@ -49,7 +52,8 @@ async function studioProcessPaths() {
 }
 
 module.exports = function studioWatch({ studioDir, acquire, log = () => {}, listPaths = studioProcessPaths }) {
-  let holding = null; // Promise<{ release }> while acquiring or held
+  let holding = null; // Promise<{ release } | null> while acquiring or held
+  let entry = null; // what it gave
   let stoppedChecks = 0;
   let checking = false;
   let lastError = null;
@@ -78,7 +82,7 @@ module.exports = function studioWatch({ studioDir, acquire, log = () => {}, list
     if (!holding) {
       const attempt = Promise.resolve().then(() => acquire(url));
       holding = attempt;
-      attempt.then(() => { lastError = null; }, () => { if (holding === attempt) holding = null; });
+      attempt.then((got) => { lastError = null; if (holding === attempt) entry = got; }, () => { if (holding === attempt) holding = null; });
     }
     return holding.then(() => {});
   }
@@ -88,9 +92,11 @@ module.exports = function studioWatch({ studioDir, acquire, log = () => {}, list
     holding = null;
     stoppedChecks = 0;
     if (!current) return;
-    let entry;
-    try { entry = await current; } catch (error) { return; }
-    entry.release();
+    entry = null;
+    let got;
+    try { got = await current; } catch (error) { return; }
+    if (!got) return;
+    got.release();
     log(line);
   }
 
@@ -104,7 +110,7 @@ module.exports = function studioWatch({ studioDir, acquire, log = () => {}, list
         if (!holding && url) {
           try {
             await hold(url);
-            log(`Studio is open: forwarding its requests to ${url}.`);
+            if (entry) log(`Studio is open: forwarding its requests to ${url}.`);
           } catch (error) {
             if (error.message !== lastError) log(`Studio is open, but cannot reach the server: ${error.message}`);
             lastError = error.message;
@@ -119,5 +125,5 @@ module.exports = function studioWatch({ studioDir, acquire, log = () => {}, list
     }
   }
 
-  return { state, hold, check, held: () => holding !== null };
+  return { state, hold, check, held: () => holding !== null, forwarding: () => entry !== null };
 };

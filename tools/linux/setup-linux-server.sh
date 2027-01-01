@@ -76,6 +76,11 @@ versioncompatibility.api.localhost clientsettings.api.localhost
 ephemeralcounters.api.localhost gamepersistence.api.localhost setup.localhost
 chat.localhost avatar.localhost thumbnails.localhost gameinstances.api.localhost
 games.api.localhost"
+# The public names it uses instead on this server (lib/hosting.js siteDomain).
+SITE_NAMES="m.rbx2017.com api.rbx2017.com assetgame.rbx2017.com
+versioncompatibility.api.rbx2017.com clientsettings.api.rbx2017.com
+ephemeralcounters.api.rbx2017.com gamepersistence.rbx2017.com data.rbx2017.com"
+SITE_HOSTS=/etc/rbx2017-hosts
 
 as_server() { runuser -u "$USER_NAME" -- env HOME="$HOME_DIR" WINEPREFIX="$HOME_DIR/wine" WINEDEBUG=-all "$@"; }
 
@@ -291,6 +296,14 @@ if grep -qi microsoft /proc/version && ! grep -qiE '^ *generateHosts *= *false' 
   fi
   echo "WSL: /etc/hosts is kept from now on (generateHosts=false in /etc/wsl.conf)"
 fi
+
+echo "== $SITE_HOSTS: the same with Radon's own names, for the service only"
+# RCC then reaches this server by its public names without leaving the machine;
+# for every other program here they go on leading to the VPS.
+{
+  cat /etc/hosts
+  for name in $SITE_NAMES; do printf '127.0.0.1\t%s\n' "$name"; done
+} > "$SITE_HOSTS"
 
 PORTS=$(game_ports)
 DEV=$(tunnel_interface)

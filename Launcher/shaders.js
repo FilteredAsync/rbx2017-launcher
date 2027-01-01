@@ -18,11 +18,18 @@
 // the level off, and then does nothing ("idle"). That is an extra: when it does
 // not work, the player hears nothing and the game runs without it.
 //
-// DLSS is a switch of its own, with a level or without one: dlss.js.
+// DLSS is a switch of its own, with a level or without one: dlss.js. So is the
+// resolution: the world is drawn smaller than the window, for slow cards. Not
+// both, DLSS wins.
+//
+// A shader pack (shaderpack.js) is picked like a level: whole shaders of ours in
+// a signed file the player got from us. "level" is then the one it builds on,
+// which is also what the player gets when the pack does not work.
 //
 //   const shaders = require('./shaders')({ dir, log });
 //   shaders.info()                    for the settings page
-//   await shaders.set({ level, strength, rate, dlss }, url)
+//   await shaders.set({ level, strength, rate, scale, dlss }, url)
+//   await shaders.importPack(file), shaders.setPack(id, { on, values }), shaders.removePack(id)
 //   await shaders.importEffect(file), shaders.setEffect(id, { on, values }), shaders.removeEffect(id)
 //   const graphics = await shaders.prepare({ url, exe })   before a game starts
 //       -> { sha256 (null: without), env, note, menu (for joining.js) }
@@ -35,10 +42,12 @@ const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const shaderpack = require('./shaderpack');
 
 const LEVELS = ['off', 'low', 'medium', 'high', 'rays'];
 const NAMES = ['Off', 'Low', 'Medium', 'High', 'Ray tracing'];
 const RATES = [60, 120, 144, 240, 0]; // frames a second at most; 0: no limit
+const SCALES = [100, 75, 50]; // percent of the window
 const MODELS = ['off', '4', '4.5']; // of DLSS
 const DLL = 'd3d11.dll';
 // In every version of our DLL, and in nobody else's: how a leftover is known
@@ -46,9 +55,13 @@ const DLL = 'd3d11.dll';
 const MARK = Buffer.from('RADON_SHADERS_FILE', 'utf16le');
 // In those that know the game's menu.
 const MENU = Buffer.from('RADON MENU 1');
+// In those that know shader packs.
+const PACKS = Buffer.from('RADON PACK 1');
+// In those that know the resolution.
+const SCALE = Buffer.from('RADON SCALE 1');
 const REMOVED = 'Your antivirus may have removed them.';
 const EXAMPLE = 'comic';
-const LIMITS = { file: 64 * 1024, dll: 8 * 1024 * 1024, own: 20, on: 8, sliders: 8, name: 40, slider: 24 };
+const LIMITS = { file: 64 * 1024, dll: 8 * 1024 * 1024, own: 20, packs: 20, on: 8, sliders: 8, name: 40, slider: 24 };
 // A game that closes sooner than this may have closed because of the DLL.
 const EARLY_SECONDS = 60;
 const CHECK_MS = 20000;
@@ -91,15 +104,18 @@ const effectId = (effect) => sha256(`${effect.name.toLowerCase()}\n${effect.auth
 // What the DLL wrote next to the settings.
 //   card=...  level=...  problem=card|broken|memory  effect=<file> ok|wait|<problem>
 //   asked=<level>  rate=<rate>  picks=<how often something was picked in the game's menu>
-//   dlss=ok|wait|<problem>
+//   dlss=ok|wait|<problem>  pack=<file> ok|wait|off|<problem>  scale=<percent> ok|memory|other
 function readStatus(text) {
-  const out = { card: '', level: '', problem: '', effects: {}, asked: '', rate: null, picks: 0, dlss: '' };
+  const out = { card: '', level: '', problem: '', effects: {}, asked: '', rate: null, picks: 0, dlss: '', pack: null, scale: '' };
   for (const row of String(text).split(/\r?\n/)) {
     const at = row.indexOf('=');
     if (at < 0) continue;
     const [key, value] = [row.slice(0, at), row.slice(at + 1)];
     const effect = key === 'effect' ? /^([a-z0-9]{1,32})\.hlsl (.+)$/.exec(value) : null;
-    if (effect) out.effects[effect[1]] = effect[2] === 'ok' || effect[2] === 'wait' ? '' : plain(effect[2]);
+    const pack = key === 'pack' ? /^([a-z0-9-]{1,32})\.radonfx (.+)$/.exec(value) : null;
+    if (pack) out.pack = { id: pack[1], problem: ['ok', 'wait', 'off'].includes(pack[2]) ? '' : line(pack[2], 200) };
+    else if (key === 'scale') out.scale = line(value.replace(/^\d+ (ok$)?/, ''), 40);
+    else if (effect) out.effects[effect[1]] = effect[2] === 'ok' || effect[2] === 'wait' ? '' : plain(effect[2]);
     else if (key === 'card' || key === 'level' || key === 'problem' || key === 'asked' || key === 'dlss') out[key] = line(value, 120);
     else if (key === 'rate' || key === 'picks') out[key] = Number(value) || 0;
   }
@@ -153,11 +169,12 @@ function checkEffect(dll, file) {
   });
 }
 
-module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gameExe = () => null, hasRows = () => false, onPick = () => {}, check = checkEffect, fetchFile = (...args) => fetch(...args), dlss: dlssParts = {} }) {
+module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gameExe = () => null, hasRows = () => false, onPick = () => {}, check = checkEffect, packKey = shaderpack.ownKey(), fetchFile = (...args) => fetch(...args), dlss: dlssParts = {} }) {
   const settingsFile = path.join(dir, 'settings.json');
   const gameFile = path.join(dir, 'game.txt');
   const keptDll = path.join(dir, 'radonfx.dll');
   const effectFile = (id) => path.join(dir, 'effects', `${id}.hlsl`);
+  const packFile = (id) => path.join(dir, 'packs', `${id}.radonfx`);
   // How the game names a file: under Wine, this PC's folders are drive Z.
   const forGame = (file) => (process.platform === 'linux' ? `Z:${file.replace(/\//g, '\\')}` : file);
 
@@ -179,9 +196,12 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
       level: LEVELS.includes(read.level) ? read.level : 'off',
       strength: Number.isFinite(read.strength) ? Math.min(1, Math.max(0, read.strength)) : 1,
       rate: RATES.includes(read.rate) ? read.rate : 60,
+      scale: SCALES.includes(read.scale) ? read.scale : 100,
       dlss: MODELS.includes(read.dlss) ? read.dlss : 'off',
       own: (Array.isArray(read.own) ? read.own : []).filter((id) => /^[a-f0-9]{16}$/.test(id)).slice(0, LIMITS.own),
       effects: read.effects && typeof read.effects === 'object' ? read.effects : {}, // id -> { on, values, problem }
+      pack: typeof read.pack === 'string' ? read.pack : '', // the one that is on
+      packs: read.packs && typeof read.packs === 'object' && !Array.isArray(read.packs) ? read.packs : {}, // id -> { values, problem }
       placed: (Array.isArray(read.placed) ? read.placed : []).filter((hash) => /^[0-9a-f]{64}$/.test(hash)).slice(-20), // DLLs of ours next to the game
       crashes: Number(read.crashes) || 0,
       skip: read.skip === true,
@@ -202,7 +222,7 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
   }
   const save = () => write(settingsFile, `${JSON.stringify(settings(), null, 2)}\n`);
   const dlssHelper = () => (settings().dlss === 'off' ? null : dlss.helper());
-  const wanted = () => settings().level !== 'off' || dlssHelper() !== null;
+  const wanted = () => settings().level !== 'off' || settings().scale < 100 || dlssHelper() !== null;
 
   // --- effects ---------------------------------------------------------------------------
 
@@ -235,10 +255,85 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
     return list;
   }
 
+  // --- shader packs ----------------------------------------------------------------------
+
+  const seenPacks = new Map(); // id -> { key, pack }, as reading one checks its signature
+  function readPack(id) {
+    const stat = fs.statSync(packFile(id));
+    const key = `${stat.size} ${stat.mtimeMs}`;
+    if (!seenPacks.has(id) || seenPacks.get(id).key !== key) seenPacks.set(id, { key, pack: shaderpack.read(fs.readFileSync(packFile(id)), packKey) });
+    return seenPacks.get(id).pack;
+  }
+  const within = (sliders, values) => sliders.map((slider, i) => {
+    const value = values && values[i] !== null && values[i] !== '' ? Number(values[i]) : NaN;
+    return Number.isFinite(value) ? Math.min(slider.max, Math.max(slider.min, value)) : slider.value;
+  });
+  function packs() {
+    const { packs: kept, pack: on } = settings();
+    const list = [];
+    for (const id of Object.keys(kept).filter((name) => /^[a-z0-9-]{1,32}$/.test(name)).slice(0, LIMITS.packs)) {
+      const state = kept[id] || {};
+      try {
+        const pack = readPack(id);
+        const values = within(pack.sliders, state.values);
+        // The picture itself only once, by packPicture(): the page asks for the rest every two seconds.
+        list.push(Object.assign({}, pack, { id, on: id === on, picture: pack.picture ? seenPacks.get(id).key : null, problem: line(state.problem, 200), sliders: pack.sliders.map((slider, i) => Object.assign({}, slider, { value: values[i] })) }));
+      } catch (error) { // its file is gone, or somebody changed it
+        list.push({ id, name: id, author: '', version: '', about: '', base: '', sliders: [], picture: null, on: false, problem: /shader pack/.test(error.message) ? error.message : 'Its file is gone. Import it again.' });
+      }
+    }
+    return list;
+  }
+  function packPicture(id) {
+    try { return Object.prototype.hasOwnProperty.call(settings().packs, id) ? readPack(id).picture : null; } catch (error) { return null; }
+  }
+  const packOn = () => packs().find((pack) => pack.on) || null;
+
+  function importPack(file) {
+    if (fs.statSync(file).size > shaderpack.LIMITS.file) throw new Error('That file is too big for a shader pack.');
+    const bytes = fs.readFileSync(file);
+    const pack = shaderpack.read(bytes, packKey);
+    const state = settings();
+    if (!state.packs[pack.id] && Object.keys(state.packs).length >= LIMITS.packs) throw new Error(`You have ${LIMITS.packs} shader packs. Remove one first.`);
+    write(packFile(pack.id), bytes);
+    state.packs[pack.id] = { values: (state.packs[pack.id] || {}).values || [], problem: '' };
+    save();
+    log(`Shader pack imported: ${pack.name} ${pack.version}.`);
+    return pack;
+  }
+
+  function setPack(id, { on, values } = {}) {
+    const pack = packs().find((entry) => entry.id === id);
+    if (!pack || !pack.base) throw new Error('That shader pack is gone.');
+    const state = settings();
+    if (Array.isArray(values)) state.packs[id].values = within(pack.sliders, values);
+    if (on === true) {
+      changeLevel(pack.base);
+      state.pack = id;
+      state.packs[id].problem = ''; // tried again
+    } else if (on === false && state.pack === id) state.pack = '';
+    save();
+    writeGameFile();
+  }
+
+  function removePack(id) {
+    const state = settings();
+    if (!Object.prototype.hasOwnProperty.call(state.packs, id)) return;
+    delete state.packs[id];
+    if (state.pack === id) state.pack = '';
+    seenPacks.delete(id);
+    save();
+    writeGameFile();
+    fs.rmSync(packFile(id), { force: true });
+  }
+
   // What the DLL reads (tools/shaders/src/settings.cpp).
   function writeGameFile() {
-    const { level, strength, rate } = settings();
+    const { level, strength, rate, scale } = settings();
     const rows = [`level=${level}`, `rate=${rate}`, `strength=${strength.toFixed(2)}`];
+    if (scale < 100) rows.push(`scale=${scale}`);
+    const pack = level === 'off' ? null : packOn();
+    if (pack) rows.push(`pack=${forGame(packFile(pack.id))}`, ...pack.sliders.map((slider) => `slider=${slider.value}`));
     for (const effect of level === 'off' ? [] : effects().filter((entry) => entry.on)) {
       rows.push(`effect=${forGame(effectFile(effect.id))}`, ...effect.sliders.map((slider) => `slider=${slider.value}`));
     }
@@ -294,6 +389,19 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
 
   // --- the DLL ---------------------------------------------------------------------------
 
+  let looked = null; // { key, marks }: the DLL that is here
+  function knows(mark) {
+    const file = currentDll();
+    try {
+      const stat = fs.statSync(file);
+      const key = `${file} ${stat.size} ${stat.mtimeMs}`;
+      if (!looked || looked.key !== key) {
+        const bytes = fs.readFileSync(file);
+        looked = { key, marks: [PACKS, SCALE].filter((entry) => bytes.includes(entry)) };
+      }
+      return looked.marks.includes(mark);
+    } catch (error) { return false; }
+  }
   const hashOf = (file) => { try { return sha256(fs.readFileSync(file)); } catch (error) { return null; } };
   const currentDll = () => [keptDll, ownDll].find((file) => file && fs.existsSync(file)) || null;
 
@@ -414,7 +522,7 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
       if (running.timer.unref) running.timer.unref();
       problem = '';
       if (!idle) state.note = '';
-      log(`Game graphics: ${state.level}${dlssHelper() ? `, DLSS ${state.dlss}` : ''}.`);
+      log(`Game graphics: ${packOn() ? `${packOn().name} on ` : ''}${state.level}${dlssHelper() ? `, DLSS ${state.dlss}` : state.scale < 100 ? `, resolution ${state.scale}%` : ''}.`);
       return { sha256: hash, env: { RADON_SHADERS_FILE: forGame(gameFile) }, note: null, menu: menu() };
     } catch (error) {
       return failed(exe, error.message);
@@ -446,9 +554,9 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
       return null;
     }
     state.crashes += 1;
-    log(`The game closed early with the game graphics on (${state.level}, DLSS ${state.dlss}, ${(status && status.card) || 'no graphics card seen'}).`);
+    log(`The game closed early with the game graphics on (${packOn() ? `${state.pack} on ` : ''}${state.level}, DLSS ${state.dlss}, resolution ${state.scale}%, ${(status && status.card) || 'no graphics card seen'}).`);
     if (state.crashes >= 2) {
-      Object.assign(state, { level: 'off', dlss: 'off', crashes: 0, skip: false });
+      Object.assign(state, { level: 'off', pack: '', dlss: 'off', scale: 100, crashes: 0, skip: false });
       state.note = 'Turned off, because two games closed right away with it.';
       save();
       return 'The game graphics are off now, because two games closed right away with them.';
@@ -473,7 +581,7 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
   }
 
   function changeLevel(level) {
-    Object.assign(settings(), { level, crashes: 0, skip: false, noIdle: '', note: '' });
+    Object.assign(settings(), { level, pack: '', crashes: 0, skip: false, noIdle: '', note: '' });
     if (running && level !== 'off') running.used = running.level = true;
   }
 
@@ -489,6 +597,11 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
       state.effects[id].problem = wrong;
       changed = true;
     }
+    const pack = status.pack && state.packs[status.pack.id];
+    if (pack && (pack.problem || '') !== status.pack.problem) {
+      pack.problem = status.pack.problem;
+      changed = true;
+    }
     if (changed) save();
     if (status.picks !== running.picks) {
       running.picks = status.picks;
@@ -501,17 +614,21 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
 
   function info() {
     const status = learn();
-    const { level, strength, rate, note, dlss: model } = settings();
+    const state = settings();
+    const { level, strength, rate, scale, note, dlss: model } = state;
     const exe = gameExe();
     return {
-      level, strength, note, problem,
+      level, strength, scale, note, problem,
       rate: !exe || !fs.existsSync(exe) || hasRows(exe) ? rate : null, // null: these game files have no limit to change
       rateWaits: Boolean(!running && playing() && sent && sent.rate !== rate),
       playing: status ? { card: status.card, level: status.level, problem: status.problem, dlss: status.dlss } : null,
       waits: Boolean(!running && playing() && wanted()), // a game without the DLL runs
+      scaleProblem: dlssHelper() ? 'dlss' : scale === 100 ? '' : currentDll() && !knows(SCALE) ? 'old' : status ? status.scale : '', // old: the server's DLL
       dlss: dlss.about() ? Object.assign({ model }, dlss.about()) : null, // null: no card for it
       key: process.platform === 'win32' ? 'F8' : null, // main.js nextGameGraphics
       effects: effects(),
+      packs: packKey ? packs() : null, // null: this launcher takes none
+      packsWait: Boolean(state.pack && currentDll() && !knows(PACKS)), // the server's DLL is older than they are
     };
   }
   let playing = () => false;
@@ -532,34 +649,42 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
     return info();
   }
 
-  async function set({ level, strength, rate, dlss: model } = {}, url = null) {
+  async function set({ level, strength, rate, scale, dlss: model } = {}, url = null) {
     learn(); // something may have been picked in the game just now
     const state = settings();
     if (level !== undefined) {
       if (!LEVELS.includes(level)) throw new Error('Unknown level.');
-      if (level !== state.level) changeLevel(level);
+      if (level !== state.level || state.pack) changeLevel(level);
     }
     if (rate !== undefined) {
       if (!RATES.includes(rate)) throw new Error('Unknown frame rate.');
       state.rate = rate;
     }
+    if (scale !== undefined) {
+      if (!SCALES.includes(scale)) throw new Error('Unknown resolution.');
+      Object.assign(state, { scale, crashes: 0, skip: false, noIdle: '', note: '' });
+      if (running && scale < 100) running.used = true;
+    }
     if (Number.isFinite(strength)) state.strength = Math.min(1, Math.max(0, strength));
     if (model !== undefined) await setDlss(model, url);
     save();
     writeGameFile();
-    if (level !== undefined) {
+    if (level !== undefined || scale !== undefined) {
       problem = '';
-      if (level !== 'off' && !running) await getDll(url).catch((error) => { problem = error.message; });
+      if ((state.level !== 'off' || state.scale < 100) && !running) await getDll(url).catch((error) => { problem = error.message; });
     }
     return info();
   }
 
-  // The key in the game: one level up, and round again. -> its name
+  // The key in the game: one level up, then the packs, and round again. -> its name
   async function next() {
     learn();
-    const at = (LEVELS.indexOf(settings().level) + 1) % LEVELS.length;
-    await set({ level: LEVELS[at] });
-    return NAMES[at];
+    const own = packs().filter((pack) => pack.base);
+    const now = own.findIndex((pack) => pack.on);
+    const at = ((now < 0 ? LEVELS.indexOf(settings().level) : LEVELS.length + now) + 1) % (LEVELS.length + own.length);
+    if (at >= LEVELS.length) setPack(own[at - LEVELS.length].id, { on: true });
+    else await set({ level: LEVELS[at] });
+    return at < LEVELS.length ? NAMES[at] : own[at - LEVELS.length].name;
   }
 
   // The window's requests; main.js calls this once.
@@ -578,6 +703,23 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
       const added = await importEffect(pick.filePaths[0]);
       return Object.assign(added, { info: info() });
     });
+    // getDll as set() does, so that the player hears what is wrong before the next game.
+    const fetched = () => (running ? null : getDll(address()).then(() => { problem = ''; }, (error) => { problem = error.message; }));
+    ipcMain.handle('shaders:pack', async (event, id, change) => {
+      setPack(String(id), change || {});
+      if (change && change.on === true) await fetched();
+      return info();
+    });
+    ipcMain.handle('shaders:pack-picture', (event, id) => packPicture(String(id)));
+    ipcMain.handle('shaders:pack-remove', (event, id) => { removePack(String(id)); return info(); });
+    ipcMain.handle('shaders:pack-import', async () => {
+      const pick = await dialog.showOpenDialog(window(), { title: 'Import a shader pack', filters: [{ name: 'Shader pack', extensions: ['radonfx'] }], properties: ['openFile'] });
+      if (pick.canceled || !pick.filePaths.length) return { canceled: true };
+      const added = importPack(pick.filePaths[0]);
+      setPack(added.id, { on: true });
+      await fetched();
+      return { name: added.name, info: info() };
+    });
     ipcMain.handle('shaders:example', async () => {
       const pick = await dialog.showSaveDialog(window(), { title: 'Save the example', defaultPath: path.join(documents(), 'My effect.hlsl'), filters: [{ name: 'Effect', extensions: ['hlsl'] }] });
       if (pick.canceled || !pick.filePath) return { canceled: true };
@@ -586,6 +728,6 @@ module.exports = function shaders({ dir, log = () => {}, ownDll = null, exe: gam
     });
   }
 
-  return { info, set, importEffect, setEffect, removeEffect, prepare, without, lost: (exe) => failed(exe, REMOVED), ended, getDlssFile, active: () => running !== null && running.level, next, register, settings };
+  return { info, set, importEffect, setEffect, removeEffect, importPack, setPack, removePack, packPicture, prepare, without, lost: (exe) => failed(exe, REMOVED), ended, getDlssFile, active: () => running !== null && running.level, next, register, settings };
 };
-Object.assign(module.exports, { LEVELS, RATES, MODELS, LIMITS, EXAMPLE, readEffect, effectId, readStatus, checkEffect });
+Object.assign(module.exports, { LEVELS, RATES, SCALES, MODELS, LIMITS, EXAMPLE, readEffect, effectId, readStatus, checkEffect });

@@ -1,0 +1,604 @@
+# Made by names.js from Webserver/node/lib/specialservice. Do not change it by hand.
+
+enum ProximityPromptExclusivity: OnePerButton OneGlobally AlwaysShow
+
+enum ProximityPromptStyle: Default Custom
+
+enum HighlightDepthMode: AlwaysOnTop Occluded
+
+enum ApplyStrokeMode: Contextual Border
+
+enum VelocityConstraintMode: Line Plane Vector
+
+enum ChatVersion: LegacyChatService TextChatService
+
+enum SortDirection: Ascending Descending
+
+class ProximityPrompt : Instance
+ActionText: string -- What pressing the key does.
+ObjectText: string
+KeyboardKeyCode: Enum.KeyCode -- The key.
+GamepadKeyCode: Enum.KeyCode -- The button on a controller.
+HoldDuration: number -- How many seconds the key has to be held.
+MaxActivationDistance: number -- How near a player has to be, in studs.
+RequiresLineOfSight: boolean -- Hides it while something is between the camera and the part.
+Enabled: boolean -- Off: nobody sees it.
+Exclusivity: Enum.ProximityPromptExclusivity -- Which ones show when several are near: the nearest of each key, the nearest of all, or every one.
+ClickablePrompt: boolean -- Players can click or tap it too.
+UIOffset: Vector2 -- Moves it on the screen, in pixels.
+Style: Enum.ProximityPromptStyle -- Custom draws nothing, so you can draw your own when PromptShown fires.
+event Triggered(player) -- A player used it.
+event TriggerEnded(player) -- They let go of the key after that.
+event PromptButtonHoldBegan(player) -- They started to hold the key.
+event PromptButtonHoldEnded(player) -- They stopped holding it.
+event PromptShown(inputType) -- It appeared. Only in LocalScripts.
+event PromptHidden() -- It went away. Only in LocalScripts.
+:InputHoldBegin() -- Presses it for the player, for your own buttons. Only in LocalScripts.
+:InputHoldEnd() -- Lets go again.
+AutoLocalize: any
+RootLocalizationTable: any
+
+class Highlight : Instance
+Adornee: Instance -- What it lights up. Empty: what it is in.
+FillColor: Color3 -- The color on it.
+FillTransparency: number -- 1 leaves only the outline.
+OutlineColor: Color3 -- The color around it.
+OutlineTransparency: number -- 1 leaves only the fill.
+DepthMode: Enum.HighlightDepthMode -- AlwaysOnTop shows through walls, Occluded doesn't.
+Enabled: boolean -- Off: nothing is drawn.
+
+class Beam : Instance
+Attachment0: Instance -- Where it starts.
+Attachment1: Instance -- Where it ends.
+Color: ColorSequence -- From start to end.
+Transparency: NumberSequence -- From start to end.
+Width0: number -- At the start, in studs.
+Width1: number -- At the end.
+CurveSize0: number -- How far it bends at the start.
+CurveSize1: number -- How far it bends at the end.
+Segments: number -- Straight pieces it is made of, up to 30.
+FaceCamera: boolean -- Always turns its wide side to the player.
+Texture: string -- A picture along the beam, its top at Attachment0. It stands still.
+TextureMode: Enum.TextureMode -- Stretch: the picture TextureLength times. Wrap and Static: one every TextureLength studs.
+TextureLength: number -- See TextureMode.
+LightEmission: number -- At 1 the picture is left out, and the beam is see-through instead.
+Enabled: boolean -- Off: nothing is drawn.
+Brightness: any
+LightInfluence: any
+TextureSpeed: any
+ZOffset: any
+
+class Atmosphere : Instance
+Density: number -- 0 is clear, 1 is thick.
+Haze: number -- Brings the fog nearer, from 0 to 10.
+Color: Color3 -- The color of the fog.
+Decay: any
+Glare: any
+Offset: any
+
+class LinearVelocity : Constraint
+Attachment0: Instance -- An attachment in the part it moves.
+VectorVelocity: Vector3 -- Which way and how fast, in studs a second.
+VelocityConstraintMode: Enum.VelocityConstraintMode -- Line: it only moves the part along LineDirection, and the part can still fall or be pushed. Plane: along two directions.
+LineDirection: Vector3 -- For Line: which way.
+LineVelocity: number -- For Line: how fast.
+PrimaryTangentAxis: Vector3 -- For Plane: the first direction.
+SecondaryTangentAxis: Vector3 -- For Plane: the second direction.
+PlaneVelocity: Vector2 -- For Plane: how fast along each.
+MaxForce: number -- How strong it is.
+ForceLimitsEnabled: boolean -- Off: MaxForce doesn't count.
+RelativeTo: Enum.ActuatorRelativeTo -- Attachment0: the direction turns with the part.
+Enabled: boolean -- Off: the part is let go.
+Attachment1: any
+Color: any
+ForceLimitMode: any
+MaxAxesForce: any
+MaxPlanarAxesForce: any
+ReactionForceEnabled: any
+Visible: any
+
+class AngularVelocity : Constraint
+Attachment0: Instance -- An attachment in the part it turns.
+AngularVelocity: Vector3 -- Around which way and how fast, in radians a second.
+MaxTorque: number -- How strong it is.
+RelativeTo: Enum.ActuatorRelativeTo -- Attachment0: the direction turns with the part.
+Enabled: boolean -- Off: the part is let go.
+Attachment1: any
+Color: any
+ReactionTorqueEnabled: any
+Visible: any
+
+class RigidConstraint : Constraint
+Attachment0: Instance -- An attachment in the first part.
+Attachment1: Instance -- An attachment in the second part. It moves to the first.
+Enabled: boolean -- Off: the parts come apart.
+Color: any
+DestructionEnabled: any
+DestructionForce: any
+DestructionTorque: any
+Visible: any
+
+class UICorner : UIComponent
+CornerRadius: UDim -- How round: a share of the shorter side, and pixels. UDim.new(1, 0) makes a circle.
+
+class UIStroke : UIComponent
+Color: Color3 -- The color of the line.
+Thickness: number -- In pixels. Around letters it is always 1.
+Transparency: number -- 1 hides it.
+ApplyStrokeMode: Enum.ApplyStrokeMode -- Border: around the box, also on text.
+Enabled: boolean -- Off: no line.
+BorderOffset: any
+BorderStrokePosition: any
+LineJoinMode: any
+StrokeSizingMode: any
+ZIndex: any
+
+class UIGradient : UIComponent
+Color: ColorSequence -- Mixed with the object's own color, so give that white.
+Transparency: NumberSequence -- From start to end.
+Rotation: number -- 0 goes to the right, 90 down. Others are rounded to these four directions.
+Offset: Vector2 -- Moves the colors along: 1 is the whole width.
+Enabled: boolean -- Off: one color again.
+
+class WorldModel : Model
+
+class Actor : Model
+
+class CanvasGroup : Frame
+
+class UnreliableRemoteEvent : RemoteEvent
+
+object TeleportOptions
+ShouldReserveServer: boolean -- Starts a new server only for these players.
+ReservedServerAccessCode: string
+ServerInstanceId: string
+:SetTeleportData(data) -- Something for the other place: text, numbers and tables.
+:GetTeleportData() -> value -- What you set.
+
+object TextChatCommand
+PrimaryAlias: string
+SecondaryAlias: string
+Enabled: boolean -- Off: it is only text.
+event Triggered(source, text) -- A player typed it. source has UserId and Name.
+
+class ProximityPromptService : Instance service
+Enabled: boolean -- Off: no prompt shows. Set it in a LocalScript.
+MaxPromptsVisible: number -- The most that show at once.
+event PromptTriggered(prompt, player) -- A player used one.
+event PromptTriggerEnded(prompt, player) -- They let go of the key after that.
+event PromptButtonHoldBegan(prompt, player) -- They started to hold the key.
+event PromptButtonHoldEnded(prompt, player) -- They stopped holding it.
+event PromptShown(prompt, inputType) -- One appeared. Only in LocalScripts.
+event PromptHidden(prompt) -- One went away. Only in LocalScripts.
+
+class MessagingService : Instance service
+:PublishAsync(topic, message) -- Sends it. message: text, a number or a table, up to 1024 letters.
+:SubscribeAsync(topic, f) -> connection -- Calls f({Data = message, Sent = time}) for every message, also for your own server's.
+
+class MemoryStoreService : Instance service
+:GetSortedMap(name) -> MemoryStoreSortedMap -- Keys and values in an order.
+:GetHashMap(name) -> MemoryStoreHashMap -- Keys and values.
+:GetQueue(name, seconds) -> MemoryStoreQueue -- A line. What a server reads is hidden from the others for so many seconds (30).
+
+class TextChatService : Instance service
+ChatVersion: Enum.ChatVersion -- Always this, so games that know both chats use the older one.
+TextChannels: Folder -- Holds RBXGeneral and RBXSystem.
+event MessageReceived(message) -- A player said something. message has Text and TextSource.
+
+object MemoryStoreSortedMap
+:SetAsync(key, value, seconds, sortKey) -> boolean -- Keeps a value for so many seconds. sortKey: a number or text to sort by.
+:GetAsync(key) -> value, sortKey -- nil when there is none.
+:UpdateAsync(key, f, seconds) -> value, sortKey -- Calls f(value, sortKey) and keeps what it returns. Safe when several servers do it at once.
+:RemoveAsync(key) -- Forgets it.
+:GetRangeAsync(direction, count, above, below) -> list -- Up to 200 of {key, value, sortKey}, in order.
+:GetSizeAsync() -> number -- How many there are.
+
+object MemoryStoreHashMap
+:SetAsync(key, value, seconds) -> boolean -- Keeps a value for so many seconds.
+:GetAsync(key) -> value -- nil when there is none.
+:UpdateAsync(key, f, seconds) -> value -- Calls f(value) and keeps what it returns.
+:RemoveAsync(key) -- Forgets it.
+:ListItemsAsync(count) -> pages -- GetCurrentPage gives a list of {key, value}, AdvanceToNextPageAsync goes on until IsFinished.
+:GetSizeAsync() -> number -- How many there are.
+
+object MemoryStoreQueue
+:AddAsync(value, seconds, priority) -- Puts a value at the end. Higher priorities come first.
+:ReadAsync(count, all, seconds) -> list, id -- Takes the first ones, and waits so many seconds for them (-1: for as long as it takes). all: only when there are that many.
+:RemoveAsync(id) -- Say that you are done with what ReadAsync gave. Otherwise others get it again.
+:GetSizeAsync() -> number -- How many wait.
+
+object ProfileStore
+:Load(player) -> Profile -- Waits until no other server has it. nil when the player left meanwhile.
+:Get(player) -> Profile -- The one that is loaded here, or nil.
+:View(userId) -> table -- A copy of somebody's data, also when they are not here. nil when there is none.
+
+object Profile
+Data: table -- What is saved. Change what is in it, whenever you like: text, numbers, true and false, and tables of them.
+Active: boolean -- false once it was saved for the last time. Don't change Data then.
+IsNew: boolean -- true when nothing was saved before.
+Player: Player -- Whose it is.
+event Released() -- It was saved for the last time.
+:Save() -> boolean, text -- Saves now. false and why when it didn't work.
+:Release() -- Saves for the last time, so that other servers can load it. Happens by itself when the player leaves.
+
+object Leaderboard
+:Set(player, value) -- A whole number, 0 or more. Also with a user ID.
+:GetTop(count, lowest) -> list -- Up to 100 of {Rank, UserId, Name, Value}. lowest: the smallest first.
+
+object Path
+Status: Enum.PathStatus -- Success when there is a way.
+event Blocked(index) -- Something came in the way, before that waypoint.
+event Unblocked(index) -- It is free again.
+:ComputeAsync(from, to) -- Looks for a way between two places, up to 512 studs.
+:GetWaypoints() -> list -- {Position, Action}. Action is "Walk", or "Jump" where the character has to jump to get there.
+:CheckOcclusionAsync(start) -> number -- 2017's own check, see Blocked.
+
+object TeleportOptions
+ShouldReserveServer: boolean -- Starts a new server only for these players.
+ReservedServerAccessCode: string
+ServerInstanceId: string
+:SetTeleportData(data) -- Something for the other place: text, numbers and tables.
+:GetTeleportData() -> value -- What you set.
+
+object TextChatCommand
+PrimaryAlias: string
+SecondaryAlias: string
+Enabled: boolean -- Off: it is only text.
+event Triggered(source, text) -- A player typed it. source has UserId and Name.
+
+object Spring
+Target: number -- Where it goes. Set it whenever you like.
+Position: number -- Where it is now.
+Velocity: number -- How fast it moves now.
+Speed: number -- Higher is faster.
+Damping: number -- 1 stops at the target, 0.3 swings around it for a while.
+:Push(velocity) -- Gives it a push. It swings back.
+:IsResting() -> boolean -- true when it has stopped.
+:Follow(object, property) -> connection -- Keeps a property where the spring is.
+
+object Sequence
+Playing: boolean -- false when it is over.
+event Completed(finished) -- It is over. finished is false after Stop.
+:Stop() -- Stops where it is.
+:Wait() -- Waits until it is over.
+
+object Zone
+event PlayerEntered(player) -- Somebody came in.
+event PlayerLeft(player) -- Somebody went out, died or left.
+:GetPlayers() -> list -- Who is in it now.
+:Contains(position) -> boolean -- Is this place in it?
+:Destroy() -- Stops looking.
+
+object Cleaner
+:Add(thing) -> thing -- An object, a connection, a function to call, or a table with Destroy.
+:Connect(event, f) -> connection -- Connects and remembers it.
+:Clean() -- Everything goes away. You can use it again after that.
+:Destroy() -- The same as Clean.
+:LinkTo(object) -> Cleaner -- Cleans when this object leaves the game.
+
+object Signal
+:Connect(f) -> connection -- Calls f every time it fires. The connection has Disconnect.
+:Once(f) -> connection -- Calls f the next time only.
+:Wait() -> ... -- Waits until it fires.
+:Fire(...) -- Calls everybody. Tables stay the same tables, unlike with a BindableEvent.
+
+object SpecialService
+:GetProfileStore(name, template) -> ProfileStore -- Saves every player's data. template: what a new player has.
+:Leaderstats(player, values) -> Folder -- Shows numbers in the player list, like {Coins = 10}. Change them in the folder it returns.
+:GetLeaderboard(name) -> Leaderboard -- The best of all servers.
+:Retry(times, f, ...) -> boolean, ... -- Calls f(...) until it works, with longer and longer waits. true and what f returned, or false and the error.
+:WalkTo(character, goal, options) -> boolean, text -- Walks around walls and jumps where it has to, to a place or to a part that may move. true when it got there, or false and why. options can have Distance = 4 and Timeout = 60.
+:StopWalking(character) -- Ends that walk.
+:CreateCharacter(userId) -> Model -- A character that looks like this player.
+:PlayAnimation(character, animationId, options) -> AnimationTrack -- options can have Looped, Speed, Weight, FadeTime and Priority.
+:GetPlayerFromPart(part) -> Player -- The player whose character this part belongs to, or nil. For Touched.
+:AddCommand(names, f, allowed) -> command -- Calls f(player, words, text) when a player types /name. names: one or a list. If f returns text, the player reads it. allowed: a list of names and user IDs, or a function; you can always use it. command:Remove() ends it.
+:FindPlayers(text, player) -> list -- "me", "all", "others" or the first letters of a name.
+:ShowMessage(player, text, color) -- A line in the chat window that only this player sees. In LocalScripts: ShowMessage(text, color).
+:Announce(text, color) -- A line for everybody in this server.
+:SetChatStyle(player, style) -- How this player's chat looks: NameColor, ChatColor, Font, TextSize.
+:Tween(object, seconds, properties, style, direction) -> Tween -- Starts at once.
+:TweenSequence(steps, times) -> Sequence -- One after the other. A step is {object, seconds, properties, style, direction}, a number of seconds to wait, a function, or {together = {step, step}}. times: how often, math.huge for ever.
+:Lerp(a, b, t) -> value -- Between two numbers, vectors, colors or CFrames. t = 0.5 is the middle.
+:PlaySound(id, options) -> Sound -- Plays it once and removes it. options can have Volume, Speed, Looped, MaxDistance, SoundGroup, and Parent: a part, to hear it from there.
+:FadeSound(sound, volume, seconds) -> Tween -- Makes it louder or quieter. It starts by itself, and stops at 0.
+:AutoSize(object, axis, padding) -> function -- Makes a Frame, label or button as big as what is in it, and keeps it so. axis: "X", "Y" or "XY". A ScrollingFrame gets its CanvasSize. The function it returns ends it.
+:FormatNumber(number) -> string -- 1234567 becomes 1,234,567.
+:ShortNumber(number) -> string -- 1234567 becomes 1.2M.
+:FormatTime(seconds) -> string -- 83 becomes 1:23.
+:Shuffle(list) -> list -- Mixes a list.
+:Choose(list) -> value -- One of it, by chance.
+:DeepCopy(table) -> table -- A copy with copies of all tables in it.
+:Debounce(f, seconds) -> function -- A function that ignores calls that come too soon after the last one (0.5 seconds).
+:GetAncestors(object) -> list -- Its parent, the parent of that and so on.
+:FindFirstDescendant(object, name) -> object -- Looks in everything inside.
+:GetTagged(tag) -> list -- Every object with this tag.
+:GetInstanceAddedSignal(tag) -> event -- An object got the tag, or came into the game with it.
+:GetInstanceRemovedSignal(tag) -> event -- It lost the tag or left the game.
+:SetAttribute(thing, name, value) -- Text, a number, true, false, a vector, a color. nil removes it.
+:GetAttribute(thing, name) -> value -- nil when there is none.
+:GetAttributes(thing) -> table -- All of them.
+:GetAttributeChangedSignal(thing, name) -> event -- Fires when it changes.
+:AddTag(thing, tag) -- Gives it the tag.
+:RemoveTag(thing, tag) -- Takes it away.
+:HasTag(thing, tag) -> boolean -- Does it have it?
+:GetTags(thing) -> list -- All its tags.
+:PivotTo(thing, cframe) -- Moves it there.
+:GetPivot(thing) -> CFrame -- Where it is.
+:ScaleTo(thing, scale) -- 2 is twice as big as it was made.
+:GetScale(thing) -> number -- The scale it has now.
+:GetBoundingBox(thing) -> CFrame, Vector3 -- The middle and the size of a box around it.
+:GetDescendants(thing) -> list of Instance -- Everything inside, also what is inside of that.
+:Raycast(thing, from, direction, params) -> RaycastResult -- What is hit first: Instance, Position, Normal, Material and Distance. nil when nothing is. direction is also how far.
+:GetPartBoundsInBox(thing, cframe, size, params) -> list of BasePart -- Parts in a box.
+:GetPartBoundsInRadius(thing, position, radius, params) -> list of BasePart -- Parts in a ball.
+:GetPartsInPart(thing, part, params) -> list of BasePart -- Parts that are in this part.
+:Once(thing, f) -> connection -- Calls f the next time only.
+
+class Players
+:BanAsync(config) -- config: UserIds, a list; Duration in seconds, or -1 for good; DisplayReason, which the player reads; PrivateReason, only for you.
+:UnbanAsync(config) -- config: UserIds.
+:GetBanHistoryAsync(userId) -> pages -- GetCurrentPage gives {Ban, Duration, StartTime, DisplayReason, PrivateReason, Active}, the newest first.
+
+class TeleportService
+:TeleportAsync(placeId, players, options) -> result -- players: a list. options: TeleportOptions, or nothing. Only in Scripts.
+
+class Player
+:GetJoinData() -> table -- In the other place: TeleportData and SourcePlaceId.
+
+class Players
+:CreateHumanoidModelFromUserId(userId) -> Model -- The same as Special:CreateCharacter(userId).
+
+class Instance
+:SetAttribute(name, value) -- Text, a number, true, false, a vector, a color. nil removes it.
+:GetAttribute(name) -> value -- nil when there is none.
+:GetAttributes() -> table -- All of them.
+:GetAttributeChangedSignal(name) -> event -- Fires when it changes.
+
+class Instance
+:AddTag(tag) -- Gives it the tag.
+:RemoveTag(tag) -- Takes it away.
+:HasTag(tag) -> boolean -- Does it have it?
+:GetTags() -> list -- All its tags.
+
+class Model
+:PivotTo(cframe) -- Moves it there.
+:GetPivot() -> CFrame -- Where it is.
+:ScaleTo(scale) -- 2 is twice as big as it was made.
+:GetScale() -> number -- The scale it has now.
+:GetBoundingBox() -> CFrame, Vector3 -- The middle and the size of a box around it.
+:GetDescendants() -> list of Instance -- Everything inside, also what is inside of that.
+
+class Workspace
+:Raycast(from, direction, params) -> RaycastResult -- What is hit first: Instance, Position, Normal, Material and Distance. nil when nothing is. direction is also how far.
+:GetPartBoundsInBox(cframe, size, params) -> list of BasePart -- Parts in a box.
+:GetPartBoundsInRadius(position, radius, params) -> list of BasePart -- Parts in a ball.
+:GetPartsInPart(part, params) -> list of BasePart -- Parts that are in this part.
+
+data RBXScriptSignal
+:Once(f) -> connection -- Calls f the next time only.
+
+library task
+.wait(seconds) -> number -- Waits, and returns how long it was.
+.spawn(f, ...) -> thread -- Runs f now, without waiting for it.
+.defer(f, ...) -> thread -- Runs f a moment later.
+.delay(seconds, f, ...) -> thread -- Runs f after so many seconds.
+.cancel(thread) -- Stops one of these.
+.synchronize() -- Does nothing here.
+.desynchronize() -- Does nothing here.
+
+library table
+.find(list, value, from) -> number -- Where the value is, or nil.
+.clone(table) -> table -- A copy, one level deep.
+.clear(table) -- Empties it.
+.create(count, value) -> list -- A list with so many of the value.
+.move(from, first, last, at, to) -> table -- Copies a part of a list.
+.freeze(table) -> table -- Returns the table. It can still be changed here.
+.isfrozen(table) -> boolean -- Always false.
+.pack(...) -> table -- A list with n, the count.
+.unpack(list, first, last) -> ... -- The same as unpack.
+
+library string
+.split(text, separator) -> list -- "a,b" becomes {"a", "b"}.
+.pack(format, ...) -> string -- Values as bytes.
+.unpack(format, text, from) -> ... -- And back.
+
+library math
+.clamp(number, least, most) -> number -- Never less, never more.
+.round(number) -> number -- The nearest whole number.
+.sign(number) -> number -- -1, 0 or 1.
+.log(number, base) -> number -- With any base.
+
+library coroutine
+.close(thread) -> boolean -- Ends one that is waiting.
+.isyieldable() -> boolean -- Can this code wait?
+
+library os
+.clock() -> number -- Seconds, to measure how long something takes.
+
+data Vector3
+.zero: Vector3 -- 0, 0, 0.
+.one: Vector3 -- 1, 1, 1.
+.xAxis: Vector3 -- 1, 0, 0.
+.yAxis: Vector3 -- 0, 1, 0.
+.zAxis: Vector3 -- 0, 0, 1.
+
+data Vector2
+.zero: Vector2 -- 0, 0.
+.one: Vector2 -- 1, 1.
+.xAxis: Vector2 -- 1, 0.
+.yAxis: Vector2 -- 0, 1.
+
+data UDim2
+.fromScale(x, y) -> UDim2 -- Shares of the parent.
+.fromOffset(x, y) -> UDim2 -- Pixels.
+
+data CFrame
+.lookAt(from, to, up) -> CFrame -- At from, looking to.
+.fromMatrix(position, x, y, z) -> CFrame -- From its axes.
+
+data Color3
+.fromHex(text) -> Color3 -- "#00a2ff".
+
+data DateTime
+.now() -> DateTime -- This moment.
+.fromUnixTimestamp(seconds) -> DateTime -- From os.time().
+.fromUnixTimestampMillis(milliseconds) -> DateTime -- The same in milliseconds.
+
+data Random
+.new(seed) -> Random -- The same seed gives the same numbers.
+:NextInteger(least, most) -> number -- A whole number.
+:NextNumber(least, most) -> number -- Any number, 0 to 1 without arguments.
+:Shuffle(list) -- Mixes a list.
+:Clone() -> Random -- A copy that goes on the same way.
+
+library bit32
+.band(...)
+.bor(...)
+.bxor(...)
+.bnot(n)
+.btest(...)
+.lshift(n, by)
+.rshift(n, by)
+.arshift(n, by)
+.lrotate(n, by)
+.rrotate(n, by)
+.extract(n, field, width)
+.replace(n, value, field, width)
+.countlz(n)
+.countrz(n)
+.byteswap(n)
+
+library buffer
+.create(size)
+.len(b)
+.fromstring(text)
+.tostring(b)
+.copy(to, at, from, start, count)
+.fill(b, at, value, count)
+.readstring(b, at, count)
+.writestring(b, at, text, count)
+.readi8(b, at)
+.readu8(b, at)
+.readi16(b, at)
+.readu16(b, at)
+.readi32(b, at)
+.readu32(b, at)
+.readf32(b, at)
+.readf64(b, at)
+.writei8(b, at, n)
+.writeu8(b, at, n)
+.writei16(b, at, n)
+.writeu16(b, at, n)
+.writei32(b, at, n)
+.writeu32(b, at, n)
+.writef32(b, at, n)
+.writef64(b, at, n)
+
+data CFrame
+Position: Vector3
+LookVector: Vector3
+RightVector: Vector3
+UpVector: Vector3
+XVector: Vector3
+YVector: Vector3
+ZVector: Vector3
+Rotation: CFrame
+:Inverse() -> CFrame
+:Lerp(goal, alpha) -> CFrame
+:ToWorldSpace(other) -> CFrame
+:ToObjectSpace(other) -> CFrame
+:PointToWorldSpace(point) -> Vector3
+:PointToObjectSpace(point) -> Vector3
+:VectorToWorldSpace(vector) -> Vector3
+:VectorToObjectSpace(vector) -> Vector3
+:GetComponents() -> number
+
+data RaycastParams
+.new() -> RaycastParams
+FilterDescendantsInstances: list
+FilterType: Enum.RaycastFilterType
+IgnoreWater: boolean
+CollisionGroup: string
+RespectCanCollide: boolean
+
+data OverlapParams
+.new() -> OverlapParams
+FilterDescendantsInstances: list
+FilterType: Enum.RaycastFilterType
+MaxParts: number
+CollisionGroup: string
+
+enum RaycastFilterType: Include Exclude Blacklist Whitelist
+
+object RaycastResult
+Instance: BasePart
+Position: Vector3
+Normal: Vector3
+Material: Enum.Material
+Distance: number
+
+class PVInstance
+:PivotTo(cframe)
+:GetPivot() -> CFrame
+
+class Instance
+event Destroying()
+:GetDescendants() -> list of Instance
+
+class BasePart
+AssemblyLinearVelocity: Vector3
+AssemblyAngularVelocity: Vector3
+
+class RunService
+event PreRender(delta)
+event PreSimulation(delta)
+event PostSimulation(delta)
+event PreAnimation(delta)
+
+data Color3
+R: number
+G: number
+B: number
+:ToHSV() -> number
+
+class CollectionService
+:AddTag(object, tag)
+:RemoveTag(object, tag)
+:HasTag(object, tag) -> boolean
+:GetTags(object) -> list
+:GetTagged(tag) -> list of Instance
+:GetInstanceAddedSignal(tag) -> event
+:GetInstanceRemovedSignal(tag) -> event
+
+library vector
+.create(...)
+.magnitude(...)
+.normalize(...)
+.dot(...)
+.cross(...)
+.zero(...)
+.one(...)
+.abs(...)
+.floor(...)
+.ceil(...)
+.max(...)
+.min(...)
+
+library debug
+.setmemorycategory(...)
+.resetmemorycategory(...)
+.info(...)
+
+data Font
+.new(...)
+.fromEnum(...)
+.fromName(...)
+.fromId(...)
+
+newer: RobloxLocaleId PlaceholderText Massless PrivateServerId PrivateServerOwnerId TopbarInset NearPlaneZ Squash AutoLocalize RootLocalizationTable AutomaticSize RichText MaxVisibleGraphemes LineHeight Interactable RollOffMaxDistance RollOffMinDistance RespawnTime PlaceholderColor3 DisplayName ClockTime Brightness LightInfluence Transform C0 FontFace CanTouch CanQuery CastShadow TextEditable AutomaticCanvasSize TextDirection SelectionGroup SelectionOrder SelectionBehaviorUp SelectionBehaviorDown SelectionBehaviorLeft SelectionBehaviorRight ScrollingDirection ElasticBehavior ScrollBarImageColor3 ScrollBarImageTransparency VerticalScrollBarInset HorizontalScrollBarInset ZIndexBehavior IgnoreGuiInset ScreenInsets SafeAreaCompatibility ClipToDeviceSafeArea SizingMode PixelsPerStud ResampleMode SliceScale BorderMode ImageContent PivotOffset RootPriority EnableFluidForces AudioCanCollide FlipbookLayout FlipbookMode FlipbookFramerate FlipbookStartRandom FlipbookSizeX FlipbookSizeY ShapeInOut ShapeStyle ShapePartial TimeScale WindAffectsDrag PlaybackRegion LoopRegion PlaybackRegionsEnabled BreakJointsOnDeath RequiresNeck EvaluateStateMachine UseJumpPower JumpHeight AutomaticScalingEnabled EnvironmentDiffuseScale EnvironmentSpecularScale ExposureCompensation ShadowSoftness LevelOfDetail ModelStreamingMode WorldPivot EmissiveStrength EmissiveTint DoubleSided RenderFidelity CollisionFidelity OpenTypeFeatures TextTruncate MaxBubbles BubbleDuration PromptGamePassPurchaseFinished PromptBundlePurchaseFinished PromptPremiumPurchaseFinished PlayerMembershipChanged PromptSubscriptionPurchaseFinished AttributeChanged Destroying PromptShown PromptHidden Triggered TriggerEnded PlayerChatted LocalToolEquipped LocalToolUnequipped GetDescendants HasTag AddTag RemoveTag GetTags UserOwnsGamePassAsync PromptGamePassPurchase split RegisterCollisionGroup IsCollisionGroupRegistered UnregisterCollisionGroup GetRegisteredCollisionGroups GetAttribute SetAttribute GetAttributes GetAttributeChangedSignal GetChildren Once BulkMoveTo GetPartBoundsInBox GetPartBoundsInRadius GetPartsInPart GetScale ScaleTo CreatePath ToHSV GetBoundingBox GetMarkerReachedSignal GetPlayingAnimationTracks FromName FromValue IsUserFeatureEnabled RegisterChatCallback BindToRenderStep BindToMessage BindToMessageParallel SendMessage GetAsync UpdateAsync
+newer items Material: Glass ForceField Cardboard Carpet CeramicTiles ClayRoofTiles RoofShingles Leather Plaster Rubber Asphalt Basalt Ground Mud Salt Sandstone Limestone Pavement Rock Snow LeafyGrass Glacier CrackedLava
+newer items EasingStyle: Cubic Exponential Circular
+newer items AnimationPriority: Action2 Action3 Action4
+newer items UserCFrame: Floor
+newer items ThumbnailSize: Size60x60 Size100x100 Size150x150 Size352x352

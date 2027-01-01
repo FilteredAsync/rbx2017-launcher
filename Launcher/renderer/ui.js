@@ -345,6 +345,25 @@ const UI = (function () {
   const thumbUrl = (game, size) => (game.thumbnail && game.placeId ? `${NET}api/thumbnails/${encodeURIComponent(game.placeId)}?v=${encodeURIComponent(game.thumbnail)}${size ? `&size=${size}` : ''}` : null);
   const sharp = () => window.devicePixelRatio > 1.6;
 
+  // Chromium makes pictures smaller with a soft filter, so one is asked for
+  // about as large as it is shown: choose(pixels) once its box has a size.
+  const unsized = new WeakMap();
+  const sizes = new ResizeObserver((entries) => {
+    for (const { target, contentRect } of entries) {
+      const choose = unsized.get(target);
+      if (!choose || !contentRect.width) continue;
+      sizes.unobserve(target);
+      unsized.delete(target);
+      choose(contentRect.width * window.devicePixelRatio);
+    }
+  });
+  function whenSized(box, choose) {
+    unsized.set(box, choose);
+    sizes.observe(box);
+  }
+  // The smallest of the sizes that is not much too small.
+  const sizeFrom = (list, pixels) => list.find((size) => size >= pixels * 0.95) || list[list.length - 1];
+
   // A game's square picture, or its name on a color when it has none.
   function gameThumb(game, className) {
     const thumb = el('span', className || 'game-card-thumb');
@@ -576,7 +595,7 @@ const UI = (function () {
     img.decoding = 'async';
     img.addEventListener('load', () => box.classList.add('has-picture'));
     img.addEventListener('error', () => img.remove());
-    img.src = avatarUrl(userId, className === 'huge' || (whole && sharp()) ? 420 : 150, !whole);
+    whenSized(box, (pixels) => { img.src = avatarUrl(userId, sizeFrom([60, 100, 150, 250, 420], pixels), !whole); });
     return add(box, img);
   }
 
@@ -694,6 +713,19 @@ const UI = (function () {
     return slot;
   }
 
+  // --- clocks ---
+  // A game inside the window covers all of it (games.js): what is due on a
+  // clock waits until the game is gone, and is done then.
+
+  const covered = () => document.body.classList.contains('in-game');
+  const due = new Set();
+  const every = (ms, work) => setInterval(() => { if (covered()) due.add(work); else work(); }, ms);
+  function uncovered() {
+    const list = [...due];
+    due.clear();
+    for (const work of list) work();
+  }
+
   // The icons the page's own markup asks for: <span data-icon="home">.
   document.querySelectorAll('[data-icon]').forEach((node) => node.prepend(icon(node.dataset.icon)));
 
@@ -703,7 +735,7 @@ const UI = (function () {
     field, input, checkLine, toggle, select, errorLine,
     coverFor, thumbUrl, gameThumb, votes, voteBar, paintBar, paintBars, paintPlayers, gameCard, gameRow, gameGrid, skeletonCards, sectionHead, scroller,
     pageTabs, sideMenu, pager, popover, closePopover, popoverOpen: () => openPopover, menuRows, moreMenu,
-    presenceOf, presenceWord, avatarUrl, newAvatar, avatarPicture, personPicture, bcTag, adminTag, BC_NAMES, rbxBadge, badgePicture, priceNode, robuxNode, findArt, adSlot,
+    presenceOf, presenceWord, avatarUrl, newAvatar, whenSized, sizeFrom, avatarPicture, personPicture, bcTag, adminTag, BC_NAMES, rbxBadge, badgePicture, priceNode, robuxNode, findArt, adSlot, covered, every, uncovered,
     go: () => {}, // core.js
   };
 }());

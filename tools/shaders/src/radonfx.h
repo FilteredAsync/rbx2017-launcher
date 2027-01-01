@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <algorithm>
+#include <array>
 #include <initializer_list>
 #include <mutex>
 #include <string>
@@ -70,6 +71,7 @@ bool effectSight(); // before the first one of a frame
 void runEffect(ID3D11ComputeShader* code, Tex& in, Tex& out);
 ID3D11Buffer* effectFacts(); // all an effect gets to know besides the pictures
 void card(ID3D11ShaderResourceView* picture, int width, int height, float left, float up); // onto what the game draws on now, that far from its bottom right corner
+bool enlarge(ID3D11ShaderResourceView* world, ID3D11RenderTargetView* window, const D3D11_VIEWPORT& port); // and from then on the game draws there
 void freePictures();
 void forgetDevice(); // the game made itself a new one
 
@@ -98,6 +100,33 @@ struct EffectWish { std::string file; float sliders[8]; };
 void effectsSet(const std::vector<EffectWish>& wishes); // from the settings file
 void effectsStatus(std::string& out);
 
+// How long something takes on the card, known a few frames later.
+struct CardTimer {
+  ID3D11Query *whole = nullptr, *from = nullptr, *to = nullptr;
+  int of = -1; // what it measures, -1: free
+  bool start(int what);
+  void stop();
+  int ready(double& ms); // -> of what, -1: not yet, or it is of no use
+  void free();
+};
+
+// --- pack.cpp: whole passes of ours from a signed file
+void packSet(const std::string& file, const float* sliders); // from the settings file
+bool packBegin();                                   // the frame's constants are set, its passes start; false: without one
+bool packInstead(int step, Tex& out, Tex* second);  // drew its own for this pass of the level
+void packAfter(int step);                           // draws what comes after it
+void packEnd();
+void packDrop(); // its pictures
+void packFree(); // everything of this device
+void packStatus(std::string& out);
+// passes.cpp's side of it:
+int stepNamed(const char* name);
+int pictureNamed(const char* name);
+ID3D11ShaderResourceView* pictureAt(int named);
+Tex* nextPicture(); // what comes after the finished picture goes in here, and then it is the finished one
+void turnPicture();
+void runPack(ID3D11ComputeShader* code, ID3D11ShaderResourceView* const* in, size_t count, Tex& out, Tex* second);
+
 // --- dlss.cpp: NVIDIA's smooth edges, in a program of its own
 struct DlssPictures { Tex color, depth, motion, fresh, out; };
 void dlssSet(const std::string& helper, bool newer); // where the helper is ("": not wanted), DLSS 4.5 instead of 4
@@ -118,6 +147,23 @@ void movesNewFrame();
 void movesSaw(ID3D11VertexShader* shader, UINT count, UINT start, INT base);
 ID3D11ShaderResourceView* movesDraw(const GameBlock& now, const GameBlock& before, ID3D11DepthStencilView* depth, ID3D11Buffer* facts, const MoveDraw& with);
 void movesFree(bool device);
+
+// --- scale.cpp: the world smaller than the window
+void scaleSet(int percent); // from the settings file
+bool scaleOn();             // the calls below are needed
+void scaleMade(const D3D11_TEXTURE2D_DESC& desc);                   // the game made one like this,
+void scaleSaw(ID3D11ShaderResourceView* view, ID3D11Texture2D* of); // and this, on any thread
+bool scaleTargets(bool world, UINT count, ID3D11RenderTargetView* const* theirs, ID3D11DepthStencilView*& depth, ID3D11RenderTargetView** ours);
+ID3D11RenderTargetView* scaleColor(ID3D11RenderTargetView* theirs); // what is in its place, or itself
+ID3D11DepthStencilView* scaleClear(ID3D11DepthStencilView* theirs);
+ID3D11ShaderResourceView* scaleView(ID3D11ShaderResourceView* theirs);
+void scalePort(D3D11_VIEWPORT& port);
+const void* scaleConstants(ID3D11Resource* buffer, const void* data);
+void scaleCopy(ID3D11Resource*& to, ID3D11Resource*& from, bool whole);
+bool scaleLast();    // the world is now drawn onto the window's picture
+void scaleEnlarge(); // that has happened
+void scaleFree();
+void scaleStatus(std::string& out);
 
 // --- toast.cpp: a word when the level changes
 void toast(const std::string& text);
@@ -151,6 +197,8 @@ void tick(const char* name);
 void testFrameStart();
 void testFrameEnd();
 IDXGIAdapter* testCard();
+void testBlock(GameBlock& block);
+bool testFull(UINT pixels);
 #else
 inline void note(const char*, ...) {}
 inline void tick(const char*) {}

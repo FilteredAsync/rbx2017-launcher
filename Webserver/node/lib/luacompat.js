@@ -2348,4 +2348,5 @@ module.exports = {
   convertSource, newerPropertyNames, tokenize, prefixStart, MARK,
   HELPERS, LIBRARY, RANDOM, METHODS, // for lib/specialservice.js, lib/scriptmodes.js
   Code, preludeEnd, objectStart, matchForward, // for lib/specialservice/rewrite.js
+  ENUM_NEAREST, NEWER_NAMES: [...new Set([...Object.keys(NEWER_PROPERTIES), ...NEWER_SETTABLE, ...NEWER_COMMON, ...NEWER_EVENTS, ...Object.keys(METHODS)])], // for tools/studio-addon/names.js
 };

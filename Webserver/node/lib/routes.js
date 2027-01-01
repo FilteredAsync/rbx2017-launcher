@@ -10,6 +10,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const addresses = require('./addresses');
 const core = require('./core');
 const assets = require('./assets');
 const avatar = require('./avatar');
@@ -31,6 +32,7 @@ const marketplace = require('./marketplace');
 const mobileIds = require('./mobileids');
 const ownership = require('./ownership');
 const robux = require('./robux');
+const scriptmodes = require('./scriptmodes');
 const missingassets = require('./missingassets');
 const creatorstore = require('./creatorstore');
 const userassets = require('./userassets');
@@ -658,7 +660,7 @@ async function placeLauncher(ctx) {
   // Studio joining a Team Create server (lib/studio.js).
   if (studio.cloudEditLaunch(ctx)) return;
   // The Android app's game engine (lib/mobile.js). The PC game client set up
-  // for the public names (tools/patch-0300-client.py --domain) comes there
+  // for the public names (tools/patch-2017-domain.js) comes there
   // too, but with its launcher's relayport or connect=direct: it joins the PC
   // way, with its addresses on the name and scheme it used.
   const direct = mobile.isMobile(ctx);
@@ -1339,11 +1341,25 @@ function currencyBalance(ctx) {
   sendJson(ctx, 200, { robux: buyer.guest ? 0 : robux.balance(buyer.userId), tickets: 0 });
 }
 
-// The prompt's "Buy R$" button opens BaseUrl/Upgrades/Robux.aspx in a
-// browser window. Robux can't be bought, so this says how to earn it. Plain
-// HTML for the 2017 client's own browser window.
+// The purchase prompt's two buttons open BaseUrl/Upgrades/Robux.aspx and
+// BuildersClubMemberships.aspx in the 2017 client's own browser window: an old
+// Internet Explorer without cookies, so plain HTML, and the player by address.
+// (The phone app has its own pages: lib/mobileeconomy.js.)
+const escapeText = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+function clientWindow(ctx, title, body) {
+  sendUtf8(ctx, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeText(title)}</title>
+<style>body{margin:0;background:#e3e3e3;color:#191919;font-family:"Source Sans Pro","Segoe UI",Arial,sans-serif;font-size:16px;line-height:1.5}
+.box{max-width:460px;margin:40px auto;background:#fff;padding:24px 28px;border:1px solid #c8c8c8}
+h1{margin:0 0 10px;font-size:26px;line-height:1.2;font-weight:400}p{margin:0 0 12px}ul{margin:0 0 14px;padding-left:20px}
+.note{margin:0;color:#757575;font-size:14px}</style></head>
+<body><div class="box"><h1>${escapeText(title)}</h1>
+${body}
+<p class="note">Close this window to go back to the game.</p></div></body></html>`);
+}
+
 function robuxPage(ctx) {
-  const esc = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const player = launcher.playerOf(ctx);
   const r = robux.rules();
   const ways = [
@@ -1354,17 +1370,12 @@ function robuxPage(ctx) {
     r.visitAmount > 0 ? 'More while other players are in a game you made' : null,
     r.invite > 0 ? `R$ ${r.invite} for inviting someone who then plays` : null,
   ].filter(Boolean);
-  const balanceLine = player ? `<p class="bal">${esc(player.name)}, you have <b>R$ ${robux.balance(player.userId)}</b>.</p>` : '';
-  sendUtf8(ctx, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Get ROBUX</title>
-<style>body{margin:0;background:#f2f2f2;color:#191919;font-family:"Source Sans Pro",Arial,sans-serif}
-.box{max-width:460px;margin:40px auto;background:#fff;padding:24px 28px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
-h1{margin:0 0 8px;font-size:26px;font-weight:400}p{font-size:16px;line-height:1.4}.bal{font-size:18px}
-ul{padding-left:20px;font-size:16px;line-height:1.6}.note{color:#757575;font-size:14px}</style></head>
-<body><div class="box"><h1>Get ROBUX</h1>${balanceLine}
-<p>ROBUX can't be bought here. You earn it by playing:</p>
-<ul>${ways.map((way) => `<li>${esc(way)}</li>`).join('')}</ul>
-<p class="note">Close this window to go back to the game.</p></div></body></html>`);
+  clientWindow(ctx, "Buying Robux isn't allowed", `${player && !player.guest ? `<p>${escapeText(player.name)}, you have <b>R$ ${robux.balance(player.userId)}</b>.</p>\n` : ''}`
+    + (ways.length ? `<p>On Radon you earn it by playing:</p>\n<ul>${ways.map((way) => `<li>${escapeText(way)}</li>`).join('')}</ul>` : ''));
+}
+
+function clubPage(ctx) {
+  clientWindow(ctx, "Builders Club isn't for sale here", '<p>You join it with the Robux you earned: in Radon Player under Robux, or on the website.</p>');
 }
 
 // A game awarded a badge for the first time: Robux, if the badge is one of
@@ -1510,6 +1521,7 @@ const CLIENT_APP_SETTINGS = {
   // Only Studio asks here. With this set it opens its start page there and
   // names its recent files in the address (studio/start.html lists them).
   StartPageUrl: '/ide/welcome',
+  ...addresses.NO_ANALYTICS,
 };
 
 // Features this 2017 build already has but keeps switched off, which newer
@@ -1591,6 +1603,7 @@ function rccSettings(ctx) {
     // come from this server.
     FIntContentProviderThreadPoolSize: 2,
     DFIntContentProviderThreadPoolSize: 2,
+    ...addresses.NO_ANALYTICS,
   };
   for (const name of FEATURE_FLAGS) {
     settings[`FFlag${name}`] = true;
@@ -1762,6 +1775,7 @@ function placesWithStatus(isAdmin) {
   return {
     places: places.list().map((place) => Object.assign(forViewer(place, isAdmin), {
       thumbnail: gamethumbs.version(place.placeId),
+      specialOn: place.parentId ? undefined : scriptmodes.isOn(place.placeId, place), needsSpecial: place.special === false && scriptmodes.wanting(place.placeId) > 0,
       status: running[place.placeId] || null,
       // Each running server: job ID, players, state; private ones say whose.
       servers: servers.filter((server) => String(server.placeId) === String(place.placeId))
@@ -1974,7 +1988,7 @@ async function placesApi(ctx, match) {
     const place = places.update(placeId, {
       name: body.name, description: body.description, enabled: body.enabled, universeId: body.universeId,
       teamCreate: body.teamCreate, creator: body.creator, importer: body.importer === undefined ? undefined : body.importer === true, keepRunning: body.keepRunning, maxPlayers: body.maxPlayers,
-      avatarType: body.avatarType, chatStyle: body.chatStyle, allowGear: body.allowGear, luau: body.luau, converter: body.converter, anticheat: body.anticheat,
+      avatarType: body.avatarType, chatStyle: body.chatStyle, allowGear: body.allowGear, luau: body.luau, special: body.special, converter: body.converter, anticheat: body.anticheat,
       offByAdmin: body.enabled === undefined ? undefined : !body.enabled, access: body.access, price: body.price,
     });
     return sendJson(ctx, 200, { place });
@@ -2029,7 +2043,8 @@ async function assetsApi(ctx, match) {
 // RobloxClient/downloads/: <name>.json (the list), <name>.tar.zst (all
 // files), <name>-from-<version>.tar.zst (only what changed since an older
 // version) and <name>.zip (for launchers before 1.7.2). Packages resume where
-// a dropped download stopped (Range).
+// a dropped download stopped (Range). The game is "game-files"; "client-files"
+// is the last one with two clients, for launchers from before 3.1.0.
 function downloadType(name) {
   if (name.endsWith('.json')) return 'application/json; charset=utf-8';
   return name.endsWith('.zip') ? 'application/zip' : 'application/zstd';
@@ -2552,7 +2567,7 @@ const ROUTES = [
   [/^api\/places\/(\d{1,15})\/servers\/([0-9a-f]{16,32})\/(restart|stop)\/?$/i, placeServerApi],
   [/^api\/private-servers\/([0-9a-f]{12})\/?$/i, privateServerAdminApi],
   ...require('./manageapi')({ send, sendJson, sendFile, jsonBody, placeconvert: converter }).routes,
-  [/^download\/((?:client|studio|offline)-files(?:-\d{4})?(?:\.(?:zip|json|tar\.zst)|-from-[0-9a-f]{12}\.tar\.zst))$/i, downloadsRoute],
+  [/^download\/((?:game|client|studio|offline)-files(?:-\d{4})?(?:\.(?:zip|json|tar\.zst)|-from-[0-9a-f]{12}\.tar\.zst))$/i, downloadsRoute],
   [/^download\/menu-music\.mp3$/i, menuMusicRoute],
   [/^download\/(roblox-logo(?:-tagline)?\.png)$/i, launcherLogoRoute],
   [/^api\/assets\/(?:missing|(\d{1,15})\/replacement)\/?$/i, assetsApi],
@@ -2615,7 +2630,8 @@ const ROUTES = [
   [new RegExp(`^device/initialize${opt}$`, 'i'), deviceInitialize],
   [new RegExp(`^v1\\.1/game-start-info${opt}$`, 'i'), gameStartInfo],
   [new RegExp(`^currency/balance${opt}$`, 'i'), currencyBalance],
-  [/^upgrades\/robux\.aspx$/i, robuxPage],
+  [/^upgrades\/robux(?:\.aspx)?$/i, robuxPage],
+  [/^upgrades\/buildersclubmemberships\.aspx$/i, clubPage],
   [new RegExp(`^game/validate-machine${opt}$`, 'i'), fixed('application/json', '{"success":true}', { 'Cache-Control': 'no-store' })],
   // The 2018 RCC reports its game to Roblox's game server list
   // (gameinstances.api.<domain>, games.api.<domain>) and its players' visits;

@@ -14,8 +14,11 @@ const ORDER = ['Start here', 'In the world', 'Physics', 'Motion', 'Interface', '
 const START = [
   {
     id: 'start', name: 'Scripting in Radon',
-    about: 'Games here run on the Roblox of 2017. Your scripts can still use Luau, many newer functions and newer instances like ProximityPrompt.',
-    notes: ['You don\'t have to switch anything on. Write `count += 1`, `workspace:Raycast(...)` or `Instance.new("Highlight")` in any script, and it works in the game and in Studio\'s tests.'],
+    about: 'Games here run on the Roblox of 2017. With SpecialService turned on, your scripts can also use Luau, many newer functions and newer instances like ProximityPrompt.',
+    notes: [
+      'Turn it on in Studio (PLUGINS, SpecialService) or in the game\'s settings on Develop. It is one switch for the whole game.',
+      'Then write `count += 1`, `workspace:Raycast(...)` or `Instance.new("Highlight")` in any script, and it works in the game and in Studio\'s tests.',
+    ],
     examples: [{
       title: 'Try this first', where: 'part', code: `
 local prompt = Instance.new("ProximityPrompt")
@@ -29,18 +32,17 @@ end)`,
   },
   {
     id: 'marks', name: 'The first line of a script',
-    about: 'Tells Radon how to run this script. The buttons Luau and Newer functions under PLUGINS in Studio write it for you.',
+    about: 'Tells Radon how to run this one script, whether SpecialService is on or off.',
     tables: [{ head: ['First line', ''], rows: [
       ['--!luau', 'The whole script is Luau: types, `+=`, `continue`, `if` in the middle of a line, text like `` `{n} coins` ``.'],
       ['--!backports', 'It stays the Lua of 2017, and can use everything newer on this page.'],
       ['--!lua51', 'It runs exactly as you wrote it, with nothing newer.'],
-      ['(none)', 'Radon looks at what the script uses.'],
+      ['(none)', 'With SpecialService on, Radon looks at what the script uses. With it off, the script runs as you wrote it.'],
     ] }],
-    notes: ['To make every script of a game Luau, turn on Luau in the game\'s settings on Develop.'],
   },
   {
     id: 'SpecialService', name: 'SpecialService',
-    about: 'What newer Roblox doesn\'t have either: saved profiles, chat commands, springs and more. It is there in every game that asks for it.',
+    about: 'What newer Roblox doesn\'t have either: saved profiles, chat commands, springs and more. It is there in every game that has it turned on.',
     tables: [{ head: ['', ''], rows: [
       ['Special:Name(...)', 'How its functions are called on this page. `Special.Name(...)` works too.'],
       ['Special.Instance.new(class)', 'The same as `Instance.new(class)`, for scripts with --!lua51 on top.'],
@@ -57,7 +59,7 @@ print(Special:FormatNumber(1234567))`,
     id: 'instances', name: 'Newer instances',
     about: 'ProximityPrompt, Highlight, UICorner and the others here behave like real ones in your scripts: FindFirstChild, IsA, Clone, Changed, tweens and saving in the place file.',
     notes: [
-      'In Studio, select a part and click SpecialService under PLUGINS. That window inserts them and changes their properties, and it has this reference with its examples.',
+      'In Studio, select a part and click Newer instances under PLUGINS. That window inserts them and changes their properties, and it has this reference with its examples.',
       'The Explorer shows them as StringValues with the name of their class.',
       'The command bar and scripts with --!lua51 on top also see a StringValue.',
       'Places from newer Studio keep theirs when you upload them.',

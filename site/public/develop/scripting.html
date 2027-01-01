@@ -15,11 +15,11 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@300;400;600;700&amp;display=swap">
 <script src="/js/theme.js?v=50b921de2e"></script>
-<script src="/js/i18n.js?v=a9b0e883a2" data-lang="a3f7f2da6c"></script>
+<script src="/js/i18n.js?v=a9b0e883a2" data-lang="05815025b1"></script>
 <link rel="stylesheet" href="/css/site.css?v=54a843519f">
 <link rel="stylesheet" href="/css/develop.css?v=1847b0cf38">
 <script src="/js/icons.js?v=70253a9401" defer></script>
-<script src="/js/site.js?v=91681508b4" defer></script>
+<script src="/js/site.js?v=9728dfc93f" defer></script>
 <script src="/js/dock.js?v=76538f2c68" defer></script>
 <script src="/js/scripting.js?v=53e8747145" defer></script>
 </head>
@@ -165,8 +165,9 @@
 <h2 class="sc-group">Start here</h2>
 <section class="sc-item" id="start">
 <h3>Scripting in Radon</h3>
-<p>Games here run on the Roblox of 2017. Your scripts can still use Luau, many newer functions and newer instances like ProximityPrompt.</p>
-<p class="sc-note">You don't have to switch anything on. Write <code>count += 1</code>, <code>workspace:Raycast(...)</code> or <code>Instance.new("Highlight")</code> in any script, and it works in the game and in Studio's tests.</p>
+<p>Games here run on the Roblox of 2017. With SpecialService turned on, your scripts can also use Luau, many newer functions and newer instances like ProximityPrompt.</p>
+<p class="sc-note">Turn it on in Studio (PLUGINS, SpecialService) or in the game's settings on Develop. It is one switch for the whole game.</p>
+<p class="sc-note">Then write <code>count += 1</code>, <code>workspace:Raycast(...)</code> or <code>Instance.new("Highlight")</code> in any script, and it works in the game and in Studio's tests.</p>
 <div class="sc-example"><h4>Try this first <span class="sc-what">Script in a part</span></h4>
 <pre class="sc-code"><code><span class="lk">local</span> prompt = Instance.new(<span class="ls">"ProximityPrompt"</span>)
 prompt.ActionText = <span class="ls">"Say hello"</span>
@@ -178,19 +179,18 @@ prompt.Triggered:Connect(<span class="lk">function</span>(player)
 </section>
 <section class="sc-item" id="marks">
 <h3>The first line of a script</h3>
-<p>Tells Radon how to run this script. The buttons Luau and Newer functions under PLUGINS in Studio write it for you.</p>
+<p>Tells Radon how to run this one script, whether SpecialService is on or off.</p>
 <table class="sc-table sc-cols2">
 <tr><th>First line</th><th></th></tr>
 <tr><td><code>--!luau</code></td><td>The whole script is Luau: types, <code>+=</code>, <code>continue</code>, <code>if</code> in the middle of a line, text like <code>`{n} coins`</code>.</td></tr>
 <tr><td><code>--!backports</code></td><td>It stays the Lua of 2017, and can use everything newer on this page.</td></tr>
 <tr><td><code>--!lua51</code></td><td>It runs exactly as you wrote it, with nothing newer.</td></tr>
-<tr><td><code>(none)</code></td><td>Radon looks at what the script uses.</td></tr>
+<tr><td><code>(none)</code></td><td>With SpecialService on, Radon looks at what the script uses. With it off, the script runs as you wrote it.</td></tr>
 </table>
-<p class="sc-note">To make every script of a game Luau, turn on Luau in the game's settings on Develop.</p>
 </section>
 <section class="sc-item" id="SpecialService">
 <h3>SpecialService</h3>
-<p>What newer Roblox doesn't have either: saved profiles, chat commands, springs and more. It is there in every game that asks for it.</p>
+<p>What newer Roblox doesn't have either: saved profiles, chat commands, springs and more. It is there in every game that has it turned on.</p>
 <table class="sc-table sc-cols2">
 <tr><td><code>Special:Name(...)</code></td><td>How its functions are called on this page. <code>Special.Name(...)</code> works too.</td></tr>
 <tr><td><code>Special.Instance.new(class)</code></td><td>The same as <code>Instance.new(class)</code>, for scripts with --!lua51 on top.</td></tr>
@@ -204,7 +204,7 @@ print(Special:FormatNumber(1234567))</code></pre></div>
 <section class="sc-item" id="instances">
 <h3>Newer instances</h3>
 <p>ProximityPrompt, Highlight, UICorner and the others here behave like real ones in your scripts: FindFirstChild, IsA, Clone, Changed, tweens and saving in the place file.</p>
-<p class="sc-note">In Studio, select a part and click SpecialService under PLUGINS. That window inserts them and changes their properties, and it has this reference with its examples.</p>
+<p class="sc-note">In Studio, select a part and click Newer instances under PLUGINS. That window inserts them and changes their properties, and it has this reference with its examples.</p>
 <p class="sc-note">The Explorer shows them as StringValues with the name of their class.</p>
 <p class="sc-note">The command bar and scripts with --!lua51 on top also see a StringValue.</p>
 <p class="sc-note">Places from newer Studio keep theirs when you upload them.</p>

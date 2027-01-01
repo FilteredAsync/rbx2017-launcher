@@ -92,6 +92,28 @@
   }
 
   function sharp() { return window.devicePixelRatio > 1.6; }
+
+  // Browsers make pictures smaller with a soft filter, so one is asked for about
+  // as large as it is shown: choose(pixels) once its box has a size.
+  var unsized = new WeakMap();
+  var sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(function (entries) {
+    entries.forEach(function (entry) {
+      var choose = unsized.get(entry.target);
+      if (!choose || !entry.contentRect.width) return;
+      sizes.unobserve(entry.target);
+      unsized.delete(entry.target);
+      choose(entry.contentRect.width * (window.devicePixelRatio || 1));
+    });
+  }) : null;
+  function whenSized(box, choose) {
+    if (!sizes) { choose(420); return; }
+    unsized.set(box, choose);
+    sizes.observe(box);
+  }
+  // The smallest of the sizes that is not much too small.
+  function sizeFrom(list, pixels) {
+    return list.filter(function (size) { return size >= pixels * 0.95; })[0] || list[list.length - 1];
+  }
   function gameUrl(game) { return '/games/' + game.placeId + '/' + slug(game.name); }
   function profileUrl(userId) { return '/users/' + userId + '/profile'; }
   function loginUrl() { return '/login?next=' + encodeURIComponent(location.pathname + location.search); }
@@ -903,20 +925,20 @@
 
   // Your picture as you last redrew it (js/avatar.js): browsers and the edge
   // keep the old one for up to 5 minutes, so it gets a new address.
-  // head: the head alone, '150' or '420' px; '': the whole avatar, 'whole': small.
-  function avatarUrl(userId, head) {
+  // size: how many pixels are shown, 0 for the large one.
+  var AVATAR_SIZES = [60, 100, 150, 250, 420];
+  function avatarUrl(userId, size, head) {
     var drawn = null;
     try { drawn = JSON.parse(sessionStorage.getItem('avatar-drawn')); } catch (error) { drawn = null; }
-    var whole = !head || head === 'whole';
-    return (whole ? '/api/avatar/' : '/api/headshot/') + userId + (head === '420' ? '/420' : head === 'whole' ? '/150' : '') + (drawn && String(drawn.userId) === String(userId) ? '?v=' + Number(drawn.at) : '');
+    var edge = size ? sizeFrom(AVATAR_SIZES, size) : 420;
+    return '/api/' + (head ? 'headshot/' : 'avatar/') + userId + (edge === (head ? 150 : 420) ? '' : '/' + edge) + (drawn && String(drawn.userId) === String(userId) ? '?v=' + Number(drawn.at) : '');
   }
   function newAvatar(userId) {
-    var kinds = ['', 'whole', '150', '420'];
-    var old = kinds.map(function (head) { return avatarUrl(userId, head); });
-    try { sessionStorage.setItem('avatar-drawn', JSON.stringify({ userId: String(userId), at: Date.now() })); } catch (error) { return; }
+    var at = Date.now();
+    try { sessionStorage.setItem('avatar-drawn', JSON.stringify({ userId: String(userId), at: at })); } catch (error) { return; }
     document.querySelectorAll('img').forEach(function (img) {
-      var at = old.indexOf(img.getAttribute('src'));
-      if (at >= 0) img.src = avatarUrl(userId, kinds[at]);
+      var old = /^(\/api\/(?:avatar|headshot)\/(\d+)(?:\/\d+)?)(?:\?v=\d+)?$/.exec(img.getAttribute('src') || '');
+      if (old && old[2] === String(userId)) img.src = old[1] + '?v=' + at;
     });
   }
 
@@ -929,7 +951,7 @@
     img.decoding = 'async';
     img.addEventListener('load', function () { box.classList.add('has-picture'); });
     img.addEventListener('error', function () { img.remove(); });
-    img.src = avatarUrl(userId, whole ? (sharp() ? '' : 'whole') : className === 'huge' ? '420' : '150');
+    whenSized(box, function (pixels) { img.src = avatarUrl(userId, pixels, !whole); });
     box.appendChild(img);
     return box;
   }
@@ -1402,7 +1424,7 @@
     report: report, reportLink: reportLink, emptyState: emptyState, loadingState: loadingState, feedback: feedback, offlineAlert: offlineAlert,
     openDialog: openDialog, closeDialog: closeDialog, confirmBox: confirmBox, promptBox: promptBox,
     play: play, loadMe: loadMe, storeMe: storeMe, refreshMe: refreshMe, safeNext: safeNext, signedInOnly: signedInOnly, logOut: logOut,
-    presenceWord: presenceWord, avatarPicture: avatarPicture, avatarUrl: avatarUrl, newAvatar: newAvatar, personPicture: personPicture, bcTag: bcTag, adminTag: adminTag, BC_NAMES: BC_NAMES,
+    presenceWord: presenceWord, avatarPicture: avatarPicture, avatarUrl: avatarUrl, newAvatar: newAvatar, whenSized: whenSized, sizeFrom: sizeFrom, personPicture: personPicture, bcTag: bcTag, adminTag: adminTag, BC_NAMES: BC_NAMES,
     rbxBadge: rbxBadge, badgePicture: badgePicture, priceNode: priceNode, robuxNode: robuxNode, showCounts: showCounts, refreshCounts: refreshCounts,
     adSlot: adSlot, pages: pages, DISCORD: DISCORD,
   };

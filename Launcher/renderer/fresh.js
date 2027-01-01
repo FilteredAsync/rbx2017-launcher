@@ -28,7 +28,7 @@ function pagesReady() {
   if (api.onNewUi) {
     api.onNewUi(() => { newPages = true; });
     api.uiWaiting().then((waits) => { newPages = Boolean(waits); }).catch(() => {});
-    setInterval(takeNewPages, 5000);
+    UI.every(5000, takeNewPages);
   }
   let left = 12;
   const look = () => {

@@ -34,7 +34,7 @@ function showModeration(next) {
   else warn();
 }
 api.onModeration(showModeration);
-setInterval(checkModeration, MODERATION_MS);
+UI.every(MODERATION_MS, checkModeration);
 
 function moderationFacts(ban) {
   const facts = el('dl', 'notice-facts');

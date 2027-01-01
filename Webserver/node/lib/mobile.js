@@ -76,7 +76,7 @@ module.exports = function mobileApi({ send, sendUtf8, sendJson, launcher, sessio
     return `https://m.${match ? match[1] : hostOf(ctx)}/`;
   };
   // The same base on the scheme the request came in on: the PC game client
-  // set up for these names (tools/patch-0300-client.py --domain) may use
+  // set up for these names (tools/patch-2017-domain.js) may use
   // plain HTTP (the VPS serves both; its Caddy says which in
   // X-Forwarded-Proto), and its join script must keep that scheme.
   const directBase = (ctx) => {

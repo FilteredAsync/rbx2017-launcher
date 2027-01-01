@@ -14,8 +14,10 @@
 //
 // The bytes and their reasons are in the .ps1 files named here; keep both in step.
 //
-//   rccpatch.sharedExe(exe) -> the exe to start under Wine: a copy beside it
-//     that running servers share in memory, or the exe itself (below)
+//   rccpatch.sharedExe(exe, domain) -> the exe to start under Wine: a copy
+//     beside it that running servers share in memory, or the exe itself (below).
+//     domain: the copy also talks to the server by these public names
+//     (addresses.js) instead of localhost., which it goes on trusting
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -169,14 +171,15 @@ function align(data) {
 }
 
 let made = null; // { stamp, exe } what sharedExe found out last
-function sharedExe(exe, known = KNOWN) {
+function sharedExe(exe, domain = null, known = KNOWN) {
   try {
     const stat = fs.statSync(exe);
-    const stamp = `${exe} ${stat.size} ${stat.mtimeMs}`;
+    const stamp = `${exe} ${stat.size} ${stat.mtimeMs} ${domain}`;
     if (made && made.stamp === stamp && fs.existsSync(made.exe)) return made.exe;
     made = { stamp, exe };
     const data = fs.readFileSync(exe);
     if (fingerprint(data) !== known) return exe;
+    if (domain) require('./addresses').point(data, domain);
     const copy = path.join(path.dirname(exe), COPY);
     const wanted = align(data);
     let there = null;

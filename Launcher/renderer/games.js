@@ -741,7 +741,12 @@ api.onPlayFailed((info) => {
 // launcher shows until it closes.
 api.onPlayEmbed(({ state: embed }) => {
   const inside = embed === 'embedded';
+  const was = UI.covered();
   document.body.classList.toggle('in-game', inside);
+  if (was && !inside) {
+    UI.uncovered();
+    startGamepad();
+  }
   if (!inside) return;
   if (loading && !loading.failed) hideLoading();
   music.pause();

@@ -88,41 +88,45 @@ async function filesInZip(file, pattern) {
   }
 }
 
-// { name in lower case: sha256 } of the game this server hands out
-// (downloads/client-files.zip), or null when it has none.
-let known = { key: null, hashes: null };
-function knownFiles() {
-  const file = core.rootPath('downloads', 'client-files.zip');
-  let stat;
-  try { stat = fs.statSync(file); } catch (error) { return Promise.resolve(null); }
-  const key = `${stat.size} ${stat.mtimeMs}`;
-  if (known.key !== key) {
-    known = {
-      key,
-      hashes: filesInZip(file, /^Client\/([^/]+\.(?:exe|dll))$/i).then((programs) => {
-        const hashes = {};
-        for (const [name, bytes] of Object.entries(programs)) hashes[name] = crypto.createHash('sha256').update(bytes).digest('hex');
-        return Object.keys(hashes).length ? hashes : null;
-      }).catch((error) => {
-        log(`could not read the game files in ${file}: ${error.message}`);
-        return null;
-      }),
-    };
+// The games this server hands out, as { name in lower case: sha256 }: the one of
+// today, and the one with two clients for launchers from before 3.1.0 (see
+// Launcher/gamefiles.js). [] when it has none.
+const PACKAGES = ['game-files.zip', 'client-files.zip'];
+const known = new Map(); // file -> { key, hashes }
+async function programsIn(file) {
+  try {
+    const programs = Object.entries(await filesInZip(file, /^Client\/([^/]+\.(?:exe|dll))$/i));
+    return programs.length ? Object.fromEntries(programs.map(([name, bytes]) => [name, crypto.createHash('sha256').update(bytes).digest('hex')])) : null;
+  } catch (error) {
+    log(`could not read the game files in ${file}: ${error.message}`);
+    return null;
   }
-  return known.hashes;
+}
+async function knownGames() {
+  const games = await Promise.all(PACKAGES.map((name) => {
+    const file = core.rootPath('downloads', name);
+    let stat;
+    try { stat = fs.statSync(file); } catch (error) { return null; }
+    const key = `${stat.size} ${stat.mtimeMs}`;
+    if (!known.has(file) || known.get(file).key !== key) known.set(file, { key, hashes: programsIn(file) });
+    return known.get(file).hashes;
+  }));
+  return games.filter(Boolean);
 }
 
 // The first of a player's files that is not ours, or null. d3d11.dll is there
 // with the game graphics on, and has to be this server's (lib/shaders.js).
 async function changedFile(files) {
-  const game = await knownFiles();
-  if (!game) return null;
+  const games = await knownGames();
+  if (!games.length) return null;
   const shaders = require('./shaders').info();
-  const ours = Object.assign({}, game, { 'd3d11.dll': shaders ? shaders.sha256 : null });
   const given = Object.entries(files && typeof files === 'object' ? files : {}).slice(0, 10);
   if (!given.some(([name]) => /\.exe$/i.test(name))) return 'the game';
-  const other = given.find(([name, hash]) => ours[name.toLowerCase()] !== String(hash));
-  return other ? line(other[0], 60) : null;
+  const others = games.map((game) => {
+    const ours = Object.assign({}, game, { 'd3d11.dll': shaders ? shaders.sha256 : null });
+    return given.find(([name, hash]) => ours[name.toLowerCase()] !== String(hash));
+  });
+  return others.every(Boolean) ? line(others[0][0], 60) : null;
 }
 
 // --- what launchers say ----------------------------------------------------------------------
@@ -201,4 +205,4 @@ function problem(userId) {
 
 const kicks = (userIds) => userIds.map((userId) => ({ userId, reason: problem(userId) })).filter((entry) => entry.reason);
 
-module.exports = { start, beat, exempt, problem, kicks, required, knownFiles, filesInZip, EVERY_SECONDS };
+module.exports = { start, beat, exempt, problem, kicks, required, knownGames, filesInZip, EVERY_SECONDS };

@@ -1,5 +1,22 @@
 [
   {
+    "version": "3.1.0",
+    "date": "2026-12-31",
+    "title": "No more lag spikes",
+    "items": [
+      "The game no longer freezes for a few seconds when the launcher is busy.",
+      "The launcher uses far less memory and processor time while you play.",
+      "Studio has Radon settings under File > Radon Only: dark mode and your own colors, your own icons, camera speed, better auto complete, script warnings and a smarter command bar. All are off at first.",
+      "SpecialService is a switch now: Develop > Scripting, or the Radon plugin in Studio. Newer objects and functions then work in every script of the game.",
+      "For slower graphics cards: Resolution in Settings > Theme > Game Graphics. At 75% or 50% games run faster, and menus and chat stay sharp.",
+      "Shaders no longer draw black lines around parts.",
+      "Shader packs: if we gave you one, import it in Settings > Theme > Game Graphics.",
+      "Pictures of avatars and items are sharp.",
+      "Buying Robux in the game opens a page that says how to earn them.",
+      "There is one game program now, and the game and Studio talk to Radon directly. Studio asks you to log in once more."
+    ]
+  },
+  {
     "version": "3.0.0",
     "date": "2026-12-31",
     "title": "Closer to 2017",

@@ -23,8 +23,8 @@ const extraFiles = [
 ];
 // Record which game files version this is (tools/build-client-files.py), so
 // the launcher can offer updates from the server later.
-const stamp = path.join(__dirname, '..', '..', 'downloads', 'client-files.json');
-if (fs.existsSync(stamp)) extraFiles.push({ from: '../downloads/client-files.json', to: 'config/client-files.json' });
+const stamp = path.join(__dirname, '..', '..', 'downloads', 'game-files.json');
+if (fs.existsSync(stamp)) extraFiles.push({ from: '../downloads/game-files.json', to: 'config/client-files.json' });
 
 module.exports = {
   ...base,

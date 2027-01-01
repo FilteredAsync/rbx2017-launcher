@@ -123,7 +123,7 @@ async function gameFiles(root) {
   require(path.join(NODE, 'lib', 'moderation.js')).settings = () => ({ protection: true });
   const [exe, dll] = [Buffer.from('MZ game'), Buffer.from('MZ sound')];
   fs.mkdirSync(path.join(root, 'downloads'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'downloads', 'client-files.zip'), zip({ 'Client/RobloxPlayerBeta.exe': exe, 'Client/fmod.dll': dll, 'Client/content/a.txt': Buffer.from('x') }));
+  fs.writeFileSync(path.join(root, 'downloads', 'game-files.zip'), zip({ 'Client/RobloxPlayerBeta.exe': exe, 'Client/fmod.dll': dll, 'Client/content/a.txt': Buffer.from('x') }));
   check('the DLL of the game graphics', shaders.info(), { sha256: sha256(SHADERS), size: SHADERS.length });
   check('none', shaders.info(path.join(root, 'nothing.dll')), null);
   check('the DLL starts exactly our program for DLSS', SHADERS.includes(Buffer.from(sha256(DLSS), 'hex')) || SHADERS.includes(sha256(DLSS)), true);
@@ -135,6 +135,12 @@ async function gameFiles(root) {
   check('with our d3d11.dll', await start(Object.assign({ 'd3d11.dll': sha256(SHADERS) }, game)), 'ok');
   check('with another d3d11.dll', await start(Object.assign({ 'D3D11.dll': sha256(Buffer.from('other')) }, game)), ['The game graphics have changed. Press Play again.', false]);
   check('changed game files', [await start(Object.assign({}, game, { 'fmod.dll': 'x' })), await start({ 'd3d11.dll': sha256(SHADERS) }), await start(Object.assign({ 'dxgi.dll': sha256(SHADERS) }, game))], [[changed, true], [changed, true], [changed, true]]);
+  // Launchers from before 3.1.0 play with the older package, which has two clients.
+  const [proxied, direct, sound] = ['MZ proxied', 'MZ direct', 'MZ older sound'].map((text) => Buffer.from(text));
+  const older = { 'RobloxPlayerBetaDirect.exe': sha256(direct), 'fmod.dll': sha256(sound) };
+  check('the older game, not handed out here', await start(older), [changed, true]);
+  fs.writeFileSync(path.join(root, 'downloads', 'client-files.zip'), zip({ 'Client/RobloxPlayerBeta.exe': proxied, 'Client/RobloxPlayerBetaDirect.exe': direct, 'Client/fmod.dll': sound }));
+  check('the older game, the new one, and a mix', [await start(older), await start(game), await start({ 'RobloxPlayerBetaDirect.exe': sha256(direct), 'fmod.dll': sha256(dll) })], ['ok', 'ok', [changed, true]]);
 }
 
 // --- the server -------------------------------------------------------------------------------

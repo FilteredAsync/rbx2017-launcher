@@ -159,17 +159,17 @@ async function enter() {
 }
 
 // Whatever shows is looked at again every 15 seconds.
-setInterval(() => {
+UI.every(15000, () => {
   if (screen !== 'shell' || document.hidden) return;
   findGames();
   refreshPeople(true);
   if (current && pages[current.name].refresh) pages[current.name].refresh();
-}, 15000);
-setInterval(refreshState, 5000);
-setInterval(() => { if (screen === 'shell') refreshCounts(); }, 20000);
+});
+UI.every(5000, refreshState);
+UI.every(20000, () => { if (screen === 'shell') refreshCounts(); });
 setTimeout(loadNews, 2500);
-setInterval(loadNews, 2 * 60 * 1000);
-requestAnimationFrame(pollGamepad);
+UI.every(2 * 60 * 1000, loadNews);
+startGamepad();
 
 Lang.page(document.body); // what index.html brings along
 updateIdentity();

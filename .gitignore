@@ -44,7 +44,9 @@
 !/Launcher/studiowatch.js
 !/Launcher/embed.js
 !/Launcher/guard.js
+!/Launcher/helper.js
 !/Launcher/shaders.js
+!/Launcher/shaderpack.js
 !/Launcher/dlss.js
 !/Launcher/effects/
 !/Launcher/legacy.js
@@ -81,6 +83,7 @@
 # Never, wherever they turn up.
 *.log
 *.pem
+*.radonfx
 *.dmp
 host-key.txt
 roblox-api-key.txt

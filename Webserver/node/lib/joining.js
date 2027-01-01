@@ -1,11 +1,11 @@
 'use strict';
 
 // Joining a multiplayer game, shared by play.js (playGame.bat) and the
-// launcher. A client that only talks to http://localhost./ needs, unless the
-// web server runs on this PC, a local proxy on port 80 that forwards its
-// requests to the central web server. The client folder may also hold a second
-// client set up for the server's public names (directClient below), which
-// talks to them itself and needs no proxy. The game connection goes straight
+// launcher. The client talks to the server's public names itself (publicBase
+// below). Only a client folder made for a server on this PC or a local network
+// has the localhost. client instead: unless the web server runs on this PC,
+// that one needs a local proxy on port 80, which forwards its requests to the
+// central web server. The game connection goes straight
 // to the game server when the server offers that (connect: 'direct' in the
 // join answer; the 0.300 client connects where its join script says);
 // otherwise through a local UDP relay on 127.0.0.1 (lib/relay.js).
@@ -22,9 +22,9 @@ const relay = require('./relay');
 const CONFIG = core.rootPath('config', 'client.json');
 const CLIENT_EXE = core.rootPath('Client', 'RobloxPlayerBeta.exe');
 
-// Linux: the client runs under Wine (lib/clientwine.js), and only the
-// rbx2017.com client (directClient below): the other one needs a proxy on
-// port 80, which needs root there.
+// Linux: the client runs under Wine (lib/clientwine.js), and only one with
+// public names (publicBase below): the other one needs a proxy on port 80,
+// which needs root there.
 const LINUX = process.platform === 'linux';
 
 // Windows 7 and 8: their WinInet may not get through TLS with the VPS's
@@ -32,21 +32,14 @@ const LINUX = process.platform === 'linux';
 // VPS serves both; tools/vps/setup-vps.sh --android).
 const OLD_TLS = process.platform === 'win32' && /^6\.[12]\./.test(os.release());
 
-// The second client next to the usual one, set up for the server's public names
-// by tools/patch-0300-client.py --domain: RobloxPlayerBetaDirect.exe (which
-// reads AppSettingD.xml), with ClientDirect.txt holding the base address to
-// start it with (e.g. https://m.rbx2017.com/; http on Windows 7 and 8).
-// Returns { exe, base }, or null to start RobloxPlayerBeta.exe through the
-// proxy. Launchers before 1.21.1 always start RobloxPlayerBeta.exe, so the same
-// game files work with them.
-function directClient(exe) {
-  const folder = path.dirname(exe);
-  const direct = path.join(folder, 'RobloxPlayerBetaDirect.exe');
-  const text = core.readText(path.join(folder, 'ClientDirect.txt'));
-  if (text === null || !core.isFile(direct)) return null;
-  const base = text.trim();
+// The base address a client set up for the server's public names starts with
+// (tools/patch-2017-domain.js), from the ClientDirect.txt beside it: e.g.
+// https://m.rbx2017.com/, http on Windows 7 and 8. null for the localhost. one.
+function publicBase(exe) {
+  const text = core.readText(path.join(path.dirname(exe), 'ClientDirect.txt'));
+  const base = text === null ? '' : text.trim();
   if (!/^https?:\/\/m\.[a-z0-9-]+(?:\.[a-z0-9-]+)+\/$/i.test(base)) return null;
-  return { exe: direct, base: OLD_TLS ? base.replace(/^https:/i, 'http:') : base };
+  return OLD_TLS ? base.replace(/^https:/i, 'http:') : base;
 }
 
 // A client that closes this soon after starting did not get into the game
@@ -127,10 +120,7 @@ function isolatedEnv() {
 // window to close and ends the process only when that did not work in time.
 const CLOSE_GRACE_MS = 6000;
 // The program a join starts, for the launcher to check it first (Launcher/guard.js).
-function clientExe() {
-  const direct = directClient(CLIENT_EXE);
-  return direct ? direct.exe : CLIENT_EXE;
-}
+const clientExe = () => CLIENT_EXE;
 
 // Asks the client's window to close, like its X does. closeWindow(pid) is the
 // launcher's own way (Launcher/embed.js): it also reaches a game inside the
@@ -341,19 +331,18 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
   if (!ticket && !validUsername(username)) throw new Error('the username needs 3-20 letters, digits or _');
   const userId = ticket ? null : core.localUserId(username);
 
-  // Shared with Studio (both need port 80); closed when neither runs. A client
-  // set up for the public names goes there itself.
-  const direct = localExe ? null : directClient(exe);
+  // The proxy is shared with Studio (both need port 80); closed when neither runs.
+  const direct = localExe ? null : publicBase(exe);
   if (LINUX && !dryRun) {
     const clientwine = require('./clientwine');
     if (!direct && !localExe) throw new Error('These game files have no client for the server\'s public address, which Linux needs. Download the game files again (Settings > Storage).');
     if (!clientwine.wineVersion()) throw new Error(clientwine.INSTALL_HINT);
     await clientwine.ensurePrefix(log);
   }
-  const home = direct ? direct.base : 'http://localhost./';
+  const home = direct || 'http://localhost./';
   let localProxy = null;
   if (direct) {
-    log(`The client talks to ${direct.base} itself.`);
+    log(`The client talks to ${direct} itself.`);
   } else if (!proxy.centralIsLocalPort80(centralUrl)) {
     localProxy = await proxy.acquireProxy(centralUrl, log);
     log(`Forwarding the client's web requests to ${centralUrl}.`);
@@ -395,11 +384,11 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
   let stopped = false;
   let child;
   try {
-    // Linux: "wine RobloxPlayerBetaDirect.exe ..." in the client's own prefix;
+    // Linux: "wine RobloxPlayerBeta.exe ..." in the client's own prefix;
     // Wine keeps the PID, so stop() and the exit code are the client's.
     child = LINUX
-      ? platform.spawnExe(direct ? direct.exe : exe, args, { cwd: path.dirname(exe), stdio: 'ignore', env: require('./clientwine').env(Object.assign({}, process.env, extraEnv)) })
-      : spawn(direct ? direct.exe : exe, args, {
+      ? platform.spawnExe(exe, args, { cwd: path.dirname(exe), stdio: 'ignore', env: require('./clientwine').env(Object.assign({}, process.env, extraEnv)) })
+      : spawn(exe, args, {
         cwd: path.dirname(exe),
         stdio: 'ignore',
         env: Object.assign(isolatedEnv(), extraEnv),
@@ -439,12 +428,12 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
   return {
     userId,
     pid: child.pid,
-    exe: direct ? direct.exe : exe,
+    exe,
     exited,
     stop({ graceMs = CLOSE_GRACE_MS } = {}) {
       if (stopped) return;
       stopped = true;
-      closeClient(child, { exe: direct ? direct.exe : exe, closeWindow, graceMs });
+      closeClient(child, { exe, closeWindow, graceMs });
     },
   };
 }
@@ -452,6 +441,6 @@ async function joinGame({ centralUrl, username, ticket = null, name = null, game
 module.exports = {
   joinGame, joinTicket, fetchGames, validUsername, loadConfig, saveConfig, CONFIG, CLIENT_EXE,
   earlyExitProblem, startProblem, exitCodeText, clientLogTail, clientLogDirs, EARLY_EXIT_SECONDS, isolatedEnv, PROFILE, PROFILE_LOCAL_APPDATA,
-  moveStudioPluginsSetting, closeClient, CLOSE_GRACE_MS, clientExe,
+  moveStudioPluginsSetting, publicBase, OLD_TLS, closeClient, CLOSE_GRACE_MS, clientExe,
   keepGameSettings, putBackGameSettings,
 };

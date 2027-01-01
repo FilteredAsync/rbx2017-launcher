@@ -95,7 +95,9 @@ const publicDns = new dns.Resolver();
 publicDns.setServers(['1.1.1.1', '8.8.8.8']);
 async function ipv4Of(name) {
   try {
-    return (await dns.lookup(name, { family: 4 })).address;
+    const { address } = await dns.lookup(name, { family: 4 });
+    // This PC's own hosts file (for RCC, hosting.js siteDomain) is no answer.
+    if (!address.startsWith('127.')) return address;
   } catch (error) { /* asked again below */ }
   try {
     const list = await publicDns.resolve4(name);

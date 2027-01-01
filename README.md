@@ -9,9 +9,9 @@ together over Tailscale. The website is [www.rbx2017.com](https://www.rbx2017.co
   online games, a 3D avatar editor (hats, faces, clothes, packages and body
   colors from the Roblox catalog, and saved outfits), People (find players,
   profiles with a bio, friends and which game they are in, join them), a
-  loading screen, menu music and controller support. Joins games (a local proxy and UDP relay let the 2017 client
-  reach servers on other PCs), opens Roblox Studio (on Linux too, under
-  Wine), hosts games, runs the web server, and converts places. The
+  loading screen, menu music and controller support. Joins games and opens Roblox Studio (on Linux too, under
+  Wine; both programs know the server by its public names,
+  `Webserver/node/lib/addresses.js`), hosts games, runs the web server, and converts places. The
   website's Play starts the game client straight from the launcher, and
   Play a file plays an `.rbxl` or `.rbxlx` on a game server on your own PC
   (offline play, `Launcher/offline.js`).
@@ -28,6 +28,9 @@ together over Tailscale. The website is [www.rbx2017.com](https://www.rbx2017.co
   page needs the host key.
 - **Place converter** (`Webserver/node/convert-place.js`): makes places saved
   by a newer Roblox Studio load in the 2017 engine.
+- **SpecialService** (`Webserver/node/lib/specialservice/`): Luau, newer
+  functions and newer objects in a game's scripts. One switch per game, in
+  Studio (PLUGINS) or on Develop.
 - **RCC fixes in memory** (`patch-rcc-*.ps1`): local place authorization,
   and http addresses for LuaWebService. `RCCService.exe` on disk is never
   changed.
@@ -82,8 +85,8 @@ The server hands out the game files once you build them (and again whenever
 python tools/build-client-files.py
 ```
 
-This writes `downloads/client-files.zip` and `.json`, which the web server
-serves at `/download/client-files.zip` and `tools/build-server-package.py`
+This writes `downloads/game-files.zip` and `.json`, which the web server
+serves at `/download/game-files.zip` and `tools/build-server-package.py`
 includes in the server package.
 
 Build the installers on a PC that has the full RobloxClient folder:

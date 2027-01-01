@@ -7,7 +7,7 @@
         the game client with this PC's edited CoreScripts (see ORIGINALS)
     --out <folder>   write somewhere else than downloads/ (for tests)
 
-Writes, in downloads/ (client-files for this folder's Client/, as Client/...;
+Writes, in downloads/ (game-files for this folder's Client/, as Client/...;
 studio-files for Studio/ with "studio"; offline-files with "offline": RCC,
 the web root and the RCC patch scripts as Offline/..., for the launcher's
 offline play, Launcher/offline.js, without any key or place):
@@ -49,7 +49,10 @@ KINDS = {
     'client': {
         'folder': 'Client',
         'exe': 'RobloxPlayerBeta.exe',
-        'name': 'client-files',
+        'name': 'game-files',
+        # The name until 3.1.0, when the game had two clients. Launchers from
+        # before that still ask for it: the last package stays as it is.
+        'was': 'client-files',
         # Same exclusions as the full installer (Launcher/package.json).
         'exclude': ['Client/RobloxPlayerBeta_aecandidate.exe', 'Client/RobloxPlayerBeta_tracecandidate.exe',
                     'Client/rbxsig_private.pem', 'Client/corescripts-original', 'Client/corescripts-original/*',
@@ -86,7 +89,7 @@ KINDS = {
 
 # Never packed, wherever they turn up (as tools/build-linux-installer.py).
 NEVER = {'host-key.txt', 'roblox-api-key.txt', '.roblosecurity', 'client.json', 'host.json', 'session.json', 'moved.json',
-         'accounts.json', 'local-users.json', 'studio-secret.txt', 'menu-music.mp3', 'update-signing-key.pem', 'default-server.txt'}
+         'accounts.json', 'local-users.json', 'studio-secret.txt', 'menu-music.mp3', 'update-signing-key.pem', 'shader-pack-key.pem', 'default-server.txt'}
 
 
 def walk(top, exclude):
@@ -111,14 +114,16 @@ def check_studio_key(exe):
     with open(exe, 'rb') as handle:
         if blob not in handle.read():
             sys.exit('Studio does not trust the server key yet: run python tools/patch-studio-key.py first.')
-    # Its web pages (the Toolbox) must use http://localhost./ (tools/patch-2017-studio-webview.py).
+    # It talks to the server's public names (tools/patch-2017-domain.js), the
+    # last step: that also gives its web pages their https back, which
+    # tools/patch-2017-studio-webview.py had taken away for localhost.
     import importlib.util
     spec = importlib.util.spec_from_file_location('webview', os.path.join(ROOT, 'tools', 'patch-2017-studio-webview.py'))
     webview = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(webview)
     state = webview.patch(exe, check_only=True)
-    if not state.endswith('already patched'):
-        sys.exit(f'Studio web view: {state}. Run python tools/patch-2017-studio-webview.py first.')
+    if not state.endswith('needs patching'):
+        sys.exit(f'Studio web view: {state}. Run node tools/patch-2017-domain.js again.')
     # Its plugins may switch HttpEnabled (tools/patch-2017-studio-http.py).
     spec = importlib.util.spec_from_file_location('studiohttp', os.path.join(ROOT, 'tools', 'patch-2017-studio-http.py'))
     http = importlib.util.module_from_spec(spec)
@@ -126,7 +131,7 @@ def check_studio_key(exe):
     state = http.patch(exe, check_only=True)
     if not state.endswith('already patched'):
         sys.exit(f'Studio HttpEnabled: {state}. Run python tools/patch-2017-studio-http.py first.')
-    # Its ribbon, textures and Radon's plugin (tools/patch-2017-studio-files.py).
+    # Its ribbon, textures, Radon's plugin and settings (tools/patch-2017-studio-files.py).
     spec = importlib.util.spec_from_file_location('studiofiles', os.path.join(ROOT, 'tools', 'patch-2017-studio-files.py'))
     files = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(files)
@@ -238,6 +243,9 @@ def main():
     exe = os.path.join(ROOT, kind['exe']) if parts else os.path.join(ROOT, kind['folder'], kind['exe'])
     if not os.path.isfile(exe):
         sys.exit(f'{kind["exe"] if parts else kind["folder"] + "/" + kind["exe"]} not found')
+    # Both talk to the server's public names.
+    if kind['name'] != 'offline-files' and not os.path.isfile(os.path.join(os.path.dirname(exe), 'ClientDirect.txt')):
+        sys.exit(f'{kind["folder"]} still uses localhost.: run node tools/patch-2017-domain.js <exe> --domain <domain> last.')
     if kind_name == 'studio':
         check_studio_key(exe)
     exclude = kind['exclude']
@@ -271,6 +279,12 @@ def main():
 
     history_dir = os.path.join(OUT_DIR, 'history', name)
     os.makedirs(history_dir, exist_ok=True)
+    # Under its new name, the first package still has updates from the versions
+    # players have.
+    was = os.path.join(OUT_DIR, 'history', kind.get('was', ''))
+    if kind.get('was') and os.path.isdir(was) and not os.listdir(history_dir):
+        for entry in os.listdir(was):
+            shutil.copy2(os.path.join(was, entry), history_dir)
     seed_history(OUT_DIR, name, history_dir)
     # The same files as a version already handed out keep its name, so
     # launchers see no update (and download nothing).

@@ -8,6 +8,9 @@
 //     size W H               another window size
 //     window max|min|KEY     largest, small for three seconds, or a key (its number)
 //     time, times NAME       measures; writes a line into times.txt
+//     room N                 no room on the card for a new picture of more than N pixels; 0: again
+//     block                  the client's numbers for detail and outlines, into fx.log
+//     try N VALUE            another one of those eight; try -1: as they are
 //   fx.log    what happened
 // RADONFX_CARD=10de|1002|8086 takes the graphics card of that maker.
 #include "radonfx.h"
@@ -20,6 +23,8 @@
 static char gDir[512];
 static bool gTiming;
 std::string gTestShow;
+static UINT gRoom;
+bool testFull(UINT pixels) { return gRoom && pixels > gRoom; }
 
 void note(const char* format, ...) {
   if (!gDir[0]) return;
@@ -147,6 +152,16 @@ static void timesLine(const char* name) {
   gTiming = false;
 }
 
+// The game's own values in its block: seen, and changed for a try.
+static float gTry[8];
+static int gTryAt = -1;
+static bool gTell;
+void testBlock(GameBlock& block) {
+  float* all = block.fade; // fade and outline, one after the other
+  if (gTell) { gTell = false; note("block: fade %g %g %g %g outline %g %g %g %g", all[0], all[1], all[2], all[3], all[4], all[5], all[6], all[7]); }
+  if (gTryAt >= 0) all[gTryAt] = gTry[gTryAt];
+}
+
 // --- commands ------------------------------------------------------------------------------------
 
 typedef HRESULT(STDMETHODCALLTYPE* PresentCall)(IDXGISwapChain*, UINT, UINT);
@@ -221,6 +236,12 @@ static void command(IDXGISwapChain* chain) {
     sscanf(line + 5, "%199s %d", name, &gFilm);
     gFilmName = name;
     gFilmAt = 0;
+  }
+  else if (!strncmp(line, "room ", 5)) gRoom = atoi(line + 5);
+  else if (!strcmp(line, "block")) gTell = true;
+  else if (!strncmp(line, "try ", 4)) { // try -1, or try 5 0.5
+    gTryAt = atoi(line + 4);
+    if (gTryAt >= 0 && gTryAt < 8) gTry[gTryAt] = (float)atof(line + 6);
   }
   else if (!strcmp(line, "time")) timesStart();
   else if (!strncmp(line, "times ", 6)) timesLine(line + 6);

@@ -89,8 +89,21 @@ const sizeOf = (bytes) => { const picture = bytes && pictures.decode(bytes); ret
 // How much of a picture's width and height is filled, in percent.
 function filled(bytes) {
   const picture = pictures.decode(bytes);
+  for (let i = 3; i < picture.data.length; i += 4) if (picture.data[i] < 40) picture.data[i] = 0; // faint ones at an edge
   const box = pictures.used(picture);
   return box && [Math.round((100 * (box.x1 - box.x0)) / picture.width), Math.round((100 * (box.y1 - box.y0)) / picture.height)];
+}
+
+// Smaller, and still sharp: a black line on white, and edges stay solid.
+function shrinking() {
+  const line = { width: 300, height: 300, data: Buffer.alloc(300 * 300 * 4, 255) };
+  for (let y = 0; y < 300; y++) for (let x = 150; x < 154; x++) line.data.fill(0, (y * 300 + x) * 4, (y * 300 + x) * 4 + 3);
+  const small = pictures.shrink(line, 100);
+  const at = (x, y) => small.data[(y * 100 + x) * 4];
+  check('a thin line stays dark', [at(48, 50) > 230, at(50, 50) < 40, at(53, 50) > 230], [true, true, true]);
+  check('solid to the edge', [0, 99].every((x) => [0, 99].every((y) => small.data[(y * 100 + x) * 4 + 3] === 255)), true);
+  const past = pictures.shrink(line, 100, { left: -300, top: 0, edge: 600 });
+  check('empty past the edge', [past.data[(20 * 100 + 40) * 4 + 3], past.data[(20 * 100 + 60) * 4 + 3], past.data[(70 * 100 + 60) * 4 + 3]], [0, 255, 0]);
 }
 
 // --- cutting --------------------------------------------------------------------------------------
@@ -147,7 +160,7 @@ async function cutting() {
   avatars.saveImage('88', drawing(420, 420, [100, 20, 300, 400]));
   const before = shape(avatars.imageFor('88', 60));
   for (let i = 0; i < 60 && shape(avatars.imageFor('88', 60))[1] === 420; i++) await new Promise((done) => setTimeout(done, 50));
-  check('a small avatar', [before, shape(avatars.imageFor('88', 60)), shape(avatars.imageFor('88', 420)), shape(avatars.imageFor('88'))], [['png', 420, 420], ['png', 150, 150], ['png', 420, 420], ['png', 420, 420]]);
+  check('a small avatar', [before, shape(avatars.imageFor('88', 60)), shape(avatars.imageFor('88', 420)), shape(avatars.imageFor('88'))], [['png', 420, 420], ['png', 60, 60], ['png', 420, 420], ['png', 420, 420]]);
 }
 
 // --- item pictures -------------------------------------------------------------------------------
@@ -173,12 +186,22 @@ async function items() {
   const hat = await thumbs.thumbnail('asset', '1001', 420, 420, 8);
   check('a hat', [hat.ok, Boolean(hat.soon), sizeOf(hat.bytes), filled(hat.bytes)], [true, false, [420, 420], [57, 57]]);
   check('from the 700 px picture', asked, ['assets 1001 700x700']);
-  check('its small one', sizeOf((await thumbs.thumbnail('asset', '1001', 150, 150, 8)).bytes), [150, 150]);
+  const less = async (edge) => sizeOf((await thumbs.thumbnail('asset', '1001', edge, edge, 8)).bytes)[0];
+  check('its small ones', [await less(110), await less(150), await less(180), await less(250), await less(300)], [150, 150, 250, 250, 420]);
   check('asked for once', asked.length, 1);
 
   asked.length = 0;
   for (const [id, type] of [['1002', 18], ['1003', 2], ['1004', 0]]) check(`type ${type} as on Roblox`, (await thumbs.thumbnail('asset', id, 420, 420, type)).bytes.equals(source), true);
   check('at the size asked for', asked, ['assets 1002 420x420', 'assets 1003 420x420', 'assets 1004 420x420']);
+
+  // Pictures cut before 3.1.0 stay until the sharper one is there.
+  const soft = drawing(420, 420, [10, 10, 410, 410]);
+  for (const size of [420, 150]) fs.writeFileSync(cacheFile(`asset-1050-cut-${size}.png`), soft);
+  const kept = await thumbs.thumbnail('asset', '1050', 420, 420, 8);
+  check('the old cut one first', [kept.bytes.equals(soft), kept.soon], [true, true]);
+  await until(() => fs.existsSync(cacheFile('asset-1050-cut2-150.png')) && !fs.existsSync(cacheFile('asset-1050-cut-150.png')));
+  const sharper = await thumbs.thumbnail('asset', '1050', 420, 420, 8);
+  check('then the new one', [sharper.bytes.equals(soft), Boolean(sharper.soon), fs.existsSync(cacheFile('asset-1050-cut-420.png'))], [false, false, false]);
 
   // A page of items with pictures from before.
   asked.length = 0;
@@ -189,9 +212,9 @@ async function items() {
   const page = await Promise.all(ids.map((id) => thumbs.thumbnail('asset', id, 420, 420, 41)));
   check('three are new at once', page.map((one) => Boolean(one.soon)), [false, false, false, true, true, true, true, true, true]);
   check('the others from before', page.slice(3).every((one) => one.bytes.equals(old)), true);
-  check('three questions so far', asked.length, 3);
+  check('three questions, or the next has begun', asked.length === 3 || asked.length === 4, true);
   most = 0;
-  await until(() => fs.existsSync(cacheFile('asset-1104-cut-420.png')));
+  await until(() => fs.existsSync(cacheFile('asset-1104-cut2-420.png')));
   check('then one after the other', [most, asked.length], [1, 5]);
 
   // Packages: Roblox's picture until the engine has drawn one.
@@ -201,7 +224,7 @@ async function items() {
   check('a package', Boolean((await thumbs.thumbnail('bundle', '77', 420, 420)).soon), false);
   able = true;
   check('a better one soon', Boolean((await thumbs.thumbnail('bundle', '77', 420, 420)).soon), true);
-  await until(() => fs.existsSync(cacheFile('bundle-77-figure-150.png')));
+  await until(() => fs.existsSync(cacheFile('bundle-77-figure2-150.png')));
   const figure = await thumbs.thumbnail('bundle', '77', 420, 420);
   check('drawn once', [Boolean(figure.soon), draws, filled(figure.bytes)], [false, 1, [52, 90]]);
 
@@ -275,7 +298,7 @@ async function heads() {
 
 // --- drawing with the engine -----------------------------------------------------------------------------------
 
-// A zip with one stored file, as downloads/client-files.zip has the shaders.
+// A zip with one stored file, as downloads/game-files.zip has the shaders.
 function zipOf(name, data) {
   const local = Buffer.alloc(30);
   local.writeUInt32LE(0x04034b50, 0);
@@ -327,8 +350,8 @@ async function drawingThem() {
   painter.start({ port: 80, typeOf: (id) => ({ 61: 8, 62: 28 }[id] || 0) });
   check('without the program', painter.state().why, 'Server/RCCService.exe is missing.');
   fs.writeFileSync(path.join(root, 'Server', 'RCCService.exe'), 'stand-in');
-  check('without the game files', [await until(() => /client-files/.test(painter.state().why || '')), painter.on()], [true, false]);
-  fs.writeFileSync(path.join(root, 'downloads', 'client-files.zip'), zipOf('Client/shaders/shaders_glsl.pack', Buffer.from('RBXS and so on')));
+  check('without the game files', [await until(() => /game-files/.test(painter.state().why || '')), painter.on()], [true, false]);
+  fs.writeFileSync(path.join(root, 'downloads', 'game-files.zip'), zipOf('Client/shaders/shaders_glsl.pack', Buffer.from('RBXS and so on')));
   painter.set({});
   check('with them', [await until(() => painter.on()), painter.state().why], [true, null]);
 
@@ -506,6 +529,7 @@ async function addresses() {
 
 (async () => {
   try {
+    shrinking();
     await cutting();
     await items();
     itemFiles();

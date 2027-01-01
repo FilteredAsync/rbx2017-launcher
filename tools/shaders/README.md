@@ -52,6 +52,11 @@ floor. Reflections are made at half size and get softer the further away the
 mirrored thing is (`hlsl/mirrorblur.hlsl`); `hlsl/final.hlsl` puts them back onto
 full size without going over edges.
 
+While a level is on, the client draws no dark lines along the edges of parts:
+the DLL gives it the numbers of its own `Lighting.Outlines = false`. Where the
+client smooths edges itself, a pixel there has several samples of different
+surfaces; `hlsl/seams.hlsl` gives each one the light of its own.
+
 When the level changes, the game says so at the bottom right for two seconds, the
 way it does for its own graphics quality (`src/toast.cpp`).
 
@@ -91,6 +96,30 @@ once the player says so (`Launcher/dlss.js`, which also has its version, size an
 checksum), and the driver takes only files that NVIDIA signed. `DLSS` in
 lib/shaders.js on the server takes the switch away from everybody.
 
+## Resolution
+
+For slow cards: at 75 or 50 percent the world is drawn smaller than the window
+and enlarged right before the interface, which stays sharp. It works with the
+level off, and a level or a pack then works at the smaller size too. At 100
+percent none of it runs. Not together with DLSS, which wants the window's size.
+
+`src/scale.cpp` gives each picture as large as the window that the game draws the
+world into a small twin and puts that in its place: as a target, for shaders, for
+copies, in viewports, and in the constant that tells full-screen draws the size
+of their target (the client reads its depth by pixel number when it has several
+samples; with the wrong size its corner shade lands in the wrong place). The
+client puts the world onto the window's picture in one draw. Right after that one
+`hlsl/enlarge.hlsl` fills the window: smoother along the edges of parts, sharper
+across them.
+
+If the client does anything else, or memory is short, it gets its own pictures
+back, and the status says `scale=50 other` or `memory` instead of `ok`. Names and
+signs in the world belong to the world, so small text on them gets harder to read.
+
+To check a change here, compare the shading at 50 percent with 100 percent in
+the same view, with 4 samples and the client's own corner shade on, which it only
+is while frames come fast enough.
+
 ## Talking to the launcher
 
 `RADON_SHADERS_FILE` names a small text file the DLL looks at twice a second;
@@ -118,12 +147,58 @@ one that needs more than 20 ms on the card is left out. Keep the head to what
 Wine's compiler knows (it has no `isnan`). The launcher asks `CheckEffect` in the
 DLL, from a process of its own, when an effect is imported.
 
+## Shader packs
+
+Whole shaders of ours in one file, `NAME.radonfx`, for the people we hand it to.
+A pack builds on a level: its passes take the place of the level's own ones or
+come after them, and can draw into pictures of their own. The player imports the
+file under Settings > Theme and picks it like a level.
+
+    node pack.js key              once: makes our key
+    node pack.js build FOLDER     FOLDER/pack.json and its shaders -> one signed file
+    node pack.js show FILE        what is in one
+
+Only packs signed with our key load. The private half is `config/shader-pack-key.pem`:
+never commit or share it, and keep a copy, or no new packs can be made for the
+launchers that are out. The public half is `Launcher/effects/pack-key.txt`; commit
+it, and run `build.py` after it changed, as it is built into the DLL. Without that
+file there are no packs and the launcher shows nothing of them.
+
+The DLL checks the signature itself and uses the bytes it checked
+(`src/pack.cpp`); the launcher's own check (`Launcher/shaderpack.js`, which has the
+format) is only for a clear message. A pack holds compiled compute shaders, names
+and numbers, and nothing the processor runs. When one does not load within 10
+seconds, needs more than 100 ms a frame on the card or finds no room there, the
+level it builds on is drawn and the launcher says why.
+
+`packs/example` is a small one. `pack.json`:
+
+| | |
+| --- | --- |
+| `id`, `name`, `author`, `version`, `about` | the id is what makes a file a new version of a pack |
+| `base` | the level it builds on: `low`, `medium`, `high` or `rays` |
+| `picture` | a PNG or JPEG for the launcher, 512 KB at most |
+| `sliders` | 8 at most: `name`, `min`, `max`, `value`, and `use`, its name in the shaders |
+| `targets` | pictures of its own: `size` (`"1/4"` of the picture, or `"512x512"`), `format` (`r8` `rg8` `rgba8` `r16f` `rg16f` `rgba16f` `rg11b10f` `r32f`), `keep` for the last frame's as `NAME.last` |
+| `passes` | `file`, `instead` or `after` a pass of the level, the pictures `in` and `out`; `once`: only when the pictures are new |
+
+`STEPS` and `PICTURES` in `pack.js` have the names of the level's passes and
+pictures. A pass with `instead` draws into the level's own pictures and reads what
+that one read unless it says something else; one with `after` draws into the
+pack's, and after `final` also into `Now`, the finished picture. Everything in
+`in` is there under its name (`Clouds.last` as `CloudsLast`), what it draws into as
+`Out` and `Out2`, together with all of `hlsl/common.hlsli` and `HISTORY` (0: the
+pictures of the last frame are empty). When the block in `common.hlsli`, a name or
+a picture's meaning changes so that older packs break, raise `API` in `pack.cpp`
+and `shaderpack.js`.
+
 ## Tests
 
 `--tests` builds a DLL with commands in it (`src/tests.cpp`) and `standin.exe`
 next to it (`test/standin.cpp`), a small program that draws like the client: for
 Wine, old cards, a second device and many sizes. With the DLL that ships it needs
 the client's own sky shader, `kinds.py PACK --sky FILE`; that file stays on your PC.
+`--pack-key FILE` builds one that takes the packs of another key.
 
 ## Whose it is
 

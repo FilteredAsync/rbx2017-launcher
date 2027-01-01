@@ -1,7 +1,7 @@
 {
   "name": "robloxclient-launcher",
   "productName": "Radon Player",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Play on the 2017 client.",
   "author": "Radon",
   "main": "main.js",
@@ -57,7 +57,9 @@
       "studiowatch.js",
       "embed.js",
       "guard.js",
+      "helper.js",
       "shaders.js",
+      "shaderpack.js",
       "dlss.js",
       "folders.js",
       "effects/**/*",

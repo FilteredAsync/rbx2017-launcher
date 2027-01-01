@@ -97,7 +97,12 @@ async function run() {
   check('the R$ page', [page.status, /Earn ROBUX/.test(page.text), page.text.includes('https://www.example.com/signup?by=PhonePat'), /on the phone yet/.test(page.text)], [200, true, true, false]);
   const saved = cookie;
   cookie = '';
-  check('the R$ page for a guest', /Sign up to earn ROBUX/.test((await call('GET', M, '/upgrades/robux')).text), true);
+  const phone = { 'User-Agent': 'Mozilla/5.0 (Linux; Android 8.0) ROBLOX Android App' };
+  check('the R$ page for a guest', /Sign up to earn ROBUX/.test((await call('GET', M, '/upgrades/robux', undefined, phone)).text), true);
+  // The PC client's purchase prompt opens these in an Internet Explorer window, without cookies.
+  const window = async (route) => { const got = await call('GET', M, route, undefined, { 'User-Agent': 'Mozilla/4.0 (compatible; MSIE 7.0; Windows NT 10.0)' }); return [got.status, (got.text.match(/<h1>([^<]*)/) || [])[1]]; };
+  check('the PC client\'s Robux page', await window('/Upgrades/Robux.aspx'), [200, 'Buying Robux isn&#39;t allowed']);
+  check('and its Builders Club page', await window('/Upgrades/BuildersClubMemberships.aspx'), [200, 'Builders Club isn&#39;t for sale here']);
   cookie = saved;
 
   // The editor waits for everything before it saves.

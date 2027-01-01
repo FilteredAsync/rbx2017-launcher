@@ -35,7 +35,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATES = os.path.join(ROOT, 'packaging', 'server')
 # Never packed, wherever they turn up.
 NEVER = {'host-key.txt', 'roblox-api-key.txt', '.roblosecurity', 'client.json', 'host.json', 'session.json', 'moved.json',
-         'accounts.json', 'local-users.json', 'studio-secret.txt', 'menu-music.mp3', 'update-signing-key.pem', 'default-server.txt'}
+         'accounts.json', 'local-users.json', 'studio-secret.txt', 'menu-music.mp3', 'update-signing-key.pem', 'shader-pack-key.pem', 'default-server.txt'}
 TREES = {
     'Server': ['Server/Regshot-1.9.0', 'Server/battest.bat', 'Server/roblox-auto-patcher.exe', 'Server/gameserver - Copy.lua',
                'Server/content/place.before-localhost.rbxlx', 'Server/content/place.rbxlx.orig', 'Server/content/*.bak',

@@ -108,6 +108,14 @@ local fine, problem = pcall(function()
 	useRate()
 	showLevel()
 	spawn(function()
+		-- The client keeps its last 1000 downloads in memory, though they are on
+		-- the disk too: 100 are enough, 20 to 30 MB less in a big game.
+		wait(20)
+		pcall(function()
+			game:GetService("ContentProvider"):SetCacheSize(100)
+		end)
+	end)
+	spawn(function()
 		while wait(0.25) do
 			look()
 		end

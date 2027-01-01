@@ -32,6 +32,7 @@ const games = require('./games');
 const gamethumbs = require('./gamethumbs');
 const places = require('./places');
 const { xmlEscape } = require('./placefile');
+const net = require('net');
 const publicnet = require('./publicnet');
 const robux = require('./robux');
 const scriptmodes = require('./scriptmodes');
@@ -62,8 +63,10 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
 
   // The address Studio used to reach us ("localhost." for local and proxied
   // players), so cookies and links stay on the host Studio already talks to.
-  // Always plain http: Studio's web view loads the start page over https and
-  // accepts any certificate, but its own downloads and uploads may not.
+  // On localhost. always plain http: Studio's web view loads the start page over
+  // https and accepts any certificate, but its own downloads and uploads may not.
+  // A Studio set up for the public name (tools/patch-2017-domain.js) keeps the
+  // scheme it came with: https, unless somebody chose otherwise.
   // Studio trusts only its own domain, "localhost." with the dot (anything
   // else fails its "trust check"); WinINet drops the dot from Host, so it
   // goes back on here.
@@ -76,7 +79,9 @@ module.exports = function studioRoutes({ send, sendUtf8, sendFile, sendJson, jso
   function baseUrl(ctx) {
     let host = requestHost(ctx).replace(/[^A-Za-z0-9.:\-\[\]]/g, '') || 'localhost.';
     host = host.replace(/(^|\.)localhost(?=:\d+$|$)/i, '$1localhost.');
-    return `http://${host}`;
+    const own = ctx.publicHost && !ctx.req.headers['x-forwarded-host'];
+    const secure = own && String(ctx.req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
+    return `${secure ? 'https' : 'http'}://${host}`;
   }
 
   // Like Roblox's own: for the whole domain (".localhost." covers the
@@ -618,7 +623,7 @@ pcall(function() history:SetEnabled(true) end)
   // scripts for Play Solo as the server does for its players. No login: it
   // gives back what it was sent, and SpecialService is the same for everyone.
   //   GET  asset/?radon=special&placeId=[&all=1][&docs=1]   an rbxmx (Studio only fetches objects from an asset's address): the
-  //                               game's Luau switch, SpecialService's version and what to look for in scripts (JSON),
+  //                               game's switches (Luau, On: SpecialService), SpecialService's version and what to look for in scripts (JSON),
   //                               with all=1 also its two scripts, with docs=1 also the reference (JSON, specialservice/docs.js)
   //   POST studio/api/translate   { placeId, classes: [the newer classes the game uses], scripts: [text, ...] }
   //                               -> { scripts: [{ text (none: runs as it is), service, problems }] }
@@ -629,6 +634,7 @@ pcall(function() history:SetEnabled(true) end)
     const code = (type, name, text) => item(type, `<string name="Name">${name}</string><ProtectedString name="Source">${xmlEscape(text)}</ProtectedString>`);
     const parts = [
       item('BoolValue', `<string name="Name">Luau</string><bool name="Value">${Boolean(place && place.luau)}</bool>`),
+      item('BoolValue', `<string name="Name">On</string><bool name="Value">${Boolean(place && scriptmodes.isOn(places.universeOf(place.placeId), places.get(places.universeOf(place.placeId)) || place))}</bool>`),
       item('StringValue', `<string name="Name">Version</string><string name="Value">${scriptmodes.VERSION}-${specialservice.version()}</string>`),
       item('StringValue', `<string name="Name">Signs</string><string name="Value">${xmlEscape(JSON.stringify(scriptmodes.studioSigns()))}</string>`),
     ];
@@ -838,29 +844,33 @@ pcall(function() history:SetEnabled(true) end)
     const loopback = /^(?:127\.|::1$|::ffff:127\.)/.test(String(ctx.remote));
     // Through the VPS relay (lib/publicnet.js): its name, which forwards the game ports.
     const host = loopback ? '127.0.0.1' : (ctx.publicHost || core.tailscaleIPv4() || String(server.address || '').split(':')[0] || '127.0.0.1');
-    const base = baseUrl(ctx);
-    const joinScriptUrl = `${base}/game/join.php?placeid=${place.placeId}&ip=${encodeURIComponent(host)}&port=${server.gamePort}`
-      + `&id=${account.userId}&user=${encodeURIComponent(account.name)}`;
-    // joinScriptUrl gives the same details, signed (the game client's way).
-    const gameId = cloudJobId(place.placeId, server.startedAt);
-    const joinScript = {
-      ClientPort: 0, MachineAddress: host, ServerPort: server.gamePort, PingUrl: '', PingInterval: 0,
-      UserName: account.name, SeleniumTestMode: false, UserId: account.userId, SuperSafeChat: false,
-      CharacterAppearance: `${base}/v1.1/avatar-fetch/?placeId=${place.placeId}&userId=${account.userId}`,
-      ClientTicket: 'TeamCreate', GameId: gameId, PlaceId: Number(place.placeId), MeasurementUrl: '',
-      WaitingForCharacterGuid: gameId, BaseUrl: `${base}/`, ChatStyle: 'ClassicAndBubble', VendorId: 0,
-      ScreenShotInfo: '', VideoInfo: '', CreatorId: place.owner ? place.owner.userId : 1, CreatorTypeEnum: 'User',
-      MembershipType: 'None', AccountAge: 365, CookieStoreFirstTimePlayKey: 'rbx_evt_ftp', CookieStoreFiveMinutePlayKey: 'rbx_evt_fmp',
-      CookieStoreEnabled: false, IsRobloxPlace: false, GenerateTeleportJoin: false, IsUnknownOrUnder13: false,
-      SessionId: '', DataCenterId: 0, UniverseId: Number(place.placeId), FollowUserId: 0, BrowserTrackerId: 0,
-      CountryCode: 'US', GameChatType: 'AllUsers',
-    };
-    // Studio's Team Create code reads "status" and then the join details from
-    // "settings" (MachineAddress, ServerPort, UserName, ClientTicket...); it
-    // crashes when they are missing.
-    answer(2, {
-      jobId: gameId, joinScriptUrl, authenticationUrl: `${base}/Login/Negotiate.ashx`, authenticationTicket: 'TeamCreate',
-      settings: joinScript,
+    // The game's engine takes an address, not a name.
+    Promise.resolve(net.isIP(host) ? host : publicnet.ipv4Of(host)).then((found) => {
+      const address = found || host;
+      const base = baseUrl(ctx);
+      const joinScriptUrl = `${base}/game/join.php?placeid=${place.placeId}&ip=${encodeURIComponent(address)}&port=${server.gamePort}`
+        + `&id=${account.userId}&user=${encodeURIComponent(account.name)}`;
+      // joinScriptUrl gives the same details, signed (the game client's way).
+      const gameId = cloudJobId(place.placeId, server.startedAt);
+      const joinScript = {
+        ClientPort: 0, MachineAddress: address, ServerPort: server.gamePort, PingUrl: '', PingInterval: 0,
+        UserName: account.name, SeleniumTestMode: false, UserId: account.userId, SuperSafeChat: false,
+        CharacterAppearance: `${base}/v1.1/avatar-fetch/?placeId=${place.placeId}&userId=${account.userId}`,
+        ClientTicket: 'TeamCreate', GameId: gameId, PlaceId: Number(place.placeId), MeasurementUrl: '',
+        WaitingForCharacterGuid: gameId, BaseUrl: `${base}/`, ChatStyle: 'ClassicAndBubble', VendorId: 0,
+        ScreenShotInfo: '', VideoInfo: '', CreatorId: place.owner ? place.owner.userId : 1, CreatorTypeEnum: 'User',
+        MembershipType: 'None', AccountAge: 365, CookieStoreFirstTimePlayKey: 'rbx_evt_ftp', CookieStoreFiveMinutePlayKey: 'rbx_evt_fmp',
+        CookieStoreEnabled: false, IsRobloxPlace: false, GenerateTeleportJoin: false, IsUnknownOrUnder13: false,
+        SessionId: '', DataCenterId: 0, UniverseId: Number(place.placeId), FollowUserId: 0, BrowserTrackerId: 0,
+        CountryCode: 'US', GameChatType: 'AllUsers',
+      };
+      // Studio's Team Create code reads "status" and then the join details from
+      // "settings" (MachineAddress, ServerPort, UserName, ClientTicket...); it
+      // crashes when they are missing.
+      answer(2, {
+        jobId: gameId, joinScriptUrl, authenticationUrl: `${base}/Login/Negotiate.ashx`, authenticationTicket: 'TeamCreate',
+        settings: joinScript,
+      });
     });
     return true;
   }
@@ -1047,6 +1057,12 @@ pcall(function() history:SetEnabled(true) end)
     // Team Test (several Studios testing on a server) is not set up here.
     [/^teamtest\/(\d{1,15})\/runninggames\/?$/i, (ctx) => sendJson(ctx, 200, { games: [] })],
     [/^teamtest\/(\d{1,15})\/stopgame\/?$/i, (ctx) => sendJson(ctx, 200, {})],
+    // Team Create's heads of the people in the place (150 px, square).
+    [/^thumbnail\/avatar-headshot\/?$/i, (ctx) => {
+      const id = core.decimal(String(ctx.queryLower.userid || ''));
+      if (!id) return sendJson(ctx, 400, { Final: false, RetryUrl: '' });
+      return sendJson(ctx, 200, { Url: `${baseUrl(ctx)}/headshot-thumbnail/image?userId=${id}&width=150&height=150&format=png`, Final: true, RetryUrl: '' });
+    }],
     [/^badges\/list-badges-for-place\/json\/?$/i, (ctx) => sendJson(ctx, 200, { GameBadges: [], FinalPage: true })],
     // Team Create chat (Studio, on the localhost. names): off. The phone's
     // chat (chat.<domain>, lib/mobilechat.js) is on.

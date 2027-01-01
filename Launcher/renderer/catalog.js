@@ -4,9 +4,9 @@
 // categories, filters, sorts and pages), an item's page, and inventories.
 // The avatar page and trades use the cards and the purchase dialog too.
 
-const thumbOf = (item) => (item.kind === 'bundle'
-  ? `${UI.NET}bundle-thumbnail/image?bundleId=${encodeURIComponent(item.id)}&width=420&height=420`
-  : `${UI.NET}asset-thumbnail/image?assetId=${encodeURIComponent(item.id)}&width=420&height=420`);
+const thumbOf = (item, size) => (item.kind === 'bundle'
+  ? `${UI.NET}bundle-thumbnail/image?bundleId=${encodeURIComponent(item.id)}&width=${size}&height=${size}`
+  : `${UI.NET}asset-thumbnail/image?assetId=${encodeURIComponent(item.id)}&width=${size}&height=${size}`);
 
 function itemPicture(item, className) {
   const img = el('img');
@@ -14,8 +14,9 @@ function itemPicture(item, className) {
   img.loading = 'lazy';
   img.decoding = 'async';
   img.addEventListener('error', () => img.remove());
-  img.src = thumbOf(item);
-  return add(el('span', className || 'item-card-thumb'), img);
+  const box = add(el('span', className || 'item-card-thumb'), img);
+  UI.whenSized(box, (pixels) => { img.src = thumbOf(item, UI.sizeFrom([150, 250, 420], pixels)); });
+  return box;
 }
 
 // What buying a card's item means: the item, or the package a body part is from.

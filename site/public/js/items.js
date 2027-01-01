@@ -13,8 +13,9 @@
     ['leftarms', T('Left Arms')], ['rightlegs', T('Right Legs')], ['leftlegs', T('Left Legs')], ['gear', T('Gear')],
   ];
 
-  function pictureUrl(item) {
-    return '/api/' + (item.kind === 'bundle' ? 'bundle' : 'asset') + '-thumb/' + encodeURIComponent(item.id);
+  function pictureUrl(item, pixels) {
+    var size = R.sizeFrom([150, 250, 420], pixels);
+    return '/api/' + (item.kind === 'bundle' ? 'bundle' : 'asset') + '-thumb/' + encodeURIComponent(item.id) + (size === 420 ? '' : '/' + size);
   }
 
   function picture(item, className) {
@@ -23,7 +24,7 @@
     img.alt = '';
     img.loading = 'lazy';
     img.decoding = 'async';
-    img.src = pictureUrl(item);
+    R.whenSized(box, function (pixels) { img.src = pictureUrl(item, pixels); });
     img.addEventListener('error', function () { img.remove(); });
     box.appendChild(img);
     return box;

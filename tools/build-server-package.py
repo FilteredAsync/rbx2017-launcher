@@ -23,7 +23,7 @@ OUT = os.path.join(ROOT, 'share', 'RobloxServer.zip')
 PREFIX = 'RobloxServer/'
 # Never packaged, wherever they are.
 PERSONAL = {'host-key.txt', 'roblox-api-key.txt', '.roblosecurity', 'client.json', 'host.json',
-            'menu-music.mp3', 'server.pid', 'dedicated.pid', 'update-signing-key.pem'}
+            'menu-music.mp3', 'server.pid', 'dedicated.pid', 'update-signing-key.pem', 'shader-pack-key.pem'}
 
 # Moving this server to another PC (tools/build-server-installer.py): these
 # come along too, with the games, accounts and saves.
@@ -140,11 +140,11 @@ def collect(move=False):
     add_file(os.path.join(TEMPLATES, 'README-SERVER.txt'), 'README-SERVER.txt')
     add_file(os.path.join(TEMPLATES, 'setup-server.ps1'), 'setup-server.ps1')
     # The game files the server hands to new players (tools/build-client-files.py).
-    if os.path.isfile(os.path.join(ROOT, 'downloads', 'client-files.zip')):
-        for name in ('client-files.zip', 'client-files.json'):
+    if os.path.isfile(os.path.join(ROOT, 'downloads', 'game-files.zip')):
+        for name in ('game-files.zip', 'game-files.json'):
             add_file(os.path.join(ROOT, 'downloads', name), 'downloads/' + name)
     else:
-        print('note: no downloads/client-files.zip (run tools/build-client-files.py); players with the small Setup.exe cannot get game files from this server')
+        print('note: no downloads/game-files.zip (run tools/build-client-files.py); players with the small Setup.exe cannot get game files from this server')
     # Roblox Studio for players' launchers (tools/build-client-files.py studio).
     if os.path.isfile(os.path.join(ROOT, 'downloads', 'studio-files.zip')):
         for name in ('studio-files.zip', 'studio-files.json'):

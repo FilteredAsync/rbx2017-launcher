@@ -1,13 +1,13 @@
 -- Radon's plugin for Roblox Studio 2017.
 --
--- 2017 only runs Lua 5.1 as it was then. The server translates scripts that
--- use more (Webserver/node/lib/scriptmodes.js) before a game's servers run
--- them; this plugin does the same for Play Solo and Run in Studio, and puts
--- the two marks on scripts:
---   --!luau        the script is written in Luau
---   --!backports   Lua, with the functions Roblox added after 2017
--- Its window SpecialService (Window.lua) makes newer instances, sets their
--- properties, and has the reference of everything Radon adds.
+-- 2017 only runs Lua 5.1 as it was then. With SpecialService turned on, the
+-- server translates scripts that use more (Webserver/node/lib/scriptmodes.js)
+-- before a game's servers run them; this plugin does the same for Play Solo and
+-- Run in Studio. The switch is a BoolValue in ServerStorage, so it is saved and
+-- published with the place. Off, only scripts that ask for it by their first
+-- line (--!luau, --!backports) are translated.
+-- Its window (Window.lua) makes newer instances, sets their properties, and has
+-- the reference of everything Radon adds.
 --
 -- While a place is open, changed scripts go to the server and their
 -- translations are kept in the plugin's settings. Pressing Play makes a copy
@@ -24,6 +24,7 @@ local POST = BASE:gsub("^https?://localhost%.?/", "http://127.0.0.1/")
 local KEY = "RadonScripts"
 local NOTE = "--[[Radon: translated for this test. Change it after Stop.]] "
 local PLACES = {"Workspace", "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer", "Lighting", "Chat"}
+local SWITCH = "SpecialService"
 local LUAU = {luau = true, strict = true, nonstrict = true, nocheck = true, native = true, optimize = true}
 
 -- The mark of a script and where its line starts and ends. Comments and empty
@@ -45,6 +46,17 @@ end
 local kept = PLUGIN:GetSetting(KEY)
 if type(kept) ~= "table" or type(kept.texts) ~= "table" then kept = {texts = {}} end
 if type(kept.signs) ~= "table" then kept.signs = {sure = {}, quoted = {}, words = {"--!", "-- !", "SpecialService"}} end
+
+-- The place's switch. One that was never set here is what the game's page says.
+local function switch()
+	local object = game:GetService("ServerStorage"):FindFirstChild(SWITCH)
+	return object and object:IsA("BoolValue") and object or nil
+end
+local function isOn()
+	local object = switch()
+	if object then return object.Value end
+	return kept.on == game.PlaceId and game.PlaceId > 0
+end
 
 -- The newer classes a script uses, into a set.
 local function classesIn(source, into)
@@ -111,6 +123,11 @@ local function usesService(source)
 	return source:find('WaitForChild("SpecialService")', 1, true) ~= nil
 end
 
+-- Whether a script is translated while the switch is off.
+local function asksItself(source)
+	return firstMark(source) ~= nil or (source:sub(1, 10) == "--[[2017]]" and usesService(source))
+end
+
 -- A set of classes as a list, and as a text that goes into a script's key: the
 -- same script is translated anew when the game starts to use another class.
 local function listOf(classes)
@@ -173,6 +190,12 @@ end
 local function test()
 	local late, needsService, changed = {}, false, {}
 	local all, classes, round = scripts()
+	local on = isOn()
+	if not on then
+		local asking = false
+		for _, object in ipairs(all) do asking = asking or asksItself(object.Source) end
+		if not asking then return end
+	end
 	if next(classes) then needsService = true end
 	-- What it looks like is drawn in a folder in front of its other children
 	-- (Webserver/node/lib/scriptmodes.js, addLooks).
@@ -191,7 +214,7 @@ local function test()
 	for _, object in ipairs(all) do
 		local source = object.Source
 		if usesService(source) then needsService = true end
-		if #list > 0 or kept.luau or asks(source) then
+		if (on or asksItself(source)) and (#list > 0 or kept.luau or asks(source)) then
 			local known = kept.texts[keyOf(source, classText)]
 			if known then
 				if known.service then needsService = true end
@@ -254,57 +277,23 @@ end
 
 local seen = {}      -- script -> {source, key}
 local toolbar = PLUGIN:CreateToolbar("Radon")
-local luauButton = toolbar:CreateButton("Luau", "Write the selected scripts in Luau", "rbxasset://textures/Radon/Luau.png")
-local newerButton = toolbar:CreateButton("Newer functions", "Keep the selected scripts in Lua, with functions Roblox added after 2017", "rbxasset://textures/Radon/Newer.png")
-local Selection = game:GetService("Selection")
+local specialButton = toolbar:CreateButton("SpecialService", "Turn newer instances, newer functions and Luau on or off for this place", "rbxasset://textures/Radon/Special.png")
+local told = {} -- script -> true: said that it needs the switch
 
-local function selected()
-	local list = {}
-	for _, object in ipairs(Selection:Get()) do
-		if object:IsA("LuaSourceContainer") then list[#list + 1] = object end
-	end
-	return list
+local function showSwitch()
+	specialButton:SetActive(isOn())
 end
 
-local function markOf(object)
-	local mark = firstMark(object.Source)
-	return mark and (LUAU[mark] and "luau" or mark == "backports" and mark) or nil
+local function turn(on)
+	local object = switch() or Instance.new("BoolValue")
+	object.Name, object.Value, object.Parent = SWITCH, on, game:GetService("ServerStorage")
+	game:GetService("ChangeHistoryService"):SetWaypoint("SpecialService " .. (on and "on" or "off"))
+	told = {}
+	showSwitch()
+	print("Radon: SpecialService is " .. (on and "on. Scripts can use newer instances, newer functions and Luau." or "off. Scripts run as they did in 2017."))
+	if game.PlaceId > 0 then print("Radon: players get this when you publish.") end
 end
-
-local function showMarks()
-	local list = selected()
-	local luau, newer = #list > 0, #list > 0
-	for _, object in ipairs(list) do
-		local mark = markOf(object)
-		luau, newer = luau and mark == "luau", newer and mark == "backports"
-	end
-	luauButton:SetActive(luau)
-	newerButton:SetActive(newer)
-end
-
-local function toggle(mark)
-	local list = selected()
-	if #list == 0 then
-		showMarks()
-		return warn("Radon: select one or more scripts in the Explorer first.")
-	end
-	local all = true
-	for _, object in ipairs(list) do all = all and markOf(object) == mark end
-	for _, object in ipairs(list) do
-		local source = object.Source
-		if markOf(object) then
-			local _, from, to = firstMark(source)
-			source = source:sub(1, from - 1) .. source:sub(to + 1)
-		end
-		object.Source = all and source or "--!" .. mark .. "\n" .. source
-	end
-	game:GetService("ChangeHistoryService"):SetWaypoint(all and "Remove mark" or "Mark scripts")
-	showMarks()
-end
-
-luauButton.Click:connect(function() toggle("luau") end)
-newerButton.Click:connect(function() toggle("backports") end)
-Selection.SelectionChanged:connect(showMarks)
+specialButton.Click:connect(function() turn(not isOn()) end)
 
 local function save()
 	PLUGIN:SetSetting(KEY, kept)
@@ -320,12 +309,13 @@ end
 
 -- The window: SpecialService itself reads and writes the newer instances
 -- there, under a name that keeps it from doing anything else.
-local windowButton = toolbar:CreateButton("SpecialService", "Insert a ProximityPrompt or another newer instance, change it, and look things up", "rbxasset://textures/Radon/Special.png")
+local windowButton = toolbar:CreateButton("Newer instances", "Insert a ProximityPrompt or another newer instance, change it, and look things up", "rbxasset://textures/Radon/Newer.png")
 local window, toggleWindow
 function toggleWindow()
 	window = window or require(script.Window)({
 		plugin = PLUGIN,
 		toggle = function() toggleWindow() end,
+		inserted = function() if not isOn() then turn(true) end end, -- (what is inserted needs it)
 		special = function()
 			if not kept.service and not getService() then return nil end
 			local module = Instance.new("ModuleScript")
@@ -345,11 +335,23 @@ windowButton.Click:connect(function() toggleWindow() end)
 
 -- The switch on the game's page, and a newer SpecialService or translator
 -- after a server update.
+local opened = nil -- the published place whose page was asked first
 local function lookUp()
 	local model = fetch(false)
 	if not model then return end
 	local changed = kept.luau ~= model.Luau.Value
 	kept.luau = model.Luau.Value
+	if model:FindFirstChild("On") and game.PlaceId > 0 then
+		local on = model.On.Value and game.PlaceId or nil
+		changed = changed or kept.on ~= on
+		kept.on = on
+		-- Changed on the page since this file was published.
+		if opened ~= game.PlaceId and switch() and switch().Value ~= model.On.Value then
+			switch().Value = model.On.Value
+			print("Radon: SpecialService is " .. (model.On.Value and "on" or "off") .. ", as on the game's page.")
+		end
+		opened = game.PlaceId
+	end
 	if kept.version ~= model.Version.Value or #kept.signs.sure == 0 then
 		kept.signs = Http:JSONDecode(model.Signs.Value)
 		kept.texts, kept.service, kept.client, kept.version = {}, nil, nil, model.Version.Value
@@ -410,6 +412,21 @@ local function round()
 		count = count + 1
 		if count % 400 == 0 then wait() end
 	end
+	if not isOn() then
+		local names = {}
+		for _, object in ipairs(all) do
+			local before = seen[object]
+			local known = before and before.key and kept.texts[before.key]
+			if known and (known.text or known.service) and not told[object] and not asksItself(before.source) then
+				told[object] = true
+				names[#names + 1] = object.Name
+			end
+		end
+		if #names > 0 then
+			local more = #names > 3 and " and " .. #names - 3 .. " more" or ""
+			warn("Radon: " .. table.concat(names, ", ", 1, math.min(3, #names)) .. more .. (#names > 1 and " use" or " uses") .. " something newer than 2017. Turn on SpecialService (PLUGINS) to run " .. (#names > 1 and "them." or "it."))
+		end
+	end
 	-- (Also when an earlier try to get it failed.)
 	if needsService and not kept.service then
 		if not getService() then pause = tick() + 5 end
@@ -456,6 +473,7 @@ spawn(function()
 	local asked, place = -100, nil
 	while true do
 		if not RunService:IsRunning() then
+			showSwitch() -- (undone, or changed in the Explorer)
 			-- (A published place gets its ID a moment after the plugins load.)
 			if tick() - asked > 20 or place ~= game.PlaceId then
 				asked, place = tick(), game.PlaceId

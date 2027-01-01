@@ -508,6 +508,8 @@ textarea.text-input + .form-buttons { margin-top: 9px; }
 .effect-sliders { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 24px; margin: 8px 0 0 24px; }
 .effect-sliders label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
 .effect-sliders input { flex: 0 1 130px; min-width: 60px; }
+.packs { border-bottom: 1px solid var(--line); }
+.pack-picture { display: block; width: 256px; max-width: calc(100% - 24px); margin: 6px 0 0 24px; border-radius: var(--r); }
 
 /* ---- avatar ---- */
 .avatar-layout { display: flex; align-items: flex-start; gap: 15px; }
