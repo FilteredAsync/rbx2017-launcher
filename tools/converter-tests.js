@@ -335,6 +335,164 @@ test('own rules: a file read in pieces', [], () => {
   assert.strictEqual(kept.output.length, big.length + 1);
 });
 
+// --- rules as code (lib/rulescript.js, rulecode.js, scriptclasses.js) ---
+const item = (className, name, props = '', inside = '') => `<Item class="${className}" referent="R${name}"><Properties><string name="Name">${name}</string>${props}</Properties>${inside}</Item>`;
+const script = (name, source, className = 'Script', props = '') => item(className, name, `${props}<ProtectedString name="Source"><![CDATA[${source}]]></ProtectedString>`);
+const placeOf = (...items) => Buffer.from(`<roblox version="4">${item('Workspace', 'Workspace', '', items.join(''))}${item('Players', 'Players')}</roblox>`, 'utf8');
+const coded = (code, input) => {
+  const checked = converterrules.clean({ id: 1, code });
+  assert.ok(!checked.error, checked.error);
+  const { output, results: [result] } = converterrules.apply(input, [checked.rule], { samples: 25 });
+  return Object.assign(result, { output, source: (name) => placefile.scriptsOf(output).find((one) => one.path.endsWith(name)).source, rule: checked.rule });
+};
+const ENABLED = `Replacing = {".Enabled"}
+From = {"Scripts*"} -- Script, LocalScript and ModuleScript
+
+function (Input)
+   if classOf(Input) == "Scripts*" then
+      if setTo(Input) then
+         return ".Disabled = not (" .. setTo(Input) .. ")"
+      end
+      return "not .Disabled"
+    end
+end`;
+
+test('rule code: the class decides what is replaced', ['2017'], () => {
+  const rule = `Replacing = {".Enabled"}\nFrom = {"Scripts*"}\n\nfunction (Input)\n   if classOf(Input) == "Scripts*" then\n      return "ReplacementString"\n    end\nend`;
+  const input = placeOf(item('Tool', 'Sword', '<bool name="Enabled">true</bool>'), script('Other', ''), script('Main', 'script.Parent.Other.Enabled = true\nscript.Parent.Sword.Enabled = true\nthing.Enabled = true -- .Enabled\nprint(".Enabled")'));
+  const result = coded(rule, input);
+  assert.strictEqual(result.source('Main'), 'script.Parent.Other.ReplacementString = true\nscript.Parent.Sword.Enabled = true\nthing.Enabled = true -- .Enabled\nprint(".Enabled")');
+  assert.deepStrictEqual([result.hits, result.left, result.leftSamples[0].line, result.leftSamples[0].why], [1, 1, 3, 'its class is not known']);
+  assert.deepStrictEqual([result.samples[0].line, result.samples[0].target, result.samples[0].path], [1, 'Script', 'Workspace.Main']);
+});
+
+test('rule code: a script\'s Enabled becomes Disabled the right way round', ['2017'], () => {
+  const input = placeOf(script('Other', '', 'LocalScript'), item('Folder', 'Lamps', '', item('PointLight', 'Lamp')), script('Main', [
+    'local o = script.Parent:WaitForChild("Other")', 'o.Enabled = true', 'o.Enabled=a and b', 'if o.Enabled then o.Enabled = not o.Enabled end', 'for _, v in pairs(workspace:GetDescendants()) do',
+    '  if v:IsA("Script") or v:IsA("LocalScript") then v.Enabled = false elseif v:IsA("PointLight") then v.Enabled = false end', 'end', 'print(script.Enabled == true, o.EnabledAt)',
+    'for _, v in pairs(workspace.Lamps:GetChildren()) do v.Enabled = true end', 'Instance.new("ScreenGui").Enabled = true',
+  ].join('\n')));
+  const result = coded(ENABLED, input);
+  assert.deepStrictEqual(result.source('Main').split('\n'), [
+    'local o = script.Parent:WaitForChild("Other")', 'o.Disabled = not (true)', 'o.Disabled = not (a and b)', 'if (not o.Disabled) then o.Disabled = not (not (not o.Disabled)) end', 'for _, v in pairs(workspace:GetDescendants()) do',
+    '  if v:IsA("Script") or v:IsA("LocalScript") then v.Disabled = not (false) elseif v:IsA("PointLight") then v.Enabled = false end', 'end', 'print((not script.Disabled) == true, o.EnabledAt)',
+    'for _, v in pairs(workspace.Lamps:GetChildren()) do v.Enabled = true end', 'Instance.new("ScreenGui").Enabled = true',
+  ]);
+  assert.strictEqual(result.hits, 7);
+  assert.strictEqual(result.left, 0);
+});
+
+test('rule code: texts that set a value, and what the answer may be', ['2017'], () => {
+  const input = placeOf(script('Main', 'script.Enabled  =  true\nscript.Enabled = false\nlocal a = script.Enabled\nscript.Enabled, a = true, false\nscript.Name = "x"\nscript:Destroy()'));
+  const both = coded('Replacing = {".Enabled = true", ".Enabled = false"}\nfunction (Input)\n  if Input == ".Enabled = true" then return ".Disabled = false" end\n  return ".Disabled = true"\nend', input);
+  assert.strictEqual(both.source('Main').split('\n').slice(0, 4).join('|'), 'script.Disabled = false|script.Disabled = true|local a = script.Enabled|script.Enabled, a = true, false');
+  // A whole assignment can't stand where the value is read.
+  const read = coded('Replacing = {".Enabled"}\nfunction (Input) return ".Disabled = false" end', input);
+  assert.strictEqual(read.source('Main').split('\n')[2], 'local a = script.Enabled');
+  assert.deepStrictEqual([read.hits, read.left, read.leftSamples[0].why], [2, 2, 'it is only read here']);
+  // A name alone, code around the object, another call, nothing.
+  const answer = (text, replacing = '.Enabled') => coded(`Replacing = {"${replacing}"}\nfunction (Input) return ${JSON.stringify(text)} end`, input).source('Main').split('\n');
+  assert.strictEqual(answer('Archivable')[2], 'local a = script.Archivable');
+  assert.strictEqual(answer('get(.Parent, "Enabled")')[2], 'local a = get(script.Parent, "Enabled")');
+  assert.strictEqual(answer('true')[2], 'local a = true');
+  assert.strictEqual(answer('game.Debris:AddItem(.Parent)', ':Destroy()')[5], 'game.Debris:AddItem(script.Parent)');
+  assert.strictEqual(answer('', '.Name')[4], '');
+  assert.strictEqual(answer(".Name = 'y'", '.Name')[4], "script.Name = 'y'");
+});
+
+test('rule code: valueOf is the value in the file', ['2017'], () => {
+  const input = placeOf(item('Part', 'Door', '<float name="Transparency">0.25</float><token name="Material">256</token><Vector3 name="size"><X>1</X><Y>2</Y><Z>3</Z></Vector3>'), script('Off', '', 'Script', '<bool name="Disabled">true</bool>'),
+    script('Main', 'local d = workspace.Door\nprint(d.Transparency, d.Material, d.Size, d.Name, d.Reflectance, script.Parent.Off.Enabled)'));
+  const rule = 'Replacing = {".Transparency", ".Material", ".Size", ".Name", ".Reflectance", ".Enabled"}\nfunction (Input)\n  return "." .. type(valueOf(Input)) .. " " .. tostring(valueOf(Input))\nend';
+  assert.strictEqual(coded(rule.replace('return "."', 'return "--[["').replace('tostring(valueOf(Input))', 'tostring(valueOf(Input)) .. "]]"'), input).source('Main').split('\n')[1],
+    'print(--[[number 0.25]], --[[userdata Enum.Material.Plastic]], --[[userdata 1, 2, 3]], --[[string Door]], --[[nil nil]], --[[boolean false]])');
+});
+
+test('rule code: properties of objects', ['2017'], () => {
+  const input = placeOf(item('Part', 'Door', '<float name="Transparency">0.25</float><Vector3 name="size"><X>1</X><Y>2</Y><Z>3</Z></Vector3><bool name="Anchored">false</bool>'),
+    item('WedgePart', 'Roof', '<float name="Transparency">0</float><bool name="Anchored">true</bool>'), item('ParticleEmitter', 'Fire', '<Content name="Texture"><url>rbxassetid://123</url></Content><bool name="Enabled">true</bool>'),
+    item('Decal', 'Sign', '<Content name="Texture"><url>http://www.roblox.com/asset/?id=1234&amp;x=123</url></Content>'), script('Main', 'x.Transparency = 1'));
+  const text = (code) => { const result = coded(code, input); return Object.assign(result, { text: result.output.toString('utf8') }); };
+  const half = text('Replacing = {".Transparency"}\nFrom = {"Part*"}\nfunction (Input)\n  if valueOf(Input) > 0 then return valueOf(Input) * 2 end\nend');
+  assert.ok(half.text.includes('<float name="Transparency">0.5</float>') && half.text.includes('<float name="Transparency">0</float>') && half.text.includes('x.Transparency = 1'));
+  assert.deepStrictEqual([half.hits, half.samples[0].before, half.samples[0].after, half.samples[0].path], [1, 'Transparency = 0.25', 'Transparency = 0.5', 'Workspace.Door']);
+  assert.ok(text('Replacing = {".Size"}\nFrom = {"BasePart"}\nNamed = {"Do*"}\nfunction (Input)\n  local s = valueOf(Input)\n  return Vector3.new(s.X + 1, s.Y, s.Z)\nend').text.includes('<Vector3 name="size"><X>2</X><Y>2</Y><Z>3</Z></Vector3>'));
+  const other = text('Replacing = {".Anchored = true"}\nFrom = {"BasePart"}\nfunction () return ".CanCollide = false" end');
+  assert.ok(other.hits === 1 && other.text.includes('<bool name="CanCollide">false</bool>') && !other.text.includes('<bool name="Anchored">true</bool>') && other.text.includes('<bool name="Anchored">false</bool>'));
+  const asset = text('Replacing = {"123"}\nFrom = {"ParticleEmitter", "Decal"}\nfunction () return "456" end');
+  assert.ok(asset.hits === 2 && asset.text.includes('rbxassetid://456') && asset.text.includes('?id=1234&amp;x=456'), asset.text);
+  assert.ok(text('Replacing = {".ClassName"}\nFrom = {"WedgePart"}\nfunction () return "CornerWedgePart" end').text.includes('<Item class="CornerWedgePart" referent="RRoof">'));
+  assert.ok(!text('Replacing = {".Parent"}\nFrom = {"Decal"}\nfunction () return ".Parent = nil" end').text.includes('Sign'));
+  assert.match(text('Replacing = {".Sped"}\nFrom = {"Part"}\nfunction () return 1 end').error, /Part has no Sped/);
+  assert.match(text('Replacing = {".Anchored"}\nFrom = {"Part"}\nfunction () return "maybe" end').error, /needs true or false/);
+});
+
+test('rule code: what a class with a star means', ['2017'], () => {
+  const { fits } = require(path.join(lib, 'rulecode'));
+  const api = apidump.get('2017');
+  const which = (pattern) => ['Script', 'LocalScript', 'ModuleScript', 'Part', 'MeshPart', 'SpawnLocation', 'ParticleEmitter', 'PointLight', 'Lighting', 'TextLabel', 'TextButton', 'ScreenGui'].filter((name) => fits(name, pattern, api)).join(' ');
+  assert.strictEqual(which('Scripts*'), 'Script LocalScript ModuleScript');
+  assert.strictEqual(which('Script*'), which('Scripts*'));
+  assert.strictEqual(which('Script'), 'Script');
+  assert.strictEqual(which('Part*'), 'Part MeshPart SpawnLocation');
+  assert.strictEqual(which('BasePart'), 'Part MeshPart SpawnLocation');
+  assert.strictEqual(which('Lights*'), 'PointLight');
+  assert.strictEqual(which('Text*'), 'TextLabel TextButton');
+  assert.strictEqual(which('*Gui'), 'ScreenGui');
+  assert.strictEqual(which('*').split(' ').length, 12);
+});
+
+test('rule code: mistakes are told with their line', [], () => {
+  const wrong = (code) => converterrules.clean({ code }).error;
+  assert.match(wrong(''), /empty/);
+  assert.match(wrong('Replacing = {".a"}\nfunction (Input)\n  return 1'), /^Line 3: “end” is missing/);
+  assert.match(wrong('Replace = {".a"}\nfunction () end'), /^Line 1: there is no setting Replace; did you mean Replacing/);
+  assert.match(wrong('function () end'), /Replacing is missing/);
+  assert.match(wrong('Replacing = {".a"}'), /needs its function/);
+  assert.match(wrong('Replacing = {".a"}\nfunction (Input)\n  return require("fs")\nend'), /^Line 3: there is no “require” here/);
+  const input = placeOf(script('Main', 'a.Name = 1'));
+  assert.match(coded('Replacing = {".Name"}\nfunction (Input)\n  while true do end\nend', input).error, /^line 3: this never seems to end/);
+  assert.match(coded('Replacing = {".Name"}\nfunction (Input)\n  return valueOf(Input) + 1\nend', input).error, /^line 3: \+ needs numbers, not nil/);
+  assert.match(coded('Replacing = {".Name"}\nfunction (Input) return {} end', input).error, /returned a table/);
+  assert.deepStrictEqual(coded('Replacing = {".Name"}\nfunction (Input) print(Input, objectOf(Input), setTo(Input)) end', input).printed, ['.Name a 1']);
+});
+
+test('rule code: objects named like the property, copies, and earlier rules', ['2017'], () => {
+  const inner = item('LocalScript', 'Climb', '<ProtectedString name="Source"><![CDATA[script.Enabled.Value = true\nscript.Parent.Name = "x"]]></ProtectedString>', item('BoolValue', 'Enabled'));
+  const input = placeOf(item('Smoke', 'Gone', '', script('Lost', 'script.Enabled = true')), inner,
+    item('Script', 'Main', '<ProtectedString name="Source"><![CDATA[script.Give.Enabled = true\nscript.Enabled = false]]></ProtectedString>', script('Give', 'script.Parent.Enabled = true', 'LocalScript')));
+  const result = coded(ENABLED, input);
+  assert.strictEqual(result.source('Climb').split('\n')[0], 'script.Enabled.Value = true');
+  assert.strictEqual(result.leftSamples[0].why, 'it is an object of that name');
+  assert.strictEqual(result.source('Workspace.Main'), 'script.Give.Disabled = not (true)\nscript.Disabled = not (false)');
+  // The script inside another is handed out: its parent is not that script then.
+  assert.strictEqual(result.source('Main.Give'), 'script.Parent.Enabled = true');
+  // An object an earlier rule removed does not shift the ones after it.
+  const rules = ['Replacing = {".Parent"}\nFrom = {"Smoke"}\nfunction () return ".Parent = nil" end', ENABLED].map((code, i) => converterrules.clean({ id: i + 1, code }).rule);
+  const both = converterrules.apply(input, rules);
+  assert.ok(!both.output.includes('Gone'));
+  assert.strictEqual(placefile.scriptsOf(both.output).find((one) => one.path === 'Workspace.Main').source, 'script.Give.Disabled = not (true)\nscript.Disabled = not (false)');
+});
+
+test('rule code: CRLF and letters outside ASCII stay as they are', ['2017'], () => {
+  const input = placeOf(script('Main', '-- é ☃\r\nscript.Enabled = true -- ü\r\nprint("é")\r\n'));
+  assert.strictEqual(coded(ENABLED, input).output.toString('utf8').includes('-- é ☃\r\nscript.Disabled = not (true) -- ü\r\nprint("é")\r\n'), true);
+  assert.ok(coded('Replacing = {"é"}\nfunction () return "ö" end', input).output.toString('utf8').includes('-- ö ☃\r\n'));
+});
+
+test('rule code: the old forms become code that does the same', ['2017'], () => {
+  const as = (raw) => converterrules.clean(Object.assign({ id: 3, name: 'Mine', games: ['2060'] }, raw)).rule;
+  assert.deepStrictEqual(as({ kind: 'script', script: '*', find: '.Enabled = true', replace: '.Disabled = false', when: 'before' }), {
+    id: 3, name: 'Mine', on: true, games: ['2060'], when: 'before', kind: 'code',
+    code: 'Replacing = {".Enabled = true"}\nFrom = {"Scripts*"}\nExact = true\n\nfunction (Input)\n  return ".Disabled = false"\nend',
+  });
+  assert.strictEqual(as({ kind: 'script', find: 'a', replace: 'b', when: 'after' }).when, 'after');
+  const named = placeOf(script('Main', 'log("x", 12)'));
+  assert.strictEqual(coded(as({ kind: 'script', regex: true, find: 'log\\((?<text>"\\w+"), ([0-9(]+)\\)', replace: '$2.$<text>.$9$$' }).code, named).source('Main'), '12."x".$9$');
+  const again = as(as({ kind: 'add', parent: 'ServerStorage', scriptClass: 'ModuleScript', scriptName: 'M', source: 'local t = [[a]]\nreturn t[t[1]]\n' }));
+  assert.strictEqual(coded(again.code, named).source('ServerStorage.M'), 'local t = [[a]]\nreturn t[t[1]]\n');
+});
+
 test('a method taken as a value goes through its helper', ['2017'], () => {
   const out = convert('local a = pcall(m.GetPivot, m)\nlocal b = pcall(S.HasTag, S, part, "x")\ntask.defer(w.SendMessage, w, "Go", 1, 2)\nlocal c = pcall(a.b().GetPivot, a.b())');
   assert.ok(out.includes('pcall(__rbx2017.GetPivot, m)'), out);

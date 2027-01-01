@@ -111,7 +111,8 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
   }
 
   // What one rule would change in a game's file (/manage, "Try it"), after
-  // the rules that run before it -> { hits, error, samples }.
+  // the rules that run before it -> { hits, error, samples, left, leftSamples,
+  // printed }.
   function tryRule(bytes, rule, { steps = null, placeId = null, universeId = null } = {}) {
     let { xml } = rbxbinary.placeXml(bytes);
     const game = ownFixes(xml, steps);
@@ -124,7 +125,8 @@ module.exports = function placeconvert({ assetBytes, log = () => {} }) {
       xml = placefile.convertPlace(xml, { universeId, engine: ENGINE, steps, gameFixes: game.scripts }).output;
     }
     const [result] = converterrules.apply(converterrules.apply(xml, earlier).output, [rule], { samples: 25 }).results;
-    return { hits: result.hits, error: result.error, samples: result.samples };
+    const { hits, error, samples, left, leftSamples, printed } = result;
+    return { hits, error, samples, left, leftSamples, printed };
   }
 
   const queue = [];

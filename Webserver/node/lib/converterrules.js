@@ -6,8 +6,47 @@
 //
 //   data/converter-rules.json   { "nextId": n, "rules": [rule] }, applied in order
 //
-//   rule = { id, name, on, games: [placeId] (empty: every game),
-//            when: "before" | "after" the built-in steps, kind, ...its fields }
+//   rule = { id, name, on, games: [placeId] (empty: every game), kind: "code",
+//            when: "before" | "after" the built-in steps (from the code), code }
+//
+// The code is a small Lua (lib/rulescript.js): settings, then one function
+// that gets each text the rule looks for and returns what to put there (nil:
+// it stays).
+//
+//   Replacing   the texts. ".Enabled" is a property or a method in the code;
+//               ".Enabled = true" a property set to that; anything else is text
+//   From        classes to look in, "Scripts*" when left out. Scripts: their
+//               code. Other objects: their properties
+//   Named       names of those objects ("Door*")
+//   Properties  true: the properties of scripts too, not their code
+//   Exact       true: the texts letter by letter, also inside words and strings
+//   Regex       true: the texts are regular expressions; their groups come
+//               after Input in the function
+//   After       true: after the built-in steps, not before them
+//   Adding, Into, Name   a class of script, a service and a name instead of
+//               Replacing: the function returns the code of a new script
+//
+//   classOf(Input)   what the object is that the property belongs to
+//   valueOf(Input)   that property's value in the file
+//   setTo(Input)     in a script: the code it is set to, nil when it is read
+//   objectOf(Input)  the code of the object, or its name
+//
+// A * in a class means the ones like it too (see "fits"). What a script does
+// with objects made while the game runs is not always known (classOf gives
+// nil, lib/scriptclasses.js). In a script, what the function returns may be
+// a property (".Disabled"), a whole assignment (".Disabled = false") or code
+// around the object ("not .Disabled": not door.Disabled). Of an object it is
+// the property's new value, or ".Name" or ".Name = value" for another one;
+// ".Parent = nil" removes the object and .ClassName is its class.
+//
+// A rule "before" sees the file as it was uploaded, so what it writes may be
+// Luau; the converter still lowers it.
+//
+//   apply(xml, rules, { samples }) -> { output, results: [{ id, name, hits, error, samples, left, printed }] }
+//
+// Rules made before 2027 were forms of five kinds; "written" turns them into
+// code. apply still takes those kinds for the converter's own fixes for
+// single games (lib/gamefixes/):
 //
 //   kind "script"    script (names, "" for every script), find, replace, regex
 //   kind "property"  className, name, property, value
@@ -15,16 +54,9 @@
 //   kind "class"     className, name, newClass
 //   kind "add"       parent (a service), scriptClass, scriptName, source
 //
-// Names take * for any text ("Door*") and commas between several. className
-// may be a base class (BasePart). A rule "before" sees the file as it was
-// uploaded, so what it writes may be Luau; the converter still lowers it.
-//
-//   apply(xml, rules, { samples }) -> { output, results: [{ id, name, hits, error, samples }] }
-//
-// The converter's own fixes for single games (lib/gamefixes/) are such rules
-// too, with two fields a host's rule cannot have: "at", the full path of the
-// object the rule's one is in, and "xml" (with "add"), any <Item>s to put
-// there. "unless": not added when the file has this text.
+// with two fields of their own: "at", the full path of the object the rule's
+// one is in, and "xml" (with "add"), any <Item>s to put there. "unless": not
+// added when the file has this text.
 
 const fs = require('fs');
 const path = require('path');
@@ -32,15 +64,20 @@ const vm = require('vm');
 const core = require('./core');
 const apidump = require('./apidump');
 const placefile = require('./placefile');
+const rulecode = require('./rulecode');
+const rulescript = require('./rulescript');
+const { ScriptTypes } = require('./scriptclasses');
+const { TOKEN, PROPS, SOURCE, propsEnd, elementOf, setProperty, cdata, toBytes, fromBytes, escapeXml, unescapeXml } = require('./placeprops');
 
 const FILE = core.rootPath('Webserver', 'node', 'data', 'converter-rules.json');
 const MAX_RULES = 200;
 const MAX_CODE = 100000;
+const MAX_RULE = 500000; // a rule's code, which may hold a whole script
 const REGEX_MS = 1500; // for one script; a pattern that takes longer is stopped
 const KINDS = ['script', 'property', 'remove', 'class', 'add'];
-const PARENTS = ['ServerScriptService', 'ReplicatedFirst', 'ReplicatedStorage', 'StarterGui', 'StarterPack', 'StarterPlayerScripts', 'StarterCharacterScripts', 'Workspace', 'ServerStorage'];
 const NESTED = new Set(['StarterPlayerScripts', 'StarterCharacterScripts']); // in StarterPlayer, not at the top
-const SCRIPTS = ['Script', 'LocalScript', 'ModuleScript'];
+const { PARENTS, SCRIPTS } = rulecode;
+const RULES_MS = 120000; // for one rule in one game
 
 // --- the list -------------------------------------------------------------------------
 
@@ -51,15 +88,39 @@ const WORD = /^[A-Za-z_]\w{0,63}$/;
 // A rule from a request or the file -> { rule } or { error }.
 function clean(raw) {
   if (!raw || typeof raw !== 'object') return { error: 'That is not a rule.' };
-  if (!KINDS.includes(raw.kind)) return { error: 'Pick what the rule does.' };
   const rule = {
     id: Number(raw.id) > 0 ? Math.floor(Number(raw.id)) : 0,
     name: line(raw.name, 60),
     on: raw.on !== false,
     games: [...new Set((Array.isArray(raw.games) ? raw.games : []).map(String).filter((id) => /^\d{1,15}$/.test(id)))].slice(0, 200),
-    when: raw.when === 'after' ? 'after' : 'before',
-    kind: raw.kind,
+    when: 'before',
+    kind: 'code',
   };
+  if (raw.kind === 'code' || raw.code !== undefined) {
+    rule.code = code(raw.code).trimEnd();
+  } else {
+    const old = formRule(raw);
+    if (old.error) return old;
+    if (!rule.name) rule.name = titleOf(old.rule);
+    rule.code = written(old.rule);
+  }
+  if (!rule.code.trim()) return { error: 'The rule is empty.' };
+  if (rule.code.length > MAX_RULE) return { error: 'That rule is too long.' };
+  let program;
+  try {
+    program = rulecode.read(rule.code);
+  } catch (error) {
+    return { error: error.message.replace(/^./, (c) => c.toUpperCase()) };
+  }
+  if (program.after) rule.when = 'after';
+  if (!rule.name) rule.name = program.about.slice(0, 60);
+  return { rule };
+}
+
+// A rule of before 2027, as its form sent it -> { rule } or { error }.
+function formRule(raw) {
+  if (!KINDS.includes(raw.kind)) return { error: 'The rule is empty.' };
+  const rule = { kind: raw.kind, when: raw.when === 'after' ? 'after' : 'before' };
   if (rule.kind === 'script') {
     Object.assign(rule, { script: line(raw.script, 200), find: code(raw.find), replace: code(raw.replace), regex: raw.regex === true });
     if (!rule.find) return { error: 'Type what to find.' };
@@ -96,8 +157,65 @@ function clean(raw) {
       if (api && !api.hasClass(rule.newClass)) return { error: `2017 has no class ${rule.newClass}.` };
     }
   }
-  if (!rule.name) rule.name = titleOf(rule);
   return { rule };
+}
+
+// The groups of a regular expression: their names, '' for one without.
+function groupsOf(find) {
+  const names = [];
+  for (let i = 0, set = false; i < find.length; i++) {
+    if (find[i] === '\\') i++;
+    else if (set) set = find[i] !== ']';
+    else if (find[i] === '[') set = true;
+    else if (find[i] === '(') { const named = /^\(\?<(\w+)>/.exec(find.slice(i, i + 80)); if (named || find[i + 1] !== '?') names.push(named ? named[1] : ''); }
+  }
+  return names;
+}
+
+// Such a rule as code that does the same.
+function written(rule) {
+  const { literal } = rulescript;
+  const texts = (list) => `{${list.map(literal).join(', ')}}`;
+  const put = (settings, value, args = 'Input') => `${settings.filter(Boolean).join('\n')}\n\nfunction (${args})\n  return ${value}\nend`;
+  const after = rule.when === 'after' && 'After = true';
+  if (rule.kind === 'add') return put([`Adding = ${literal(rule.scriptClass)}`, `Into = ${literal(rule.parent)}`, `Name = ${literal(rule.scriptName)}`, after], literal(rule.source), '');
+  if (rule.kind === 'script') {
+    const names = splitNames(rule.script).filter((name) => name !== '*');
+    const settings = [`Replacing = ${texts([rule.find])}`, 'From = {"Scripts*"}', names.length > 0 && names.length === splitNames(rule.script).length && `Named = ${texts(names)}`, rule.regex ? 'Regex = true' : 'Exact = true', after];
+    if (!rule.regex) return put(settings, literal(rule.replace));
+    // "$2, $1" -> b .. ", " .. a
+    const groups = groupsOf(rule.find);
+    const args = groups.map((_, i) => (groups.length < 9 ? 'abcdefgh'[i] : `g${i + 1}`));
+    const parts = [];
+    const say = (text) => { if (!text) return; if (parts.length && parts[parts.length - 1].text !== undefined) parts[parts.length - 1].text += text; else parts.push({ text }); };
+    let at = 0;
+    for (const match of rule.replace.matchAll(/\$(?:(\$)|(&)|(\d{1,2})|<(\w+)>)/g)) {
+      say(rule.replace.slice(at, match.index));
+      at = match.index + match[0].length;
+      const group = match[3] !== undefined ? Number(match[3]) - 1 : match[4] !== undefined ? groups.indexOf(match[4]) : -1;
+      if (match[1]) say('$');
+      else if (match[2]) parts.push({ name: 'Input' });
+      else if (args[group]) parts.push({ name: args[group] });
+      else if (match[3] !== undefined) say(match[0]);
+    }
+    say(rule.replace.slice(at));
+    return put(settings, parts.map((part) => part.name || literal(part.text)).join(' .. ') || '""', ['Input', ...args].join(', '));
+  }
+  // A class meant the ones made from it too.
+  const api = apidump.get('2017');
+  const from = splitNames(rule.className).flatMap((name) => (api && !rulecode.family(name) ? [name, ...[...api.classes.keys()].filter((other) => other !== name && api.isA(other, name))] : [name]));
+  const classes = from.length ? [...new Set(from)] : ['*'];
+  const names = splitNames(rule.objectName);
+  const settings = (property) => [
+    `Replacing = ${texts([`.${property}`])}`, `From = ${texts(classes)}`, names.length > 0 && `Named = ${texts(names)}`,
+    (!from.length || SCRIPTS.some((name) => classes.some((one) => rulecode.fits(name, one, api)))) && 'Properties = true', after,
+  ];
+  if (rule.kind === 'remove') return put(settings('Parent'), '".Parent = nil"');
+  if (rule.kind === 'class') return put(settings('ClassName'), literal(rule.newClass));
+  const plain = /^(?:true|false|-?\d+(?:\.\d+)?)$/.test(rule.value.trim());
+  // (A text that looks like ".Name" would mean another property.)
+  const odd = /^\s*\./.test(rule.value);
+  return put(settings(rule.property), plain ? rule.value.trim() : odd ? literal(`.${rule.property} = ${literal(rule.value)}`) : literal(rule.value));
 }
 
 function titleOf(rule) {
@@ -111,7 +229,8 @@ function titleOf(rule) {
 
 function load() {
   const raw = core.readJsonFile(FILE) || {};
-  const rules = (Array.isArray(raw.rules) ? raw.rules : []).map((entry) => clean(entry).rule).filter((rule) => rule && rule.id);
+  // One that no longer reads is kept as it is: it says so when it runs.
+  const rules = (Array.isArray(raw.rules) ? raw.rules : []).map((entry) => clean(entry).rule || (entry && entry.kind === 'code' && Array.isArray(entry.games) ? entry : null)).filter((rule) => rule && rule.id);
   return { nextId: Math.max(Number(raw.nextId) || 1, 1, ...rules.map((rule) => rule.id + 1)), rules };
 }
 function save(data) {
@@ -120,6 +239,10 @@ function save(data) {
 }
 
 const list = () => load().rules;
+// For /manage: each with a line on what it does.
+function listed() {
+  return list().map((rule) => { let about = ''; try { ({ about } = rulecode.read(rule.code)); } catch (error) { about = error.message; } return Object.assign({ about }, rule); });
+}
 
 // A new rule (no id) or a changed one -> { rule } or { error }.
 function put(raw) {
@@ -168,83 +291,14 @@ function forPlace(placeId) {
 function splitNames(text) {
   return String(text || '').split(',').map((part) => part.trim()).filter(Boolean);
 }
-// "Door*, Gate" -> a test for a name; nothing typed fits every name.
+// "Door*, Gate" (or a list) -> a test for a name; nothing typed fits every name.
 function nameTest(text) {
-  const parts = splitNames(text).map((part) => new RegExp(`^${part.split('*').map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's'));
+  const parts = (Array.isArray(text) ? text : splitNames(text)).map((part) => new RegExp(`^${part.split('*').map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's'));
   return parts.length ? (name) => parts.some((part) => part.test(name)) : () => true;
 }
 function classTest(text, api) {
   const names = splitNames(text);
   return names.length ? (className) => names.some((name) => name === className || Boolean(api && api.isA(className, name))) : () => true;
-}
-
-// The file is read as latin-1, which keeps every byte: names and texts turn
-// into those bytes and back where they are compared or changed.
-const toBytes = (text) => Buffer.from(text, 'utf8').toString('latin1');
-const fromBytes = (text) => Buffer.from(text, 'latin1').toString('utf8');
-const escapeXml = (text) => text.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);
-const unescapeXml = (text) => text.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(lt|gt|amp|quot|apos));/gi, (all, dec, hex, word) => (word ? { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[word.toLowerCase()]
-  : toBytes(String.fromCodePoint(Math.min(0x10ffff, dec ? Number(dec) : parseInt(hex, 16))))));
-
-// --- values -----------------------------------------------------------------------------
-
-const numbers = (text, count) => {
-  const parts = text.split(/[\s,;]+/).filter(Boolean).map(Number);
-  return parts.length === count && parts.every(Number.isFinite) ? parts : null;
-};
-const axes = (names) => (text) => { const list = numbers(text, names.length); return list && names.map((name, i) => `<${name}>${list[i]}</${name}>`).join(''); };
-const whole = (text) => (/^-?\d{1,15}$/.test(text.trim()) ? text.trim() : null);
-const real = (text) => (text.trim() !== '' && Number.isFinite(Number(text)) ? String(Number(text)) : null);
-const rgb = (text) => {
-  const hex = /^#?([0-9a-f]{6})$/i.exec(text.trim());
-  if (hex) return [0, 2, 4].map((at) => parseInt(hex[1].slice(at, at + 2), 16));
-  const list = numbers(text, 3);
-  return list && list.every((part) => part >= 0 && part <= 255) ? list : null;
-};
-// How a value is written per XML type, and what to type for it.
-const WRITE = {
-  bool: [(text) => (/^(?:true|on|yes)$/i.test(text.trim()) ? 'true' : /^(?:false|off|no)$/i.test(text.trim()) ? 'false' : null), 'true or false'],
-  int: [whole, 'a whole number'], int64: [whole, 'a whole number'],
-  float: [real, 'a number'], double: [real, 'a number'],
-  string: [(text) => escapeXml(toBytes(text)), 'text'],
-  Content: [(text) => (text.trim() ? `<url>${escapeXml(toBytes(text.trim()))}</url>` : '<null></null>'), 'a link or an asset ID'],
-  Vector3: [axes(['X', 'Y', 'Z']), 'x, y, z'], Vector2: [axes(['X', 'Y']), 'x, y'],
-  UDim2: [axes(['XS', 'XO', 'YS', 'YO']), 'x scale, x offset, y scale, y offset'], UDim: [axes(['S', 'O']), 'scale, offset'],
-  Color3: [(text) => { const list = rgb(text); return list && ['R', 'G', 'B'].map((name, i) => `<${name}>${list[i] / 255}</${name}>`).join(''); }, 'r, g, b (0 to 255)'],
-  Color3uint8: [(text) => { const list = rgb(text); return list && String(list.reduce((all, part) => all * 256 + Math.round(part), 255)); }, 'r, g, b (0 to 255)'],
-};
-const API_TAGS = { bool: 'bool', int: 'int', int64: 'int64', float: 'float', double: 'double', string: 'string', Content: 'Content', BrickColor: 'int', Vector3: 'Vector3', Vector2: 'Vector2', UDim2: 'UDim2', UDim: 'UDim', Color3: 'Color3' };
-// Parts keep these under another name in the file.
-const FILE_NAMES = { Color: ['Color3uint8', 'Color3uint8'], Size: ['Vector3', 'size'], Shape: ['token', 'shape'] };
-
-// A property's element in an item's properties: [whole text, tag, name].
-function elementOf(props, name) {
-  for (const match of props.matchAll(/<!\[CDATA\[[\s\S]*?\]\]>|<(\w+)\s+name="(\w+)"\s*(?:\/>|>[\s\S]*?<\/\1>)/g)) if (match[2] === name) return match;
-  return null;
-}
-// props with the property set. Throws an Error that says what is wrong with the rule.
-function setProperty(props, className, rule, api) {
-  const part = api ? api.isA(className, 'BasePart') : /Part$|^UnionOperation$/.test(className);
-  const other = part ? FILE_NAMES[rule.property] : null;
-  const found = elementOf(props, rule.property) || (other && elementOf(props, other[1]));
-  const member = api ? api.member(className, rule.property) : null;
-  let tag = found ? found[1] : other ? other[0] : member && member.kind === 'Property' ? API_TAGS[member.type] || (api.enum(member.type) ? 'token' : null) : null;
-  const name = found ? found[2] : other ? other[1] : rule.property;
-  if (!tag) throw new Error(member ? `${className}.${rule.property} can't be set by a rule` : `${className} has no ${rule.property}`);
-  let text;
-  if (tag === 'token') {
-    const items = member && api.enum(member.type);
-    const word = rule.value.trim().split('.').pop();
-    text = /^\d{1,6}$/.test(word) ? word : items && items.has(word) ? String(items.get(word)) : null;
-    if (text === null) throw new Error(`${rule.property} needs an item of ${member ? `Enum.${member.type}` : 'its Enum'}, or its number`);
-  } else {
-    const [write, wanted] = WRITE[tag] || [];
-    if (!write) throw new Error(`${className}.${rule.property} can't be set by a rule`);
-    text = write(rule.value);
-    if (text === null || text === false) throw new Error(`${rule.property} needs ${wanted}`);
-  }
-  const element = `<${tag} name="${name}">${text}</${tag}>`;
-  return found ? props.slice(0, found.index) + element + props.slice(found.index + found[0].length) : props + element;
 }
 
 // --- finding and replacing in a script ----------------------------------------------------
@@ -275,9 +329,6 @@ function replaceIn(source, rule) {
   Object.assign(sandbox, { text: '', out: '' });
   return result;
 }
-const SOURCE = /(<ProtectedString\s+name="Source">)(?:<!\[CDATA\[([\s\S]*?)\]\]>|([^<]*))(<\/ProtectedString>)/;
-const cdata = (text) => (text.includes(']]>') ? escapeXml(text) : `<![CDATA[${text}]]>`);
-
 // The first line that differs, for the "Try it" list.
 function firstChange(before, after) {
   const [one, two] = [before, after].map((text) => text.split('\n'));
@@ -289,41 +340,48 @@ function firstChange(before, after) {
 
 // --- the walk over a file ------------------------------------------------------------------
 
-const TOKEN = /<!\[CDATA\[[\s\S]*?\]\]>|<Item\s+class="([^"]+)"[^>]*>|<\/Item>|<\/roblox>/g;
-const PROPS = /\s*<Properties>/y;
-
-// Where a <Properties> block that starts at "from" ends (before its closing
-// tag), passing over scripts that have the tag in their text. next.script:
-// the next script's start, kept between calls (a file with few scripts would
-// be searched to its end for every object).
-function propsEnd(text, from, next) {
-  for (let at = from; ;) {
-    const end = text.indexOf('</Properties>', at);
-    if (end < 0) return -1;
-    if (next.script < at) next.script = text.indexOf('<![CDATA[', at);
-    if (next.script < 0) next.script = Infinity;
-    if (next.script > end) return end;
-    const close = text.indexOf(']]>', next.script);
-    if (close < 0) return -1;
-    at = close + 3;
-  }
-}
-
 function scriptItem(rule) {
   if (rule.xml) return toBytes(rule.xml);
   return `<Item class="${rule.scriptClass}" referent="RBXRULE${rule.id || 0}"><Properties>${rule.scriptClass === 'ModuleScript' ? '' : '<bool name="Disabled">false</bool>'}`
     + `<string name="Name">${escapeXml(toBytes(rule.scriptName))}</string><ProtectedString name="Source">${cdata(toBytes(rule.source))}</ProtectedString></Properties></Item>`;
 }
 
+// A rule's code, ready to run: { program, classFits, nameFits }. One that adds
+// a script is an "add" rule from here on.
+function programOf(rule, entry, api) {
+  const none = { classFits: () => false, nameFits: () => false };
+  try {
+    const program = rulecode.read(rule.code);
+    program.limit(RULES_MS);
+    if (program.adding) {
+      const source = program.call([], { print: (text) => entry.printed.push(text) });
+      if (typeof source !== 'string') throw new Error('the function has to return the new script\'s code');
+      return Object.assign({ rule: { id: rule.id, kind: 'add', parent: program.into, scriptClass: program.adding, scriptName: program.name, source } }, none);
+    }
+    const fitting = new Map(); // class -> does it fit
+    return {
+      program,
+      classFits: (className) => { if (!fitting.has(className)) fitting.set(className, program.from.some((pattern) => rulecode.fits(className, pattern, api))); return fitting.get(className); },
+      nameFits: nameTest(program.named),
+    };
+  } catch (error) {
+    entry.error = error.message;
+    return Object.assign({ rule: { kind: 'none' } }, none);
+  }
+}
+
 // input: Buffer of an .rbxlx. samples: how many changed places to describe per rule.
 function apply(input, rules, { samples = 0 } = {}) {
   const api = apidump.get('2017');
-  const work = rules.map((rule) => ({
-    rule, id: rule.id, name: rule.name, hits: 0, error: null, samples: [],
-    classFits: classTest(rule.kind === 'script' ? 'Script, LocalScript, ModuleScript' : rule.className, rule.kind === 'script' ? null : api),
-    nameFits: nameTest(rule.kind === 'script' ? rule.script : rule.objectName),
-  }));
-  const results = () => work.map(({ id, name, hits, error, samples: seen }) => ({ id, name, hits, error, samples: seen }));
+  const work = rules.map((rule) => {
+    const entry = { rule, id: rule.id, name: rule.name, hits: 0, error: null, samples: [], left: 0, leftSamples: [], printed: [] };
+    if (rule.kind === 'code') return Object.assign(entry, programOf(rule, entry, api));
+    return Object.assign(entry, {
+      classFits: classTest(rule.kind === 'script' ? 'Script, LocalScript, ModuleScript' : rule.className, rule.kind === 'script' ? null : api),
+      nameFits: nameTest(rule.kind === 'script' ? rule.script : rule.objectName),
+    });
+  });
+  const results = () => work.map(({ id, name, hits, error, samples: seen, left, leftSamples, printed }) => ({ id, name, hits, error, samples: seen, left, leftSamples, printed }));
   if (!work.length) return { output: input, results: [] };
   // A script that is there already (the stored file, converted again) is not added twice.
   const adding = work.filter((entry) => entry.rule.kind === 'add');
@@ -335,11 +393,24 @@ function apply(input, rules, { samples = 0 } = {}) {
     }
   }
   const edits = work.filter((entry) => entry.rule.kind !== 'add');
+  // The objects of the file, for classOf and valueOf in scripts; read when a rule first asks.
+  let tree = null;
+  const objects = () => { if (!tree) tree = rulecode.readTree(placefile.pieces(input)); return tree; };
+  let item = -1; // the number of the <Item> the walk is at
   const stack = []; // { className, name } of the open items
   let skipping = 0; // inside a removed item: how many of its items are open
   const hit = (entry, count, className, name, detail) => {
     entry.hits += count;
     if (entry.samples.length < samples) entry.samples.push(Object.assign({ path: fromBytes([...stack.map((item) => item.name || item.className), name || className].join('.')).slice(-200), className }, detail));
+  };
+  // What a rule's code did with an object or script.
+  const note = (entry, result, className, name) => {
+    entry.hits += result.hits;
+    entry.left += result.count;
+    if (!samples) return;
+    const path = fromBytes([...stack.map((one) => one.name || one.className), name || className].join('.')).slice(-200);
+    for (const [from, to] of [[result.changes, entry.samples], [result.left, entry.leftSamples]]) for (const one of from) if (to.length < samples) to.push(Object.assign({ path, className }, one));
+    entry.printed.push(...result.printed.slice(0, 50 - entry.printed.length));
   };
   // The path of the innermost open item, for rules with "at".
   const pathNow = () => stack.map((item) => item.name || item.className).join('.');
@@ -372,6 +443,7 @@ function apply(input, rules, { samples = 0 } = {}) {
         continue;
       }
       if (match[1] === undefined) continue; // a script's text, not markup
+      item++;
       if (skipping > 0) { skipping++; continue; }
       let className = match[1];
       let tag = match[0];
@@ -392,6 +464,36 @@ function apply(input, rules, { samples = 0 } = {}) {
         // The services themselves stay; only what is in them goes or changes class.
         if ((rule.kind === 'remove' || rule.kind === 'class') && stack.length === 0) continue;
         try {
+          if (entry.program) {
+            const source = entry.program.properties ? null : SOURCE.exec(props);
+            if (!source) {
+              const parent = stack.length ? fromBytes(stack[stack.length - 1].name) : '';
+              const result = rulecode.onObject(entry.program, { props, className, name: shown, parent }, api);
+              if (result.lacks) entry.lacks = result.lacks; else entry.met = true;
+              if (stack.length === 0 && (result.removed || result.className !== className)) continue;
+              note(entry, result, className, name);
+              props = result.props;
+              if (result.className !== className) tag = tag.replace(/class="[^"]+"/, `class="${result.className}"`);
+              ({ className } = result);
+              if (result.removed) { removed = true; break; }
+              continue;
+            }
+            entry.met = true;
+            const before = source[2] !== undefined ? source[2] : unescapeXml(source[3]);
+            // As characters, unless the script's bytes aren't UTF-8.
+            const decoded = fromBytes(before);
+            const utf8 = toBytes(decoded) === before;
+            const at = item;
+            const result = rulecode.onScript(entry.program, utf8 ? decoded : before, {
+              api, samples,
+              types: (text) => new ScriptTypes(text, objects().nodes[at], objects().root, api),
+              valueOf: (node, property) => rulecode.valueIn(objects(), node, property, api),
+            });
+            if (!result) continue;
+            note(entry, result, className, name);
+            if (result.hits) props = props.slice(0, source.index) + source[1] + cdata(utf8 ? toBytes(result.text) : result.text) + source[4] + props.slice(source.index + source[0].length);
+            continue;
+          }
           if (rule.kind === 'remove') {
             hit(entry, 1, className, name, {});
             removed = true;
@@ -447,8 +549,9 @@ function apply(input, rules, { samples = 0 } = {}) {
     if (skipping === 0) out.push(text.slice(from));
     output.push(Buffer.from(out.join(''), 'latin1'));
   }
+  for (const entry of work) if (entry.lacks && !entry.met && !entry.error) entry.error = entry.lacks;
   for (const entry of adding) if (!entry.done) entry.error = `the file has no ${entry.rule.at || entry.rule.parent}`;
   return { output: output.length === 1 ? output[0] : Buffer.concat(output), results: results() };
 }
 
-module.exports = { KINDS, PARENTS, SCRIPTS, clean, list, put, remove, move, forPlace, apply, FILE: path.normalize(FILE) };
+module.exports = { PARENTS, SCRIPTS, clean, list, listed, put, remove, move, forPlace, apply, FILE: path.normalize(FILE) };

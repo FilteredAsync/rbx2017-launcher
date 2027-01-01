@@ -714,4 +714,4 @@ function leftovers(text) {
   return [...found];
 }
 
-module.exports = { lower, leftovers, guardMultipleAssignments, applyEdits, tokenize, Expressions };
+module.exports = { lower, leftovers, guardMultipleAssignments, applyEdits, tokenize, Expressions, matchForward, matchBackward, inExpression };

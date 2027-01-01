@@ -20,7 +20,7 @@ const { setupError } = require('./convertcheck');
 const convertsettings = require('./convertsettings');
 
 const REPORTS_DIR = core.rootPath('Webserver', 'node', 'data', 'convert-reports');
-const CONVERTER_FILES = ['placefile.js', 'luacompat.js', 'luaulower.js', 'attributes.js', 'unionshapes.js', 'gamepatches.js', 'converterrules.js', 'rbxbinary.js', 'apidump.js', 'specialservice/fromplace.js', 'specialservice/rewrite.js', 'specialservice/reference.js'];
+const CONVERTER_FILES = ['placefile.js', 'luacompat.js', 'luaulower.js', 'attributes.js', 'unionshapes.js', 'gamepatches.js', 'converterrules.js', 'rulecode.js', 'rulescript.js', 'scriptclasses.js', 'placeprops.js', 'rbxbinary.js', 'apidump.js', 'specialservice/fromplace.js', 'specialservice/rewrite.js', 'specialservice/reference.js'];
 const MAX_ISSUES = 300;
 
 let version = null;
@@ -62,7 +62,8 @@ function conversionIssues(counts) {
   if (counts.coreGuiSetAside > 0) add('info', 'coregui', 'StarterGui.RobloxGui', 'Saved copy of Roblox UI set aside');
   for (const rule of counts.rules || []) {
     if (rule.error) add('warning', 'rule', '', `Your rule “${rule.name}”: ${rule.error}`);
-    else if (rule.hits > 0) add('info', 'rule', '', `Your rule “${rule.name}”: ${rule.hits} ${rule.hits === 1 ? 'change' : 'changes'}`);
+    else if (rule.hits > 0) add('info', 'rule', '', `Your rule “${rule.name}”: ${rule.hits} ${rule.hits === 1 ? 'change' : 'changes'}${rule.left > 0 ? `, ${rule.left} left alone` : ''}`);
+    else if (rule.own && rule.left > 0) add('info', 'rule', '', `Your rule “${rule.name}” changed nothing, ${rule.left} left alone`);
     else if (rule.own) add('info', 'rule', '', `Your rule “${rule.name}” found nothing to change`);
   }
   for (const key of counts.stepsOff || []) add('info', 'settings', '', `Turned off: ${convertsettings.labelOf(key)}`);

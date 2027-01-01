@@ -20,7 +20,8 @@
 //   GET  /api/manage/converter                  the converter's steps and the server's defaults
 //   POST /api/manage/converter                  { defaults: { step: bool } } (lib/convertsettings.js;
 //                                               a game's own steps: POST /api/places/<id> { converter })
-//   POST /api/manage/converter/rules            { rule }: a new rule of the host's own, or a changed one
+//   POST /api/manage/converter/rules            { rule: { id, name, on, games, code } }: a new rule of the
+//                                               host's own, or a changed one
 //   POST /api/manage/converter/rules/<id>/move  { by: -1 | 1 }   DELETE /api/manage/converter/rules/<id>
 //   POST /api/manage/converter/try              { rule, placeId }: what it would change in that game
 //                                               (all in lib/converterrules.js)
@@ -315,7 +316,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
     else if (ctx.method === 'POST' && action === 'move') result = converterrules.move(ruleId, (await jsonBody(ctx)).by);
     else if (ctx.method === 'DELETE' && ruleId) result = converterrules.remove(ruleId);
     else return sendJson(ctx, 405, { error: 'use POST or DELETE' });
-    return answer(ctx, result.error ? result : Object.assign(result, { rules: converterrules.list() }));
+    return answer(ctx, result.error ? result : Object.assign(result, { rules: converterrules.listed() }));
   }
 
   async function api(ctx, match) {
@@ -367,7 +368,7 @@ module.exports = function manageApi({ send, sendJson, sendFile, jsonBody, placec
       } else if (!reads(ctx)) {
         return sendJson(ctx, 405, { error: 'use GET or POST' });
       }
-      return sendJson(ctx, 200, { steps: convertsettings.STEPS, defaults: convertsettings.defaults(), rules: converterrules.list(), parents: converterrules.PARENTS });
+      return sendJson(ctx, 200, { steps: convertsettings.STEPS, defaults: convertsettings.defaults(), rules: converterrules.listed() });
     }
     if (area === 'converter' && id === 'rules') return rulesApi(ctx, action, extra);
     if (area === 'converter' && id === 'try' && parts.length === 2) {
