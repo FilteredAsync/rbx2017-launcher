@@ -162,14 +162,14 @@ function receive(job, body) {
 // only in the game's own log.
 const flagged = (event) => event.userId > 0 && (event.sure || !['report', 'paused'].includes(event.action));
 
-// The answer to a game server. kicks: [{ userId, reason }].
-function reply(kicks) {
+// The answer to a game server. kicks: [{ userId, reason }]; show: lib/flowers.js poll().
+function reply(kicks, show = []) {
   const kick = [];
   for (const entry of kicks || []) {
     const userId = Number(entry && entry.userId);
     if (Number.isSafeInteger(userId) && userId !== 0) kick.push({ userId, reason: text(entry.reason, 200) || "You can't play here right now." });
   }
-  return JSON.stringify({ kick });
+  return JSON.stringify(show.length ? { kick, show } : { kick });
 }
 
 module.exports = { CHECKS, MODES, SENSITIVITY: Object.keys(SENSITIVITY), DEFAULTS, KINDS, ACTIONS, BODY_LIMIT, clean, settingsFor, script, receive, flagged, players, systems, reply };

@@ -31,6 +31,37 @@ end
 -- batch, every 15 s) names players to kick, e.g. ones banned meanwhile.
 -- The first one waits: the web server only knows this server once it is up.
 local queue, sending, sentAt, nextPoll, failures = {}, nil, tick() + 6, tick() + 10, 0
+
+-- A Flowers Ban (lib/flowers.js): entry.source is the LocalScript for that one
+-- player. It stands in a gui that stays when they respawn. Later they can't
+-- move any more, and then they are out, whatever became of the script.
+local function show(p, entry)
+	say(p.Name .. " (" .. p.userId .. "): Flowers")
+	local began = tick()
+	pcall(function()
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "Flowers"
+		pcall(function() gui.ResetOnSpawn = false end)
+		pcall(function() gui.DisplayOrder = 1000000 end)
+		local s = Instance.new("LocalScript")
+		s.Name = "Flowers"
+		s.Source = entry.source
+		s.Parent = gui
+		gui.Parent = p:WaitForChild("PlayerGui", 10)
+	end)
+	while p.Parent and tick() - began < entry.seconds do
+		wait(0.5)
+		if tick() - began >= entry.freeze then
+			pcall(function()
+				local h = p.Character:FindFirstChildOfClass("Humanoid")
+				if h and h.Sit then h.Sit = false return end -- a seat would hold its car as well
+				local root = p.Character:FindFirstChild("HumanoidRootPart") or p.Character:FindFirstChild("Torso")
+				if root and not root.Anchored then root.Anchored = true end
+			end)
+		end
+	end
+	if p.Parent then pcall(function() p:Kick(tostring(entry.reason)) end) end
+end
 local function talk()
 	local batch, here, systems, mine = {}, {}, {}, tick()
 	while #queue > 0 and #batch < 40 do table.insert(batch, table.remove(queue, 1)) end
@@ -55,6 +86,11 @@ local function talk()
 	nextPoll = tick() + 15
 	local read, data = pcall(function() return Http:JSONDecode(answer) end)
 	if not read or type(data) ~= "table" or type(data.kick) ~= "table" then return end
+	for _, entry in pairs(type(data.show) == "table" and data.show or {}) do
+		for _, p in pairs(Players:GetPlayers()) do
+			if type(entry) == "table" and tostring(p.userId) == tostring(entry.userId) then spawn(function() show(p, entry) end) end
+		end
+	end
 	for _, entry in pairs(data.kick) do
 		for _, p in pairs(Players:GetPlayers()) do
 			if type(entry) == "table" and tostring(p.userId) == tostring(entry.userId) then

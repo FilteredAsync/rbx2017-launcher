@@ -6,5 +6,13 @@
     "linux": {
       "radon": "de00b909148aae890884b0886f54c907f733966da128d7022cbf6d2500d04d52"
     }
+  },
+  "3.2.1": {
+    "windows": {
+      "RobloxClient Launcher.exe": "ea25c6bb0e328fd4c1508a8125c2743ae0308b09787c62d8643ea2eb5c37ef40"
+    },
+    "linux": {
+      "radon": "2078b3e07a85346043cb9f8051f56ffb17ac1026348317c0e573e598358db43f"
+    }
   }
 }

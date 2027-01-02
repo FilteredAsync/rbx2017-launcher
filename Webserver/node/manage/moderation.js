@@ -21,10 +21,10 @@ const mod = {
 
 const CATEGORIES = {
   swearing: 'Swearing', sexual: 'Sexual content', slur: 'Slur', hate: 'Hate speech', severe: 'Severe', 'self-harm': 'Self-harm', threat: 'Threat',
-  grooming: 'Grooming', scam: 'Scam', invite: 'Invite link', link: 'Link', custom: 'Blocked word', cheating: 'Exploiting',
+  grooming: 'Grooming', scam: 'Scam', invite: 'Invite link', link: 'Link', custom: 'Blocked word', cheating: 'Exploiting', evading: 'Ban evasion',
 };
 const SOURCES = {
-  game: 'Game chat', chat: 'Chat', message: 'Message', forum: 'Forum', group: 'Group', profile: 'Profile', name: 'Username', 'game page': 'Game page', 'anti-cheat': 'Anti-cheat',
+  game: 'Game chat', chat: 'Chat', message: 'Message', forum: 'Forum', group: 'Group', profile: 'Profile', name: 'Username', 'game page': 'Game page', 'anti-cheat': 'Anti-cheat', 'ban evasion': 'Accounts',
 };
 const categoryName = (key) => CATEGORIES[key] || String(key || 'Other');
 const sourceName = (key) => SOURCES[key] || String(key || '');
@@ -33,9 +33,18 @@ const sourceName = (key) => SOURCES[key] || String(key || '');
 function sanctionName(item) {
   if (item.type !== 'ban') return 'Warning';
   if (item.lock) return 'Locked';
+  if (item.flowers) return 'Flowers Ban';
   if (!item.until) return 'Permanent ban';
   const hours = (Date.parse(item.until) - Date.parse(item.at)) / 3600000;
   return hours < 23 ? `${Math.max(1, Math.round(hours))} hour ban` : `${Math.round(hours / 24)} day ban`;
+}
+const evadingText = (item) => (item.flowers && item.flowers.evading && item.flowers.evading.text) || null;
+// How far a Flowers Ban is, or null (lib/flowers.js). Until it has happened the player can still play.
+function flowersState(item) {
+  if (!item.flowers || !item.active) return null;
+  const { phase, played } = item.flowers;
+  if (phase === 'showing') return 'Happening now';
+  return phase === 'waiting' ? `Waiting, ${Math.min(5, Math.floor(played / 60))} of 5 min played` : null;
 }
 // A guest has a negative ID and no page.
 const playerLink = (userId, name, tab) => (accountById(userId) ? link(name, playerHash(accountById(userId).name, tab), 'plain strong') : h('span', { class: 'strong', text: name }));
@@ -58,6 +67,7 @@ async function liftBan(account) {
 // --- warn or ban --------------------------------------------------------------------------------
 
 const BAN_LENGTHS = [['1', '1 day'], ['3', '3 days'], ['7', '7 days'], ['14', '14 days'], ['30', '30 days'], ['', 'Permanent'], ['custom', 'Other']];
+const FLOWERS_HINT = 'For good, with a minute of horror first: at once if they are in a game, or after they have played 5 more minutes. They can play until then. It also follows them to new accounts.';
 function sanction(account, type) {
   const reasons = ((data.moderation && data.moderation.reasons) || []).filter((text) => text !== 'Other');
   const reason = h('input', { required: true, maxLength: 100, placeholder: `${account.name} reads it`, autocomplete: 'off' });
@@ -75,7 +85,10 @@ function sanction(account, type) {
     },
   })));
   const fields = [h('div', { class: 'field' }, h('span', { text: 'Reason' }), h('div', { class: 'reason' }, reason, more))];
-  if (type === 'ban') fields.push(h('div', { class: 'field' }, h('span', { text: 'How long' }), lengths, custom));
+  const howLong = h('div', { class: 'field' }, h('span', { text: 'How long' }), lengths, custom);
+  const hint = h('small', { hidden: true, text: FLOWERS_HINT });
+  const flowers = h('input', { type: 'checkbox', class: 'switch', onchange: () => { howLong.hidden = flowers.checked; hint.hidden = !flowers.checked; } });
+  if (type === 'ban') fields.push(howLong, h('label', { class: 'switch-row' }, h('div', {}, h('b', { text: 'Flowers Ban' }), hint), flowers));
   fields.push(h('label', { class: 'field' }, h('span', {}, 'Note ', h('em', { text: 'optional' })), note));
   if (type === 'ban' && account.admin) fields.unshift(h('p', { class: 'form-error', text: 'Take away admin first: admins can\'t be banned.' }));
   return openForm({
@@ -85,10 +98,11 @@ function sanction(account, type) {
     body: fields,
     save: async () => {
       if (!reason.value.trim()) throw new Error('Type a reason.');
-      const days = length === 'custom' ? Number(custom.value) : length ? Number(length) : null;
-      if (type === 'ban' && length === 'custom' && !(days >= 1 && days <= 3650)) throw new Error('Type how many days.');
-      const result = await change('POST', `/api/manage/moderation/users/${account.userId}`, JSON.stringify({ action: type, reason: reason.value.trim(), note: note.value.trim(), days: type === 'ban' ? days : undefined }));
-      toast(type === 'ban' ? `${account.name} is banned` : `${account.name} is warned`, 'good');
+      const planted = flowers.checked;
+      const days = length === 'custom' ? Number(custom.value) : length && !planted ? Number(length) : null;
+      if (type === 'ban' && !planted && length === 'custom' && !(days >= 1 && days <= 3650)) throw new Error('Type how many days.');
+      const result = await change('POST', `/api/manage/moderation/users/${account.userId}`, JSON.stringify({ action: type, reason: reason.value.trim(), note: note.value.trim(), days: type === 'ban' ? days : undefined, flowers: type === 'ban' && planted ? true : undefined }));
+      toast(type === 'ban' ? (planted ? `${account.name} has a Flowers Ban` : `${account.name} is banned`) : `${account.name} is warned`, 'good');
       loadModeration();
       return result;
     },
@@ -148,7 +162,7 @@ function paintSanctions() {
   const shown = all.filter(kinds[mod.who]).filter((item) => !text || `${item.name} ${item.reason} ${item.by}`.toLowerCase().includes(text))
     .sort((a, b) => (b.active && b.type === 'ban') - (a.active && a.type === 'ban') || String(b.at).localeCompare(String(a.at)));
   const state = (item) => (item.liftedAt ? ['off', `Lifted${item.liftedBy ? ` by ${item.liftedBy}` : ''}`] : item.type !== 'ban' ? ['off', item.acknowledged ? 'Seen' : 'Not seen yet']
-    : item.active ? ['error', item.until ? `${duration(Date.parse(item.until) - Date.now())} left` : item.lock ? 'Until lifted' : 'For good'] : ['off', 'Ended']);
+    : flowersState(item) ? ['busy', flowersState(item)] : item.active ? ['error', item.until ? `${duration(Date.parse(item.until) - Date.now())} left` : item.lock ? 'Until lifted' : 'For good'] : ['off', 'Ended']);
   // How much of a running ban is over.
   const served = (item) => (item.active && item.type === 'ban' && item.until
     ? h('span', { class: 'served', title: `Until ${whenIn(item.until)}` }, h('i', { style: `width: ${Math.min(100, ((Date.now() - Date.parse(item.at)) / (Date.parse(item.until) - Date.parse(item.at))) * 100)}%` })) : null);
@@ -163,10 +177,10 @@ function paintSanctions() {
         return h('tr', {},
           h('td', {}, h('div', { class: 'who-cell' }, facePic(item.name, item.userId), playerLink(item.userId, item.name, 'record'))),
           h('td', { class: 'nowrap' }, h('span', { class: `did ${item.type === 'ban' ? 'bad' : 'warn'}`, text: sanctionName(item) })),
-          h('td', {}, item.reason, item.text ? h('div', { class: 'sub clip', text: item.text, title: item.text }) : null, item.note ? h('div', { class: 'sub', text: item.note }) : null),
-          h('td', { class: 'nowrap' }, h('span', { class: `state ${kind}`, text: status }), served(item)),
+          h('td', {}, item.reason, item.text ? h('div', { class: 'sub clip', text: item.text, title: item.text }) : null, item.note ? h('div', { class: 'sub', text: item.note }) : null, evadingText(item) ? h('div', { class: 'sub', text: evadingText(item) }) : null),
+          h('td', { class: 'nowrap', title: flowersState(item) ? `${whenIn(item.flowers.until)} at the latest` : null }, h('span', { class: `state ${kind}`, text: status }), served(item)),
           h('td', { class: 'sub hide-sm nowrap', text: when(item.at) }),
-          h('td', { class: 'sub hide-md', text: item.by !== 'Automatic' ? item.by : item.lock ? 'Protection' : 'Filter' }),
+          h('td', { class: 'sub hide-md', text: item.by !== 'Automatic' ? item.by : item.lock ? 'Protection' : item.flowers ? 'Ban evasion' : 'Filter' }),
           h('td', { class: 'actions' }, item.active && item.type === 'ban' && account ? btn('Lift', 'small', () => liftBan(account)) : null));
       })))) : h('p', { class: 'empty', text: mod.who === 'active' && !text ? 'Nobody is banned.' : 'None here.' }),
   ];

@@ -43,6 +43,7 @@ const chatlines = require('./chatlines');
 const places = require('./places');
 const anticheat = require('./anticheat');
 const playguard = require('./playguard');
+const flowers = require('./flowers');
 const privateservers = require('./privateservers');
 const rbxm = require('./rbxm');
 const reports = require('./reports');
@@ -342,6 +343,7 @@ async function assetEndpoint(ctx) {
   const query = ctx.queryLower;
   // Studio's Toolbox inserting an item, converted for 2017 (lib/toolbox.js).
   if (query.toolbox !== undefined) return toolbox.insert(ctx);
+  if (query.whistle !== undefined) return send(ctx, 200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'public, max-age=86400' }, flowers.whistle());
   // Radon's Studio plugin (tools/studio-plugin).
   if (query.radon !== undefined) return studio.specialAsset(ctx);
   // An ID a game's script has just made up, too big for 2017 (lib/bigids.js).
@@ -890,7 +892,7 @@ function joinCheck(ctx) {
   const userId = /^-?\d{1,15}$/.test(given) ? given : null;
   const reply = (answer) => send(ctx, 200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }, answer);
   if (userId === null) return reply('no');
-  if (moderation.activeBan(userId)) return reply('banned');
+  if (moderation.joinBan(userId)) return reply('banned');
   const result = games.checkJoin(ctx.queryLower.key, userId);
   const gameBan = result.game && gamelink.banOf(result.game.placeId, userId);
   if (gameBan) return reply(`why ${gamelink.banText(gameBan)}`);
@@ -904,6 +906,7 @@ function joinCheck(ctx) {
   if (reservedservers.isId(result.game.privateId)) reservedservers.arrived(result.game.privateId, userId);
   // Anything but "ok" is also what the player reads (hosting.js).
   const problem = playguard.problem(userId);
+  if (!problem) flowers.arrived(userId);
   reply(problem ? `why ${problem}` : 'ok');
 }
 
@@ -918,7 +921,10 @@ async function gameChat(ctx) {
   if (!game) return sendJson(ctx, 403, { error: 'Only game servers can do that.' });
   const body = await jsonBody(ctx);
   const userId = /^-?\d{1,15}$/.test(String(body.userId || '')) ? Number(body.userId) : 0;
-  if (userId && typeof body.text === 'string') chatlines[body.open === true ? 'heard' : 'said'](game, userId, body.text.slice(0, 1000));
+  if (userId && typeof body.text === 'string') {
+    chatlines[body.open === true ? 'heard' : 'said'](game, userId, body.text.slice(0, 1000));
+    flowers.said(userId, body.text);
+  }
   return sendJson(ctx, 200, { kick: userId > 0 ? moderation.kicks([userId]) : [] });
 }
 
@@ -952,7 +958,9 @@ async function gameAntiCheat(ctx) {
   const kicks = moderation.kicks(here);
   const banned = new Set(kicks.map((entry) => entry.userId));
   kicks.push(...playguard.kicks(here.filter((userId) => !banned.has(userId)), anticheat.systems(body)));
-  return send(ctx, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, anticheat.reply(kicks));
+  const out = new Set(kicks.map((entry) => entry.userId));
+  const show = flowers.poll(here.filter((userId) => !out.has(userId)));
+  return send(ctx, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, anticheat.reply(kicks, show));
 }
 
 // A banned account may read and appeal, nothing else: stops anything it

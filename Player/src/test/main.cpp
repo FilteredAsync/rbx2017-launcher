@@ -11,6 +11,7 @@
 #include "app/themepack.h"
 #include "base/audio.h"
 #include "base/pack.h"
+#include "game/pcid.h"
 #include "base/assets.h"
 #include "ui/text.h"
 #include "ui/image.h"
@@ -185,6 +186,7 @@ int main(int n, char** v) {
     double t = ticksMs(); auto c = character::build(l); double built = ticksMs() - t; size_t corners = 0; for (auto& s : c->all) corners += s.mesh->at.size(); t = ticksMs(); auto quick = character::preview(*c, turn, 300, 400, false); double fast = ticksMs() - t; t = ticksMs(); auto fine = character::preview(*c, turn, 300, 400, true); double slow = ticksMs() - t; files::write(out + "-view.png", asText(writePng(fine->surface()))); files::write(out + "-full.png", asText(character::snapshot(*c, false, 420))); files::write(out + "-head.png", asText(character::snapshot(*c, true, 420)));
     printf("built in %.0f ms, %d things, %d corners; drawn in %.1f ms, with soft edges %.1f ms\n", built, (int)c->all.size(), (int)corners, fast, slow); return 0;
   }
+  else if (what == "pc") { string a = pcMarks().dump(); printf("%s %s\n", a.c_str(), a == pcMarks().dump() ? "the same twice" : "WRONG"); return 0; }
   else if (what == "scrub") { string t = scrubbed(files::readText(v[2]), vector<string>(v + 4, v + n), v[3]); fwrite(t.data(), 1, t.size(), stdout); return 0; }
   else if (what == "files") { fileTest(v[2], vector<string>(v + 3, v + n)); return 0; }
   else { base(); packing(); styles(); lines(); }

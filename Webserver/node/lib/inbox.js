@@ -4,7 +4,7 @@
 // reports, decided with a reason typed there. Every decision can be undone for
 // ten minutes, as long as the server runs. For admins (lib/manageapi.js checks).
 //   POST /api/manage/inbox/decide  { userId (null: the game itself), flags: [id], reports: [id], action, days, reason, note }
-//        everything picked about one player; action: "dismiss" | "uphold" | "warn" | "ban" (days: null for good)
+//        everything picked about one player; action: "dismiss" | "uphold" | "warn" | "ban" (days: null for good; flowers: true: lib/flowers.js)
 //        -> { undo }, or 409 { error } when any of it was decided meanwhile
 //   POST /api/manage/inbox/many    { flags: [id], reports: [id], action: "dismiss" | "uphold" | "delete" (reports), reason }
 //        whoever they are about -> { undo, done, missed (decided meanwhile) }
@@ -68,8 +68,8 @@ function decide(body, by) {
   if (punish) {
     // The message it is for goes on the record, and the player sees it: the worst, which the page's reason is about too.
     const [worst] = found.flags.slice().sort((a, b) => b.severity - a.severity);
-    const text = worst && worst.source !== 'anti-cheat' ? worst.text : '';
-    const result = moderation.act(body.userId, { action, reason, days: body.days, note: body.note, text }, by);
+    const text = worst && !['anti-cheat', 'ban evasion'].includes(worst.source) ? worst.text : '';
+    const result = moderation.act(body.userId, { action, reason, days: body.days, note: body.note, text, flowers: body.flowers }, by);
     if (result.error) return result;
     given = { userId: Number(body.userId), id: result.sanctions[0].id };
   }

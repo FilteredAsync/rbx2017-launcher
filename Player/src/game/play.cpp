@@ -3,6 +3,7 @@
 #include "app/program.h"
 #include "app/theme.h"
 #include "base/pack.h"
+#include "game/pcid.h"
 #include "game/relay.h"
 #ifdef _WIN32
 #include "game/keeper.h"
@@ -100,7 +101,7 @@ static void announce(const Ticket& t, const string& url, const string& exe, shad
 #else
     const char* platform = "linux";
 #endif
-    api::Call c = api::post("guard", Json::object({{"ticket", t.ticket}, {"state", "start"}, {"platform", platform}, {"files", list}, {"program", program}}), 10000, api::As::Maybe); c.stop = ui ? ui->halt : nullptr; Reply r = api::now(c); if (ui) stopIf(ui->halt); if (r.status == 404) return; // a server too old for it
+    api::Call c = api::post("guard", Json::object({{"ticket", t.ticket}, {"state", "start"}, {"platform", platform}, {"files", list}, {"program", program}, {"pc", pcMarks()}}), 10000, api::As::Maybe); c.stop = ui ? ui->halt : nullptr; Reply r = api::now(c); if (ui) stopIf(ui->halt); if (r.status == 404) return; // a server too old for it
     if (!r.ok && r.data["repair"].b() && !again && ui && !app::canHost()) { log("The game files are not the ones from the server. Downloading them again..."); graphics = shaders::without(exe); ui->show(boot::words::UPDATE); std::atomic<bool> done{false}; std::thread stopper([&] { while (!done) { if (ui->cancelled()) { gameFiles().cancel(); break; } std::this_thread::sleep_for(std::chrono::milliseconds(50)); } }); Reply d = gameFiles().download(url); done = true; stopper.join(); stopIf(ui->halt); if (!d.ok) throw Failed{d}; continue; }
     if (!r.ok) throw Failed{r}; w.guarded = true; w.required = r.data["required"].b(); w.pass = r.data["pass"].s(); if (r.data["settings"].isNumber()) loop::post([now = r.data["settings"].l()] { launcher::gameSettingsChanged(now); }); return;
   }

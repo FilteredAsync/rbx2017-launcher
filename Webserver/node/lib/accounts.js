@@ -450,6 +450,7 @@ function remove(name) {
   try { require('./gamesettings').forget(data.accounts[key].userId); } catch (error) { /* no game settings file */ }
   try { require('./forums').forget(data.accounts[key].userId); } catch (error) { /* no forums file */ }
   try { require('./moderation').forget(data.accounts[key].userId); } catch (error) { /* no moderation file */ }
+  try { require('./marks').forget(data.accounts[key].userId); } catch (error) { /* no marks file */ }
   try { require('./userassets').forget(data.accounts[key].userId); } catch (error) { /* made nothing */ }
   try { require('./library').forget(data.accounts[key].userId); } catch (error) { /* took nothing */ }
   try { require('./accountsettings').forget(data.accounts[key].userId); } catch (error) { /* no settings file */ }

@@ -4,7 +4,7 @@
 // admins do about players. Kept in data/moderation.json:
 //   { users: { "<userId>": { strikes: [{ id, at, points, category, flagId }], level,
 //                            sanctions: [{ id, type: "warn"|"ban", at, until, reason, note, text, by,
-//                                          acknowledged, liftedAt, liftedBy, lock, flagId }] } },
+//                                          acknowledged, liftedAt, liftedBy, lock, flagId, flowers (lib/flowers.js) }] } },
 //     flags: [{ id, at, userId, name, source, placeId, text, filtered, category, severity, points, count, status,
 //               lines (the chat around it while it waits: lib/chatlines.js),
 //               by, decidedAt, outcome: "dismiss"|"uphold"|"warn"|"ban", reason, decision (lib/inbox.js) }],
@@ -24,6 +24,8 @@
 // A banned account can sign in, read, appeal and nothing else
 // (lib/launcherapi.js); it can't join games, and is taken out of the one it
 // is in (kicks below, asked by lib/anticheat.js in the game server).
+// A Flowers Ban (lib/flowers.js) is one that is not in force yet: it waits for
+// its player to be in a game, and nobody but the admins can tell until then.
 // Kept in memory after the first read; only the web server writes the file.
 
 const crypto = require('crypto');
@@ -62,7 +64,7 @@ const DEFAULTS = {
 const POINTS = { 2: 1, 3: 2, 4: 4 };
 const REASONS = {
   swearing: 'Swearing', sexual: 'Sexual content', slur: 'Hate speech', hate: 'Hate speech', severe: 'Sexual content',
-  'self-harm': 'Telling someone to hurt themselves', threat: 'Threats', grooming: 'Sexual requests', scam: 'Scamming',
+  evading: 'Coming back after a ban', 'self-harm': 'Telling someone to hurt themselves', threat: 'Threats', grooming: 'Sexual requests', scam: 'Scamming',
   invite: 'Advertising other sites', link: 'Sending links', custom: 'Blocked words', cheating: 'Exploiting',
 };
 const REASON_LIST = [...new Set(Object.values(REASONS))].concat(['Harassment', 'Inappropriate name', 'Other']);
@@ -305,13 +307,34 @@ function addSanction(entry, { type, days, reason, note: remark = '', text = '', 
   return sanction;
 }
 
-const running = (sanction) => sanction.type === 'ban' && !sanction.liftedAt && (sanction.until === null || Date.parse(sanction.until) > Date.now());
+// How far a Flowers Ban is: "waiting", "showing" or "over"; null for anything else.
+const FLOWERS_MS = 90 * 1000; // what happens in the game, and a little more
+const FLOWERS_DAYS = 7;
+function phase(sanction) {
+  const { flowers } = sanction;
+  if (!flowers || sanction.liftedAt) return null;
+  if (flowers.startedAt) return Date.now() - Date.parse(flowers.startedAt) < FLOWERS_MS ? 'showing' : 'over';
+  return Date.now() < Date.parse(flowers.until) ? 'waiting' : 'over';
+}
+const pending = (sanction) => ['waiting', 'showing'].includes(phase(sanction));
+const running = (sanction) => sanction.type === 'ban' && !sanction.liftedAt && !pending(sanction) && (sanction.until === null || Date.parse(sanction.until) > Date.now());
+// For the admins, who see a Flowers Ban from the start (but not what recognises the player).
+const adminView = (sanction) => {
+  const view = Object.assign({ active: running(sanction) || pending(sanction) }, sanction);
+  if (sanction.flowers) view.flowers = { phase: phase(sanction), played: Math.round(sanction.flowers.played || 0), until: sanction.flowers.until, evading: sanction.flowers.evading || null };
+  return view;
+};
 
 // The ban in force (the one that ends last), or null.
 function activeBan(userId) {
   if (!(Number(userId) > 0)) return null;
   const bans = userEntry(userId).sanctions.filter(running);
   return bans.reduce((longest, ban) => (!longest || ban.until === null || (longest.until !== null && ban.until > longest.until) ? ban : longest), null);
+}
+
+// Why an account can't join a game: its ban, or a Flowers Ban that has begun.
+function joinBan(userId) {
+  return activeBan(userId) || flowersOf(userId, 'showing');
 }
 
 const appealOf = (sanctionId) => load().appeals.find((appeal) => appeal.sanctionId === sanctionId) || null;
@@ -321,7 +344,7 @@ const appealOf = (sanctionId) => load().appeals.find((appeal) => appeal.sanction
 function state(userId) {
   if (!(Number(userId) > 0)) return null;
   const { sanctions } = userEntry(userId);
-  const found = activeBan(userId) || sanctions.find((item) => !item.acknowledged && !item.liftedAt);
+  const found = activeBan(userId) || sanctions.find((item) => !item.acknowledged && !item.liftedAt && !pending(item));
   if (!found) return null;
   const appeal = appealOf(found.id);
   return {
@@ -343,7 +366,7 @@ function banText(ban) {
 function acknowledge(userId) {
   let changed = false;
   for (const sanction of userEntry(userId).sanctions) {
-    if (sanction.acknowledged || running(sanction)) continue;
+    if (sanction.acknowledged || running(sanction) || pending(sanction)) continue;
     sanction.acknowledged = true;
     changed = true;
   }
@@ -353,7 +376,7 @@ function acknowledge(userId) {
 
 function appeal(userId, sanctionId, text) {
   const sanction = userEntry(userId).sanctions.find((item) => item.id === String(sanctionId));
-  if (!sanction || sanction.liftedAt) return { error: 'There is nothing to appeal.', status: 404 };
+  if (!sanction || sanction.liftedAt || pending(sanction)) return { error: 'There is nothing to appeal.', status: 404 };
   if (appealOf(sanction.id)) return { error: 'You already appealed this.', status: 409 };
   const body = String(text || '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').trim();
   if (body.length < 10) return { error: 'Say why this was a mistake.', status: 400 };
@@ -367,7 +390,7 @@ function appeal(userId, sanctionId, text) {
 
 // --- admins (/manage) ----------------------------------------------------------------------
 
-// { action: "warn"|"ban"|"unban"|"clear-strikes", days, reason, note, text: what it is for }
+// { action: "warn"|"ban"|"unban"|"clear-strikes", days, reason, note, text: what it is for, flowers: true for a Flowers Ban }
 function act(userId, body, by) {
   const account = accountOf(userId);
   if (!account) return { error: 'No such player.', status: 404 };
@@ -376,11 +399,15 @@ function act(userId, body, by) {
     const reason = oneLine(body.reason, 100);
     if (!reason) return { error: 'Pick a reason.', status: 400 };
     if (body.action === 'ban' && account.admin) return { error: 'Take away admin first.', status: 409 };
-    const days = body.days === null || body.days === undefined || body.days === '' ? null : Number(body.days);
+    const flowers = body.action === 'ban' && body.flowers === true;
+    const days = flowers || body.days === null || body.days === undefined || body.days === '' ? null : Number(body.days);
     if (body.action === 'ban' && days !== null && !(days > 0 && days <= 3650)) return { error: 'How many days?', status: 400 };
-    addSanction(entry, { type: body.action, days: days || 0, reason, note: body.note, text: body.text, by });
+    if (flowers && flowersOf(userId)) return { error: 'They have a Flowers Ban already.', status: 409 };
+    const closed = Boolean(activeBan(userId)); // they can't be in a game: nothing to wait for
+    const given = addSanction(entry, { type: body.action, days: days || 0, reason, note: body.note, text: body.text, by });
+    if (flowers) plant(given, userId, { begun: closed });
   } else if (body.action === 'unban') {
-    for (const sanction of entry.sanctions) if (running(sanction)) Object.assign(sanction, { liftedAt: now(), liftedBy: by });
+    for (const sanction of entry.sanctions) if (running(sanction) || pending(sanction)) lift(sanction, by);
   } else if (body.action === 'clear-strikes') {
     Object.assign(entry, { strikes: [], level: -1, clearedAt: now() });
   } else return { error: 'Unknown action.', status: 400 };
@@ -395,7 +422,7 @@ function user(userId) {
   return {
     user: { userId: Number(userId), name, points: livePoints(entry), banned: Boolean(activeBan(userId)) },
     strikes: entry.strikes,
-    sanctions: entry.sanctions.map((sanction) => Object.assign({ active: running(sanction) }, sanction)),
+    sanctions: entry.sanctions.map(adminView),
     flags: data.flags.filter((flag) => flag.userId === Number(userId)).slice(0, 100).map((flag) => flagView(flag, () => name)),
     appeals: data.appeals.filter((item) => item.userId === Number(userId)).map((item) => appealView(item, () => name)),
   };
@@ -425,7 +452,7 @@ function flagView(flag, name = nameOf) {
 
 function appealView(item, name = nameOf) {
   const sanction = userEntry(item.userId).sanctions.find((entry) => entry.id === item.sanctionId) || null;
-  return Object.assign({}, item, { name: name(item.userId), sanction: sanction ? Object.assign({ active: running(sanction) }, sanction) : null });
+  return Object.assign({}, item, { name: name(item.userId), sanction: sanction ? adminView(sanction) : null });
 }
 
 function overview() {
@@ -434,7 +461,7 @@ function overview() {
   const sanctions = [];
   for (const [userId, entry] of Object.entries(data.users)) {
     for (const sanction of Array.isArray(entry.sanctions) ? entry.sanctions : []) {
-      sanctions.push(Object.assign({ userId: Number(userId), active: running(sanction) }, sanction));
+      sanctions.push(Object.assign({ userId: Number(userId) }, adminView(sanction)));
     }
   }
   sanctions.sort((a, b) => b.at.localeCompare(a.at));
@@ -471,7 +498,7 @@ function dropStrike(flag, by) {
   if (step >= entry.level) return change;
   entry.level = step;
   for (const sanction of entry.sanctions) {
-    if (sanction.by === 'Automatic' && !sanction.liftedAt && !sanction.acknowledged && Date.parse(sanction.at) >= Date.parse(flag.at) - 1000) {
+    if (sanction.by === 'Automatic' && !sanction.flowers && !sanction.liftedAt && !sanction.acknowledged && Date.parse(sanction.at) >= Date.parse(flag.at) - 1000) {
       Object.assign(sanction, { liftedAt: now(), liftedBy: by });
       change.lifted.push(sanction.id);
     }
@@ -514,6 +541,7 @@ function putBack(changes, given = null) {
   const data = load();
   if (given && data.users[String(Number(given.userId))]) {
     const entry = userEntry(given.userId);
+    for (const item of entry.sanctions) if (item.id === given.id) lift(item, 'Undo');
     entry.sanctions = entry.sanctions.filter((item) => item.id !== given.id);
     data.appeals = data.appeals.filter((item) => item.sanctionId !== given.id);
   }
@@ -544,7 +572,7 @@ function decideAppeal(id, action, answer, by) {
   Object.assign(item, { status: action === 'accept' ? 'accepted' : 'denied', answer: oneLine(answer, 500), by, answeredAt: now() });
   if (action === 'accept') {
     const sanction = userEntry(item.userId).sanctions.find((entry) => entry.id === item.sanctionId);
-    if (sanction && !sanction.liftedAt) Object.assign(sanction, { liftedAt: now(), liftedBy: by, acknowledged: true });
+    if (sanction && !sanction.liftedAt) Object.assign(lift(sanction, by), { acknowledged: true });
   }
   save();
   // The notice shows the answer, but it is gone once lifted, or read before.
@@ -619,11 +647,83 @@ function lockDown(userId, detail, days = 0) {
   return activeBan(id);
 }
 
+// --- Flowers Bans (lib/flowers.js) -------------------------------------------------------------
+
+// Makes a ban that was just given one. options: { begun: the account is closed at
+// once, evading: { userId, sanctionId, how }, marks, now: start without waiting }
+function plant(sanction, userId, options = {}) {
+  const flowers = require('./flowers');
+  sanction.flowers = {
+    until: new Date(Date.now() + FLOWERS_DAYS * DAY).toISOString(), now: options.now !== undefined ? options.now : flowers.inGame(userId), played: 0, startedAt: null,
+    marks: options.marks || require('./marks').of(userId),
+  };
+  if (options.evading) sanction.flowers.evading = options.evading;
+  if (options.begun) sanction.flowers.startedAt = new Date(Date.now() - FLOWERS_MS).toISOString();
+  return sanction;
+}
+
+// Lifts one, and the ones other accounts got because of it.
+function lift(sanction, by) {
+  Object.assign(sanction, { liftedAt: now(), liftedBy: by });
+  if (!sanction.flowers) return sanction;
+  for (const entry of Object.values(load().users)) {
+    for (const other of Array.isArray(entry.sanctions) ? entry.sanctions : []) {
+      if (other.flowers && !other.liftedAt && other.flowers.evading && other.flowers.evading.sanctionId === sanction.id) lift(other, by);
+    }
+  }
+  return sanction;
+}
+
+// An account's Flowers Ban (in that phase), or null.
+function flowersOf(userId, wanted = null) {
+  const entry = Number(userId) > 0 ? load().users[String(Number(userId))] : null;
+  const list = entry && Array.isArray(entry.sanctions) ? entry.sanctions : [];
+  return list.find((sanction) => sanction.flowers && (wanted ? phase(sanction) === wanted : phase(sanction) !== null)) || null;
+}
+
+// Those that have begun -> [{ userId, ban }]
+function allFlowers() {
+  const out = [];
+  for (const [id, entry] of Object.entries(load().users)) {
+    for (const ban of Array.isArray(entry.sanctions) ? entry.sanctions : []) if (['showing', 'over'].includes(phase(ban))) out.push({ userId: Number(id), ban });
+  }
+  return out;
+}
+
+function startFlowers(ban, marks) {
+  ban.flowers.startedAt = now();
+  ban.flowers.marks = [...new Set([...(ban.flowers.marks || []), ...marks])];
+  save();
+}
+
+// The same player with another account -> its own Flowers Ban.
+function evading(userId, from, text, marks, playing) {
+  const entry = userEntry(userId, true);
+  const first = userEntry(from.userId).sanctions.find((item) => item.id === from.sanctionId);
+  const closed = Boolean(activeBan(userId));
+  const ban = plant(addSanction(entry, { type: 'ban', days: 0, reason: 'Coming back after a ban', note: '', by: 'Automatic' }), userId, { evading: from, marks, now: playing, begun: closed });
+  ban.flowers.evading.text = oneLine(text, 200);
+  if (first && first.flowers) first.flowers.marks = [...new Set([...(first.flowers.marks || []), ...marks])];
+  save();
+  return ban;
+}
+
+// It may be the same player: for an admin to look at, once for every closed account.
+function suspect(userId, from, text) {
+  const words = `evading:${Number(from)}`;
+  if (load().flags.some((flag) => flag.userId === Number(userId) && flag.words === words)) return;
+  addFlag(Number(userId), { source: 'ban evasion', text: oneLine(text, 300), category: 'evading', severity: 2, points: 0, words });
+}
+
 // A deleted account (lib/accounts.js remove): its record goes, flags stay as text.
+// A Flowers Ban stays, or deleting the account would let its player back in.
 function forget(userId) {
   const data = load();
-  if (!data.users[String(Number(userId))]) return;
-  delete data.users[String(Number(userId))];
+  const entry = data.users[String(Number(userId))];
+  if (!entry) return;
+  const closed = (Array.isArray(entry.sanctions) ? entry.sanctions : []).filter((sanction) => phase(sanction) !== null);
+  if (closed.length) data.users[String(Number(userId))] = { sanctions: closed };
+  else delete data.users[String(Number(userId))];
   data.appeals = data.appeals.filter((item) => item.userId !== Number(userId));
   save();
 }
@@ -631,4 +731,5 @@ function forget(userId) {
 module.exports = {
   say, clean, filter, badName, activeBan, state, banText, acknowledge, appeal, act, user, overview, counts, decideFlag, decideFlags, putBack, flagsById, decideAppeal, keepLines, dropOldLines,
   settings, setSettings, test, kicks, cheating, lockDown, forget, REASON_LIST, DISCORD,
+  joinBan, flowersOf, allFlowers, startFlowers, evading, suspect, keep: saveSoon,
 };

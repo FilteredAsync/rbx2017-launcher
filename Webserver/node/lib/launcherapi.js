@@ -114,6 +114,7 @@ const points = require('./points');
 const gameaccess = require('./gameaccess');
 const moderation = require('./moderation');
 const playguard = require('./playguard');
+const flowers = require('./flowers');
 const samples = require('./samples');
 const painter = require('./painter');
 
@@ -342,6 +343,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
     const signedIn = who || (kept && !kept.guest && kept.userId > 0 ? accounts.byUserId(kept.userId) : null);
     const reserved = accessCode === null ? null : reservedservers.admit(accessCode, (who || kept || {}).userId);
     if (accessCode !== null && !reserved) return { status: 403, error: SENT_ONLY };
+    const refused = signedIn ? flowers.seen(signedIn.userId, { address: ctx.remote }) : flowers.guestProblem({ address: ctx.remote });
+    if (refused) return { status: 403, error: refused };
     const chosen = chooseServer(body, signedIn, reserved);
     if (chosen.error || chosen.starting) return chosen;
     const target = gameFor(chosen.game);
@@ -618,7 +621,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
   // reserved: { id, placeId, userId }, the reserved server the game sent this
   // player to. Only clientJoin checks that, so it is never taken from the body.
   function chooseServer(body, who, reserved = null) {
-    const ban = who && moderation.activeBan(who.userId);
+    const ban = who && moderation.joinBan(who.userId);
     if (ban) return { status: 403, error: moderation.banText(ban), banned: true };
     const library = libraryPlaces();
     // Off, private, or not bought yet (lib/gameaccess.js).
@@ -1461,6 +1464,7 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       const result = accounts.login(body.name, body.password, ctx.remote, mode, body.code);
       if (result.twoStep) return sendJson(ctx, 401, { error: result.error, twoStep: true, challenge: result.challenge, methods: result.methods });
       if (result.error) return sendJson(ctx, result.status || 400, { error: result.error });
+      flowers.seen(result.account.userId, { address: ctx.remote });
       // Who invited them (robux.js pays both once they have really played).
       const inviter = result.created && body.invitedBy ? accounts.byName(String(body.invitedBy).trim().replace(/^@/, '')) : null;
       if (inviter) try { robux.invited(result.account.userId, inviter.userId); } catch (error) { /* the account is what matters */ }
@@ -1479,6 +1483,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       const body = await jsonBody(ctx);
       const who = account(ctx);
       if (!who && !body.guest) return sendJson(ctx, 401, { error: 'Your sign-in ran out. Sign in again, or play as a guest.' });
+      const refused = who ? flowers.seen(who.userId, { address: ctx.remote }) : flowers.guestProblem({ address: ctx.remote });
+      if (refused) return sendJson(ctx, 403, { error: refused });
       const chosen = chooseServer(body, who);
       if (chosen.banned) return sendJson(ctx, 403, { error: chosen.error, banned: true, moderation: moderation.state(who.userId) });
       if (chosen.error) return sendJson(ctx, chosen.status || 400, { error: chosen.error, reason: chosen.reason, price: chosen.price });
@@ -1515,6 +1521,8 @@ module.exports = function launcherApi({ send, sendJson, sendFile, jsonBody, asse
       const entry = /^[0-9a-f]{32}$/.test(String(body.ticket || '')) ? tickets.get(body.ticket) : null;
       if (!entry) return sendJson(ctx, 403, { error: 'That took too long. Press Play again.' });
       if (locked(entry.userId)) return;
+      const refused = entry.userId > 0 ? flowers.seen(entry.userId, { address: ctx.remote, pc: body.pc }) : flowers.guestProblem({ address: ctx.remote, pc: body.pc });
+      if (refused) return sendJson(ctx, 403, { error: refused });
       const answer = await playguard.start(entry, body);
       if (body.platform !== 'darwin') try { analytics.playedOn(entry.userId, body.platform === 'linux' ? 'Linux' : 'Windows'); } catch (error) { /* only numbers */ }
       return sendJson(ctx, answer.error ? 409 : 200, answer);

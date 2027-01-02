@@ -220,7 +220,7 @@ function renderPlayer() {
   paint($('player-head'), JSON.stringify([account, where && where.placeId, ban, todo.map((item) => item.key)]), () => [
     facePic(account.name, account.userId, 'big'),
     h('div', { class: 'head-text' },
-      h('h1', {}, account.name, account.admin && h('span', { class: 'tag', text: 'Admin' }), ban && h('span', { class: 'tag bad', text: ban.until ? `Banned until ${whenIn(ban.until)}` : 'Banned for good' })),
+      h('h1', {}, account.name, account.admin && h('span', { class: 'tag', text: 'Admin' }), ban && h('span', { class: 'tag bad', text: flowersState(ban) ? 'Flowers Ban' : ban.until ? `Banned until ${whenIn(ban.until)}` : 'Banned for good' })),
       h('div', { class: 'meta' }, h('span', { text: `User ${account.userId}` }),
         (account.previousNames || []).length ? h('span', { text: `Was ${account.previousNames.join(', ')}` }) : null,
         where ? h('span', { class: 'playing' }, 'Playing ', link(where.name, `games/${where.placeId}`)) : h('span', { text: lastHere(account) ? `Here ${ago(lastHere(account))}` : 'Never logged in' }))),
@@ -275,8 +275,8 @@ function recordPart(account, about, settings) {
   const all = [
     ...record.sanctions.map((item) => ({ at: item.at, kind: 'sanction', tone: item.type === 'ban' ? 'bad' : 'warn', node: () => [
       h('div', { class: 'ev-head' }, h('b', { text: sanctionName(item) }), item.active && item.type === 'ban' ? h('span', { class: 'tag bad', text: 'Active' }) : null, item.liftedAt ? h('span', { class: 'tag', text: 'Lifted' }) : null,
-        h('span', { class: 'ev-meta' }, h('span', { text: item.liftedAt ? `${capital(byWho(item.by))}, lifted ${whenIn(item.liftedAt)}${item.liftedBy ? ` by ${item.liftedBy}` : ''}` : capital(byWho(item.by)) }), item.until && item.active ? h('span', { text: `Until ${whenIn(item.until)}` }) : null)),
-      h('p', { class: 'ev-text', text: item.reason }), item.note ? h('p', { class: 'ev-seen', text: item.note }) : null, item.text ? h('q', { text: item.text }) : null,
+        h('span', { class: 'ev-meta' }, h('span', { text: item.liftedAt ? `${capital(byWho(item.by))}, lifted ${whenIn(item.liftedAt)}${item.liftedBy ? ` by ${item.liftedBy}` : ''}` : capital(byWho(item.by)) }), item.until && item.active ? h('span', { text: `Until ${whenIn(item.until)}` }) : null, flowersState(item) ? h('span', { text: flowersState(item) }) : null)),
+      h('p', { class: 'ev-text', text: item.reason }), item.note ? h('p', { class: 'ev-seen', text: item.note }) : null, evadingText(item) ? h('p', { class: 'ev-seen', text: evadingText(item) }) : null, item.text ? h('q', { text: item.text }) : null,
       item.active && item.type === 'ban' ? btn('Lift ban', 'small', () => liftBan(account)) : null] })),
     ...record.flags.map((flag) => ({ at: flag.lastAt || flag.at, kind: 'flag', tone: flag.status === 'dismissed' ? 'off' : '', node: () => [flagEvidence(flag, true),
       waits(flag, own) || h('div', { class: 'ev-seen', text: `${flag.status === 'upheld' ? 'Upheld' : 'Dismissed'}${flag.by ? ` by ${flag.by}` : ''}${strikes.has(flag.id) ? `, still counts ${plural(strikes.get(flag.id).points, 'point')}` : ''}` })] })),

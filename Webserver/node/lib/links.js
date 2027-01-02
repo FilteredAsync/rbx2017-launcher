@@ -187,6 +187,7 @@ async function callback(provider, method, fields) {
     if (!entry.challenge) {
       if (fields.answer !== 'yes') return { status: 200, html: page('Nothing was linked', 'You can close this page.') };
       const result = accounts.setLink(entry.userId, provider, entry.link);
+      require('./flowers').linked(entry.userId, provider, entry.link.id);
       if (result.error) return { status: result.status || 400, html: page('Not linked', result.error) };
       return { status: 200, html: page(`${label} linked`, `${entry.link.username} is linked. You can close this page and go back to Radon.`) };
     }
@@ -275,6 +276,7 @@ async function checkPhrase(userId) {
   const flat = (text) => String(text || '').toLowerCase().replace(/[^a-z]+/g, ' ');
   if (!flat(profile.description).includes(entry.phrase)) return { status: 409, error: `The words are not in ${entry.username}'s About yet. Save them there, then check again.` };
   const result = accounts.setLink(userId, 'roblox', { id: entry.robloxId, username: profile.name || entry.username });
+  require('./flowers').linked(userId, 'roblox', entry.robloxId);
   if (!result.error) phrases.delete(Number(userId));
   return result;
 }

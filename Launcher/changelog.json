@@ -1,5 +1,13 @@
 [
   {
+    "version": "3.2.1",
+    "date": "2027-01-01",
+    "title": "Ban evasion",
+    "items": [
+      "Radon Player sends the server a scrambled code of your PC, so banned players who come back are recognized. The real number never leaves your PC."
+    ]
+  },
+  {
     "version": "3.2.0",
     "date": "2027-01-01",
     "title": "Small and fast",

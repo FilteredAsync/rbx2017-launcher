@@ -93,8 +93,9 @@ function caseWhat(item) {
   if (item.kind === 'ad') return `Ad, ${(AD_SIZES[item.ad.size] || item.ad.size).toLowerCase()}`;
   if (item.kind === 'upload') return item.upload.typeName || 'Upload';
   const cheats = item.flags.filter((flag) => flag.source === 'anti-cheat').length;
-  const said = item.flags.length - cheats;
-  return [item.reports.length && plural(item.reports.length, 'report'), said && plural(said, 'message'), cheats && `${cheats} from anti-cheat`].filter(Boolean).join(', ');
+  const evading = item.flags.some((flag) => flag.category === 'evading');
+  const said = item.flags.filter((flag) => flag.source !== 'anti-cheat' && flag.category !== 'evading').length;
+  return [evading && 'may be a banned player', item.reports.length && plural(item.reports.length, 'report'), said && plural(said, 'message'), cheats && `${cheats} from anti-cheat`].filter(Boolean).join(', ');
 }
 function caseSays(item) {
   if (item.kind === 'appeal') return item.appeal.text;
@@ -282,14 +283,14 @@ function settle(keys, work, done) {
 const SAID = { dismiss: 'Dismissed', uphold: 'Upheld' };
 
 // only: { flags } or { reports }, some of what the item holds.
-async function decideCase(item, action, days, only) {
+async function decideCase(item, action, days, only, flowers) {
   const draft = draftOf(item);
   const reason = draft.reason.trim();
   const punish = action === 'warn' || action === 'ban';
   if (punish && !reason) { toast('Type a reason first.', 'error'); focusReason(); return; }
-  if (action === 'ban' && days === null && !await ask(`Ban ${item.name} for good?`, `Reason: ${reason}`, 'Ban', true)) return;
-  const body = Object.assign({ userId: item.userId, action, days, reason: punish ? reason : '', note: punish ? draft.note.trim() : '' }, only || { reports: item.reports.map((report) => report.id), flags: item.flags.map((flag) => flag.id) });
-  const text = SAID[action] || (action === 'warn' ? `${item.name} is warned` : days ? `${item.name} is suspended for ${plural(days, 'day')}` : `${item.name} is banned`);
+  if (action === 'ban' && days === null && !await ask(flowers ? `Give ${item.name} a Flowers Ban?` : `Ban ${item.name} for good?`, flowers ? FLOWERS_HINT : `Reason: ${reason}`, 'Ban', true)) return;
+  const body = Object.assign({ userId: item.userId, action, days, flowers, reason: punish ? reason : '', note: punish ? draft.note.trim() : '' }, only || { reports: item.reports.map((report) => report.id), flags: item.flags.map((flag) => flag.id) });
+  const text = SAID[action] || (action === 'warn' ? `${item.name} is warned` : days ? `${item.name} is suspended for ${plural(days, 'day')}` : flowers ? `${item.name} has a Flowers Ban` : `${item.name} is banned`);
   settle(only ? [] : [item.key], () => change('POST', '/api/manage/inbox/decide', JSON.stringify(body)), (result) => undoToast(text, result.undo, item.key));
 }
 

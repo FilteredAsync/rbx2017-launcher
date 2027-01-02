@@ -22,8 +22,9 @@ file(CONFIGURE OUTPUT ${MADE}/version.h CONTENT "#define RADON_VERSION \"@RADON_
 find_program(NODE node REQUIRED)
 set(RADON_SERVER_FILE "" CACHE FILEPATH "A text file with the address players' programs talk to (Launcher/default-server.txt); without one the player types it")
 file(GLOB_RECURSE ASSET_INPUTS CONFIGURE_DEPENDS
-  ${ROOT}/../Launcher/renderer/lang/*.js ${ROOT}/../Launcher/renderer/*.css ${ROOT}/../Launcher/renderer/icons.js
-  ${ROOT}/../Launcher/changelog.json ${ROOT}/assets/*)
+  ${ROOT}/../Launcher/renderer/lang/*.js ${ROOT}/../Launcher/renderer/*.css ${ROOT}/assets/*)
+# By name: a search for it would go through everything in Launcher/, old installers and all.
+list(APPEND ASSET_INPUTS ${ROOT}/../Launcher/renderer/icons.js ${ROOT}/../Launcher/changelog.json)
 add_custom_command(OUTPUT ${MADE}/assets.cpp
   COMMAND ${CMAKE_COMMAND} -E make_directory ${MADE}
   COMMAND ${NODE} ${ROOT}/tools/assets.js ${MADE}/assets.cpp ${RADON_SERVER_FILE}

@@ -118,7 +118,7 @@ function reportEvidence(report) {
 
 // flag.lines: the chat around it (lib/chatlines.js), only while it waits.
 function flagEvidence(flag, folded) {
-  const cheat = flag.source === 'anti-cheat';
+  const cheat = flag.source === 'anti-cheat' || flag.source === 'ban evasion'; // our words, not the player's
   const lines = flag.lines || [];
   const around = lines.length ? [...lines.filter((line) => !line.after).map((line) => [line.name, line.text]), [flag.name, markedText(flag), 'caught'], ...lines.filter((line) => line.after).map((line) => [line.name, line.text])] : null;
   return [
@@ -179,11 +179,12 @@ function decisionBar(item) {
     account ? note : null,
     h('div', { class: 'decide-row' },
       btn('Dismiss', '', () => decideCase(item, 'dismiss'), { title: 'Dismiss (D). Takes back the points and what the filter gave for it.', dataset: { key: 'd' } }),
-      item.flags.length ? btn(points ? `Uphold, ${plural(points, 'point')}` : 'Uphold', '', () => decideCase(item, 'uphold'), { title: 'Uphold (U). The filter was right: the points stay, nothing else happens.', dataset: { key: 'u' } }) : null,
+      item.flags.some((flag) => flag.category !== 'evading') ? btn(points ? `Uphold, ${plural(points, 'point')}` : 'Uphold', '', () => decideCase(item, 'uphold'), { title: 'Uphold (U). The filter was right: the points stay, nothing else happens.', dataset: { key: 'u' } }) : null,
       h('span', { class: 'grow' }),
       account ? [
         btn('Warn', warned ? '' : 'primary', () => decideCase(item, 'warn'), { title: 'Warn (W)', dataset: { key: 'w' } }),
         suspend,
+        item.flags.some((flag) => flag.category === 'evading') ? btn('Flowers Ban', 'danger', () => decideCase(item, 'ban', null, null, true), { disabled: account.admin }) : null,
         btn('Ban', 'danger', () => decideCase(item, 'ban', null), { disabled: account.admin, title: account.admin ? 'Take away admin first' : 'Ban for good (B)', dataset: { key: 'b' } }),
       ] : h('span', { class: 'muted small', text: item.userId === null ? null : item.userId < 0 ? 'A guest: there is no account to warn.' : accountGone(item.userId) ? 'This account is gone.' : 'Loading' })));
 }
