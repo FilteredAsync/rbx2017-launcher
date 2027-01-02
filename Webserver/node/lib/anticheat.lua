@@ -557,7 +557,7 @@ end
 local function watch(p)
 	if C.exempt[p.userId] or S[p] then return end
 	S[p] = {player = p, conns = {}, score = {}, scoreAt = {}, told = {}, noted = {}, grace = 0, due = 0, ping = 0.2,
-		radius = 0, radiusDue = 0, airDue = 0, busy = 0, since = tick()}
+		radius = 0, radiusDue = 0, airDue = 0, busy = 0, sent = 0, since = tick()}
 end
 Players.PlayerAdded:connect(watch)
 for _, p in pairs(Players:GetPlayers()) do watch(p) end
@@ -646,7 +646,7 @@ local function countCalls()
 				for d, n in pairs(mine.by) do if n > top then most, top = d, n end end
 				local detail = floor(rate) .. " calls/s, most to " .. (most and most:GetFullName():sub(1, 80) or "?")
 				if rate >= 500 * C.slack then evidence(s, "remotes", 1, detail) else note(s, "remotes", detail) end
-			elseif s.busy >= 3 and s.data >= 40 * C.slack then
+			elseif s.busy >= 3 and s.data - 0.6 * s.sent >= 40 * C.slack then
 				evidence(s, "remotes", 0.5, floor(s.data) .. " KB/s of calls and data")
 			end
 		end
@@ -666,6 +666,9 @@ spawn(function()
 					s.ping = min(2, max(0, item["Data Ping"]:GetValue() / 1000))
 					local packets = item["Received Data Packets"]
 					s.data = packets:GetValue() * packets.Size:GetValue() / 1024
+					-- A 2017 client answers what it is sent with up to half as
+					-- much (many parts moved by the server: 740 KB/s, 310 back).
+					s.sent = item["Send kBps"]:GetValue()
 					if tick() - s.since > 15 and s.data > 6 * C.slack then s.busy = s.busy + 1 else s.busy = 0 end
 					if s.busy >= 2 and LEVEL.remotes > 0 then spawn(countCalls) end
 				end

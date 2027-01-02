@@ -74,6 +74,57 @@ test('CFrame.fromMatrix and Animator:GetPlayingAnimationTracks get stand-ins', [
   assert.ok(out.includes('__rbx2017.GetPlayingAnimationTracks(animator)'), out);
 });
 
+test('weld constraints of newer files keep their two parts', [], () => {
+  const weld = (state) => `<roblox version="4"><Item class="WeldConstraint" referent="RBX3"><Properties><string name="Name">W</string><Ref name="Part0Internal">RBX1</Ref>`
+    + `<Ref name="Part1Internal">null</Ref><int name="State">${state}</int></Properties></Item></roblox>`;
+  const on = String(placefile.convertPlace(Buffer.from(weld(3)), {}).output);
+  assert.ok(on.includes('<Ref name="Part0">RBX1</Ref>') && on.includes('<Ref name="Part1">null</Ref>') && !on.includes('Internal') && !on.includes('Enabled'), on);
+  assert.ok(String(placefile.convertPlace(Buffer.from(weld(0)), {}).output).includes('<bool name="Enabled">false</bool>'));
+});
+
+test('tweens of objects outside the game get a stand-in, other Create methods do not', ['2017'], () => {
+  const out = convert('ts:Create(frame, info, {Size = s}):Play()\nmaker:Create(a, b)\nlocal t = ts:Create(game.Lighting, info, {ClockTime = 3})');
+  assert.ok(out.includes('__rbx2017.TweenOutside(ts, frame, info, {Size = s}):Play()') && out.includes('maker:Create(a, b)') && out.includes('__rbx2017.TweenCreate(ts, game.Lighting'), out);
+});
+
+test('Magnitude of a Vector2, attachments in the world, GetServerTimeNow', ['2017'], () => {
+  const out = convert('local d = (a - b).Magnitude + cam.ViewportSize.Magnitude + force.Magnitude + f(x).Magnitude\n'
+    + 'att.WorldCFrame = CFrame.lookAt(\n  p,\n  q\n)\natt.WorldPosition = Vector3.new(1, 2, 3)\nlocal t = workspace:GetServerTimeNow()\nlocal w = att.WorldPosition\none.WorldCFrame = cf');
+  for (const part of ['(a - b).magnitude + cam.ViewportSize.magnitude + force.Magnitude + f(x).Magnitude', '__rbx2017.SetWorld(att, "WorldPosition", Vector3.new(1, 2, 3))',
+    '__rbx2017.GetServerTimeNow(workspace)', 'local w = att.WorldPosition', '__rbx2017.SetWorldCF(one, cf)']) assert.ok(out.includes(part), `${part}\n${out}`);
+  assert.ok(/__rbx2017\.SetWorld\(att, "WorldCFrame", [^\n]*\(\s*p,\s*q\s*\)\)/.test(out), out);
+});
+
+test('the helper table takes no local in a script that has many', ['2017'], () => {
+  const many = Array.from({ length: 70 }, (_, i) => `local v${i} = ${i}`).join('\n');
+  const use = '\nts:Create(frame, info, {Size = s})';
+  assert.ok(convert(`local a = 1${use}`).startsWith('--[[2017]] local __rbx2017 = {'));
+  const out = convert(many + use);
+  assert.ok(out.startsWith('--[[2017]] __rbx2017 = {TweenOutside'), out.slice(0, 80));
+  const again = convert(`${out}\nseat:Sit(humanoid)`);
+  assert.ok(again.startsWith('--[[2017]] __rbx2017 = {TweenOutside') && again.includes(', Sit = function') && again.split('__rbx2017 = {').length === 2, again.slice(0, 200));
+  assert.ok(convert(`setfenv(1, {})\n${many}${use}`).startsWith('--[[2017]] local __rbx2017 = {'));
+});
+
+test('a guarded property takes a comparison as its value', ['2017'], () => {
+  const out = convert('label.AutoLocalize = string.find(s, "x") == nil\nprint(1)');
+  assert.ok(out.includes('string.find(s, "x") == nil') && !/label\.AutoLocalize =/.test(out), out);
+});
+
+test('PlayerGui is waited for on players, not on a table of the script', ['2017'], () => {
+  assert.ok(convert('x.Parent = player.PlayerGui').includes('player:WaitForChild("PlayerGui")'));
+  assert.ok(convert('x.Parent = game.Players.LocalPlayer.PlayerGui').includes('LocalPlayer:WaitForChild("PlayerGui")'));
+  assert.ok(convert('x.Parent = Lib.Player.PlayerGui').includes('Lib.Player.PlayerGui'));
+});
+
+test('Seat:Sit, SetCore before the CoreScripts, AbsoluteCanvasSize and twist limits', ['2017'], () => {
+  const out = convert('seat:Sit(humanoid)\ngame:GetService("StarterGui"):SetCore("ResetButtonCallback", false)\n'
+    + 'print(frame.AbsoluteCanvasSize.Y)\njoint.TwistLimitsEnabled = true\nlocal s = humanoid.Sit');
+  for (const part of ['__rbx2017.Sit(seat, humanoid)', '__rbx2017.SetCore(game:GetService("StarterGui"), "ResetButtonCallback", false)',
+    '__rbx2017.AbsoluteCanvasSize(frame).Y', 'local s = humanoid.Sit']) assert.ok(out.includes(part), `${part}\n${out}`);
+  assert.ok(!/^joint\.TwistLimitsEnabled/m.test(out), out);
+});
+
 test('2016: signals, typeof, Color3.fromRGB, TweenService, TextSize', ['2016'], () => {
   const out = convert('local c = x.Changed:Connect(f) c:Disconnect() print(typeof(x)) local k = Color3.fromRGB(1, 2, 3) '
     + 'local t = game:GetService("TweenService") label.TextSize = 20 local f = model:FindFirstChildOfClass("Part")', '2016');

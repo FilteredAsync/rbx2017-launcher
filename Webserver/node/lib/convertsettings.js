@@ -25,7 +25,7 @@ const STEPS = [
   { key: 'gamePatches', group: 'Scripts', label: 'Game-specific fixes' },
   { key: 'newer', group: 'Objects', label: 'Newer instances through SpecialService', hint: 'ProximityPrompt, Highlight, UICorner, UIStroke, UIGradient, LinearVelocity...' },
   { key: 'attributes', group: 'Objects', label: 'Attributes as value objects', hint: 'In __2017Attributes folders' },
-  { key: 'unionShapes', group: 'Objects', label: 'Union collision shaped like the union', hint: 'Off: solid boxes' },
+  { key: 'unionShapes', group: 'Objects', label: 'Meshes and unions collide with their real shape', hint: 'Off: solid boxes' },
   { key: 'coreGui', group: 'Objects', label: 'Drop the newer built-in core UI', hint: 'A RobloxGui copy in StarterGui' },
   { key: 'chat', group: 'Objects', label: 'Swap a newer chat for the 2017 chat' },
   { key: 'playerModule', group: 'Objects', label: 'PlayerModule stand-in' },

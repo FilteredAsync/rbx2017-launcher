@@ -426,7 +426,7 @@ function joinCheckCall(domain, joinKey) {
   ].join('\r\n');
 }
 
-// game.CreatorId and CreatorType for a library place (places.creatorOf): its
+// game.CreatorId and CreatorType for a library place (places.scriptCreatorOf): its
 // Studio owner, or the imported game's original Roblox creator, so scripts
 // that check the creator (admin commands, "is this the real game") see the
 // same one as the client (game/join.php). Nothing for other places.
@@ -434,10 +434,11 @@ function creatorCall(placeId) {
   let creator = null;
   try {
     const places = require('./places');
-    if (places.exists()) creator = places.creatorOf(places.load().places[String(placeId)]);
+    const place = places.exists() ? places.load().places[String(placeId)] : null;
+    if (place) creator = places.scriptCreatorOf(place);
   } catch (error) { /* no place library on this PC */ }
-  if (!creator || !(creator.id > 0)) return '';
-  return `pcall(function() game:SetCreatorID(${Math.floor(creator.id)}, Enum.CreatorType.${creator.type === 'Group' ? 'Group' : 'User'}) end)\r\n`;
+  if (!creator) return '';
+  return `pcall(function() game:SetCreatorID(${creator.id}, Enum.CreatorType.${creator.type}) end)\r\n`;
 }
 
 // game.VIPServerId for a reserved server (lib/reservedservers.js), before the

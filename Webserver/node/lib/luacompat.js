@@ -116,7 +116,7 @@ const NEWER_COMMON = ['TextEditable', 'AutomaticCanvasSize', 'TextDirection', 'S
   'PlaybackRegion', 'LoopRegion', 'PlaybackRegionsEnabled', 'BreakJointsOnDeath', 'RequiresNeck', 'EvaluateStateMachine', 'UseJumpPower',
   'JumpHeight', 'AutomaticScalingEnabled', 'EnvironmentDiffuseScale', 'EnvironmentSpecularScale', 'ExposureCompensation', 'ShadowSoftness',
   'LevelOfDetail', 'ModelStreamingMode', 'WorldPivot', 'EmissiveStrength', 'EmissiveTint', 'DoubleSided', 'RenderFidelity', 'CollisionFidelity',
-  'OpenTypeFeatures', 'TextTruncate', 'MaxBubbles', 'BubbleDuration'];
+  'OpenTypeFeatures', 'TextTruncate', 'MaxBubbles', 'BubbleDuration', 'TwistLimitsEnabled', 'TwistLowerAngle', 'TwistUpperAngle', 'MaxFrictionTorque'];
 const newerCommon = new Map(); // engine -> Set
 function newerCommonProperty(name, api = API) {
   const key = api ? api.engine : '';
@@ -125,11 +125,12 @@ function newerCommonProperty(name, api = API) {
 }
 
 // Newer properties read through a helper of their own: property -> helper.
-const READ_HELPERS = { FloorMaterial: 'FloorMaterial', RootPart: 'RootPart', DisplayName: 'DisplayName', ClockTime: 'ClockTime', Transform: 'GetTransform', C0: 'C0', ExtentsSize: 'ExtentsSize', ExtentsCFrame: 'ExtentsCFrame' };
+const READ_HELPERS = { FloorMaterial: 'FloorMaterial', RootPart: 'RootPart', DisplayName: 'DisplayName', ClockTime: 'ClockTime', Transform: 'GetTransform', C0: 'C0', ExtentsSize: 'ExtentsSize', ExtentsCFrame: 'ExtentsCFrame',
+  AbsoluteCanvasSize: 'AbsoluteCanvasSize' };
 // Setters with a helper of their own; Set for those with a 2017 fallback
 // name; the others are guarded inline: do local __o2017, __v2017 = x, v
 // pcall(function() __o2017.Name = __v2017 end) end.
-const SETTERS = { Transform: 'SetTransform', C0: 'SetC0' };
+const SETTERS = { Transform: 'SetTransform', C0: 'SetC0', WorldCFrame: 'SetWorld', WorldPosition: 'SetWorld' };
 const ALIASED = new Set(['RollOffMaxDistance', 'RollOffMinDistance', 'ClockTime']);
 const GUARD_OBJECT = '__o2017';
 
@@ -239,7 +240,7 @@ const endsPrefix = (t) => t && (t.type === 'name' || t.type === 'string' || (t.t
 // literals, (...), or names with .field, [key], (args) and :method(args)
 // parts, joined by and/or/arithmetic. -1 if it does not start with one.
 function simpleExpressionEnd(tokens, at) {
-  const OPERATORS = new Set(['+', '-', '*', '/', '%', '^', '..']);
+  const OPERATORS = new Set(['+', '-', '*', '/', '%', '^', '..', '==', '~=', '<', '>', '<=', '>=']);
   let i = at;
   for (;;) {
     lookedAt(i + 3);
@@ -393,6 +394,8 @@ const METHODS = {
   // Attributes (2020) on Value objects (lib/attributes.js); GetChildren
   // leaves their folders out (only in places that have attributes).
   GetAttribute: [1], SetAttribute: [2], GetAttributes: [0], GetAttributeChangedSignal: [1], GetChildren: [0],
+  // Seat:Sit and VehicleSeat:Sit (newer); StarterGui:SetCore before the CoreScripts are ready.
+  Sit: [1], SetCore: [2], GetServerTimeNow: [0],
   // RBXScriptSignal:Once (2022), workspace:BulkMoveTo (2020).
   Once: [1], BulkMoveTo: [2, 3],
   // Spatial queries (2021); Model:GetScale/ScaleTo (2023); PathfindingService:CreatePath (2018).
@@ -696,6 +699,18 @@ const HELPERS = {
     + 'function proxy:Play() tween:Play() if other then other:Play() end end function proxy:Pause() tween:Pause() if other then other:Pause() end end '
     + 'function proxy:Cancel() tween:Cancel() if other then other:Cancel() end end '
     + 'return setmetatable(proxy, {__index = function(_, k) if k == "PlaybackState" then return tween.PlaybackState end end}) end',
+  // TweenService:Create on an object that is not in the game yet: such a tween
+  // never runs on 2017, even when the object is put into the game before Play
+  // (windows stayed at size 0). The tween then runs on a number of its own,
+  // which sets the object's properties. (Only its creation has to be in the game.)
+  TweenOutside: 'function(s, o, info, props, ...) if typeof(s) ~= "Instance" or s.ClassName ~= "TweenService" or typeof(o) ~= "Instance" or type(props) ~= "table" or o:IsDescendantOf(game) then return s:Create(o, info, props, ...) end '
+    + 's.Create(s, o, info, props) local n = Instance.new("NumberValue") n.Name = "__2017Tween" n.Parent = s local t, from, quiet = s.Create(s, n, info, {Value = 1}) n.Parent = nil '
+    + 'local function mix(a, b, x) local k = typeof(b) if k == "number" then return a + (b - a) * x elseif k == "Vector3" or k == "Vector2" or k == "CFrame" then return a:lerp(b, x) '
+    + 'elseif k == "UDim2" then return UDim2.new(a.X.Scale + (b.X.Scale - a.X.Scale) * x, a.X.Offset + (b.X.Offset - a.X.Offset) * x, a.Y.Scale + (b.Y.Scale - a.Y.Scale) * x, a.Y.Offset + (b.Y.Offset - a.Y.Offset) * x) '
+    + 'elseif k == "UDim" then return UDim.new(a.Scale + (b.Scale - a.Scale) * x, a.Offset + (b.Offset - a.Offset) * x) '
+    + 'elseif k == "Color3" then return Color3.new(a.r + (b.r - a.r) * x, a.g + (b.g - a.g) * x, a.b + (b.b - a.b) * x) end if x < 0.5 then return a end return b end '
+    + 'n.Changed:connect(function(x) if quiet then return end if not from then from = {} for k in pairs(props) do from[k] = o[k] end end for k, b in pairs(props) do o[k] = mix(from[k], b, x) end end) '
+    + 't.Completed:connect(function() quiet = true n.Value = 0 quiet = false from = nil end) return t end',
   // CFrame methods with capitals -> the 2017 lower-case ones (tables keep their own).
   CFCall: 'function(x, n, ...) if type(x) == "table" then return x[n](x, ...) end '
     + 'local m = n == "GetComponents" and "components" or n == "ToOrientation" and "toEulerAnglesYXZ" or n:sub(1, 1):lower() .. n:sub(2) return x[m](x, ...) end',
@@ -734,6 +749,12 @@ const HELPERS = {
     + 'if n == "ZVector" then return -x.lookVector end '
     + 'if n == "RightVector" or n == "rightVector" or n == "XVector" then return x:vectorToWorldSpace(Vector3.new(1, 0, 0)) end '
     + 'if n == "UpVector" or n == "upVector" or n == "YVector" then return x:vectorToWorldSpace(Vector3.new(0, 1, 0)) end error(v, 2) end',
+  // Attachment.WorldCFrame and WorldPosition (written): 2017 has no WorldCFrame
+  // and can only read WorldPosition.
+  SetWorld: 'function(a, k, v) if typeof(a) ~= "Instance" or not a:IsA("Attachment") then a[k] = v return end if pcall(function() a[k] = v end) then return end '
+    + 'local p = a.Parent if not p or not p:IsA("BasePart") then return end if k == "WorldCFrame" then a.CFrame = p.CFrame:inverse() * v else a.Position = p.CFrame:pointToObjectSpace(v) end end',
+  // Workspace:GetServerTimeNow (2021): Unix time with its fraction.
+  GetServerTimeNow: `function(o) ${own('GetServerTimeNow', '')} local ok, v = pcall(function() return o:GetServerTimeNow() end) if ok then return v end return os.time() + tick() % 1 end`,
   // Attachment.WorldCFrame (newer): from the attachment's CFrame on its part.
   WorldCF: 'function(a) local ok, v = pcall(function() return a["WorldCFrame"] end) if ok and v then return v end local p = a.Parent if p and p:IsA("BasePart") then return p.CFrame * a.CFrame end return CFrame.new(a.WorldPosition) end',
   SetWorldCF: 'function(a, cf) if pcall(function() a["WorldCFrame"] = cf end) then return end local p = a.Parent if p and p:IsA("BasePart") then a.CFrame = p.CFrame:inverse() * cf end end',
@@ -859,6 +880,20 @@ const HELPERS = {
     + 'function p:GetWaypoints() if not p._way then local w, up, last = {}, false, nil for i = 2, #p._pts do if p._pts[i].Y > p._pts[i - 1].Y + 1 then up = true end end for i, pt in ipairs(p._pts) do local now = up and floor(pt) w[i] = {Position = pt, Action = last and now - last > 2.2 and "Jump" or "Walk", Label = ""} last = now end p._way = w end '
     + 'local out = {} for i, w in ipairs(p._way) do out[i] = {Position = w.Position, Action = w.Action, Label = w.Label} end return out end '
     + 'function p:GetPointCoordinates() return p._pts end function p:CheckOcclusionAsync(start) if not p._raw then return -1 end return p._raw:CheckOcclusionAsync(start) end function p:Destroy() p._pts = {} end return p end',
+  // Seat:Sit(humanoid): seated by the same weld a touched seat makes.
+  Sit: `function(o, h) ${own('Sit', 'h')} if typeof(o) ~= "Instance" or not (o:IsA("Seat") or o:IsA("VehicleSeat")) then return o:Sit(h) end `
+    + 'local c = h and h.Parent local r = c and (c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("Torso")) '
+    + 'if not r or o.Occupant or o:FindFirstChild("SeatWeld") or h.Health <= 0 or h.Sit then return end '
+    + 'local w = Instance.new("Weld") w.Name = "SeatWeld" w.Part0 = o w.Part1 = r '
+    + 'w.C0 = CFrame.new(0, o.Size.Y / 2, 0) w.C1 = CFrame.new(0, -(r.Size.Y / 2 + 0.5), 0) w.Parent = o end',
+  // StarterGui:SetCore: a LocalScript can be faster than the CoreScripts here
+  // ("has not been registered by the CoreScripts"); then it is tried again.
+  SetCore: `function(o, n, v) ${own('SetCore', 'n, v')} local ok, e = pcall(function() o:SetCore(n, v) end) if ok then return end `
+    + 'if not tostring(e):find("has not been registered", 1, true) then error(e, 2) end '
+    + 'spawn(function() for _ = 1, 60 do wait(0.5) if pcall(function() o:SetCore(n, v) end) then return end end end) end',
+  // ScrollingFrame.AbsoluteCanvasSize (newer): the canvas in pixels.
+  AbsoluteCanvasSize: 'function(o) local ok, v = pcall(function() return o.AbsoluteCanvasSize end) if ok then return v end '
+    + 'local c, a = o.CanvasSize, o.AbsoluteSize return Vector2.new(c.X.Scale * a.X + c.X.Offset, c.Y.Scale * a.Y + c.Y.Offset) end',
   // BasePart.ExtentsSize/ExtentsCFrame (newer): a part's own size and CFrame.
   ExtentsSize: 'function(p) local ok, v = pcall(function() return p.ExtentsSize end) if ok then return v end return p.Size end',
   ExtentsCFrame: 'function(p) local ok, v = pcall(function() return p.ExtentsCFrame end) if ok then return v end return p.CFrame end',
@@ -1294,6 +1329,12 @@ function preludeEnd(tokens) {
   let k = 0;
   for (;;) {
     const t = tokens[k];
+    if (t && t.type === 'name' && t.value === '__rbx2017' && isSymbol(tokens[k + 1], '=') && isSymbol(tokens[k + 2], '{')) {
+      const end = matchForward(tokens, k + 2);
+      if (end < 0) return k;
+      k = isSymbol(tokens[end + 1], ';') ? end + 2 : end + 1;
+      continue;
+    }
     if (!t || t.type !== 'keyword' || t.value !== 'local' || !tokens[k + 1] || tokens[k + 1].type !== 'name' || !isSymbol(tokens[k + 2], '=')) return k;
     const name = tokens[k + 1].value;
     let close = -1;
@@ -1712,6 +1753,8 @@ function convertWith(source, options) {
     text = text.split('\n').map((line) => {
       const m = /^(\s*)([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[[^[\]\n]+\])*)\.WorldCFrame\s*=\s*([^=].*?)\s*(\r?)$/.exec(line);
       if (!m || m[3].includes('--') || m[3].includes(';') || /\b(?:then|do|end|local)\b/.test(m[3])) return line;
+      const open = m[3].replace(/"[^"]*"|'[^']*'/g, '').replace(/[^(){}[\]]/g, '');
+      if ((open.match(/[({[]/g) || []).length !== (open.match(/[)}\]]/g) || []).length) return line;
       helpers.add('SetWorldCF');
       changes.add('.WorldCFrame =');
       return `${m[1]}__rbx2017.SetWorldCF(${m[2]}, ${m[3]})${m[4]}`;
@@ -1874,6 +1917,16 @@ function convertWith(source, options) {
           return [start, i + 4, `__rbx2017.Service(${object}, "${literal[2]}")`];
         }
       }
+      // (a - b).Magnitude, camera.ViewportSize.Magnitude -> .magnitude: a 2017
+      // Vector2 has only that one (and a Vector3 both).
+      if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && tokens[i + 1].value === 'Magnitude' && !isSymbol(tokens[i + 2], '=') && !assignmentTarget(tokens, i + 2)) {
+        const start = isSymbol(tokens[i - 1], ')') ? objectStart(tokens, i) : -1;
+        if ((start >= 0 && isSymbol(tokens[start], '(') && matchForward(tokens, start) === i - 1)
+          || (tokens[i - 1].type === 'name' && /^(?:ViewportSize|Absolute(?:Size|Position|WindowSize|ContentSize|CanvasSize))$/.test(tokens[i - 1].value))) {
+          changes.add('.Magnitude');
+          return [i + 1, i + 1, 'magnitude'];
+        }
+      }
       // x.NewerProperty (read) -> __rbx2017.Prop(x, "NewerProperty", value).
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && NEWER_PROPERTIES[tokens[i + 1].value] !== undefined && !isSymbol(tokens[i + 2], '=') && !assignmentTarget(tokens, i + 2)) {
         const start = objectStart(tokens, i);
@@ -1926,9 +1979,15 @@ function convertWith(source, options) {
       if (isSymbol(tokens[i], ':') && tokens[i + 1].type === 'name' && tokens[i + 1].value === 'Create' && isSymbol(tokens[i + 2], '(')) {
         const close = matchForward(tokens, i + 2);
         const args = close >= 0 ? tokens[i + 3].gap + objectText(i + 3, close) : '';
-        const start = close >= 0 && argumentCount(tokens, i + 2, close) === 3 && /\bClockTime\s*=/.test(args) ? objectStart(tokens, i) : -1;
+        const start = close >= 0 && argumentCount(tokens, i + 2, close) === 3 ? objectStart(tokens, i) : -1;
         if (start >= 0 && objectText(start, i) !== '__rbx2017') {
           const object = objectText(start, i);
+          if (!/\bClockTime\s*=/.test(args)) {
+            if (older) return null;
+            helpers.add('TweenOutside');
+            changes.add('TweenService:Create');
+            return [start, i + 2, `__rbx2017.TweenOutside(${object}, `];
+          }
           helpers.add('TweenCreate');
           changes.add('TweenService:Create ClockTime');
           return [start, i + 2, `__rbx2017.TweenCreate(${object}, `];
@@ -2007,7 +2066,7 @@ function convertWith(source, options) {
       // x.NewerProperty = value (one token) -> __rbx2017.Set(x, "NewerProperty", value).
       // The value may be simple operands (literals, a.b.c) joined by and/or/arithmetic.
       const valueEnd = isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && isSymbol(tokens[i + 2], '=')
-        && (settable(tokens[i + 1].value) || (newerProperties !== null && newerProperties.has(tokens[i + 1].value))
+        && (settable(tokens[i + 1].value) || tokens[i + 1].value === 'WorldCFrame' || tokens[i + 1].value === 'WorldPosition' || (newerProperties !== null && newerProperties.has(tokens[i + 1].value))
           // viewport.CurrentCamera = camera: a ViewportFrame (2019) is a Frame here
           || (tokens[i + 1].value === 'CurrentCamera' && !classKnownTo2017('ViewportFrame') && !workspaceBefore(tokens, i)))
         && (tokens[i + 1].value !== 'C0' || usesTransform)
@@ -2076,6 +2135,8 @@ function convertWith(source, options) {
       // Only on names that are clearly a player; it yields only where the old read errored.
       if (isSymbol(tokens[i], '.') && tokens[i + 1].type === 'name' && tokens[i + 1].value === 'PlayerGui'
         && tokens[i - 1] && tokens[i - 1].type === 'name' && /(?:player|plr)$|^lp$/i.test(tokens[i - 1].value)
+        // ui.Player.PlayerGui may be a table of the script's own
+        && (!isSymbol(tokens[i - 2], '.') || tokens[i - 1].value === 'LocalPlayer')
         && !isSymbol(tokens[i + 2], '=') && !isSymbol(tokens[i + 2], '(')) {
         changes.add('PlayerGui waited for');
         return [i, i + 1, `:WaitForChild("PlayerGui")`];
@@ -2267,25 +2328,26 @@ function convertWith(source, options) {
     // library stand-ins after that table.
     const fields = [...[...helpers].filter((name) => name !== '__fields').map((name) => `${name} = ${HELPERS[name]}`), ...libraryFields].join(', ');
     const head = tokenize(existing);
-    const hasTable = head[0] && head[0].value === 'local' && head[1] && head[1].value === '__rbx2017' && isSymbol(head[2], '=') && isSymbol(head[3], '{');
-    const close = hasTable ? matchForward(head, 3) : -1;
+    const at = head[0] && head[0].value === 'local' ? 1 : 0;
+    const hasTable = head[at] && head[at].value === '__rbx2017' && isSymbol(head[at + 1], '=') && isSymbol(head[at + 2], '{');
+    const close = hasTable ? matchForward(head, at + 2) : -1;
     if (close >= 0) {
       const brace = head[close].start;
-      const empty = head[close - 1] === head[3];
+      const empty = head[close - 1] === head[at + 2];
       const tableEnd = isSymbol(head[close + 1], ';') ? head[close + 1].end : head[close].end;
       const libraries = prelude.length > 0 ? ` ${prelude.join(' ')}` : '';
       text = fields
         ? `${text.slice(0, brace)}${empty ? '' : ', '}${fields}${text.slice(brace, tableEnd)}${libraries}${text.slice(tableEnd)}`
         : `${text.slice(0, tableEnd)}${libraries}${text.slice(tableEnd)}`;
     } else {
-      const parts = [...(fields ? [`local __rbx2017 = {${fields}};`] : []), ...prelude];
+      const parts = [...(fields ? [`${tableScope(text)}__rbx2017 = {${fields}};`] : []), ...prelude];
       text = `${MARK} ${parts.join(' ')} ${text.slice(MARK.length).replace(/^ /, '')}`;
     }
     if (typeofFirst && /\btypeof\s*\(/.test(text)) text = `${MARK} ${TYPEOF_LOCAL} ${text.slice(MARK.length).replace(/^ /, '')}`;
     return { text, changes: [...changes] };
   }
   if (helpers.size > 0) {
-    prelude.unshift(`local __rbx2017 = {${[...[...helpers].filter((name) => name !== '__fields').map((name) => `${name} = ${HELPERS[name]}`), ...libraryFields].join(', ')}};`);
+    prelude.unshift(`${tableScope(text)}__rbx2017 = {${[...[...helpers].filter((name) => name !== '__fields').map((name) => `${name} = ${HELPERS[name]}`), ...libraryFields].join(', ')}};`);
   }
   if (typeofFirst && /\btypeof\s*\(/.test(`${prelude.join(' ')} ${text}`)) {
     prelude.unshift(TYPEOF_LOCAL);
@@ -2294,6 +2356,18 @@ function convertWith(source, options) {
   if (changes.size === 0) return { text: source, changes: [] };
   if (prelude.length > 0) text = renameOwnGlobals(text);
   return { text: `${MARK} ${prelude.join(' ')} ${text}`, changes: [...changes] };
+}
+
+// The helper table is a local of the script, but a global in one with 60 locals
+// and more: Lua 5.1 allows 200 locals, and 60 of them in one function
+// (Phantom Forces' Framework has a function with no room for one more). Not
+// where functions are given other globals.
+function tableScope(text) {
+  if (/\bsetfenv\b/.test(text)) return 'local ';
+  let locals = 0;
+  const names = /\blocal\s+(?:function\b|[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)/g;
+  for (let m = names.exec(text); m && locals < 60; m = names.exec(text)) locals += m[0].split(',').length;
+  return locals < 60 ? 'local ' : '';
 }
 
 // Built-ins the helpers call. A script may use such a name for a global of its

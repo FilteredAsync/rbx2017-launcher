@@ -282,6 +282,28 @@ function physicsData(boxes) {
 // collision is its box.
 const BLOCK_PHYSICS = Buffer.concat([Buffer.from('CSGPHS', 'latin1'), Buffer.alloc(4), Buffer.from('BLOCK', 'latin1')]).toString('base64');
 
+// A newer file's collision data (PhysicalConfigData) as 2017 reads it, or null.
+// Version 3 is 2017's own. 6 has 40 bytes more in front of the same convex
+// pieces, 7 one byte more than that. 8 (2024, packed) is not read.
+const HEAD3 = Buffer.from('CSGPHS\x03\x00\x00\x00', 'latin1');
+function shapeFor2017(raw) {
+  if (raw.length < 15 || raw.toString('latin1', 0, 6) !== 'CSGPHS') return null;
+  if (raw.toString('base64') === BLOCK_PHYSICS) return raw;
+  const from = { 3: 10, 6: 50, 7: 51 }[raw.readUInt32LE(6)];
+  if (!from || raw.length <= from) return null;
+  // Every piece has to end inside the data, and the last one with it.
+  const head = PIECE_HEADER.length;
+  let at = from;
+  while (at < raw.length) {
+    if (at + head + 8 > raw.length || raw.readUInt32LE(at) !== 16 || raw.readUInt32LE(at + head + 4) !== 4) return null;
+    at += head + 8 + raw.readUInt32LE(at + head) * 4;
+    if (at + 4 > raw.length) return null;
+    at += 4 + raw.readUInt32LE(at) * 4;
+  }
+  if (at !== raw.length) return null;
+  return from === 10 ? raw : Buffer.concat([HEAD3, raw.subarray(from)]);
+}
+
 // The shared strings (md5 keys) of a newer place file's text that hold a box
 // collision: the unions whose PhysicalConfigData is one of them collide as
 // their box in Roblox too. -> Set
@@ -309,6 +331,7 @@ function unionInfo(props, boxKeys) {
     // asset draws that).
     meshKey: mesh && !asset ? mesh[1] : null,
     physics: physics ? physics[1].replace(/\s+/g, '') : '',
+    configKey: config ? config[1] : null,
     // Roblox itself gives it box collision, or its maker chose that
     // (CollisionFidelity Box).
     sourceBox: Boolean(config && boxKeys && boxKeys.has(config[1])) || /<token\s+name="CollisionFidelity">\s*2\s*</.test(props),
@@ -352,4 +375,4 @@ async function buildShapes(assetIds, fetchAsset) {
   return shapes;
 }
 
-module.exports = { BLOCK_PHYSICS, boxSharedStrings, unionInfo, lacksShape, wantsShape, buildShapes, shapeOf, unionMesh, shapeBoxes, physicsData };
+module.exports = { BLOCK_PHYSICS, shapeFor2017, boxSharedStrings, unionInfo, lacksShape, wantsShape, buildShapes, shapeOf, unionMesh, shapeBoxes, physicsData };

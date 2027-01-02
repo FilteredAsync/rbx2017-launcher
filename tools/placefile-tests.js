@@ -497,6 +497,33 @@ test('a repaired model file has them too, and the nearest 2017 class', false, ()
   assert.ok(modelText(fixed).includes('<Item class="UnionOperation"'));
 });
 
+test('newer collision data of meshes and unions is written once, the way 2017 reads it', [], () => {
+  const own = Buffer.from(unionshapes.physicsData([[[0, 0, 0], [1, 1, 1]], [[1, 0, 0], [2, 1, 1]]]), 'base64');
+  const newer = (version, extra) => Buffer.concat([Buffer.from(`CSGPHS${String.fromCharCode(version)}\0\0\0`, 'latin1'), Buffer.alloc(extra, 7), own.subarray(10)]);
+  assert.ok(unionshapes.shapeFor2017(newer(6, 40)).equals(own) && unionshapes.shapeFor2017(newer(7, 41)).equals(own) && unionshapes.shapeFor2017(own).equals(own));
+  for (const bad of [newer(8, 41), newer(6, 41), newer(6, 40).subarray(0, -1), Buffer.from('CSGPHS'), Buffer.alloc(0)]) assert.strictEqual(unionshapes.shapeFor2017(bad), null);
+  const part = (className, ref, config, physics = '', more = '') => `<Item class="${className}" referent="${ref}"><Properties><string name="Name">${ref}</string>${more}`
+    + `<Vector3 name="InitialSize"><X>2</X><Y>1</Y><Z>1</Z></Vector3><BinaryString name="PhysicsData">${physics}</BinaryString><SharedString name="PhysicalConfigData">${config}</SharedString></Properties></Item>`;
+  const strings = `<SharedStrings><SharedString md5="SIX">${newer(6, 40).toString('base64')}</SharedString><SharedString md5="BOX">${unionshapes.BLOCK_PHYSICS}</SharedString>`
+    + `<SharedString md5="EIGHT">${newer(8, 41).toString('base64')}</SharedString></SharedStrings>`;
+  const parts = part('MeshPart', 'A', 'SIX') + part('UnionOperation', 'B', 'SIX') + part('MeshPart', 'C', 'BOX') + part('MeshPart', 'D', 'EIGHT') + part('MeshPart', 'E', 'SIX', 'T1dO')
+    + part('MeshPart', 'F', 'SIX', '', '<bool name="CanCollide">false</bool>') + part('MeshPart', 'G', 'SIX', '', '<Vector3 name="size"><X>2</X><Y>1</Y><Z>1</Z></Vector3>');
+  const read = (xml, options = {}) => {
+    const out = placefile.convertPlace(Buffer.from(xml, 'latin1'), { engine: '2017', ...options }).output.toString('latin1');
+    const of = (ref) => [...new RegExp(`referent="${ref}"[\\s\\S]*?</Item>`).exec(out)[0].matchAll(/"PhysicsData">([^<]*)</g)].map((m) => m[1]).join();
+    return { out, of };
+  };
+  const place = read(`<roblox version="4"><Item class="Workspace" referent="W"><Properties><string name="Name">Workspace</string></Properties>${parts}</Item>${strings}</roblox>`);
+  const name = Buffer.from(place.of('A'), 'base64').toString('latin1');
+  assert.ok(/^CSGK[0-9a-f]{32}$/.test(name), name);
+  assert.deepStrictEqual([place.of('B') === place.of('A'), place.of('C'), place.of('D'), place.of('E'), place.of('F'), place.of('G')], [true, unionshapes.BLOCK_PHYSICS, '', 'T1dO', '', '']);
+  const items = [...place.out.matchAll(/<Item class="BinaryStringValue"[^>]*><Properties><string name="Name">PhysicsData<\/string><BinaryString name="Value">([^<]*)</g)];
+  assert.deepStrictEqual(items.map((m) => m[1]), [own.toString('base64')]);
+  const model = read(`<roblox version="4">${parts}${strings}</roblox>`, { model: true });
+  assert.deepStrictEqual([model.of('A'), model.of('B')], [own.toString('base64'), own.toString('base64')]);
+  assert.strictEqual(read(`<roblox version="4">${parts}${strings}</roblox>`, { steps: { unionShapes: false } }).of('A'), '');
+});
+
 test('a cached model is repaired once, a fine one stays byte for byte', false, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'placefile-tests-'));
   try {

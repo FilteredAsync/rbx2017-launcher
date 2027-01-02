@@ -462,6 +462,12 @@ function collisionGroupsText(data) {
   return groups.length > 1 ? groups.join('\\') : null;
 }
 
+// Whether a part's longest side is under 3 studs.
+function smallPart(props) {
+  const size = /<Vector3\s+name="[sS]ize">\s*<X>([^<]+)<\/X>\s*<Y>([^<]+)<\/Y>\s*<Z>([^<]+)<\/Z>/.exec(props);
+  return Boolean(size) && Math.max(Number(size[1]), Number(size[2]), Number(size[3])) < 3;
+}
+
 function convertProperties(className, props, options, counts) {
   let out = props;
   // Text (a script's, or a string's) is none of these properties, whatever it holds.
@@ -499,7 +505,21 @@ function convertProperties(className, props, options, counts) {
   // about as full as its box (UnscaledVolume / InitialSize) get box collision:
   // newer files often give the box's volume, so this rule alone made arches,
   // frames and hollow unions solid boxes.
-  if (className === 'UnionOperation') {
+  // A newer file's own collision data comes first, for a union and for a
+  // MeshPart, which 2017 would give its box. Not for one that is small or does
+  // not collide: every player downloads the shapes when joining (a game with
+  // its pets in ReplicatedStorage has 27 MB of them, and a fifth that matters).
+  let given = null;
+  const plain = className === 'MeshPart' && (/<bool\s+name="CanCollide">\s*false/.test(out) || smallPart(out));
+  if (!plain && (className === 'UnionOperation' || className === 'MeshPart') && stepOn(options, 'unionShapes') && /"PhysicalConfigData"/.test(out)) {
+    const info = unionshapes.unionInfo(out, options.boxCollisionKeys);
+    if (info.physics === '' && /"InitialSize"/.test(out)) given = options.sharedMeshes.collision(info.configKey);
+    if (given) {
+      out = `<BinaryString name="PhysicsData">${given}</BinaryString>${out.replace(/<BinaryString\s+name="PhysicsData">[^<]*<\/BinaryString>/g, '')}`;
+      counts.shapes++;
+    }
+  }
+  if (className === 'UnionOperation' && !given) {
     const info = unionshapes.unionInfo(out, options.boxCollisionKeys);
     const shape = ownShape || (stepOn(options, 'unionShapes') && options.unionShapes && unionshapes.wantsShape(info) ? options.unionShapes.get(info.assetId) : undefined);
     const box = info.physics === '' && (info.sourceBox || (info.fill !== null && info.fill >= BOX_COLLISION_FILL));
@@ -601,6 +621,17 @@ function convertProperties(className, props, options, counts) {
     });
   }
   if (className === 'BodyColors') out = brickBodyColors(out, counts);
+  // WeldConstraint (new in 2017): newer files name its ends Part0Internal and
+  // Part1Internal, and keep Enabled as the lowest bit of State. 2017 read
+  // neither, so every weld was empty and the parts fell off.
+  if (className === 'WeldConstraint' && /<Ref\s+name="Part[01]Internal">/.test(out)) {
+    counts.weldConstraints++;
+    for (const end of ['Part0', 'Part1']) {
+      const own = new RegExp(`<Ref\\s+name="${end}">`).test(out);
+      out = out.replace(new RegExp(`((?:\\r?\\n[ \\t]*)?)<Ref\\s+name="${end}Internal">([^<]*)</Ref>`), own ? '' : `$1<Ref name="${end}">$2</Ref>`);
+    }
+    if (!/<bool\s+name="Enabled">/.test(out)) out = out.replace(/<int\s+name="State">\s*\d*[02468]\s*<\/int>/, '<bool name="Enabled">false</bool>');
+  }
   out = out.replace(/<token\s+name="Material">(\d+)<\/token>/, (match, value) => {
     const mapped = material2017(value, api);
     if (mapped === Number(value)) return match;
@@ -1020,8 +1051,8 @@ function convertPlace(input, options) {
     throw new Error('This is not a Roblox XML place or model file (.rbxlx / .rbxmx).');
   }
   const counts = {
-    robloxLinks: 0, thumbnails: 0, gameAssets: 0, contentIds: 0, fonts: 0, droppedProperties: 0, intValues: 0,
-    attributes: 0, attributeSets: 0, attributeValues: 0, attributesInUse: false, wrappingLists: 0, sharedStrings: 0, newCsg: 0, compoundAssignments: 0, materials: 0, unionCollision: 0, unionBoxes: 0, unionShapes: 0, unionMeshes: 0, filteringEnabled: 0, aspectRatios: 0, pgsSolver: 0, streaming: 0, oldGui: 0, terrainCells: 0, gamePatches: new Set(),
+    robloxLinks: 0, thumbnails: 0, gameAssets: 0, contentIds: 0, fonts: 0, droppedProperties: 0, weldConstraints: 0, intValues: 0,
+    attributes: 0, attributeSets: 0, attributeValues: 0, attributesInUse: false, wrappingLists: 0, sharedStrings: 0, newCsg: 0, compoundAssignments: 0, materials: 0, unionCollision: 0, shapes: 0, unionBoxes: 0, unionShapes: 0, unionMeshes: 0, filteringEnabled: 0, aspectRatios: 0, pgsSolver: 0, streaming: 0, oldGui: 0, terrainCells: 0, gamePatches: new Set(),
     compatScripts: 0, compatChanges: new Map(), madeFolders: new Map(), standIns: new Map(), chatSetAside: 0, coreGuiSetAside: 0, localizationTables: 0, playerModule: false,
     gameAssetNames: new Set(), unsupportedThumbnails: new Set(), luauScripts: [], unknownClasses: new Map(),
     keptLinks: 0, bigNumbers: [], bodyColors: 0, collisionGroups: 0, tags: 0, movement: null, guiScripts: [],
@@ -1221,11 +1252,12 @@ function nameObjects(parts, entries) {
 function unionsNeedingShapes(input) {
   const assetIds = new Set();
   const boxKeys = boxCollisionKeys(input);
+  const meshes = sharedMeshes(input);
   for (const piece of pieces(input)) {
     const text = piece.toString('latin1');
     for (const match of text.matchAll(/<Item\s+class="(?:Union|Intersect)Operation"[^>]*>\s*<Properties>([\s\S]*?)<\/Properties>/g)) {
       const info = unionshapes.unionInfo(match[1], boxKeys);
-      if (info.assetId !== null && unionshapes.wantsShape(info)) assetIds.add(info.assetId);
+      if (info.assetId !== null && unionshapes.wantsShape(info) && (info.physics !== '' || !meshes.collision(info.configKey))) assetIds.add(info.assetId);
     }
   }
   return assetIds;
@@ -1356,13 +1388,18 @@ const itemAt = (input, className) => outsideText(input, Buffer.from(`<Item class
 //       MeshData says (base64, or '') -> { value: what that should say,
 //       shape(): the PhysicsData of its shape (base64), or null }, or null when
 //       there is none 2017 can draw
+//   collision(key) the same for a part's newer collision data (shared string
+//       `key`): what its PhysicsData should say, or null
 //   addList(output) puts them in a place's list (newer files have it, empty)
 const MAX_OWN_MESHES = 64 * 1024 * 1024; // in a model
 const MAX_LISTED_MESHES = 256 * 1024 * 1024; // in a place
 function sharedMeshes(input) {
   const strings = sharedStrings(input, 'MeshData2');
+  const shapes = sharedStrings(input, 'PhysicalConfigData');
+  const values = new Map(); // shared string -> what collision() says
   const listed = itemAt(input, 'Workspace') >= 0;
-  const list = new Map(); // name in the list -> mesh
+  const list = new Map(); // name in the list -> { kind, data }
+  const nameOf = (data) => `CSGK${crypto.createHash('md5').update(data).digest('hex')}`;
   const made = new Map();
   let room = listed ? MAX_LISTED_MESHES : MAX_OWN_MESHES;
   const read = (id, text) => {
@@ -1389,19 +1426,41 @@ function sharedMeshes(input) {
       if (!entry) return null;
       const { mesh, shape } = entry;
       if (own && entry.old) return { value: inside, shape };
-      if (listed && !entry.name) entry.name = `CSGK${crypto.createHash('md5').update(mesh).digest('hex')}`;
+      if (listed && !entry.name) entry.name = nameOf(mesh);
       const { name } = entry;
       if (!listed || !list.has(name)) {
         if (mesh.length > room) return null;
         room -= mesh.length;
       }
       if (!listed) return { value: mesh.toString('base64'), shape };
-      list.set(name, mesh);
+      list.set(name, { kind: 'MeshData', data: mesh });
       return { value: Buffer.from(name, 'latin1').toString('base64'), shape };
+    },
+    collision(key) {
+      if (!shapes.has(key)) return null;
+      if (!values.has(key)) {
+        const data = unionshapes.shapeFor2017(Buffer.from(shapes.get(key), 'base64'));
+        const small = data && data.length < 64;
+        values.set(key, data && { data, small, name: nameOf(data) });
+      }
+      const entry = values.get(key);
+      if (!entry) return null;
+      const { data, small, name } = entry;
+      if (!listed || small) {
+        if (data.length > room) return null;
+        room -= data.length;
+        return data.toString('base64');
+      }
+      if (!list.has(name)) {
+        if (data.length > room) return null;
+        room -= data.length;
+        list.set(name, { kind: 'PhysicsData', data });
+      }
+      return Buffer.from(name, 'latin1').toString('base64');
     },
     addList(output) {
       if (list.size === 0) return;
-      const items = [...list.values()].map((mesh, i) => Buffer.from(`<Item class="BinaryStringValue" referent="RBX2017MESH${i + 1}"><Properties><string name="Name">MeshData</string><BinaryString name="Value">${mesh.toString('base64')}</BinaryString></Properties></Item>`, 'latin1'));
+      const items = [...list.values()].map(({ kind, data }, i) => Buffer.from(`<Item class="BinaryStringValue" referent="RBX2017MESH${i + 1}"><Properties><string name="Name">${kind}</string><BinaryString name="Value">${data.toString('base64')}</BinaryString></Properties></Item>`, 'latin1'));
       const put = (i, at, before, after) => { output[i] = Buffer.concat([output[i].subarray(0, at), Buffer.from(before), ...items, Buffer.from(after), output[i].subarray(at)]); };
       for (let i = 0; i < output.length; i++) {
         const at = itemAt(output[i], 'CSGDictionaryService');
@@ -1453,6 +1512,7 @@ function summarize(counts, options) {
   changed(counts.contentIds, 'newer Content values (ContentId, <uri>, MeshContent...) rewritten');
   changed(counts.fonts, 'FontFace values -> the old Font list');
   changed(counts.intValues, 'IntValue values int64 -> int (2017 would read them as 0)');
+  changed(counts.weldConstraints, 'weld constraints joined again (newer files name their two parts differently)');
   changed(counts.bigNumbers.length, 'IntValues with a number too big for 2017 -> NumberValue, or 0 for junk (listed in the report)');
   changed(counts.bodyColors, 'body colors (HeadColor3...) -> the nearest BrickColor');
   changed(counts.tags, 'objects with CollectionService tags stored the newer way -> 2017\'s');
@@ -1463,6 +1523,7 @@ function summarize(counts, options) {
   changed(counts.compoundAssignments, 'compound assignments (x += 1) written out');
   changed(counts.unionMeshes, 'unions with a newer kind of mesh -> 2017\'s');
   changed(counts.unionShapes, 'unions given collision shaped like them (made from their mesh; 2017 cannot read their newer collision data)');
+  changed(counts.shapes, 'meshes and unions collide like in Roblox (their newer collision data, written the way 2017 reads it)');
   changed(counts.unionBoxes, 'unions given the box collision they have in Roblox');
   changed(counts.unionCollision, 'unions given box collision (no mesh to shape it from)');
   changed(counts.terrainCells, 'terrain shoreline cells (newer) -> water or ground cells (the place would not load)');

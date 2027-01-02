@@ -246,6 +246,14 @@ function creatorOf(place) {
   };
 }
 
+// The same for game.CreatorId. Admin scripts take 0 for an unpublished game in
+// Studio and make everybody its owner, so a game whose creator is not known
+// gets ID 1, which no account here has.
+function scriptCreatorOf(place) {
+  const creator = creatorOf(place);
+  return creator && creator.id > 0 ? { id: Math.floor(creator.id), type: creator.type === 'Group' ? 'Group' : 'User' } : { id: 1, type: 'User' };
+}
+
 // What it costs to play, as in 2017: R$ 25 to 1,000, or 0 (free).
 const MIN_PRICE = 25;
 const MAX_PRICE = 1000;
@@ -768,7 +776,7 @@ module.exports = {
   load, exists, ensure, list, get, create, replaceFile, oldVersions, oldVersionBytes, removeOldVersion, update, setAccess, remove, filePath, placeKey,
   setParent, universeOf, rootIn, subplacesIn, subplacesOf, settleSpecial,
   priceOf, isPrice, MIN_PRICE, MAX_PRICE,
-  creatorOf, setLookedUpCreator, maxPlayersOf, MAX_MAX_PLAYERS, avatarTypeOf, chatStyleOf, needs2017, set2017, storeOriginal, originalFile, keepOriginal,
+  creatorOf, scriptCreatorOf, setLookedUpCreator, maxPlayersOf, MAX_MAX_PLAYERS, avatarTypeOf, chatStyleOf, needs2017, set2017, storeOriginal, originalFile, keepOriginal,
   requestRestart, requestStart, requestStopServer, requestCloudEdit, requestServer, readRequests, runnerStatus, writeRunnerStatus,
   LIBRARY, CONTROL, STATUS,
 };

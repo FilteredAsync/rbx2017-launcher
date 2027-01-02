@@ -859,7 +859,8 @@ function join(ctx) {
   // Player.MembershipType: the account's Builders Club (lib/membership.js).
   payload = payload.replace('"MembershipType":"None"', `"MembershipType":"${require('./membership').membershipType(id)}"`);
   // game.CreatorId and CreatorType, the same as on the game server (hosting.js).
-  const creator = places.exists() ? places.creatorOf(places.load().places[placeid]) : null;
+  const hosted = places.exists() ? places.load().places[placeid] : null;
+  const creator = hosted ? places.scriptCreatorOf(hosted) : null;
   payload = payload.replace(/"CreatorId":\d+,"CreatorTypeEnum":"\w+"/,
     `"CreatorId":${creator ? creator.id : 0},"CreatorTypeEnum":"${creator ? creator.type : 'User'}"`);
   // A game that draws its own chat bubbles (MeepCity) turns the engine's off.
